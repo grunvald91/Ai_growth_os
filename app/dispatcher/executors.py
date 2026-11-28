@@ -966,3 +966,8 @@ CONFIRMERS.update(publications.CONFIRMERS)
 from app.dispatcher.seo_status import show_seo_status  # noqa: E402
 
 EXECUTORS["show_seo_status"] = show_seo_status
+
+from app.dispatcher.organization_search import describe_search_organizations, confirm_search_organizations  # noqa: E402
+
+DESCRIBERS["search_organizations"] = describe_search_organizations
+CONFIRMERS["search_organizations"] = confirm_search_organizations
