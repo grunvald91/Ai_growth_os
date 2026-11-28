@@ -68,6 +68,11 @@ class NoParams(_Params):
     pass
 
 
+class OrganizationSearchParams(_Params):
+    query: str = Field(min_length=2, max_length=100, description="Ниша или организация")
+    city: str = Field(min_length=2, max_length=80, description="Город поиска")
+
+
 class PostParams(_Params):
     topic: str = Field(min_length=3, max_length=300)
     channel: Literal["telegram", "vk", "dzen", "vc_ru", "tenchat"] = "telegram"
@@ -450,6 +455,11 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
     Capability("make_plan", "Составить контент-план",
                "Поставить в работу составление нового контент-плана. Он ничего не публикует: план утверждается отдельно.",
                ToolOperation.GENERATE_DRAFT, Cost.CHEAP, NoParams),
+    Capability("search_organizations", "Найти организации в Яндекс Картах",
+               "Один запрос по названной нише и городу, до 25 карточек; расходует квоту Яндекс API, "
+               "поэтому требует подтверждения. Показывает название, адрес, категории, сайт. "
+               "Не ищет email, не добавляет получателей и не отправляет письма.",
+               ToolOperation.RESEARCH, Cost.PAID, OrganizationSearchParams, always_confirm=True),
     Capability("show_seo_status", "Проверить состояние SEO-завода",
                "Только чтение: подключение, автоматический режим, ошибки SEO-генерации, "
                "расхождения публикаций, пропущенные сроки, готовый запас и ожидание модели "
