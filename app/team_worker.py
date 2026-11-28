@@ -429,11 +429,24 @@ async def _comment_draft_loop(settings):
         await asyncio.sleep(15)
 
 
+async def _dispatcher_recovery_loop(settings):
+    """Separate recovery lane; does not wait for generation or SEO."""
+    from app.dispatcher.workflow_recovery import recover_batch
+    cursor = None
+    while True:
+        try:
+            cursor, _ = await asyncio.to_thread(
+                lambda: asyncio.run(recover_batch(SessionLocal, settings, cursor=cursor)))
+        except Exception:
+            logging.getLogger(__name__).exception("dispatcher_recovery_tick_failed")
+        await asyncio.sleep(30)
+
+
 async def main() -> None:
     settings = get_settings()
     calendar_task = asyncio.create_task(_calendar_loop(settings))
     seo_publication_task = asyncio.create_task(_seo_publication_loop(settings))
-    comment_tasks = []
+    comment_tasks = [asyncio.create_task(_dispatcher_recovery_loop(settings))]
     if settings.seo_watchdog_enabled:
         comment_tasks.append(asyncio.create_task(_seo_watchdog_loop(settings)))
         comment_tasks.append(asyncio.create_task(_seo_generation_loop(settings)))
