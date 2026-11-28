@@ -309,3 +309,20 @@ async def test_invalid_plan_schema_twice_still_fails(db, product, tmp_path):
                            products_root=tmp_path / "products", model="fake")
     assert len(provider.requests) == 2
     assert db.query(Task).one().status == TaskStatus.FAILED
+
+
+@pytest.mark.asyncio
+async def test_cancelled_plan_does_not_leave_running_child(db, product, tmp_path):
+    import asyncio
+    from app.models.domain import Artifact
+
+    class CancelledProvider:
+        async def generate(self, request):
+            raise asyncio.CancelledError()
+
+    with pytest.raises(asyncio.CancelledError):
+        await plan_content(db, service(CancelledProvider()), PrivacyGateway(),
+                           product.id, core(), products_root=tmp_path / "products",
+                           model="fake")
+    assert db.query(Task).one().status == TaskStatus.FAILED
+    assert not db.query(Artifact).filter(Artifact.kind == "seo_content_plan").count()
