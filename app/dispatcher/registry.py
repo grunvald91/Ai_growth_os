@@ -39,6 +39,7 @@ PAGES = {
     "seo_metrics": ("/studio/products/{p}/seo/search-metrics", "Поисковые показатели"),
     "campaigns": ("/studio/products/{p}/campaigns", "Кампании"),
     "market_research": ("/studio/products/{p}/market-research", "Поиск организаций и конкурентов"),
+    "mail": ("https://servgo.ru/mail", "Почта ServGo"),
     "brand_kit": ("/studio/products/{p}/brand-kit", "Бренд-кит"),
     "brand_library": ("/studio/products/{p}/brand-kit/library", "Библиотека дизайна"),
     "vk": ("/studio/products/{p}/vk", "Публикации ВКонтакте"),
@@ -48,7 +49,7 @@ PAGES = {
 }
 PageKey = Literal["create", "work", "review", "plan", "calendar", "materials", "channels", "whiteboard",
                   "analytics", "comments", "profile", "team", "schedule", "admin", "seo", "seo_queue",
-                  "seo_metrics", "campaigns", "market_research", "brand_kit", "brand_library", "vk",
+                  "seo_metrics", "campaigns", "market_research", "mail", "brand_kit", "brand_library", "vk",
                   "vk_settings", "ai_chat", "accounts"]
 
 
@@ -66,6 +67,11 @@ class _Params(BaseModel):
 
 class NoParams(_Params):
     pass
+
+
+class OrganizationSearchParams(_Params):
+    query: str = Field(min_length=2, max_length=100, description="Ниша или организация")
+    city: str = Field(min_length=2, max_length=80, description="Город поиска")
 
 
 class PostParams(_Params):
@@ -450,6 +456,11 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
     Capability("make_plan", "Составить контент-план",
                "Поставить в работу составление нового контент-плана. Он ничего не публикует: план утверждается отдельно.",
                ToolOperation.GENERATE_DRAFT, Cost.CHEAP, NoParams),
+    Capability("search_organizations", "Найти организации в Яндекс Картах",
+               "Один запрос по названной нише и городу, до 25 карточек; расходует квоту Яндекс API, "
+               "поэтому требует подтверждения. Показывает название, адрес, категории, сайт. "
+               "Не ищет email, не добавляет получателей и не отправляет письма.",
+               ToolOperation.RESEARCH, Cost.PAID, OrganizationSearchParams, always_confirm=True),
     Capability("show_seo_status", "Проверить состояние SEO-завода",
                "Только чтение: подключение, автоматический режим, ошибки SEO-генерации, "
                "расхождения публикаций, пропущенные сроки, готовый запас и ожидание модели "
@@ -560,6 +571,7 @@ PLATFORM_GUIDE = {
     "seo_metrics": "Поисковые показатели и проверка подключённых источников.",
     "campaigns": "Маркетинговые эксперименты: создать, настроить, запустить, остановить, измерить результат.",
     "market_research": "Поиск организаций через Яндекс Карты: указать нишу и город, выбрать и сохранить источники исследования. Не обещать найденные email или рассылку.",
+    "mail": "Вход в отдельный почтовый кабинет ServGo. Доступ проверяется самим Mail; письма, получатели, поиск email и кампании из чата не управляются.",
     "brand_kit": "Фирменный стиль: версии, утверждение и оформление.",
     "brand_library": "Библиотека фонов и готовых дизайнов.",
     "comments": "Комментарии: подключить канал, настроить режим, открыть и проверить ответ.",
