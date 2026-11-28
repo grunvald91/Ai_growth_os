@@ -5,11 +5,12 @@ activation remains independently required: no demo or unrelated company is
 silently opted in. One task per scheduler tick bounds model spend.
 """
 from datetime import datetime, timedelta, timezone
+import json
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.domain import Product, Task, TaskStatus
+from app.models.domain import Artifact, Product, Task, TaskStatus
 from app.seo.activation import SeoFactoryActivation, is_enabled, editorial_preferences
 from app.seo.factory import AGENT, queue_factory
 
@@ -25,9 +26,10 @@ def _queue_locked_if_due(db: Session, product_id, *, now: datetime, interval_day
     """Call only while holding this company's Product row lock."""
     if not is_enabled(db, product_id):
         return False
-    latest = db.scalar(select(Task.created_at).where(
+    latest_task = db.scalar(select(Task).where(
         Task.product_id == product_id, Task.assigned_agent == AGENT,
-    ).order_by(Task.created_at.desc()).limit(1))
+    ).order_by(Task.created_at.desc(), Task.id.desc()).limit(1))
+    latest = latest_task.created_at if latest_task is not None else None
     if reserve_enabled:
         from app.seo.publishing import public_blog_ready
         from app.seo.reserve import coverage
@@ -43,6 +45,11 @@ def _queue_locked_if_due(db: Session, product_id, *, now: datetime, interval_day
         # At most one new plan in 24h even when the stock is empty; avoid a
         # perpetual replanning loop when search suggestions yield too few topics.
         interval_days = min(interval_days, 1)
+        # Recover the latest old validation failure once under the corrected
+        # planner, without discarding its real search core or waiting another day.
+        # Keep the ordinary daily interval for all other new planning work.
+        if latest_task is not None and _resume_failed_plan(db, product_id, latest_task, now):
+            return True
     if latest is not None and _utc(latest) > now - timedelta(days=interval_days):
         return False
     active = db.scalar(select(Task.id).where(
@@ -52,6 +59,43 @@ def _queue_locked_if_due(db: Session, product_id, *, now: datetime, interval_day
     if active is not None:
         return False
     queue_factory(db, product_id, focus=focus, horizon_days=horizon_days)
+    return True
+
+
+def _resume_failed_plan(db, product_id, task, now):
+    from app.seo.factory import REPORT_KIND, REQUEST_KIND
+    from app.seo.planner import PLAN_KIND
+    from app.seo.service import KIND as CORE_KIND
+    if (task.status != TaskStatus.FAILED or task.updated_at is None
+            or _utc(task.updated_at) > now - timedelta(minutes=30)):
+        return False
+    if db.scalar(select(Task.id).where(Task.product_id == product_id,
+            Task.assigned_agent == AGENT,
+            Task.status.in_([TaskStatus.QUEUED, TaskStatus.RUNNING])).limit(1)):
+        return False
+    rows = list(db.scalars(select(Artifact).where(
+        Artifact.product_id == product_id, Artifact.task_id == task.id,
+        Artifact.kind.in_([REPORT_KIND, REQUEST_KIND, CORE_KIND, PLAN_KIND,
+                           "seo_planner_schema_recovery"])
+    ).order_by(Artifact.created_at.desc(), Artifact.id.desc())))
+    kinds = {row.kind for row in rows}
+    if (not {REPORT_KIND, REQUEST_KIND, CORE_KIND} <= kinds
+            or PLAN_KIND in kinds or "seo_planner_schema_recovery" in kinds):
+        return False
+    report = next(row for row in rows if row.kind == REPORT_KIND)
+    try:
+        details = json.loads(report.content)
+    except (TypeError, ValueError):
+        return False
+    if (not isinstance(details, dict) or details.get("stage") != "build_plan"
+            or details.get("error_code") != "plan_validation_failed"
+            or details.get("plan_issue") in {"no_fresh_clusters", "empty_company_profile"}):
+        return False
+    task.status = TaskStatus.QUEUED
+    db.add(Artifact(product_id=product_id, task_id=task.id,
+                    kind="seo_planner_schema_recovery", title="Bounded planner recovery",
+                    content=json.dumps({"policy": 1, "report_id": str(report.id)})))
+    db.commit()
     return True
 
 

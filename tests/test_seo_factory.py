@@ -884,3 +884,40 @@ async def test_nontransient_article_error_fails_without_retry(env, monkeypatch):
         assert not list(db.scalars(select(Artifact).where(
             Artifact.task_id == task_id,
             Artifact.kind == "seo_article_retry_scheduled")))
+
+
+def test_failed_planner_schema_recovery_reuses_saved_core_once(env):
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import update
+    from app.seo.autoschedule import enqueue_servgo_if_due
+    from app.seo.factory import REPORT_KIND, REQUEST_KIND
+    from app.seo.service import KIND as CORE_KIND
+    factory, settings, product_id = env
+    settings = settings.model_copy(update={"seo_servgo_autorun_enabled": True,
+                                           "seo_reserve_enabled": True})
+    now = datetime.now(timezone.utc)
+    with factory() as db:
+        task = queue_factory(db, product_id)
+        task_id = task.id
+        task.status = TaskStatus.FAILED
+        db.add(Artifact(product_id=product_id, task_id=task_id, kind=CORE_KIND,
+                        title="Saved semantic core", content="{}"))
+        db.add(Artifact(product_id=product_id, task_id=task_id, kind=REPORT_KIND,
+                        title="Plan failure", content=json.dumps({
+                            "stage": "build_plan", "error_code": "plan_validation_failed",
+                            "plan_issue": "other_plan_validation"})))
+        db.commit()
+        db.execute(update(Task).where(Task.id == task_id).values(updated_at=now-timedelta(hours=2)))
+        db.commit()
+        assert enqueue_servgo_if_due(db, settings, now=now)
+        assert db.get(Task, task_id).status == TaskStatus.QUEUED
+        assert len(list(db.scalars(select(Task).where(Task.assigned_agent == "seo_factory")))) == 1
+        assert len(list(db.scalars(select(Artifact).where(Artifact.task_id == task_id,
+            Artifact.kind == "seo_planner_schema_recovery")))) == 1
+        task = db.get(Task, task_id)
+        task.status = TaskStatus.FAILED
+        db.commit()
+        db.execute(update(Task).where(Task.id == task_id).values(updated_at=now-timedelta(hours=1)))
+        db.commit()
+        assert not enqueue_servgo_if_due(db, settings, now=now)
+        assert db.get(Task, task_id).status == TaskStatus.FAILED

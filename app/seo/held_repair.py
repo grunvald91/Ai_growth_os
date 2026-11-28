@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 from datetime import datetime, timezone
 
 from sqlalchemy import exists, select
@@ -18,6 +19,8 @@ from app.workflows.article_contracts import ArticleArtifact, HumanEditedArticle
 
 ATTEMPT = "seo_held_repair_attempt"
 HELD = (ArtifactStatus.AWAITING_APPROVAL, ArtifactStatus.APPROVED)
+REPAIRABLE = (*HELD, ArtifactStatus.PUBLISHED)
+REPAIR_POLICY = 2
 logger = logging.getLogger(__name__)
 
 
@@ -54,14 +57,38 @@ def _digest(value: str) -> str:
 
 def _eligible(db: Session, row: Artifact) -> bool:
     task = db.get(Task, row.task_id) if row.task_id else None
-    return bool(row.kind == "article" and row.status in HELD and task
+    if not (row.kind == "article" and row.status in REPAIRABLE and task
         and task.product_id == row.product_id and task.assigned_agent == "content_factory"
         and task.title.startswith("SEO-ARTICLE:") and task.status == TaskStatus.COMPLETED
         and is_enabled(db, row.product_id) and public_blog_ready(db, row.product_id)
         and not db.scalar(select(exists().where(
-            Publication.artifact_id == row.id)))
-        and not db.scalar(select(exists().where(
-            Approval.artifact_id == row.id, Approval.status == "rejected"))))
+            Approval.artifact_id == row.id, Approval.status == "rejected")))):
+        return False
+    if row.status == ArtifactStatus.PUBLISHED:
+        # Only the explicitly enabled ServGo pilot may revise live pages.
+        product = db.get(Product, row.product_id)
+        return product is not None and product.slug == "servgo" and _live_receipt(db, row) is not None
+    return not db.scalar(select(exists().where(Publication.artifact_id == row.id)))
+
+
+def _live_receipt(db, row):
+    rows = list(db.scalars(select(Publication).where(Publication.artifact_id == row.id)))
+    if len(rows) != 1:
+        return None
+    pub = rows[0]
+    if (pub.product_id != row.product_id or pub.channel != "own_site"
+            or pub.status != "published" or pub.published_at is None
+            or not re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)*", pub.external_reference or "")):
+        return None
+    return (pub.id, pub.external_reference, pub.published_at)
+
+
+def _legacy_review_signal(article):
+    # Matches the production audit. A signal is reason to review the prose,
+    # not a reason to erase legitimate uncertainty or bypass the fresh critic.
+    text = article.full_article.casefold()
+    return any(marker in text for marker in (
+        "не подтвержден", "проверенные возможности", "проверенные факты"))
 
 
 def _problems(db, row, article):
@@ -94,7 +121,7 @@ async def run_held_repair_once(session_factory, settings, *, provider=None) -> i
     with session_factory() as db:
         rows = list(db.scalars(select(Artifact).join(Task, Task.id == Artifact.task_id)
             .join(SeoFactoryActivation, SeoFactoryActivation.product_id == Artifact.product_id)
-            .where(Artifact.kind == "article", Artifact.status.in_(HELD),
+            .where(Artifact.kind == "article", Artifact.status.in_(REPAIRABLE),
                    Task.product_id == Artifact.product_id, Task.status == TaskStatus.COMPLETED,
                    Task.assigned_agent == "content_factory", Task.title.like("SEO-ARTICLE:%"),
                    SeoFactoryActivation.enabled.is_(True))
@@ -123,10 +150,22 @@ async def run_held_repair_once(session_factory, settings, *, provider=None) -> i
             for old_marker in marker_rows:
                 try:
                     state = json.loads(old_marker.content)
-                    if (state.get("state") != "model_wait"
-                            or utc(datetime.fromisoformat(state["retry_at"])) > datetime.now(timezone.utc)):
-                        blocked = True
-                        break
+                    if state.get("state") == "model_wait":
+                        if utc(datetime.fromisoformat(state["retry_at"])) > datetime.now(timezone.utc):
+                            blocked = True
+                            break
+                        continue
+                    # One retry under the improved checkpoint policy, only for
+                    # a prior failed editorial attempt on this exact revision.
+                    if (state.get("state") == "failed" and state.get("policy", 1) == 1
+                            and state.get("sha256") == _digest(row.content)
+                            and state.get("version") == row.version
+                            and state.get("error_type") in {
+                                "repair_critic_not_clean", "repair_incomplete_output",
+                                "repair_static_block", "ValidationError", "TimeoutError"}):
+                        continue
+                    blocked = True
+                    break
                 except (ValueError, TypeError, KeyError, AttributeError):
                     blocked = True
                     break
@@ -140,7 +179,13 @@ async def run_held_repair_once(session_factory, settings, *, provider=None) -> i
                     continue
                 problems = _problems(db, row, original)
                 verdict = critic_verdict(db, row.task_id, original.reader_article)
-                if not problems and verdict in CLEAN_CRITIC_STATUSES:
+                if row.status == ArtifactStatus.PUBLISHED:
+                    if not problems and not _legacy_review_signal(original):
+                        db.rollback()
+                        continue
+                    if _legacy_review_signal(original):
+                        problems = [*problems, "review legacy editorial language; retain real product limitations"]
+                elif not problems and verdict in CLEAN_CRITIC_STATUSES:
                     db.rollback()
                     continue
                 context = privacy.sanitize_text(load_context(
@@ -153,6 +198,7 @@ async def run_held_repair_once(session_factory, settings, *, provider=None) -> i
                 db.rollback()
                 continue
             digest, version, status = _digest(row.content), row.version, row.status
+            live_receipt = _live_receipt(db, row) if status == ArtifactStatus.PUBLISHED else None
             task_id = row.task_id
             final_run = db.scalar(select(AgentRun).where(
                 AgentRun.task_id == task_id, AgentRun.agent_name == 'marketing_editor'
@@ -205,7 +251,8 @@ async def run_held_repair_once(session_factory, settings, *, provider=None) -> i
             run_id = run.id
             marker = Artifact(product_id=product_id, task_id=task_id, agent_run_id=run_id,
                               kind=ATTEMPT, title=str(article_id),
-                              content=json.dumps({"state": "claimed", "sha256": digest, "version": version}))
+                              content=json.dumps({"state": "claimed", "sha256": digest, "version": version,
+                                                  "policy": REPAIR_POLICY}))
             db.add(marker)
             db.flush()
             marker_id = marker.id
@@ -232,8 +279,14 @@ async def run_held_repair_once(session_factory, settings, *, provider=None) -> i
 
         # One author correction followed by independent critic. No further author
         # revision: another material issue is a terminal held result for this attempt.
-        reply = await asyncio.wait_for(service.generate(request, on_observed=observed),
-            timeout=300 + service.extra_timeout_seconds)
+        from app.llm.deferred_checkpoint import DeferredCallCheckpoint
+        with session_factory() as checkpoint_db:
+            checkpoint = DeferredCallCheckpoint(checkpoint_db,
+                product_id=product_id, task_id=task_id, run_id=run_id,
+                agent_name="seo_repair_editor", scope=f"held:{article_id}:{digest}:{version}",
+                privacy=privacy, provider=settings.llm_provider)
+            reply = await asyncio.wait_for(service.generate(request, on_observed=observed,
+                call_checkpoint=checkpoint), timeout=300 + service.extra_timeout_seconds)
         review = reply.quality_review or {}
         if review.get("status") != "no_material_issues":
             raise RepairBlocked("repair_critic_not_clean")
@@ -250,7 +303,8 @@ async def run_held_repair_once(session_factory, settings, *, provider=None) -> i
             row = db.scalar(select(Artifact).where(Artifact.id == article_id,
                 Artifact.product_id == product_id).with_for_update())
             if (product is None or row is None or not _eligible(db, row)
-                    or row.version != version or row.status != status or _digest(row.content) != digest):
+                    or row.version != version or row.status != status or _digest(row.content) != digest
+                    or (status == ArtifactStatus.PUBLISHED and _live_receipt(db, row) != live_receipt)):
                 raise RepairBlocked("repair_stale_article")
             current_context = privacy.sanitize_text(load_context(
                 db, product, settings.products_root)["stable_context"])
@@ -270,9 +324,14 @@ async def run_held_repair_once(session_factory, settings, *, provider=None) -> i
             run.status, run.finished_at = "completed", datetime.now(timezone.utc)
             row.content, row.title = candidate.model_dump_json(), reader.title
             row.version = (row.version or 1) + 1
-            row.status = ArtifactStatus.DRAFT  # existing publisher enforces date, quotas, veto and critic
+            # Updating a live article must not create a second publication,
+            # change its URL/date or count as a fresh daily SEO article.
+            row.status = ArtifactStatus.PUBLISHED if live_receipt else ArtifactStatus.DRAFT
+            if live_receipt:
+                from app.seo.indexnow_outbox import enqueue_published_article
+                enqueue_published_article(db, row, live_receipt[1].removeprefix("/blog/"))
             db.get(Artifact, marker_id).content = json.dumps({"state": "repaired", "sha256": digest,
-                                                            "version": version})
+                "version": version, "policy": REPAIR_POLICY, "published_revision": bool(live_receipt)})
             db.commit()
     except ModelDeferred as exc:
         with session_factory() as db:
@@ -282,7 +341,7 @@ async def run_held_repair_once(session_factory, settings, *, provider=None) -> i
             run.finished_at = datetime.now(timezone.utc)
             db.get(Artifact, marker_id).content = json.dumps({
                 "state": "model_wait", "sha256": digest, "version": version,
-                "retry_at": wait_until(exc)})
+                "policy": REPAIR_POLICY, "retry_at": wait_until(exc)})
             db.commit()
     except (Exception, asyncio.CancelledError) as exc:
         with session_factory() as db:
@@ -294,7 +353,7 @@ async def run_held_repair_once(session_factory, settings, *, provider=None) -> i
             run.status, run.error = "failed", "seo_held_repair_failed:" + reason
             run.finished_at = datetime.now(timezone.utc)
             db.get(Artifact, marker_id).content = json.dumps({"state": "failed", "sha256": digest,
-                                                            "version": version,
+                                                            "version": version, "policy": REPAIR_POLICY,
                                                             "error_type": reason})
             db.commit()
         logger.warning("SEO held repair failed article=%s type=%s", article_id, type(exc).__name__)

@@ -105,11 +105,15 @@ def _retry(db: Session, *, product_id: UUID, task_id: UUID, actor: str,
         cutoff = db_time(db, now - timedelta(minutes=30))
         if product_id in paused_products(db, now):
             raise RecoveryBlocked("failure_circuit_breaker", "Automatic recovery paused")
+        # An old manual attempt must not permanently prevent a newer bounded
+        # automatic repair. Recent owner retries retain their cooldown, and
+        # AUTO_RECOVERY still permits at most one automatic repair per task.
         if db.scalar(select(exists().where(
             Artifact.product_id == product_id, Artifact.task_id == task.id,
             Artifact.kind == "seo_article_manual_retry",
+            Artifact.created_at >= cutoff,
         ))):
-            raise RecoveryBlocked("manual_retry_exists", "Owner already retried this task")
+            raise RecoveryBlocked("manual_retry_cooldown", "Recent owner retry; wait for cooldown")
         if db.scalar(select(exists().where(
             Artifact.product_id == product_id, Artifact.kind == AUTO_RECOVERY,
             (Artifact.task_id == task.id) | (Artifact.created_at >= cutoff),
