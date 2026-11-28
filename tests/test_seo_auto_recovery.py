@@ -52,6 +52,8 @@ def test_auto_recovery_is_bounded_and_preserves_schedule(env, case):
             assert db.scalar(select(Artifact).where(Artifact.task_id == task_id, Artifact.kind == AUTO_RECOVERY))
             assert bool(db.scalar(select(Artifact).where(
                 Artifact.task_id == task_id, Artifact.kind == "seo_article_manual_retry"))) == (case == "old_manual")
+            from app.seo.failure_guard import owner_authorized_task_ids
+            assert task_id not in owner_authorized_task_ids(db, {company})
             task.status = TaskStatus.FAILED
             db.commit()
             db.execute(update(Task).where(Task.id == task_id).values(updated_at=old))
