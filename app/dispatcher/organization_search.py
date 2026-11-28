@@ -45,5 +45,5 @@ async def confirm_search_organizations(ctx: Context, stored: dict, via: str) -> 
               "Это данные справочника, не проверенные email и не список получателей.")
     blocks = ([{"type": "table", "columns": ["Организация", "Адрес", "Категории", "Сайт"], "rows": rows}]
               if rows else [])
-    blocks.append(links_block(ctx, "market_research", "mail"))
+    blocks.append(links_block(ctx, "market_research"))
     return Outcome(detail, blocks=blocks, no_data=not rows)
