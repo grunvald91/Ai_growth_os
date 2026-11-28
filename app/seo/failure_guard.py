@@ -71,10 +71,20 @@ def owner_authorized_task_ids(db: Session, product_ids: set[UUID]) -> set[UUID]:
     """Manual retries from the existing authenticated SEO owner form."""
     if not product_ids:
         return set()
+    from sqlalchemy import exists
+    from sqlalchemy.orm import aliased
+    automatic = aliased(Artifact)
     return set(db.scalars(select(Artifact.task_id).where(
         Artifact.product_id.in_(product_ids),
         Artifact.kind == "seo_article_manual_retry",
         Artifact.task_id.is_not(None),
+        # A later automatic repair is not an owner-authorized bypass.
+        ~exists(select(automatic.id).where(
+            automatic.product_id == Artifact.product_id,
+            automatic.task_id == Artifact.task_id,
+            automatic.kind == "seo_article_auto_recovery",
+            automatic.created_at >= Artifact.created_at,
+        )),
     )))
 
 
