@@ -12,7 +12,7 @@ from app.dispatcher.policy import Cost, Verdict, verdict
 from app.dispatcher.registry import CAPABILITIES
 from app.tools import ToolOperation
 
-READS = frozenset({"show_insights", "show_schedule", "list_tasks", "list_publications"})
+READS = frozenset({"show_insights", "show_schedule", "list_tasks", "list_publications", "show_seo_status"})
 
 
 def preflight(steps):
@@ -35,7 +35,7 @@ def preflight(steps):
             if params["topic"] == "services":
                 raise ValueError("Индивидуальные названия услуг исключены")
             params["presentation"] = "table"
-        else:
+        elif cap.id in {"list_tasks", "list_publications"}:
             if params.get("query"):
                 raise ValueError("Произвольный поиск исключён")
             params["list_presentation"] = "table"
