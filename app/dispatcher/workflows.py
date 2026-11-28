@@ -141,7 +141,9 @@ def _dependency(ctx: Context, steps, active):
         return "failed", None, "Не найдено подтверждённое задание предыдущего шага."
     task = ctx.db.scalar(select(Task).where(
         Task.id == source.task_id, Task.product_id == ctx.product.id,
-        Task.assigned_agent == "content_factory").execution_options(populate_existing=True))
+        Task.assigned_agent == "content_factory",
+        Task.title == f"DISPATCHER-WORKFLOW:{source.workflow_id}:{source.position}"
+    ).execution_options(populate_existing=True))
     if task is None:
         return "failed", None, "Задание предыдущего шага недоступно."
     if task.status in (TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.WAITING_APPROVAL):
@@ -151,12 +153,13 @@ def _dependency(ctx: Context, steps, active):
     row = ctx.db.scalar(select(Artifact).where(
         Artifact.product_id == ctx.product.id, Artifact.task_id == task.id,
         Artifact.kind == "channel_text",
-        Artifact.status.in_((ArtifactStatus.AWAITING_APPROVAL, ArtifactStatus.APPROVED,
-                             ArtifactStatus.PUBLISHED)),
     ).order_by(Artifact.created_at.desc(), Artifact.id.desc()).limit(1)
       .execution_options(populate_existing=True))
     if row is None:
         return "failed", None, "Задание завершено, но готовый пост этого задания не найден."
+    if row.status not in (ArtifactStatus.AWAITING_APPROVAL, ArtifactStatus.APPROVED,
+                          ArtifactStatus.PUBLISHED):
+        return "failed", None, "Последняя версия поста не готова к просмотру или отклонена."
     from app.content.review import material_data
     body = material_data(row).get("body")
     if not isinstance(body, str) or not body.strip():
