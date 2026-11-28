@@ -33,6 +33,8 @@ async def test_search_confirmed_once_and_scoped(db, tmp_path, monkeypatch):
     blocks = clean_blocks(answer.blocks)
     assert blocks[0]["rows"][0][0] == "Пример"
     assert "SECRET" not in str(blocks)
+    assert all("/mail" not in item["href"] for block in blocks if block["type"] == "links" for item in block["items"])
+    assert not (await service.act(ctx, "go_to", {"target": "mail"}))[0].ok
     assert not list(db.scalars(select(Task))) and not list(db.scalars(select(Artifact)))
     ctx.studio_role = "administrator"
     assert not (await organization_search.confirm_search_organizations(ctx, card.params, "button")).ok
