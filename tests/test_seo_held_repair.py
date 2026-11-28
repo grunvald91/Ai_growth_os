@@ -90,3 +90,52 @@ async def test_held_repair_is_bounded_and_preserves_original_on_failure(env, tmp
         assert len(restored.requests) == (1 if case == "critic_wait" else 2)
         with factory() as db:
             assert db.get(Artifact, article_id).status == ArtifactStatus.DRAFT
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["clean", "critic_rejected", "unpublished"])
+async def test_live_servgo_repair_preserves_receipt_and_original_until_approved(env, tmp_path, case):
+    from datetime import datetime, timezone
+    from app.models.domain import Product
+    factory, settings, product_id = env
+    with factory() as db:
+        product = db.get(Product, product_id)
+        workflow = build_article_production(db, Settings(products_root=tmp_path / "empty"),
+                                            SequenceProvider(outputs_with_geo()[:6]))
+        result = await workflow.run(request_for(product).model_copy(update={"light": True}))
+        assert result.status == "completed", result.error
+        task = db.get(Task, result.task_id)
+        task.title, task.assigned_agent = "SEO-ARTICLE:test:a001", "content_factory"
+        row = db.get(Artifact, result.artifact_ids[0])
+        article = ArticleArtifact.model_validate_json(row.content)
+        repaired = article.reader_article.model_dump(mode="json")
+        article.reader_article.lead = "Проверенные возможности. " + article.reader_article.lead
+        article.full_article = "Проверенные возможности. " + article.full_article
+        row.content = article.model_dump_json()
+        row.status = ArtifactStatus.PUBLISHED
+        url = "/blog/original-article"
+        pub = Publication(product_id=product_id, artifact_id=row.id, channel="own_site",
+                          status="unpublished" if case == "unpublished" else "published",
+                          external_reference=url, published_at=datetime.now(timezone.utc))
+        db.add(pub)
+        db.commit()
+        article_id, receipt_id, timestamp, old, version = row.id, pub.id, pub.published_at, row.content, row.version
+    settings = settings.model_copy(update={"seo_held_repair_enabled": True})
+    provider = SequenceProvider([repaired, finding("critical") if case == "critic_rejected" else {"findings": []}])
+    assert await run_held_repair_once(factory, settings, provider=provider) == (0 if case == "unpublished" else 1)
+    with factory() as db:
+        row, pub = db.get(Artifact, article_id), db.get(Publication, receipt_id)
+        assert row.status == ArtifactStatus.PUBLISHED
+        assert pub.external_reference == url
+        assert pub.published_at.replace(tzinfo=timezone.utc) == timestamp.replace(tzinfo=timezone.utc)
+        assert len(list(db.scalars(select(Publication)))) == 1
+        if case == "clean":
+            assert row.version == (version or 1) + 1
+            assert "Проверенные возможности." not in row.content
+            assert critic_verdict(db, row.task_id, ArticleArtifact.model_validate_json(row.content).reader_article) == "no_material_issues"
+            assert db.scalar(select(Artifact).where(Artifact.kind == "seo_article_revision_backup")).content == old
+            marker = db.scalar(select(Artifact).where(Artifact.kind == ATTEMPT))
+            assert json.loads(marker.content)["published_revision"] is True
+        else:
+            assert row.content == old and row.version == version
+    assert await run_held_repair_once(factory, settings, provider=provider) == 0
