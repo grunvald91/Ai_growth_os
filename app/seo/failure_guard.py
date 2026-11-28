@@ -8,7 +8,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
 from app.models.domain import AgentRun, Artifact, Task, TaskStatus
@@ -71,10 +71,19 @@ def owner_authorized_task_ids(db: Session, product_ids: set[UUID]) -> set[UUID]:
     """Manual retries from the existing authenticated SEO owner form."""
     if not product_ids:
         return set()
+    from sqlalchemy.orm import aliased
+    automatic = aliased(Artifact)
+    # A newer automatic replay must not inherit an old owner's exemption.
+    # Equal timestamps are treated conservatively as automatic.
     return set(db.scalars(select(Artifact.task_id).where(
         Artifact.product_id.in_(product_ids),
         Artifact.kind == "seo_article_manual_retry",
         Artifact.task_id.is_not(None),
+        ~exists(select(automatic.id).where(
+            automatic.product_id == Artifact.product_id,
+            automatic.task_id == Artifact.task_id,
+            automatic.kind == "seo_article_auto_recovery",
+            automatic.created_at >= Artifact.created_at)),
     )))
 
 

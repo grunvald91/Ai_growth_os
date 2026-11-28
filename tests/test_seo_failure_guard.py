@@ -78,3 +78,27 @@ def test_failure_guard_expires_after_half_hour(env):
             _failed_article(db, company, i)
         assert paused_products(db) == {company}
         assert paused_products(db, now=datetime.now(timezone.utc) + timedelta(minutes=31)) == set()
+
+
+def test_automatic_replay_does_not_inherit_old_manual_exemption(env):
+    from app.seo.failure_guard import owner_authorized_task_ids
+    factory, _, company = env
+    with factory() as db:
+        task = Task(product_id=company, title="SEO-ARTICLE:recovered",
+                    assigned_agent="content_factory", status=TaskStatus.QUEUED)
+        db.add(task)
+        db.flush()
+        now = datetime.now(timezone.utc)
+        db.add(Artifact(product_id=company, task_id=task.id,
+                        kind="seo_article_manual_retry", title="Old retry", content="{}",
+                        created_at=now - timedelta(days=2)))
+        db.add(Artifact(product_id=company, task_id=task.id,
+                        kind="seo_article_auto_recovery", title="Auto retry", content="{}",
+                        created_at=now))
+        db.commit()
+        assert task.id not in owner_authorized_task_ids(db, {company})
+        db.add(Artifact(product_id=company, task_id=task.id,
+                        kind="seo_article_manual_retry", title="New retry", content="{}",
+                        created_at=now + timedelta(seconds=1)))
+        db.commit()
+        assert task.id in owner_authorized_task_ids(db, {company})
