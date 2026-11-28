@@ -33,6 +33,8 @@ WRITE_CAPABILITIES = frozenset({"create_post"})
 _ALLOWED = READ_ONLY_PLAN_CAPABILITIES | WRITE_CAPABILITIES
 _RESULT_TYPES = frozenset({"text", "links", "table", "resource_list", "task", "material"})
 _MAX_STEPS = 3
+# Internal-only persisted binding; never accepted from model/tool parameters.
+_POST_DEPENDENCY = "_depends_on_post"
 
 
 def can_write(ctx: Context) -> bool:
@@ -69,6 +71,12 @@ def preflight(steps: list[PlannedStep], ctx: Context) -> list[tuple[str, dict]]:
             raise ValueError("Не хватает или неверны параметры шага: " + fields[:160]) from None
         if cap.id == "create_post" and params.get("image_model", "none") != "none":
             raise ValueError("Пост с изображением требует отдельного запуска вне поручения.")
+        if cap.id == "show_material" and not params.get("material_id"):
+            previous_posts = [i for i, (kind, _) in enumerate(parsed) if kind == "create_post"]
+            if len(previous_posts) > 1:
+                raise ValueError("Уточните, результат какого поста нужно показать отдельным поручением.")
+            if previous_posts:
+                params[_POST_DEPENDENCY] = previous_posts[0]
         fingerprint = (cap.id, dumps(params, sort_keys=True, ensure_ascii=True))
         if fingerprint in fingerprints:
             raise ValueError("Повторяющийся шаг в одном поручении запрещён.")
@@ -122,6 +130,41 @@ def _preview(confirmation) -> dict:
 
 def _completed_step(blocks: list[dict]) -> list[dict]:
     return [b for b in clean_blocks(blocks) if b["type"] in _RESULT_TYPES][:8]
+
+
+def _dependency(ctx: Context, steps, active):
+    """Resolve a generated post by its durable receipt, never the latest material."""
+    position = active.params.get(_POST_DEPENDENCY)
+    source = next((s for s in steps if s.position == position and s.position < active.position
+                   and s.capability == "create_post" and s.status == "completed"), None)
+    if source is None or source.task_id is None:
+        return "failed", None, "Не найдено подтверждённое задание предыдущего шага."
+    task = ctx.db.scalar(select(Task).where(
+        Task.id == source.task_id, Task.product_id == ctx.product.id,
+        Task.assigned_agent == "content_factory",
+        Task.title == f"DISPATCHER-WORKFLOW:{source.workflow_id}:{source.position}"
+    ).execution_options(populate_existing=True))
+    if task is None:
+        return "failed", None, "Задание предыдущего шага недоступно."
+    if task.status in (TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.WAITING_APPROVAL):
+        return "pending", None, "Ожидаю готовый пост из предыдущего шага. Повторный запуск не нужен."
+    if task.status != TaskStatus.COMPLETED:
+        return "failed", None, "Создание предыдущего поста не завершилось успешно. Новое задание не запускаю."
+    row = ctx.db.scalar(select(Artifact).where(
+        Artifact.product_id == ctx.product.id, Artifact.task_id == task.id,
+        Artifact.kind == "channel_text",
+    ).order_by(Artifact.created_at.desc(), Artifact.id.desc()).limit(1)
+      .execution_options(populate_existing=True))
+    if row is None:
+        return "failed", None, "Задание завершено, но готовый пост этого задания не найден."
+    if row.status not in (ArtifactStatus.AWAITING_APPROVAL, ArtifactStatus.APPROVED,
+                          ArtifactStatus.PUBLISHED):
+        return "failed", None, "Последняя версия поста не готова к просмотру или отклонена."
+    from app.content.review import material_data
+    body = material_data(row).get("body")
+    if not isinstance(body, str) or not body.strip():
+        return "failed", None, "У готового поста нет текста. Не подменяю его другим материалом."
+    return "completed", {"material_id": str(row.id)}, ""
 
 
 async def resume(ctx: Context, workflow_id: UUID) -> dict:
@@ -179,10 +222,37 @@ async def resume(ctx: Context, workflow_id: UUID) -> dict:
         position = active.position  # Preserve across Session.rollback() expiry.
         revision = workflow.revision
         try:
+            params = dict(active.params)
+            if _POST_DEPENDENCY in params:
+                if active.capability != "show_material":
+                    raise ValueError("Недопустимая зависимость")
+                state, resolved, detail = _dependency(ctx, steps, active)
+                if state == "pending":
+                    # Keep the durable step pending and the workflow running.
+                    # Do not advance revision or timestamp on identical polls.
+                    if active.result_text != detail:
+                        active.result_text = detail
+                        workflow.revision += 1
+                        db.commit()
+                    else:
+                        db.rollback()
+                    return snapshot(ctx, workflow_id)
+                if state == "failed":
+                    active.status = "failed"
+                    active.result_text = detail
+                    active.result_blocks = []
+                    for later in steps:
+                        if later.position > active.position and later.status == "pending":
+                            later.status = "skipped"
+                    workflow.status = "failed"
+                    workflow.revision += 1
+                    db.commit()
+                    return snapshot(ctx, workflow_id)
+                params = resolved
             # Reads use the same authorized, company-scoped executors as the
             # single-action dispatcher. No model-supplied text is persisted.
             outcome = await executors.EXECUTORS[active.capability](
-                ctx, cap.params.model_validate(active.params))
+                ctx, cap.params.model_validate(params))
             if outcome.task_id is not None or outcome.confirmation is not None:
                 raise ValueError("Чтение вернуло результат изменяющего действия")
             active.status = ("failed" if not outcome.ok else
@@ -213,9 +283,21 @@ async def resume(ctx: Context, workflow_id: UUID) -> dict:
 
 async def _resume_existing(ctx: Context, existing: DispatcherWorkflow, parsed: list[tuple[str, dict]]) -> dict:
     # An idempotency key belongs to exactly one normalized request.
-    stored = [(step.capability, CAPABILITIES[step.capability].params.model_validate(step.params)
-               .model_dump(mode="json", exclude_none=True)) for step in _steps(ctx.db, existing.id)]
-    if stored != parsed:
+    stored = []
+    for step in _steps(ctx.db, existing.id):
+        params = dict(step.params)
+        dependency = params.pop(_POST_DEPENDENCY, None)
+        normalized = CAPABILITIES[step.capability].params.model_validate(params).model_dump(
+            mode="json", exclude_none=True)
+        if dependency is not None:
+            normalized[_POST_DEPENDENCY] = dependency
+        stored.append((step.capability, normalized))
+    # Historical plans without a persisted dependency retain their original
+    # semantics; a replay must not mutate or re-execute an existing receipt.
+    comparable = [(kind, {k: v for k, v in params.items()
+                         if k != _POST_DEPENDENCY or _POST_DEPENDENCY in stored[i][1]})
+                  for i, (kind, params) in enumerate(parsed)] if len(stored) == len(parsed) else parsed
+    if stored != comparable:
         raise ValueError("Ключ поручения уже использован для другого набора шагов.")
     if existing.status == "running":
         # A prior request may have committed the plan/approval but stopped

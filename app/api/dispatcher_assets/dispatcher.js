@@ -584,33 +584,50 @@
       widget.dataset.workflowId = block.workflow_id;
       var actions = el('div', 'sg-workflow-actions');
       var path = '/workflows/' + encodeURIComponent(block.workflow_id);
+      var refreshing = false, acting = false;
       function replaceFromServer(data) {
-        if (data && data.workflow && widget.isConnected)
-          widget.replaceWith(renderWorkflow(data.workflow, true));
+        if (!data || !data.workflow || !widget.isConnected) return;
+        var next = data.workflow;
+        if (next.revision < block.revision || JSON.stringify(next) === JSON.stringify(block)) return;
+        var replacement = renderWorkflow(next, true);
+        var oldDetails = widget.querySelector('details');
+        var newDetails = replacement.querySelector('details');
+        if (oldDetails && newDetails) newDetails.open = oldDetails.open;
+        widget.replaceWith(replacement);
       }
       function reload(showError) {
+        if (refreshing || acting) return Promise.resolve();
+        refreshing = true;
         return fetch(api + path, {credentials:'same-origin',
           headers:{Accept:'application/json'},cache:'no-store'})
           .then(function (res) {
             if (!res.ok) throw new Error('Ошибка HTTP ' + res.status);
             return res.json();
           })
-          .then(replaceFromServer)
+          .then(function (data) { if (!acting) replaceFromServer(data); })
           .catch(function () {
             // Hydration is silent; a user-initiated refresh must report failure.
             if (showError) notify('Не удалось обновить статус. Проверьте подключение и попробуйте ещё раз.');
-          });
+          }).finally(function () { refreshing = false; });
       }
       function doAction(route, payload, buttons) {
+        if (acting) return;
+        acting = true;
         buttons.forEach(function (button) { button.disabled = true; });
         post(path + route, payload).then(replaceFromServer).catch(function (error) {
           notify(error.message);
+          acting = false;
           reload(); // A lost response must never invite a duplicate confirmation.
         }).finally(function () {
+          acting = false;
           buttons.forEach(function (button) {
             if (button.isConnected) button.disabled = false;
           });
         });
+      }
+      if (block.status === 'running') {
+        widget.dataset.workflowRunning = '1';
+        widget.refreshWorkflow = function () { return reload(false); };
       }
       if (block.status === 'waiting_approval' && block.approval) {
         var preview = el('section', 'sg-workflow-approval');
@@ -2058,8 +2075,19 @@
   }
 
   // Finished work comes back into the conversation by itself: ask now and then while the page is open.
+  var workflowPollOffset = 0;
   function checkUpdates() {
     if (document.hidden || busy || root.classList.contains('sg-create-dispatch')) return;
+    // Independently refresh a bounded set of running workflows. Completion
+    // need not create a new chat message, and GET never approves an action.
+    var running = Array.from(root.querySelectorAll('[data-workflow-running="1"]'));
+    if (running.length) {
+      for (var i = 0; i < Math.min(4, running.length); i++) {
+        var widget = running[(workflowPollOffset + i) % running.length];
+        if (widget.refreshWorkflow) widget.refreshWorkflow();
+      }
+      workflowPollOffset = (workflowPollOffset + 4) % running.length;
+    }
     fetch(api + '/updates', { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
       .then(function (response) { return response.ok ? response.json() : null; })
       .then(function (data) { if (data && data.messages && data.messages.length) applyResult(data); })

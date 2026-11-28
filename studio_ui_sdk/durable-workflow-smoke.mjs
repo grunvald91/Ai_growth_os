@@ -159,6 +159,21 @@ try{
   await fallback.locator('[data-workflow-id] details summary').click();
   assert.equal(await fallback.locator(".sg-workflow-result").count(),3);
   await fallback.close();
+  // The worker can finish a dependency without emitting a chat message.
+  // A running widget must reconcile by read-only polling.
+  live=block(2,4,true);
+  live.status="running";
+  live.steps[2].status="pending";
+  live.steps[2].detail="Ожидаю готовый пост";
+  const auto=await browser.newPage({viewport:{width,height:820}});
+  await auto.goto(url,{waitUntil:"networkidle"});
+  await auto.locator('[data-workflow-running="1"]').waitFor();
+  live=block(2,5,true);
+  await auto.waitForFunction(() =>
+    document.querySelectorAll(".sg-workflow-completed").length===3 &&
+    !document.querySelector('[data-workflow-running="1"]'), {timeout: 20000});
+  assert.equal(approvals.length,2);
+  await auto.close();
  }
  console.log("Durable workflows: two distinct approvals, reload reconciliation, XSS, mobile/desktop and native fallback OK");
 }finally{
