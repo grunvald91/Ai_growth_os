@@ -51,3 +51,32 @@ def test_search_not_allowed_in_readonly_plan():
     parsed, error = service._preflight_readonly_plan([
         PlannedStep(capability="show_mail_search"), PlannedStep(capability="show_work")])
     assert error and not parsed
+
+
+@pytest.mark.asyncio
+async def test_mail_search_confirmation_receipt_survives_interrupted_handler(db, monkeypatch):
+    p = Product(name="ServGo", slug="servgo")
+    db.add(p)
+    db.commit()
+    ctx = Context(db=db, product=p, account="servgo:7",
+                  settings=Settings(_env_file=None, servgo_internal_key="k"*40))
+    monkeypatch.setattr(access, "_transport", httpx.MockTransport(lambda request:
+        httpx.Response(200, json={"allowed": True, "inbox_ready": True,
+            "smtp_ready": True, "ai_ready": True})))
+    prepared = await service.handle_message(db, ctx, None, text="", client_key="mail-receipt",
+        mode="chip", chip={"label": "Поиск", "capability": "start_mail_search",
+            "params": {"niche":"салоны","city":"Сочи","want":"5","provider":"exa"}})
+    card = next(b for b in prepared["messages"][-1]["blocks"] if b["type"] == "confirm")
+    calls = []
+    async def interrupted(ctx, params, via):
+        calls.append(params["request_id"])
+        raise RuntimeError("Simulated interruption after durable approval")
+    monkeypatch.setitem(service.executors.CONFIRMERS, "start_mail_search", interrupted)
+    with pytest.raises(RuntimeError, match="Simulated"):
+        await service.confirm(db, ctx, card["confirmation_id"], accept=True)
+    db.expire_all()
+    replay = await service.confirm(db, ctx, card["confirmation_id"], accept=True)
+    assert replay["replayed"] and len(calls) == 1
+    chips = [i for b in replay["messages"][0]["blocks"] if b["type"] == "chips" for i in b["items"]]
+    assert any(i["capability"] == "show_mail_search" and i["params"] == {"job_id": calls[0]} for i in chips)
+    assert next(b for b in replay["messages"][0]["blocks"] if b["type"] == "confirm")["state"] == "confirmed"
