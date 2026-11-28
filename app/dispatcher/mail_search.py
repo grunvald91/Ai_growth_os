@@ -1,6 +1,7 @@
 """Confirmed Mail search launch and read-only progress, separate from directory lookup."""
 import asyncio
 import re
+from datetime import datetime
 from uuid import uuid4
 
 import httpx
@@ -42,9 +43,14 @@ def _call(settings, user, route, *, payload=None, job_id=None):
         return None, None
 
 
-def _refresh(job_id):
+def recovery_chip(job_id):
+    if not isinstance(job_id, str) or not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        return None
     return {"type": "chips", "items": [{"label": "Проверить этот поиск",
              "capability": "show_mail_search", "params": {"job_id": job_id}}]}
+
+
+_refresh = recovery_chip
 
 
 async def describe_start(ctx: Context, params: MailSearchParams):
@@ -120,6 +126,14 @@ async def show_progress(ctx: Context, params):
             ["Подходят по оценке", str(job["fit"])], ["Подходят, с email, ещё не импортированы", str(job["ready"])]]
     if type(job.get("want")) is int and job["want"] > 0:
         rows.insert(2, ["Цель поиска", str(job["want"])])
+    updated = job.get("updated_at")
+    if isinstance(updated, str) and len(updated) <= 64:
+        try:
+            timestamp = datetime.fromisoformat(updated)
+            if timestamp.tzinfo is not None:
+                rows.append(["Последнее изменение записи", timestamp.isoformat(timespec="seconds")])
+        except ValueError:
+            pass
     return Outcome("Показатели сохранённого поиска Mail. Наличие email не подтверждает доставку; "
                    "статус в базе не является проверкой живости исполнителя.",
         blocks=[{"type": "table", "columns": ["Показатель", "Значение"], "rows": rows}, _refresh(job_id)])
