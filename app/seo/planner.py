@@ -1,4 +1,5 @@
 """Seed queries and the funnel content plan. Every plan item must rest on real collected queries."""
+import asyncio
 import json
 import re
 from pathlib import Path
@@ -351,7 +352,9 @@ async def plan_content(db: Session, llm: LLMService, privacy: PrivacyGateway, pr
         TaskService(db).update(task_id, status=TaskStatus.COMPLETED)
         db.commit()
         return artifact
-    except Exception:
+    except (Exception, asyncio.CancelledError):
+        # The enclosing factory deadline cancels this coroutine. A cancelled
+        # child must not remain RUNNING and indefinitely block safe deployment.
         db.rollback()
         TaskService(db).update(task_id, status=TaskStatus.FAILED)
         db.commit()
