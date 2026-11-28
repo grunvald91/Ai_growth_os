@@ -468,3 +468,75 @@ async def test_paid_image_post_is_not_silently_downgraded_inside_workflow(db, co
         await workflows.create(ctx, conv, chain(READ, illustrated), "no-paid-in-chain")
     assert not list(db.scalars(select(DispatcherWorkflow)))
     assert not list(db.scalars(select(Task)))
+
+
+@pytest.mark.asyncio
+async def test_dependent_material_waits_for_exact_post_without_using_other_material(db, company):
+    ctx = context(db, company)
+    conv = open_conversation(db, company.id, ctx.account)
+    steps = chain(FIRST, ("show_material", {}))
+    start = await workflows.create(ctx, conv, steps, "dependent-post")
+    wid = UUID(start["workflow_id"])
+    unrelated = Artifact(product_id=company.id, kind="channel_text",
+        title="Чужой результат поручения", content='{"body":"OTHER_POST"}',
+        status=ArtifactStatus.AWAITING_APPROVAL)
+    db.add(unrelated)
+    db.commit()
+    waiting = await workflows.decide(ctx, wid, position=0, revision=start["revision"], accept=True)
+    assert waiting["status"] == "running"
+    assert waiting["steps"][1]["status"] == "pending"
+    assert "Ожидаю готовый пост" in waiting["steps"][1]["detail"]
+    assert "OTHER_POST" not in str(waiting)
+    assert await workflows.resume(ctx, wid) == waiting
+    assert await workflows.create(ctx, conv, steps, "dependent-post") == waiting
+    task = db.scalar(select(Task))
+    task.status = TaskStatus.COMPLETED
+    ready = Artifact(product_id=company.id, task_id=task.id, kind="channel_text",
+        title="Результат этого задания", content='{"body":"EXACT_POST"}',
+        status=ArtifactStatus.AWAITING_APPROVAL)
+    db.add(ready)
+    db.commit()
+    done = await workflows.resume(ctx, wid)
+    assert done["status"] == "completed"
+    assert done["steps"][1]["status"] == "completed"
+    assert any(b["type"] == "material" and b["artifact_id"] == str(ready.id)
+               for b in done["steps"][1]["blocks"])
+    assert "OTHER_POST" not in str(done)
+    assert len(list(db.scalars(select(Task)))) == 1
+    assert await workflows.resume(ctx, wid) == done
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("task_status", [TaskStatus.FAILED, TaskStatus.CANCELLED, TaskStatus.COMPLETED])
+async def test_dependency_failure_does_not_use_foreign_or_missing_result(db, company, task_status):
+    ctx = context(db, company)
+    other = Product(name="Other", slug="dependency-other")
+    db.add(other)
+    db.commit()
+    start = await workflows.create(ctx, open_conversation(db, company.id, ctx.account),
+        chain(FIRST, ("show_material", {}), READ), "dependency-failure")
+    wid = UUID(start["workflow_id"])
+    await workflows.decide(ctx, wid, position=0, revision=start["revision"], accept=True)
+    task = db.scalar(select(Task))
+    task.status = task_status
+    db.add(Artifact(product_id=other.id, task_id=task.id, kind="channel_text",
+        title="SECRET FOREIGN", content='{"body":"SECRET FOREIGN"}',
+        status=ArtifactStatus.AWAITING_APPROVAL))
+    db.commit()
+    failed = await workflows.resume(ctx, wid)
+    assert failed["status"] == "failed"
+    assert [s["status"] for s in failed["steps"]] == ["completed", "failed", "skipped"]
+    assert "SECRET FOREIGN" not in str(failed)
+    assert len(list(db.scalars(select(Task)))) == 1
+    assert failed["can_retry_read"]
+    again = await workflows.retry_read(ctx, wid, failed["revision"])
+    assert again["status"] == "failed"
+    assert len(list(db.scalars(select(Task)))) == 1
+
+
+def test_dependency_ambiguity_and_forged_binding_rejected(db, company):
+    ctx = context(db, company)
+    with pytest.raises(ValueError, match="какого поста"):
+        workflows.preflight(chain(FIRST, SECOND, ("show_material", {})), ctx)
+    with pytest.raises(ValueError):
+        workflows.preflight(chain(FIRST, ("show_material", {"_depends_on_post": "0"})), ctx)
