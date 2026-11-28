@@ -540,3 +540,30 @@ def test_dependency_ambiguity_and_forged_binding_rejected(db, company):
         workflows.preflight(chain(FIRST, SECOND, ("show_material", {})), ctx)
     with pytest.raises(ValueError):
         workflows.preflight(chain(FIRST, ("show_material", {"_depends_on_post": "0"})), ctx)
+
+
+@pytest.mark.asyncio
+async def test_dependency_rejects_latest_rejected_version(db, company):
+    ctx = context(db, company)
+    start = await workflows.create(ctx, open_conversation(db, company.id, ctx.account),
+        chain(FIRST, ("show_material", {})), "rejected-version")
+    wid = UUID(start["workflow_id"])
+    await workflows.decide(ctx, wid, position=0, revision=start["revision"], accept=True)
+    task = db.scalar(select(Task))
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    task.status = TaskStatus.COMPLETED
+    db.add_all([
+        Artifact(product_id=company.id, task_id=task.id, kind="channel_text",
+                 title="Old", content='{"body":"OLD_POST"}', status=ArtifactStatus.APPROVED,
+                 created_at=now-timedelta(seconds=10)),
+        Artifact(product_id=company.id, task_id=task.id, kind="channel_text",
+                 title="Rejected", content='{"body":"REJECTED_POST"}', status=ArtifactStatus.REJECTED,
+                 created_at=now),
+    ])
+    db.commit()
+    result = await workflows.resume(ctx, wid)
+    assert result["status"] == "failed"
+    assert result["steps"][1]["status"] == "failed"
+    assert not result["steps"][1]["blocks"]
+    assert len(list(db.scalars(select(Task)))) == 1
