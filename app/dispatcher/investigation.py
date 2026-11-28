@@ -18,7 +18,7 @@ from app.tools import ToolOperation
 
 # Individually audited owner views: no CRM rows, material bodies, preferences,
 # navigation, paid tools, or writes. Never infer read-only from a model label.
-READS = frozenset({"list_tasks", "show_task", "show_work", "show_recent_videos", "list_publications"})
+READS = frozenset({"list_tasks", "show_task", "show_work", "show_recent_videos", "list_publications", "show_seo_status"})
 MAX_READS = 3
 
 
@@ -56,7 +56,7 @@ def evidence(result: Outcome, capability: str, params: dict) -> dict:
                            "truncated": len(block["rows"]) > 8})
         elif block["type"] == "resource_list":
             resources.extend({"title": item["title"][:140], "status": item["status"][:80],
-                              "detail": item.get("detail", "")[:180]}
+                              "detail": (item.get("detail") or "")[:180]}
                              for item in block["items"][:8])
     return {"capability": capability, "params": params, "ok": result.ok, "no_data": result.no_data,
             "text": result.text[:600], "tables": tables, "resources": resources[:8],

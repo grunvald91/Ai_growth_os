@@ -962,3 +962,7 @@ from app.dispatcher import publications  # noqa: E402
 EXECUTORS.update(publications.EXECUTORS)
 DESCRIBERS.update(publications.DESCRIBERS)
 CONFIRMERS.update(publications.CONFIRMERS)
+
+from app.dispatcher.seo_status import show_seo_status  # noqa: E402
+
+EXECUTORS["show_seo_status"] = show_seo_status
