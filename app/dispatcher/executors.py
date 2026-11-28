@@ -971,3 +971,7 @@ from app.dispatcher.organization_search import describe_search_organizations, co
 
 DESCRIBERS["search_organizations"] = describe_search_organizations
 CONFIRMERS["search_organizations"] = confirm_search_organizations
+
+from app.dispatcher.mail_status import show_mail_status  # noqa: E402
+
+EXECUTORS["show_mail_status"] = show_mail_status
