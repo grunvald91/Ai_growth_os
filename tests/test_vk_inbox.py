@@ -342,6 +342,9 @@ async def test_vk_consultation_uses_reviewed_context_and_never_sends(db, tmp_pat
     api = API()
     class LLM:
         async def generate(self, request):
+            from app.consultant_playbook import consultation_guidance
+            assert request.system_prompt.count(consultation_guidance()) == 1
+            assert "только черновик" in request.system_prompt
             payload = json.loads(request.messages[0].content)
             assert payload["facts"][0]["id"] == "price"
             assert "customer@example.com" not in request.messages[0].content
