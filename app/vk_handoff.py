@@ -4,9 +4,10 @@ import secrets
 from datetime import datetime, timezone
 from uuid import UUID, uuid5
 
-from sqlalchemy import select
+from sqlalchemy import select, func
+from cryptography.fernet import InvalidToken
 from app.models.domain import ToolCall
-from app.social_vk import VKStore, connected
+from app.social_vk import VKStore, connected, connected_options
 
 OP = "dialog_handoff"
 ACTIVE = {"waiting", "manual"}
@@ -48,6 +49,9 @@ def set_state(db, settings, product_id, connection_id, peer, mode, *, cmid=0, re
     """Caller holds Product lock. No remote writes. Resume only future messages."""
     if mode not in {"waiting", "manual", "auto"} or type(cmid) is not int or cmid < 0:
         raise ValueError("Некорректное состояние диалога")
+    channel = connected(db, product_id, connection_id)
+    if not channel or not channel.is_community_token:
+        raise LookupError("Сообщество не найдено")
     previous = get_state(db, settings, product_id, connection_id, peer)
     if expected is not None and previous["revision"] != expected:
         raise ValueError("Диалог уже изменился; обновите страницу")
@@ -91,6 +95,16 @@ def queue_page(db, settings, product_id, *, offset=0):
             if channel and channel.is_community_token:
                 result.append({"connection_id": channel.id, "community": channel.account_name,
                     "peer": route["peer"], "mode": row.status, **(row.response_data or {})})
-        except (ValueError, KeyError, TypeError, OSError):
+        except (ValueError, KeyError, TypeError, OSError, InvalidToken):
             continue
     return result, len(rows) > 25
+
+
+def waiting_count(db, product_id):
+    ids = [str(ch.id) for ch in connected_options(db, product_id) if ch.is_community_token]
+    if not ids:
+        return 0
+    return db.scalar(select(func.count(ToolCall.id)).where(
+        ToolCall.product_id == product_id, ToolCall.tool_name == "vk_inbox",
+        ToolCall.operation == OP, ToolCall.status == "waiting",
+        ToolCall.request_data["connection_id"].as_string().in_(ids))) or 0
