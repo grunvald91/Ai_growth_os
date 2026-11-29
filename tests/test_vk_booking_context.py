@@ -109,3 +109,44 @@ async def test_booking_receipt_rejects_changed_link_even_if_catalog_is_identical
     db.commit()
     with pytest.raises(ValueError, match="Связь"):
         await verify_booking_receipt(db, settings, product.id, "servgo:7", receipt)
+
+
+@pytest.mark.asyncio
+async def test_vk_booking_offer_page_requires_live_slot_and_customer_confirmation(db, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from app.api.vk_publishing import vk_inbox_booking_options
+    from app.social_vk import connect_community
+    from app import vk_inbox
+    from app.vk_booking_context import FACT_ID
+    settings = Settings(products_root=tmp_path, servgo_internal_key="k"*40,
+                        servgo_api_url="https://servgo.test/api")
+    product = Product(name="Salon", slug="vk-booking-offer")
+    db.add(product)
+    db.flush()
+    db.add(StudioBusinessLink(product_id=product.id, servgo_business_id=17))
+    db.commit()
+    channel = connect_community(db, settings, product.id, "123", "key-123")
+    def handler(req):
+        if req.url.path.endswith("/internal/studio/business"):
+            return httpx.Response(200, json={"name":"Salon","services":[{"name":"Haircut","price":1200}]})
+        assert req.url.path.endswith("/internal/studio/booking-options")
+        return httpx.Response(200, json={
+            "business_id":17,"today":"2026-11-29","day":"2026-12-01","timezone":"Europe/Moscow",
+            "service_id":21,"services":[{"id":21,"name":"Haircut","price_estimate":1200}],
+            "resources":[{"id":31,"name":"Master"}],"slots":[{"resource_id":31,"times":["11:30"]}],
+            "prepayment_enabled":True,"business_type":"salon"})
+    monkeypatch.setattr(access, "_transport", httpx.MockTransport(handler))
+    async def history(*args, **kwargs):
+        return channel, [{"text":"Question","date":"2026-11-29","out":False}], 1
+    monkeypatch.setattr(vk_inbox, "history", history)
+    request = SimpleNamespace(state=SimpleNamespace(studio_product_ids=[str(product.id)],studio_login="servgo:7"))
+    result = await vk_inbox_booking_options(product.id, request, channel.id, 42,
+        service_id=21, resource_id="31", day="2026-12-01", offer_time="11:30", db=db, settings=settings)
+    markup = result.body.decode()
+    assert "https://servgo.ru/book/17?service=21&amp;employee=31&amp;date=2026-12-01&amp;time=11%3A30" in markup
+    assert "Отправить предложение клиенту" in markup
+    assert 'name="reply_kind" value="vk_reviewed_reply"' in markup
+    assert "не забронировано" in markup
+    invalid = await vk_inbox_booking_options(product.id, request, channel.id, 42,
+        service_id=21, resource_id="31", day="2026-12-01", offer_time="12:00", db=db, settings=settings)
+    assert "Отправить предложение клиенту" not in invalid.body.decode()
