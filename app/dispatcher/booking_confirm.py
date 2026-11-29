@@ -15,8 +15,10 @@ from app.sso import access
 def _scope(ctx):
     match=re.fullmatch(r"servgo:([1-9][0-9]{0,17})",ctx.account)
     ids=linked_business_ids(ctx.db,ctx.product.id)
-    if match and ctx.studio_role in ("owner","co_owner","administrator") and len(ids)==1:
-        return int(match.group(1)),ids[0]
+    actor=ctx.servgo_user_id if type(ctx.servgo_user_id) is int and ctx.servgo_user_id>0 else (
+        int(match.group(1)) if match else None)
+    if actor and ctx.studio_role in ("owner","co_owner","administrator") and len(ids)==1:
+        return actor,ids[0]
     return None
 
 
