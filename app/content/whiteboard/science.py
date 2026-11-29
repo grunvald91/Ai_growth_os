@@ -26,6 +26,8 @@ SCIENCE_TERMS = re.compile(
 
 
 def requires_science_review(request: WhiteboardRequest) -> bool:
+    if request.science_policy_version >= 2:
+        return request.science_mode == 'scientific'
     # The v0 default belongs only to previously approved immutable requests.
     # New v1 requests must check scientific content even if the owner selects
     # the editorial/general label in the UI or API.
@@ -378,9 +380,14 @@ class FactReviewer:
         from .runtime import ReadinessError
 
         async def gather():
-            return ScienceSources(sources=await retrieved_references(request))
+            sources = await retrieved_references(request)
+            if not sources:
+                raise ReadinessError('science_sources_missing')
+            return ScienceSources(sources=sources)
         # Evidence lookup is free of model calls, but its result is immutable
         # and reused after interruption: no dependency on a second live search.
+        if checkpoints is not None:
+            checkpoints.reset_empty_science_sources()
         result = (await checkpoints.json_stage("science-sources", gather, ScienceSources)
                   if checkpoints is not None else await gather())
         self._sources = result.sources

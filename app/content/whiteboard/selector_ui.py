@@ -57,7 +57,7 @@ def topic_picker_html(product_id) -> str:
     quote.textContent = "Рассчитываем лимит API-вызовов…";
     const params = new URLSearchParams({
       topic: chosen, duration_seconds: field("duration_seconds").value,
-      science_mode: field("science_mode").value,
+      science_mode: field("science_mode").checked ? "scientific" : "general",
       visual_review: field("visual_review").value,
       max_api_calls: field("max_api_calls").value,
       source_script: field("source_script").value

@@ -36,9 +36,9 @@ class WhiteboardRequest(Contract):
     source_script: str = Field(default="", max_length=12000)
     background_notes: str = Field(default="", max_length=6000)
     reference_materials: str = Field(default="", max_length=6000)
-    # Legacy requests default to general; new Studio forms use auto detection.
+    # Legacy v0/v1 approvals retain their policy; v2 requires explicit opt-in.
     science_mode: Literal["general", "auto", "scientific"] = "general"
-    science_policy_version: int = Field(default=0, ge=0, le=1)
+    science_policy_version: int = Field(default=0, ge=0, le=2)
     # API execution must be manually approved. This is NOT a spending cap.
     request_generation: bool = False
 

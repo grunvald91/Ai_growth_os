@@ -1,7 +1,7 @@
 """Read-only, privacy-minimized forensic summary of recent whiteboard jobs.
 
 Execute inside the deployed ServGo Growth API container with an authenticated
-operator-owned GitHub Actions runner. No provider calls and no database writes.
+operator-owned GitHub Actions runner. Only free provider readiness checks and no database writes.
 Prints only state/error metadata; never prompts, keys, media, or provider bodies.
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ from app.core.config import get_settings
 from app.db.session import SessionLocal
 from app.models.domain import Task, Artifact, AgentRun, Approval
 from app.content.whiteboard.jobs import AGENT, job_directory
-from app.content.whiteboard.runtime import generation_profile, preflight, safe_error, ReadinessError, SPEECHIFY_MODEL
+from app.content.whiteboard.runtime import generation_profile, preflight, safe_error, scoped_settings
 from app.content.whiteboard.speechify import check_speechify_voice
 import httpx
 
@@ -68,7 +68,7 @@ async def provider_probe(settings):
     try:
         models, voice = generation_profile(settings, 'gemini_ru')
         result['auto_speech_model'] = models.speech
-        await preflight(settings, models, voice)
+        await preflight(scoped_settings(settings, models, voice), models, voice)
         result['full_preflight'] = 'ready'
     except ValueError:
         result['full_preflight'] = 'configuration_missing'

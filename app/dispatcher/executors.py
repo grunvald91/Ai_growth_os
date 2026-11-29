@@ -806,6 +806,7 @@ async def whiteboard_video(ctx: Context, params: VideoParams) -> Outcome:
                  else "Призыв в конце: подписаться на канал и поставить лайк.",
                  f"Рисунки: {state['models']['image']}.",
                  f"Озвучка: {state['models']['speech']} · {state['request']['voice']}.",
+                 f"Научное подтверждение: {'включено' if state['request'].get('science_mode') == 'scientific' else 'выключено'}.",
                  f"Проверка рисунков: {'да' if state['visual_review_enabled'] else 'нет'}.",
                  f"Это платная генерация: до {state['max_api_calls']} обращений к ИИ.",
                  "Пока вы не подтвердите, ничего не списывается."],

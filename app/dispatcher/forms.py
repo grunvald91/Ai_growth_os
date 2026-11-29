@@ -23,7 +23,7 @@ FIELD_LABELS = {
     "audience": "Аудитория", "editorial_brief": "Дополнительные требования",
     "image_model": "Модель изображения", "image_ratio": "Пропорции изображения",
     "length": "Длительность", "call_to_action": "Призыв в конце", "profile": "Профиль моделей",
-    "visual_review": "Проверка рисунков", "science_mode": "Режим содержания",
+    "visual_review": "Проверка рисунков", "science_mode": "Научное подтверждение",
     "max_api_calls": "Лимит вызовов ИИ", "recovery_budget": "Дополнительный резерв вызовов",
     "source_script": "Исходный сценарий", "background_notes": "Дополнительный контекст",
     "reference_materials": "Справочные материалы",

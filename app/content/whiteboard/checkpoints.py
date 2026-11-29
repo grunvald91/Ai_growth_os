@@ -119,6 +119,23 @@ class CheckpointStore:
                 self._write_manifest(state)
             return names
 
+    def reset_empty_science_sources(self) -> None:
+        """Recover only the free source lookup; preserve nonempty evidence and all paid stages."""
+        name = 'science-sources'
+        with self._lock():
+            state = self._read_manifest()
+            stage = state['stages'].get(name)
+            if stage is None:
+                return
+            if stage.get('status') == 'complete':
+                data = json.loads(self._cached(name, stage, limit=64_000))
+                if data != {'sources': []}:
+                    return
+            elif stage.get('status') not in ('running', 'interrupted_or_failed'):
+                raise CheckpointError('Invalid science lookup checkpoint')
+            del state['stages'][name]
+            self._write_manifest(state)
+
     def load(self, name: str, *, limit: int = 12_000_000) -> bytes:
         self._validate_name(name)
         with self._lock():
