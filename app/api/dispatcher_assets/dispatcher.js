@@ -468,13 +468,16 @@
         var status = el('p', 'dp-create-note');
         var save = el('button', 'dp-btn', 'Сохранить черновик');
         save.type = 'submit';
-        editor.appendChild(status); editor.appendChild(save); panel.appendChild(editor);
+        var approve = el('button', 'dp-btn', 'Согласовать письмо');
+        approve.type = 'button';
+        editor.appendChild(status); editor.appendChild(save); editor.appendChild(approve); panel.appendChild(editor);
         var current = selector.value;
         function show() {
           var draft = drafts[Number(current)];
           subject.value = draft.subject; body.value = draft.body;
           subject.readOnly = body.readOnly = !data.editable;
           save.disabled = !data.editable;
+          approve.disabled = !data.editable || draft.status !== 'review';
           status.textContent = data.editable ? 'Ручная правка возвращает письмо на проверку. ИИ-критик повторно не запускается.' : 'Кампания недоступна для редактирования.';
           dirty = false;
         }
@@ -482,13 +485,28 @@
           if (dirty && !window.confirm('Отменить несохранённые изменения?')) { selector.value = current; return; }
           current = selector.value; show();
         });
-        subject.addEventListener('input', function () { dirty = true; });
-        body.addEventListener('input', function () { dirty = true; });
+        subject.addEventListener('input', function () { dirty = true; approve.disabled = true; });
+        body.addEventListener('input', function () { dirty = true; approve.disabled = true; });
+        approve.addEventListener('click', function () {
+          var draft = drafts[Number(current)];
+          if (active || dirty || !data.editable || draft.status !== 'review') return;
+          if (!window.confirm('Согласовать выбранную сохранённую версию письма? Отправка не начнётся.')) return;
+          active = true; approve.disabled = save.disabled = load.disabled = selector.disabled = true;
+          subject.readOnly = body.readOnly = true;
+          post('/mail-drafts/approve', {campaign_id:block.campaign_id, request_id:block.request_id,
+            recipient_id:draft.id, revision:draft.revision}).then(function (result) {
+              if (result.approved !== true || result.status !== 'approved') throw new Error('Согласование не подтверждено.');
+              active = false; refresh(draft.id);
+            }).catch(function (error) {
+              active = false; load.disabled = false;
+              status.textContent = error.message + ' Загрузите актуальную версию письма.';
+            });
+        });
         editor.addEventListener('submit', function (event) {
           event.preventDefault();
           if (active || !data.editable) return;
           var draft = drafts[Number(current)];
-          active = true; save.disabled = true; load.disabled = true; selector.disabled = true;
+          active = true; save.disabled = true; approve.disabled = true; load.disabled = true; selector.disabled = true;
           subject.readOnly = body.readOnly = true;
           post('/mail-drafts/edit', {campaign_id:block.campaign_id, request_id:block.request_id,
             recipient_id:draft.id, revision:draft.revision, subject:subject.value, body:body.value})
