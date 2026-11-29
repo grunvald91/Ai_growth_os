@@ -92,3 +92,20 @@ async def test_vk_slots_use_shared_checked_reader(db, tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         await slot_context(db, settings, product.id, "legacy-owner", 21, "2026-12-01", 31)
     assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_booking_receipt_rejects_changed_link_even_if_catalog_is_identical(db, tmp_path):
+    from app.vk_booking_context import booking_receipt, verify_booking_receipt
+    settings = Settings(products_root=tmp_path)
+    product = Product(name="Salon", slug="vk-receipt-link")
+    db.add(product)
+    db.flush()
+    link = StudioBusinessLink(product_id=product.id, servgo_business_id=17)
+    db.add(link)
+    db.commit()
+    receipt = booking_receipt(db, product.id, {"status":"unavailable"}, None, None, None)
+    link.servgo_business_id = 18
+    db.commit()
+    with pytest.raises(ValueError, match="Связь"):
+        await verify_booking_receipt(db, settings, product.id, "servgo:7", receipt)
