@@ -1162,6 +1162,11 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
         recovery = recovery_chip(stored.get("request_id"))
         if recovery is not None:
             card.blocks = clean_blocks([*card.blocks, recovery])
+    if accept and capability_id == "prepare_mail_drafts":
+        from app.dispatcher.mail_preparation import recovery_chip
+        recovery = recovery_chip(stored.get("campaign_id"), stored.get("request_id"))
+        if recovery is not None:
+            card.blocks = clean_blocks([*card.blocks, recovery])
     # Consume the user decision durably before any handler that may commit or roll back.
     # A failed or interrupted operation needs a fresh card, never a replay of this approval.
     db.commit()
