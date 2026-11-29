@@ -28,7 +28,10 @@ def test_growth_v4_loads_canonical_css_and_theme_script():
     assert "/studio/assets/servgo-air-theme.js?v=1" in html
     assert html.count('/studio/assets/servgo-air-theme.js?v=1') == 1
     assert html.index('/studio/assets/servgo-air-theme.js?v=1') < html.index('<style>')
-    assert 'html[data-theme="dark"] body{' in html
+    assert 'body.dark{' in html
+    sync = 'document.body.classList.toggle("dark",document.documentElement.dataset.theme==="dark");'
+    assert html.count(sync) == 1
+    assert html.index(sync) < html.index('<div class="shell">')
     assert 'html[data-theme]{background:var(--s-bg)}' in html
     assert 'action="/studio/team/apply"' in html
     assert 'name="role"' in html
