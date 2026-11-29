@@ -51,7 +51,11 @@
       signal: controller ? controller.signal : undefined
     }).then(function (response) {
       return response.json().catch(function () { return {}; }).then(function (data) {
-        if (!response.ok) throw new Error((data && data.detail) || 'Не получилось. Попробуйте ещё раз.');
+        if (!response.ok) {
+          var error = new Error((data && data.detail) || 'Не получилось. Попробуйте ещё раз.');
+          error.httpStatus = response.status;
+          throw error;
+        }
         return data;
       });
     }).catch(function (error) {
@@ -695,8 +699,17 @@
           .then(function (result) {
             if (result.found === true) showReceipt(result);
             else if (result.found === false) {
-              launchNote('Квитанция пока не найдена. Обновите проверку перед новым решением.');
+              launchNote('Квитанция пока не найдена. Проверьте состояние кампании перед новым решением.');
               launchPanel.appendChild(recover);
+              var retryPreview = el('button','dp-chip','Начать новую проверку');
+              retryPreview.type = 'button';
+              retryPreview.addEventListener('click',function () {
+                if (launchBusy || statusBusy || active || dirty) return;
+                if (!window.confirm('Квитанция не найдена. Загрузить актуальный состав кампании? Отправка не начнётся без нового подтверждения.')) return;
+                rememberPendingLaunch(null);
+                launchOpen.click();
+              });
+              launchPanel.appendChild(retryPreview);
             } else throw new Error('Некорректная квитанция.');
           }).catch(function () { recoverLaunch(); })
           .finally(function () { launchBusy = false; recover.disabled = false; });
@@ -739,7 +752,12 @@
           panel.inert = true; load.disabled = true;
           post('/mail-launch',{campaign_id:block.campaign_id,request_id:pendingLaunch.request_id,
             fingerprint:data.fingerprint,legal_basis_confirmed:true})
-            .then(showReceipt).catch(recoverLaunch)
+            .then(showReceipt).catch(function (error) {
+              if ([403,404,409,422].indexOf(error.httpStatus) !== -1) {
+                rememberPendingLaunch(null);
+                launchNote('Mail отклонил запуск. Обновите данные и подтвердите заново. ' + error.message);
+              } else recoverLaunch();
+            })
             .finally(function () { launchBusy = false; launchOpen.disabled = false; panel.inert = false; load.disabled = false; });
         });
         launchPanel.appendChild(launch);
