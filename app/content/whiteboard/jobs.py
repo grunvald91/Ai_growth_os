@@ -183,7 +183,7 @@ def approve_job(db, product_id, task_id, *, request_digest, confirmed, decided_b
 # A storyboard cut off at the (now generous) output ceiling is a runaway reply: repeating the
 # same request five times only bills the same failure again, so it is not resumed automatically.
 RESUMABLE_ERRORS = frozenset({'generation_failed', 'interrupted', 'provider_server_error',
-                              'openrouter_unavailable', 'claudehub_unavailable', 'fish_unavailable', 'storyboard_empty'})
+                              'openrouter_unavailable', 'claudehub_unavailable', 'fish_unavailable', 'speechify_unavailable', 'storyboard_empty'})
 RESUME_ACTION = 'whiteboard_resume'
 AUTO_RESUME_ACTION = 'whiteboard_auto_resume'
 # Pause before an automatic continuation, the same every time (it never grows):
@@ -201,7 +201,7 @@ PROVIDER_EXCEPTIONS = frozenset({'ConnectError', 'ConnectTimeout', 'ReadTimeout'
 def resume_delay(code, value) -> int:
     """How long to wait before the next automatic attempt, by who caused the stop."""
     diagnostic = value.get('diagnostic') or {}
-    provider = (code in ('provider_server_error', 'openrouter_unavailable', 'claudehub_unavailable', 'fish_unavailable')
+    provider = (code in ('provider_server_error', 'openrouter_unavailable', 'claudehub_unavailable', 'fish_unavailable', 'speechify_unavailable')
                 or diagnostic.get('exception_type') in PROVIDER_EXCEPTIONS
                 or diagnostic.get('http_status') in TRANSIENT_STATUSES)
     return PROVIDER_RESUME_DELAY if provider else OTHER_RESUME_DELAY
@@ -228,7 +228,7 @@ def started_attempts(value) -> int:
 
 
 def can_resume(task_status, value, payload) -> bool:
-    return (task_status == TaskStatus.FAILED and value.get('error') in RESUMABLE_ERRORS | {'call_limit'}
+    return (task_status == TaskStatus.FAILED and value.get('error') in RESUMABLE_ERRORS | {'call_limit', 'speechify_quota', 'speechify_key_invalid', 'speechify_outcome_unknown'}
             and (payload.visual_repair_from is None or payload.repair_regenerate_images)
             # Rendering is local: a job stopped there needs no further paid calls.
             and (started_attempts(value) < call_limit(value, payload) or value.get('failed_stage') == 'rendering'))
@@ -236,7 +236,7 @@ def can_resume(task_status, value, payload) -> bool:
 
 def can_top_up(task_status, value, payload) -> bool:
     """The approved calls are spent: only the owner may add more to finish the video."""
-    return (task_status == TaskStatus.FAILED and value.get('error') in RESUMABLE_ERRORS | {'call_limit'}
+    return (task_status == TaskStatus.FAILED and value.get('error') in RESUMABLE_ERRORS | {'call_limit', 'speechify_quota', 'speechify_key_invalid', 'speechify_outcome_unknown'}
             and (payload.visual_repair_from is None or payload.repair_regenerate_images) and value.get('failed_stage') != 'rendering'
             and started_attempts(value) >= call_limit(value, payload)
             and int(value.get('extra_calls', 0)) < TOP_UP_TOTAL)
@@ -297,7 +297,7 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
     # Preflight only checks connectivity/catalogues. No paid call has begun on this
     # attempt, so a prolonged outage must not require an operator to click Resume.
     provider_wait = (value.get('failed_stage') == 'preflight'
-                     and code in {'openrouter_unavailable', 'claudehub_unavailable', 'fish_unavailable'})
+                     and code in {'openrouter_unavailable', 'claudehub_unavailable', 'fish_unavailable', 'speechify_unavailable'})
     if (code not in RESUMABLE_ERRORS or (used >= limit and not provider_wait)
             or (payload.visual_repair_from is not None and not payload.repair_regenerate_images)
             or not (started_attempts(value) < call_limit(value, payload) or provider_wait
@@ -490,7 +490,8 @@ class CallLedger:
                     raise ReadinessError('call_limit')
             model_stage = {'visual_review': 'regions', 'visual_decision': 'storyboard', 'image_revision': 'image', 'science_review': 'regions'}.get(stage, stage)
             speech_model, _ = effective_speech(db, task, source, value, payload)
-            provider_name = ('fish_audio' if model_stage == 'speech' and speech_model == FISH_SPEECH_MODEL
+            provider_name = ('speechify' if model_stage == 'speech' and speech_model == 'speechify/simba-3.5'
+                             else 'fish_audio' if model_stage == 'speech' and speech_model == FISH_SPEECH_MODEL
                              else 'openrouter' if model_stage == 'speech'
                              else 'configured_text' if model_stage == 'storyboard' or stage == 'science_review'
                              else payload.image_provider if model_stage == 'image'

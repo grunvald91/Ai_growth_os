@@ -14,6 +14,7 @@ from app.llm.service import LLMService
 from app.privacy import PrivacyGateway
 from .adapters import (ClaudeHubGeminiImageProvider, ClaudeHubRegionProvider, LLMStoryboardProvider,
                        OpenRouterRegionProvider, OpenRouterSpeechProvider, FishSpeechProvider)
+from .speechify import SpeechifySpeechProvider
 from .checkpoints import CheckpointStore, CheckpointError, _Lock
 from .jobs import (AGENT, CallLedger, GuardedStage, job_directory, owner_task, record_error, records, refund_unanswered,
                    retry_due, schedule_auto_resume, effective_speech)
@@ -56,6 +57,8 @@ def build_pipeline(settings, payload, store):
         storyboard=LLMStoryboardProvider(service, model=payload.models.storyboard),
         images=ClaudeHubGeminiImageProvider(api_key=settings.xai_api_key, base_url=settings.xai_base_url, model=payload.models.image),
         speech=(CachedAudioOnlySpeech() if payload.repair_regenerate_images else
+                SpeechifySpeechProvider(api_key=settings.speechify_api_key, voice_override=settings.whiteboard_voice)
+                if payload.models.speech == 'speechify/simba-3.5' else
                 FishSpeechProvider(api_key=settings.fish_api_key, model=payload.models.speech, voice_override=settings.whiteboard_voice)
                 if speech_on_fish(payload.models) else
                 OpenRouterSpeechProvider(api_key=settings.openrouter_api_key, model=payload.models.speech,
