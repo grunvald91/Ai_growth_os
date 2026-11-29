@@ -234,6 +234,12 @@ class ListBookingMovesParams(_Params):
     day: date | None = None
     contact_key: str | None = Field(default=None,pattern=r"^u:[1-9][0-9]{0,17}$")
 
+    @model_validator(mode="after")
+    def exact_or_filters(self):
+        if self.booking_id is not None and (self.day is not None or self.contact_key is not None):
+            raise ValueError("Выберите номер записи либо фильтры")
+        return self
+
 
 class CancelBookingParams(_Params):
     booking_id: int = Field(ge=1)
