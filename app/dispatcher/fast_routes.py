@@ -78,6 +78,10 @@ def quick_video_request(text: str) -> dict[str, str] | None:
         return None
     if re.search(r"\b(?:не\s+(?:делай|создавай|запускай)|не\s+надо)\b", words):
         return None
+    # Explicit scientific checking instructions need the semantic router;
+    # the narrow topic/duration extractor must not silently discard them.
+    if re.search(r"\b(?:фактчекинг\w*|факт-чек\w*|научн\w*\s+(?:провер\w*|подтвержд\w*|источник\w*|обоснован\w*)|провер\w*\s+(?:факт\w*|достоверност\w*))\b", words):
+        return None
     # A request to configure a video must reach the form router even before a
     # card exists. The topic itself may legitimately be about forms.
     instruction = re.split(r"\b(?:на тему|про)\b", words, maxsplit=1)[0]
