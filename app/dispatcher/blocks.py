@@ -224,6 +224,13 @@ class MaterialBlock(_Block):
             raise ValueError("Link target is not allowed")
 
 
+class MailDraftsBlock(_Block):
+    """Opaque cohort reference. Private drafts are loaded on demand, not stored in chat."""
+    type: Literal["mail_drafts"] = "mail_drafts"
+    campaign_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    request_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
 class ConfirmBlock(_Block):
     """Asks before an action with consequences. Voice 'yes' answers only the latest open card."""
     type: Literal["confirm"] = "confirm"
@@ -296,7 +303,7 @@ class WorkflowBlock(_Block):
 
 
 Block = Annotated[
-    TextBlock | ClarificationBlock | ToolFormBlock | ChipsBlock | LinksBlock | TableBlock | ChartBlock | MetricsSummaryBlock | CalendarBlock | ResourceListBlock | TaskBlock | MaterialBlock | ConfirmBlock | WorkflowBlock,
+    TextBlock | ClarificationBlock | ToolFormBlock | ChipsBlock | LinksBlock | TableBlock | ChartBlock | MetricsSummaryBlock | CalendarBlock | ResourceListBlock | TaskBlock | MaterialBlock | MailDraftsBlock | ConfirmBlock | WorkflowBlock,
     Field(discriminator="type"),
 ]
 _adapter: TypeAdapter[Block] = TypeAdapter(Block)
