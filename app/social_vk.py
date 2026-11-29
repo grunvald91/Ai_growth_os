@@ -336,9 +336,9 @@ def _open_discovery(settings, value, kind):
         with store.locked():
             data = json.loads(store.cipher().decrypt(value.encode("ascii"), ttl=OAUTH_TTL))
         app_id, secret = community_oauth_config(settings)
-        fingerprint = hashlib.sha256((app_id + ":" + secret).encode()).hexdigest()
+        fingerprint = hashlib.sha256((app_id + ":" + secret + ":" + client_id(settings)).encode()).hexdigest()
         if (not isinstance(data, dict) or data.get("kind") != kind
-                or data.get("redirect_uri") != community_oauth_redirect(settings)
+                or data.get("redirect_uri") != redirect_uri(settings)
                 or data.get("app_fingerprint") != fingerprint):
             raise ValueError("invalid")
         UUID(data["product_id"])
@@ -349,16 +349,19 @@ def _open_discovery(settings, value, kind):
 
 def begin_admin_group_discovery(settings, product_id, *, owner_login=None):
     """Authorize a user only to enumerate administrator communities."""
-    app_id, secret = community_oauth_config(settings)
+    group_app_id, secret = community_oauth_config(settings)
+    app_id = client_id(settings)
     state = secrets.token_urlsafe(32)
-    payload = {"kind": "group_discovery", "state": state,
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
+    payload = {"kind": "group_discovery", "state": state, "verifier": verifier,
                "product_id": str(UUID(str(product_id))), "owner_login": owner_login,
-               "redirect_uri": community_oauth_redirect(settings),
-               "app_fingerprint": hashlib.sha256((app_id + ":" + secret).encode()).hexdigest()}
-    query = urlencode({"client_id": app_id, "redirect_uri": payload["redirect_uri"],
-                       "response_type": "code", "scope": "groups", "display": "page",
-                       "v": "5.199", "state": state})
-    return "https://oauth.vk.com/authorize?" + query, _seal_discovery(settings, payload)
+               "redirect_uri": redirect_uri(settings),
+               "app_fingerprint": hashlib.sha256((group_app_id + ":" + secret + ":" + app_id).encode()).hexdigest()}
+    query = urlencode({"client_id": app_id, "app_id": app_id, "redirect_uri": payload["redirect_uri"],
+                       "response_type": "code", "scope": "groups", "state": state,
+                       "code_challenge": challenge, "code_challenge_method": "s256"})
+    return "https://id.vk.ru/authorize?" + query, _seal_discovery(settings, payload)
 
 
 def read_admin_group_discovery(settings, cookie, state):
@@ -368,13 +371,18 @@ def read_admin_group_discovery(settings, cookie, state):
     return data
 
 
-async def list_admin_communities(settings, payload, code, *, adapter=None):
-    """Discard the transient user token after a bounded, paginated read."""
-    if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{5,4000}", code):
+async def list_admin_communities(settings, payload, code, device_id, *, adapter=None):
+    """Discard the transient VK ID user token after a bounded, paginated read."""
+    if (not isinstance(code, str) or not code or len(code) > 4000
+            or not re.fullmatch(r"[A-Za-z0-9_-]{10,200}", device_id or "")):
         raise ValueError("ВКонтакте не предоставил код авторизации")
-    response = await _legacy_oauth_token(settings, code=code)
+    response = await token_request(settings, params={
+        "grant_type": "authorization_code", "client_id": client_id(settings),
+        "redirect_uri": redirect_uri(settings), "code_verifier": payload["verifier"],
+        "state": payload["state"], "device_id": device_id,
+    }, data={"code": code})
     token = response.get("access_token")
-    if not isinstance(token, str) or not token or not response.get("user_id"):
+    if response.get("state") != payload["state"] or not isinstance(token, str) or not token:
         raise ValueError("VK не предоставил пользовательский доступ к списку сообществ")
     adapter = adapter or VKAdapter(CommentGateway(), "vk")
     groups = {}
@@ -398,7 +406,8 @@ async def list_admin_communities(settings, payload, code, *, adapter=None):
             if item.get("is_admin") == 0 or ("admin_level" in item and item["admin_level"] != 3):
                 continue
             name = str(item.get("name") or ("Сообщество VK #" + gid))[:255]
-            selection = {**payload, "kind": "group_selection", "group_id": gid}
+            selection = {k: v for k, v in payload.items() if k != "verifier"}
+            selection.update(kind="group_selection", group_id=gid)
             groups[gid] = (name, _seal_discovery(settings, selection))
         offset += len(items)
         if offset >= result["count"]:
