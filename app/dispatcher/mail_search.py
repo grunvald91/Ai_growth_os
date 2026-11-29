@@ -135,8 +135,55 @@ async def show_progress(ctx: Context, params):
         except ValueError:
             pass
     blocks = [{"type": "table", "columns": ["Показатель", "Значение"], "rows": rows}, _refresh(job_id)]
+    if status in ("interrupted","error","blocked","cancelled") and type(job.get("want")) is int and 1 <= job["want"] <= 25:
+        blocks.append({"type":"chips","items":[{"label":"Возобновить этот поиск",
+            "capability":"resume_mail_search","params":{"job_id":job_id}}]})
     if status == "done" and 1 <= job["ready"] <= 25:
         blocks.append({"type": "chips", "items": [{"label": "Создать кампанию из поиска",
             "capability": "create_mail_campaign", "params": {"job_id": job_id}}]})
     return Outcome("Показатели сохранённого поиска Mail. Наличие email не подтверждает доставку; "
                    "статус в базе не является проверкой живости исполнителя.", blocks=blocks)
+
+
+RESUMABLE = ("interrupted","error","blocked","cancelled")
+
+
+def _hex(value, length):
+    return isinstance(value,str) and re.fullmatch(r"[0-9a-f]{"+str(length)+"}",value) is not None
+
+
+async def describe_resume(ctx: Context, params):
+    user = _user(ctx)
+    if user is None:
+        return Outcome("Нет доступа к поиску Mail.",ok=False)
+    code,data = await asyncio.to_thread(_call,ctx.settings,user,"resume-preview",job_id=params.job_id)
+    if (code != 200 or not isinstance(data,dict) or data.get("id") != params.job_id
+            or data.get("status") not in RESUMABLE or data.get("provider") not in PROVIDERS
+            or not _hex(data.get("revision"),64) or type(data.get("want")) is not int
+            or not 1 <= data["want"] <= 25 or type(data.get("found")) is not int
+            or type(data.get("ready")) is not int or not 0 <= data["ready"] <= data["found"]):
+        return Outcome("Не удалось подтвердить возможность возобновления. Проверьте состояние поиска.",
+                       blocks=[_refresh(params.job_id)],ok=False)
+    return Confirmation("Возобновить существующий поиск Mail?",
+        [f"Источник: {PROVIDERS[data['provider']]}",
+         f"Уже обработано: {data['found']}; подходящих с email: {data['ready']} из цели {data['want']}.",
+         "Сохранённые организации и оценки остаются. Незавершённые запросы могут расходовать квоту. Письма не отправляются."],
+        {"job_id":params.job_id,"request_id":uuid4().hex,"revision":data["revision"]},
+        paid=True,confirm_label="Возобновить поиск")
+
+
+async def confirm_resume(ctx: Context, stored: dict, via: str):
+    user = _user(ctx)
+    if user is None:
+        return Outcome("Нет доступа к поиску Mail.",ok=False)
+    job_id,request_id,revision = (stored.get(k) for k in ("job_id","request_id","revision"))
+    if not (_hex(job_id,32) and _hex(request_id,32) and _hex(revision,64)):
+        return Outcome("Некорректное поручение.",ok=False)
+    code,data = await asyncio.to_thread(_call,ctx.settings,user,"resume",job_id=job_id,
+                                          payload={"request_id":request_id,"revision":revision})
+    if (code == 200 and isinstance(data,dict) and data.get("id") == job_id
+            and data.get("request_id") == request_id and data.get("resumed") is True):
+        return Outcome("Mail подтвердил возобновление существующего задания. Проверьте его текущий прогресс.",
+                       blocks=[_refresh(job_id)])
+    return Outcome("Возобновление не подтверждено. Сначала проверьте состояние этого же поиска.",
+                   blocks=[_refresh(job_id)],ok=False)
