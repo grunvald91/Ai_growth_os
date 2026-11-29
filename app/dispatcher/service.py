@@ -930,8 +930,8 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
                 except (LookupError, PermissionError, ValueError) as exc:
                     db.rollback()
                     intent = "clarify"
-                    reply_text = spoken = ("Не удалось изменить карточку. Проверьте её актуальные параметры "
-                                           "и уточните, что нужно изменить.")
+                    reply_text = spoken = ("Не удалось изменить карточку. Новые параметры не применены. "
+                                           "Проверьте её актуальную версию и уточните изменение.")
         elif decision.intent == "execute":
             if decision.capability not in CAPABILITIES:
                 intent = "clarify"
@@ -1148,6 +1148,8 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
     current_block = next((b for b in (card.blocks or [])
                           if b.get("type") == "confirm" and b.get("confirmation_id") == confirmation_id), None)
     current_capability = (card.params or {}).get("_capability", card.capability)
+    if current_capability in BOOKING_ACTIONS and (current_block is None or current_block.get("state")!="pending"):
+        raise PermissionError("Карточка записи недоступна")
     if current_block and (current_block.get("editable") or current_capability in BOOKING_ACTIONS):
         saved_revision = int(current_block.get("revision", 0))
         # Legacy clients can approve unedited cards, but a modified card
