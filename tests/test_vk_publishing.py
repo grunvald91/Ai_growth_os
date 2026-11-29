@@ -1389,3 +1389,96 @@ async def test_vk_wall_service_key_is_read_only(db, tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         await wall.change_wall(db, settings, product.id, publisher.id, 17,
                                rows[0]["revision"], "delete", adapter=API())
+
+
+@pytest.mark.asyncio
+async def test_shared_vk_publish_uses_verified_media_and_rejects_foreign_destination(db, tmp_path, monkeypatch):
+    from app import vk_media
+    from app.content.revisions import source_fingerprint
+    product, _ = business_and_post(db, slug="vk-shared-media")
+    other, _ = business_and_post(db, slug="vk-shared-other")
+    settings = Settings(products_root=tmp_path, content_vk_autopost_enabled=True)
+    channel = connect_community(db, settings, product.id, "123456", "community-key")
+    other_channel = connect_community(db, settings, other.id, "234567", "foreign-key")
+    source = Artifact(product_id=product.id, kind="generated_image", title="Готовое фото",
+                      status="draft", content="{}")
+    db.add(source)
+    db.commit()
+    path = tmp_path / "test.png"
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"test-media")
+    monkeypatch.setattr(vk_media, "media_path", lambda *a: path)
+    digest = vk_media.file_hash(path, video=False)
+    when = datetime.now(timezone.utc) + timedelta(seconds=2)
+    args = (db, settings, product.id, source.id)
+    with pytest.raises(ValueError):
+        vk_media.schedule_media(*args, other_channel.id, "image", when, "", source_fingerprint(source), digest)
+    with pytest.raises(ValueError):
+        vk_media.schedule_media(*args, channel.id, "image", when, "", source_fingerprint(source), "stale")
+    pub = vk_media.schedule_media(*args, channel.id, "image", when, "", source_fingerprint(source), digest)
+    with pytest.raises(ValueError):
+        vk_media.schedule_media(*args, channel.id, "image", when, "", source_fingerprint(source), digest)
+    # Change the approved bytes after confirmation: no remote calls permitted.
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"changed-media")
+    async def never_send(*args):
+        pytest.fail("Changed media must not be published")
+    assert await deliver_once(lambda: sessions(db), settings, sender=never_send,
+                              now=when + timedelta(seconds=1)) == 1
+    db.refresh(pub)
+    assert pub.status == "failed_before_send"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["video", "story"])
+async def test_vk_native_media_upload_protocol(mode, tmp_path):
+    import httpx
+    from app import vk_media
+    path = tmp_path / ("video.mp4" if mode == "video" else "story.png")
+    path.write_bytes((b"\x00\x00\x00\x18ftypisom" if mode == "video" else
+                      b"\x89PNG\r\n\x1a\n") + b"mock-media")
+    data = {"media_sha256": vk_media.file_hash(path, video=mode == "video"),
+            "media_title": "Видео", "text": ""}
+    calls = []
+    class API:
+        async def call(self, method, token, **params):
+            assert token == "secret-key"
+            calls.append(method)
+            if method == "video.save":
+                assert params["group_id"] == 123 and params["wallpost"] == 0
+                return {"owner_id": -123, "video_id": 42, "upload_url": "https://pu.vk.com/upload"}
+            if method == "stories.getPhotoUploadServer":
+                assert params["group_id"] == 123
+                return {"upload_url": "https://pu.vk.com/upload"}
+            if method == "stories.save":
+                assert params["upload_results"] == "signed-result"
+                return {"items": [{"owner_id": -123, "id": 42}], "count": 1}
+            raise AssertionError(method)
+    def handler(request):
+        assert request.url.host == "pu.vk.com"
+        assert "authorization" not in request.headers
+        assert b"secret-key" not in request.content
+        assert (b'name="video_file"' if mode == "video" else b'name="file"') in request.content
+        payload = ({"video_id": 42, "owner_id": -123, "size": 1234} if mode == "video"
+                   else {"response": {"upload_result": "signed-result"}})
+        return httpx.Response(200, json=payload)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        ref = await vk_media.upload(API(), "secret-key", "123", mode, path, data, client=client)
+    assert ref == f"vk:{mode}-123_42"
+    assert calls == (["video.save"] if mode == "video" else
+                     ["stories.getPhotoUploadServer", "stories.save"])
+    with pytest.raises(ValueError):
+        vk_media.upload_url("https://vk.com.attacker.example/upload")
+
+
+def test_shared_vk_publish_confirmation_shows_destination_and_digest(db, tmp_path):
+    from app.api.vk_publishing import vk_publish_source
+    from types import SimpleNamespace
+    product, post = business_and_post(db, slug="vk-common-confirm")
+    settings = Settings(products_root=tmp_path, content_vk_autopost_enabled=True)
+    ch = connect_community(db, settings, product.id, "123456", "private-key")
+    page = vk_publish_source(product.id, post.id, SimpleNamespace(), db=db, settings=settings)
+    html = page.body.decode()
+    assert 'name="connection_id"' in html
+    assert str(ch.id) in html
+    assert 'name="source_digest"' in html
+    assert "Опубликовать сейчас" in html
+    assert "private-key" not in html
