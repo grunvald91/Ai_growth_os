@@ -249,7 +249,8 @@ async def begin_community_oauth(settings, product_id, reference, *, owner_login=
     payload = {"kind": "group", "state": state, "group_id": account_id,
                "product_id": str(UUID(str(product_id))),
                "owner_login": owner_login, "redirect_uri": community_oauth_redirect(settings),
-               "additional": bool(additional)}
+               "additional": bool(additional),
+               "app_fingerprint": hashlib.sha256((app_id + ":" + community_oauth_config(settings)[1]).encode()).hexdigest()}
     store = VKStore(settings.products_root)
     with store.locked():
         cookie = store.cipher().encrypt(json.dumps(payload).encode("utf-8")).decode("ascii")
@@ -323,7 +324,8 @@ def read_community_oauth_cookie(settings, cookie, state):
         if (not isinstance(data, dict) or data.get("kind") != "group"
                 or not isinstance(state, str)
                 or not secrets.compare_digest(data.get("state", ""), state)
-                or data.get("redirect_uri") != community_oauth_redirect(settings)):
+                or data.get("redirect_uri") != community_oauth_redirect(settings)
+                or data.get("app_fingerprint") != hashlib.sha256(":".join(community_oauth_config(settings)).encode()).hexdigest()):
             raise ValueError("Недействительная авторизация VK")
         group_id(data["group_id"])
         UUID(data["product_id"])
@@ -932,10 +934,26 @@ def connect_community(db, settings, product_id, account_id, token, *,
     db.add(row)
     db.flush()
     VKStore(settings.products_root).save_token(row.id, token)
+    retired_groups = set()
     for previous in replace:
         previous.status = ArtifactStatus.REJECTED
+        try:
+            retired_groups.add(json.loads(previous.content)["group_id"])
+        except (ValueError, TypeError, KeyError):
+            pass
+    retired_media = []
+    for old in db.scalars(select(Artifact).where(Artifact.product_id == product_id,
+            Artifact.kind == "vk_photo_upload_connection",
+            Artifact.status == ArtifactStatus.APPROVED).with_for_update()):
+        try:
+            old_group = json.loads(old.content).get("group_id")
+        except (ValueError, TypeError, AttributeError):
+            old_group = None
+        if old_group in retired_groups:
+            old.status = ArtifactStatus.REJECTED
+            retired_media.append(old)
     db.commit()
-    for previous in replace:
+    for previous in [*replace, *retired_media]:
         VKStore(settings.products_root).forget(previous.id)
     return row
 
@@ -956,7 +974,7 @@ def approved_posts(db, product_id):
     return output
 
 
-def already_scheduled(db, product_id, source_id, group):
+def already_scheduled(db, product_id, source_id, group, mode="post"):
     for pub in db.scalars(select(Publication).where(
             Publication.product_id == product_id, Publication.artifact_id == source_id,
             Publication.channel == "vk",
@@ -964,7 +982,12 @@ def already_scheduled(db, product_id, source_id, group):
         intent = db.scalar(select(Artifact).where(Artifact.product_id == product_id,
             Artifact.kind == "vk_publish_intent", Artifact.title == "VK schedule " + str(pub.id)))
         try:
-            if not intent or json.loads(intent.content).get("group_id") == group:
+            if not intent:
+                return True
+            details = json.loads(intent.content)
+            if not details.get("group_id"):
+                return True
+            if details["group_id"] == group and details.get("media_mode", "post") == mode:
                 return True
         except (ValueError, TypeError, AttributeError):
             return True
@@ -1076,11 +1099,20 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
             db.commit()
         if not settings.content_vk_autopost_enabled:
             return 0
-        pub = db.scalar(select(Publication).where(
+        candidate = db.execute(select(Publication.id, Publication.product_id).where(
             Publication.channel == "vk", Publication.status == "scheduled",
             Publication.scheduled_at <= now
-        ).order_by(Publication.scheduled_at, Publication.id)
-            .limit(1).with_for_update(skip_locked=True))
+        ).order_by(Publication.scheduled_at, Publication.id).limit(1)).first()
+        if candidate is None:
+            return 0
+        # Same lock order as scheduling, key rotation and disconnection.
+        if db.scalar(select(Product).where(Product.id == candidate.product_id)
+                     .with_for_update(skip_locked=True)) is None:
+            return 0
+        pub = db.scalar(select(Publication).where(Publication.id == candidate.id,
+            Publication.channel == "vk", Publication.status == "scheduled",
+            Publication.scheduled_at <= now).with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True))
         if pub is None:
             return 0
         scheduled = pub.scheduled_at
@@ -1102,6 +1134,7 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
             data = json.loads(intent.content) if intent else {}
             channel = connected(db, pub.product_id, data.get("channel_id"))
             if (intent is None or intent.status != ArtifactStatus.APPROVED
+                    or data.get("publication_id") != str(pub.id)
                     or post is None
                     or (not data.get("media_mode") and post.status != ArtifactStatus.APPROVED)
                     or channel is None or str(channel.id) != data.get("channel_id")
@@ -1123,7 +1156,7 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
                     raise ValueError("Согласованное изображение было заменено")
                 if (json.loads(image_pair[0].content)["sha256"] if image_pair else None) != data.get("image_sha256"):
                     raise ValueError("Изображение было изменено после согласования")
-        except (ValueError, TypeError, KeyError, OSError, LookupError, RuntimeError):
+        except (ValueError, TypeError, KeyError, OSError, LookupError, RuntimeError, AttributeError):
             pub.status = "failed_before_send"
             db.commit()
             return 1
@@ -1221,7 +1254,7 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
                         content=json.dumps({
                             "stage": media_mode or "photo_upload", "publication_id": str(publication_id),
                             "reason": str(exc) if isinstance(exc, VKPhotoUploadError)
-                                        else "Не удалось загрузить изображение в VK",
+                                        else "Не удалось подготовить материал или подтвердить доступ VK",
                         }, ensure_ascii=False),
                     ))
                 db.commit()
@@ -1229,11 +1262,14 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
     with session_factory() as db:
         pub = db.get(Publication, publication_id)
         if pub and pub.status == "sending":
-            pub.status = "published"
+            pub.status = "processing" if media_mode == "video" else "published"
             pub.external_reference = native_reference or f"vk:-{group}_{post_id}"
-            pub.published_at = datetime.now(timezone.utc)
+            if media_mode != "video":
+                pub.published_at = datetime.now(timezone.utc)
             db.commit()
-    if sender is None and native_reference is None and getattr(ch, "auth_type", None) == "community_oauth":
+    if (sender is None and native_reference is None and ch.is_community_token
+            and secrets.compare_digest(publish_token, token)
+            and getattr(ch, "auth_type", None) == "community_oauth"):
         # Only real VK wall.post success verifies this OAuth app's ability
         # to publish, never an authorization success or injected test sender.
         from app.vk_service import (_group_app_fingerprint, group_app_credentials,
