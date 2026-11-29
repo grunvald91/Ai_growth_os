@@ -19,7 +19,7 @@ from app.comments.service import CommentService
 from app.comments.contracts import ConnectInput
 from app.core.config import get_settings
 from app.db.session import get_db
-from app.models.domain import Artifact, Publication
+from app.models.domain import Artifact, Product, Publication
 from app.vk_service import platform_service_token, group_app_verified
 from app.social_vk import (
     OAUTH_COOKIE, OAUTH_PATH, VKStore, approved_posts, begin_oauth,
@@ -219,6 +219,7 @@ def vk_page(product_id: UUID, request: Request, done: str = "", error: str = "",
         Publication.product_id == product_id, Publication.channel == "vk",
     ).order_by(Publication.created_at.desc()).limit(30))
     statuses = {"scheduled": "Запланировано", "sending": "Отправляется",
+                "processing": "Видео принято VK — ожидает подтверждения обработки",
                 "delivery_unknown": "Требует проверки", "published": "Опубликовано",
                 "cancelled": "Отменено", "failed_before_send": "Не отправлено"}
     history = ""
@@ -245,12 +246,13 @@ def vk_page(product_id: UUID, request: Request, done: str = "", error: str = "",
             buttons = (f'<form method="post" action="/studio/products/{product_id}/vk/cancel">'
                        f'<input type="hidden" name="publication_id" value="{row.id}">'
                        '<button class="btn secondary small">Отменить</button></form>')
-        elif row.status == "delivery_unknown":
+        elif row.status in {"delivery_unknown", "processing"}:
             buttons = (f'<form method="post" action="/studio/products/{product_id}/vk/reconcile" class="sg-fields sg-compact-form">'
                        f'<input type="hidden" name="publication_id" value="{row.id}">'
                        f'<label class="sg-field">Результат после проверки VK ({native_label}) '
                        '<select name="outcome"><option value="published">Материал опубликован</option>'
-                       '<option value="not_sent">Материала нет</option></select></label>'
+                       + ('<option value="not_sent">Материала нет</option>' if row.status == "delivery_unknown" else "")
+                       + '</select></label>'
                        '<label class="sg-field">ID материала (если опубликован) '
                        '<input name="post_id" type="number" min="1"></label>'
                        '<label><input type="checkbox" name="confirmed" value="yes" required> '
@@ -260,7 +262,7 @@ def vk_page(product_id: UUID, request: Request, done: str = "", error: str = "",
         reference = (f'<small>{esc(row.external_reference)}</small>' if row.external_reference else "")
         issue = issues.get(str(row.id), "") if row.status == "failed_before_send" else ""
         note = f'<small role="status">{esc(issue)}</small>' if issue else ""
-        row_label = "Видео принято VK (обработка на стороне VK)" if media_mode == "video" and row.status == "published" else statuses.get(row.status, row.status)
+        row_label = statuses.get(row.status, row.status)
         history += (f'<li class="sg-publication-row"><div><b>{esc(row_label)}</b>'
                     f'<small>{esc(stamp)} МСК</small>{reference}{note}</div>{buttons}</li>')
     alert = f'<p role="status" class="sg-notice">{esc(feedback(done))}</p>' if feedback(done) else ""
@@ -873,12 +875,12 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
             '<section class="sg-surface">'
             '<details><summary>Другие настройки сообщества</summary>'
             + comments_form +
-            '<details><summary>Отключить сообщество ВКонтакте</summary>'
-            '<p class="sg-footnote">Отключение также отменит назначенные публикации '
+            '<details><summary>Отключить все сообщества ВКонтакте</summary>'
+            '<p class="sg-footnote">Отключение всех сообществ этой компании отменит назначенные публикации '
             'и удалит сохранённый доступ к фотографиям. Уже опубликованные посты не удаляются.</p>'
             f'<form method="post" action="/studio/products/{product_id}/vk/disconnect">'
             '<label><input type="checkbox" name="confirmed" value="yes" required>'
-            'Я хочу отключить ВКонтакте от ServGo</label>'
+            'Я хочу отключить ВКонтакте от ServGo (все сообщества этой компании)</label>'
             '<button type="submit" class="btn secondary">Отключить VK</button>'
             '</form></details>'
             '</details></section>'
@@ -1196,7 +1198,7 @@ async def vk_reconcile(product_id: UUID, request: Request, db: Session = Depends
         pub = db.scalar(select(Publication).where(
             Publication.product_id == product_id, Publication.channel == "vk",
             Publication.id == UUID(fields.get("publication_id", ""))).with_for_update())
-        if pub is None or pub.status != "delivery_unknown":
+        if pub is None or pub.status not in {"delivery_unknown", "processing"}:
             raise ValueError("Нет неопределённой отправки для проверки")
         if fields.get("outcome") == "published":
             post_id = int(fields.get("post_id") or "")
@@ -1214,8 +1216,12 @@ async def vk_reconcile(product_id: UUID, request: Request, db: Session = Depends
             pub.status = "published"
             media_mode = details.get("media_mode")
             prefix = {"video": "video", "story": "story"}.get(media_mode, "")
-            pub.external_reference = f"vk:{prefix}-{original_group}_{post_id}"
-        elif fields.get("outcome") == "not_sent":
+            reference = f"vk:{prefix}-{original_group}_{post_id}"
+            if pub.external_reference and pub.external_reference != reference:
+                raise ValueError("ID не совпадает с подтверждённой загрузкой")
+            pub.external_reference = reference
+            pub.published_at = datetime.now(timezone.utc)
+        elif fields.get("outcome") == "not_sent" and pub.status == "delivery_unknown":
             pub.status = "failed_before_send"
         else:
             raise ValueError("Неизвестный результат проверки")
@@ -1237,53 +1243,50 @@ async def vk_disconnect(product_id: UUID, request: Request,
             f"/studio/products/{product_id}/vk/settings?error=disconnect_not_confirmed",
             status_code=303,
         )
+    db.scalar(select(Product).where(Product.id == product_id).with_for_update())
     sending = db.scalar(select(Publication.id).where(
         Publication.product_id == product_id, Publication.channel == "vk",
         Publication.status == "sending").limit(1))
     if sending:
         raise HTTPException(409, "Публикация ещё отправляется. Проверьте её статус")
-    channel = connected(db, product_id)
-    callback_token = None
-    if channel and channel.is_community_token:
-        from app.vk_callbacks import callback_state
-        if callback_state(settings, channel).get("secret"):
+    from app.vk_callbacks import callback_state, delete_owned_callback
+    store = VKStore(settings.products_root)
+    callback_tokens = []
+    cleanup_pending = False
+    for channel in connected_options(db, product_id):
+        if channel.is_community_token and callback_state(settings, channel).get("secret"):
             try:
-                callback_token = VKStore(settings.products_root).load_token(channel.id)
+                callback_tokens.append((channel, store.load_token(channel.id)))
             except (ValueError, OSError):
-                pass
-    if channel:
-        service = CommentService(db, settings)
-        if service.channel(product_id, "vk"):
-            try:
-                service.disconnect(product_id, "vk")
-            except ValueError as exc:
-                db.rollback()
-                raise HTTPException(409, str(exc)) from None
-        publishers = list(db.scalars(select(Artifact).where(
-            Artifact.product_id == product_id,
-            Artifact.kind == "vk_publish_connection",
-            Artifact.status == "approved")))
-        for publisher in publishers:
-            publisher.status = "rejected"
-            VKStore(settings.products_root).forget(publisher.id)
-        photos = list(db.scalars(select(Artifact).where(
-            Artifact.product_id == product_id,
-            Artifact.kind == "vk_photo_upload_connection",
-            Artifact.status == "approved",
-        )))
-        for photo in photos:
-            photo.status = "rejected"
-            VKStore(settings.products_root).forget(photo.id)
+                cleanup_pending = True
+    service = CommentService(db, settings)
+    try:
+        comment_id = service.disconnect(product_id, "vk", commit=False)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from None
+    retired = list(db.scalars(select(Artifact).where(
+        Artifact.product_id == product_id,
+        Artifact.kind.in_(["vk_publish_connection", "vk_photo_upload_connection"]),
+        Artifact.status == "approved").with_for_update()))
+    for row in retired:
+        row.status = "rejected"
     for pub in db.scalars(select(Publication).where(
         Publication.product_id == product_id, Publication.channel == "vk",
-        Publication.status == "scheduled")):
+        Publication.status == "scheduled").with_for_update()):
         pub.status = "cancelled"
     db.commit()
-    if callback_token:
-        from app.vk_callbacks import delete_owned_callback
+    for connection_id in [row.id for row in retired] + ([comment_id] if comment_id else []):
         try:
-            await delete_owned_callback(settings, product_id, channel, callback_token)
+            store.forget(connection_id)
+        except OSError:
+            cleanup_pending = True
+    for channel, token in callback_tokens:
+        try:
+            await delete_owned_callback(settings, product_id, channel, token)
         except (ValueError, OSError, TypeError):
-            return RedirectResponse(
-                f"/studio/products/{product_id}/vk?done=disconnected_callback_pending", status_code=303)
+            cleanup_pending = True
+    if cleanup_pending:
+        return RedirectResponse(
+            f"/studio/products/{product_id}/vk?done=disconnected_callback_pending", status_code=303)
     return RedirectResponse(f"/studio/products/{product_id}/vk?done=disconnected", status_code=303)
