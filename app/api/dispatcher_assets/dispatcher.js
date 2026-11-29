@@ -472,6 +472,53 @@
         approve.type = 'button';
         editor.appendChild(status); editor.appendChild(save); editor.appendChild(approve); panel.appendChild(editor);
         var current = selector.value;
+        var selectedDrafts = new Map();
+        var selectForBatch = el('input', '');
+        selectForBatch.type = 'checkbox';
+        var batchLabel = el('label', 'dp-tool-field', 'Включить просмотренное письмо в список согласования');
+        batchLabel.appendChild(selectForBatch);
+        editor.appendChild(batchLabel);
+        var batchSummary = el('p', 'dp-create-note');
+        var batchList = el('ul', '');
+        var batchApprove = el('button', 'dp-btn', 'Согласовать выбранные письма');
+        batchApprove.type = 'button';
+        editor.appendChild(batchSummary); editor.appendChild(batchList); editor.appendChild(batchApprove);
+        function updateBatch() {
+          var draft = drafts[Number(current)];
+          selectForBatch.checked = selectedDrafts.has(draft.id);
+          selectForBatch.disabled = active || dirty || !data.editable || draft.status !== 'review';
+          batchApprove.disabled = active || dirty || !data.editable || !selectedDrafts.size;
+          batchSummary.textContent = 'Выбрано: ' + selectedDrafts.size + '. После обновления выбор сбрасывается.';
+          batchList.replaceChildren();
+          selectedDrafts.forEach(function (item) {
+            batchList.appendChild(el('li', '', (item.company || 'Организация') + ' — ' + item.subject));
+          });
+        }
+        selectForBatch.addEventListener('change', function () {
+          var draft = drafts[Number(current)];
+          if (active || dirty || !data.editable || draft.status !== 'review') { updateBatch(); return; }
+          if (selectForBatch.checked) selectedDrafts.set(draft.id, draft);
+          else selectedDrafts.delete(draft.id);
+          updateBatch();
+        });
+        batchApprove.addEventListener('click', function () {
+          if (active || dirty || !data.editable || !selectedDrafts.size) return;
+          var selected = Array.from(selectedDrafts.values());
+          if (!window.confirm('Согласовать выбранные сохранённые версии писем (' + selected.length + ')? Отправка не начнётся.')) return;
+          active = true;
+          approve.disabled = save.disabled = load.disabled = selector.disabled = true;
+          subject.readOnly = body.readOnly = true;
+          updateBatch();
+          post('/mail-drafts/approve-batch', {campaign_id:block.campaign_id, request_id:block.request_id,
+            selections:selected.map(function (draft) { return {recipient_id:draft.id, revision:draft.revision}; })})
+            .then(function (result) {
+              if (result.approved !== selected.length || result.status !== 'approved') throw new Error('Согласование не подтверждено.');
+              active = false; refresh(drafts[Number(current)].id);
+            }).catch(function (error) {
+              active = false; load.disabled = false;
+              status.textContent = error.message + ' Загрузите актуальные версии перед повторным согласованием.';
+            });
+        });
         function show() {
           var draft = drafts[Number(current)];
           subject.value = draft.subject; body.value = draft.body;
@@ -480,19 +527,26 @@
           approve.disabled = !data.editable || draft.status !== 'review';
           status.textContent = data.editable ? 'Ручная правка возвращает письмо на проверку. ИИ-критик повторно не запускается.' : 'Кампания недоступна для редактирования.';
           dirty = false;
+          updateBatch();
         }
         selector.addEventListener('change', function () {
           if (dirty && !window.confirm('Отменить несохранённые изменения?')) { selector.value = current; return; }
           current = selector.value; show();
         });
-        subject.addEventListener('input', function () { dirty = true; approve.disabled = true; });
-        body.addEventListener('input', function () { dirty = true; approve.disabled = true; });
+        function markDirty() {
+          dirty = true; approve.disabled = true;
+          selectedDrafts.delete(drafts[Number(current)].id);
+          updateBatch();
+        }
+        subject.addEventListener('input', markDirty);
+        body.addEventListener('input', markDirty);
         approve.addEventListener('click', function () {
           var draft = drafts[Number(current)];
           if (active || dirty || !data.editable || draft.status !== 'review') return;
           if (!window.confirm('Согласовать выбранную сохранённую версию письма? Отправка не начнётся.')) return;
           active = true; approve.disabled = save.disabled = load.disabled = selector.disabled = true;
           subject.readOnly = body.readOnly = true;
+          updateBatch();
           post('/mail-drafts/approve', {campaign_id:block.campaign_id, request_id:block.request_id,
             recipient_id:draft.id, revision:draft.revision}).then(function (result) {
               if (result.approved !== true || result.status !== 'approved') throw new Error('Согласование не подтверждено.');
@@ -508,6 +562,7 @@
           var draft = drafts[Number(current)];
           active = true; save.disabled = true; approve.disabled = true; load.disabled = true; selector.disabled = true;
           subject.readOnly = body.readOnly = true;
+          updateBatch();
           post('/mail-drafts/edit', {campaign_id:block.campaign_id, request_id:block.request_id,
             recipient_id:draft.id, revision:draft.revision, subject:subject.value, body:body.value})
             .then(function (result) {
@@ -517,8 +572,10 @@
               status.textContent = error.message + ' Проверьте актуальную версию перед повторным сохранением.';
               active = false; save.disabled = false; load.disabled = false; selector.disabled = false;
               subject.readOnly = body.readOnly = false;
+              updateBatch();
             });
         });
+        active = false;
         show();
       }).catch(function (error) { note.textContent = error.message; })
         .finally(function () { active = false; load.disabled = false; });

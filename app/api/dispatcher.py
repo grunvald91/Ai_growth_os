@@ -349,6 +349,16 @@ async def dispatch_mail_draft_approve(product_id: UUID, request: Request,
     return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
 
 
+@router.post("/studio/products/{product_id}/dispatch/mail-drafts/approve-batch")
+async def dispatch_mail_draft_batch_approve(product_id: UUID, request: Request,
+                                             db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    from app.dispatcher.mail_drafts import approve_drafts, DraftBatchApproval
+    product = _owner_product(db, product_id)
+    body = await _json(request, DraftBatchApproval)
+    result = await approve_drafts(_context(db, product, settings, request), body)
+    return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
+
+
 @router.post("/studio/products/{product_id}/dispatch/messages")
 async def dispatch_message(product_id: UUID, request: Request, db: Session = Depends(get_db),
                            settings: Settings = Depends(get_settings),

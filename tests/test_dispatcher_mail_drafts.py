@@ -59,3 +59,38 @@ async def test_mail_draft_editor_is_transient_and_scoped(db, monkeypatch):
     with pytest.raises(HTTPException) as denied_approval:
         await mail_drafts.approve_draft(ctx, approval)
     assert denied_approval.value.status_code==403 and len(calls)==4
+
+
+@pytest.mark.asyncio
+async def test_batch_approval_checks_exact_result(db, monkeypatch):
+    p = Product(name="ServGo", slug="servgo")
+    db.add(p)
+    db.commit()
+    ctx = Context(db=db, product=p, account="servgo:7",
+                  settings=Settings(_env_file=None, servgo_internal_key="k"*40))
+    selections = [{"recipient_id":"r1","revision":"c"*64},{"recipient_id":"r2","revision":"d"*64}]
+    params = mail_drafts.DraftBatchApproval(campaign_id="a"*32,request_id="b"*32,selections=selections)
+    response = {"approved":2,"status":"approved"}
+    calls = []
+    def handler(req):
+        calls.append(req)
+        assert req.url.path.endswith("preparation-drafts-approve")
+        assert req.url.params["user_id"] == "7"
+        assert req.url.params["campaign_id"] == "a"*32
+        assert req.url.params["request_id"] == "b"*32
+        assert json.loads(req.content) == {"selections":selections}
+        return httpx.Response(200,json=response)
+    monkeypatch.setattr(access,"_transport",httpx.MockTransport(handler))
+    assert await mail_drafts.approve_drafts(ctx,params) == response
+    for wrong in (True,1,3):
+        response["approved"] = wrong
+        with pytest.raises(HTTPException) as mismatch:
+            await mail_drafts.approve_drafts(ctx,params)
+        assert mismatch.value.status_code == 502
+    with pytest.raises(HTTPException) as duplicate:
+        await mail_drafts.approve_drafts(ctx,params.model_copy(update={"selections":[params.selections[0]]*2}))
+    assert duplicate.value.status_code == 422 and len(calls) == 4
+    ctx.account = "local-owner"
+    with pytest.raises(HTTPException) as denied:
+        await mail_drafts.approve_drafts(ctx,params)
+    assert denied.value.status_code == 403 and len(calls) == 4
