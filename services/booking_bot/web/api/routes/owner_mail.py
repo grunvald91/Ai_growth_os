@@ -285,7 +285,7 @@ def logout(request: Request):
     return response
 
 
-LOGIN_PAGE = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
+LOGIN_PAGE = """<!doctype html><html lang="ru"><head><link rel="icon" type="image/svg+xml" href="/favicon.svg"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Почта ServGo</title>
 <link rel="stylesheet" href="/api/servgo-air-tokens.css?v=1">
 <link rel="stylesheet" href="/api/servgo-mail-air.css?v=1">

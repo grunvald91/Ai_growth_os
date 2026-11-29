@@ -36,7 +36,8 @@ from app.api.studio_login import router as studio_login_router
 app.include_router(studio_login_router)
 from app.api.studio_sso import router as studio_sso_router
 app.include_router(studio_sso_router)
-from app.api.content_studio import router as content_studio_router
+from app.api.content_studio import brand_router as studio_brand_router, router as content_studio_router
+app.include_router(studio_brand_router)
 app.include_router(content_studio_router)
 from app.api.content_studio_company import router as content_studio_company_router
 app.include_router(content_studio_company_router)

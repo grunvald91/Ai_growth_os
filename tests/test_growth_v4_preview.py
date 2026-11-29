@@ -49,6 +49,13 @@ def test_growth_v4_preview_uses_real_studio_auth(monkeypatch):
     with TestClient(app) as client:
         url = "/studio/design-preview"
         assert client.get(url).status_code == 401
+        logo = client.get("/studio/assets/servgo.svg", follow_redirects=False)
+        assert logo.status_code == 200
+        assert logo.headers["content-type"].startswith("image/svg+xml")
+        assert logo.headers["x-content-type-options"] == "nosniff"
+        assert "viewBox" in logo.text
+        assert client.head("/studio/assets/servgo.svg").status_code == 200
+        assert client.get("/studio/assets/studio.css", follow_redirects=False).status_code == 401
         browser = client.get(url, headers={"Accept": "text/html"}, follow_redirects=False)
         assert browser.status_code == 303
         assert browser.headers["location"].startswith("/studio/login?")
@@ -74,6 +81,8 @@ def test_v4_company_switcher_is_inline_dropdown():
     )
     request = SimpleNamespace(url=SimpleNamespace(path=f"/studio/products/{pid}/materials", query=""))
     result = render_v4(page, request, pid, "/studio?design=classic")
+    head = result.split("</head>", 1)[0]
+    assert head.count('<link rel="icon" type="image/svg+xml" href="/studio/assets/servgo.svg">') == 1
     assert '<button class="biz-switch" id="bizBtn" type="button"' in result
     assert 'id="sgOrgMenu" hidden' in result
     assert 'aria-label="Сменить компанию"' in result

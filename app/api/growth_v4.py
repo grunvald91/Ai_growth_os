@@ -356,6 +356,8 @@ def render_v4(page, request, pid, switch):
     template = (ASSETS/'growth_os_v4_preview.html').read_text()
     # Reuse the reviewed CSS, SVG symbols and structural markup verbatim.
     template = template[:template.index('<script>')] + '</body></html>'
+    # The v4 shell replaces the original head, so restore the canonical icon.
+    template = template.replace('</head>', '<link rel="icon" type="image/svg+xml" href="/studio/assets/servgo.svg"></head>', 1)
     doc = Document(template)
     base = f'/studio/products/{pid}' if pid else '/studio'
     current = request.url.path
