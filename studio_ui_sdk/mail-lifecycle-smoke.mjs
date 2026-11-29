@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import {createServer} from "node:http";
 import {readFile} from "node:fs/promises";
 import {resolve} from "node:path";
-import {chromium, expect} from "playwright/test";
+import {chromium} from "playwright";
+import {expect} from "playwright/test";
 
 const assets = {};
 for (const file of ["dispatcher.js","dispatcher.css","resource-widgets.js","resource-widgets.css","ui-sdk-pilot.bundle.js"]) {
@@ -100,6 +101,7 @@ try {
   });
   await page.goto(origin,{waitUntil:"networkidle"});
   await page.getByRole("button",{name:"Открыть кампанию",exact:true}).click();
+  await page.waitForFunction(()=>!document.querySelector(".dp-home").classList.contains("busy"));
   await page.getByRole("button",{name:"Открыть поручение",exact:true}).click();
   const editor=page.locator('[data-id="drafts"]');
   const panel=page.locator('[data-id="campaign"]');
@@ -143,6 +145,8 @@ try {
   await pb("Проверить квитанцию запуска").click();
   await expect(panel.getByText("Mail подтвердил запуск кампании:",{exact:false})).toBeVisible();
   assert.equal(launches,1);
+  await b("Проверить квитанцию запуска").click();
+  await expect(editor.getByText("Квитанция уже проверена в другой карточке.",{exact:false})).toBeVisible();
   await pb("Обновить статистику кампании").click();
   await expect(pb("Приостановить рассылку")).toBeVisible();
   stalePause=true;await pb("Приостановить рассылку").click();
@@ -160,7 +164,9 @@ try {
   await expect(panel.getByText("Mail подтвердил запуск кампании: 2",{exact:false})).toBeVisible();
   assert.equal(launches,2);assert.equal(receipt.approved,2);
   await page.getByRole("button",{name:"Проверить поиск",exact:true}).click();
+  await page.waitForFunction(()=>!document.querySelector(".dp-home").classList.contains("busy"));
   await page.getByRole("button",{name:"Возобновить этот поиск",exact:true}).click();
+  await page.waitForFunction(()=>!document.querySelector(".dp-home").classList.contains("busy"));
   await page.getByRole("button",{name:"Возобновить поиск",exact:true}).click();
   await expect(page.getByText("Поиск возобновлён",{exact:true})).toBeVisible();
   assert.equal(await page.locator("img").count(),0);
