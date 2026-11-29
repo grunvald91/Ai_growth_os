@@ -1,0 +1,52 @@
+name: Consultant live evaluation (synthetic, opt-in)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/vk-community-inbox]
+    paths: ['.github/workflows/consultant-live-eval.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: consultant-live-eval
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    if: github.repository == 'grunvald91/Ai_growth_os' && github.actor == github.repository_owner && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install evaluation dependencies
+        run: python -m pip install -e .
+      - name: Evaluate only synthetic VK conversations
+        env:
+          XAI_API_KEY: ${{ secrets.CONSULTANT_EVAL_CLAUDEHUB_KEY || secrets.CLAUDEHUB_API_KEY }}
+          LLM_PROVIDER: xai
+          XAI_BASE_URL: https://api.claudehub.fun/v1
+          LLM_MODEL: ${{ vars.CONSULTANT_EVAL_MODEL || vars.LLM_MODEL || 'kimi-2.7' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$XAI_API_KEY" ]; then
+            printf '%s\n' '{"status":"blocked","reason":"ClaudeHub evaluation credential not configured","cases":[]}' > consultant-eval.json
+            echo '::warning::Live evaluation blocked; no configured ClaudeHub evaluation credential.'
+            exit 0
+          fi
+          python -m app.consultant_eval --live --output consultant-eval.json
+      - name: Preserve synthetic results for semantic review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: consultant-eval-report
+          path: consultant-eval.json
+          retention-days: 7
+          if-no-files-found: warn
