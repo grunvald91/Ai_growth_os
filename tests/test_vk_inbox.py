@@ -594,6 +594,7 @@ async def test_vk_auto_faq_opt_in_duplicate_and_handoff(db, tmp_path, monkeypatc
     assert not list(db.scalars(select(ToolCall).where(ToolCall.operation==af.OP)))
     await af.configure(db, settings, product.id, channel.id, "servgo:7", enabled=True,
                        ai=False, raw="Есть парковка? | Да, есть парковка.")
+    stamp = int(datetime.now(timezone.utc).timestamp())
     cb.verified_event(db, settings, product.id, channel.id, event(2))
     cb.verified_event(db, settings, product.id, channel.id, event(2))
     rows = list(db.scalars(select(ToolCall).where(ToolCall.operation==af.OP)))
@@ -629,6 +630,37 @@ async def test_vk_auto_faq_opt_in_duplicate_and_handoff(db, tmp_path, monkeypatc
     assert not await af.process(db, settings, row.id, product.id, adapter=api)
     assert row.status == "human_review" and "messages.send" not in api.calls
     assert af.dialog_review(db, settings, product.id, channel.id, 42) == "human_review"
+    from app import vk_handoff as ho
+    assert ho.get_state(db, settings, product.id, channel.id, 42)["mode"] == "waiting"
+    assert ho.waiting_count(db, product.id) == 1
+    assert ho.queue_page(db, settings, product.id)[0][0]["peer"] == 42
+    cb.verified_event(db, settings, product.id, channel.id, event(4))
+    assert not list(db.scalars(select(ToolCall).where(ToolCall.operation==af.OP, ToolCall.status=="queued")))
+    vk_inbox.lock_product(db, product.id)
+    ho.set_state(db, settings, product.id, channel.id, 42, "manual", cmid=4)
+    db.commit()
+    assert ho.waiting_count(db, product.id) == 0
+    vk_inbox.lock_product(db, product.id)
+    ho.set_state(db, settings, product.id, channel.id, 42, "auto", cmid=4)
+    db.commit()
+    assert not ho.queue_page(db, settings, product.id)[0]
+    cb.verified_event(db, settings, product.id, channel.id, event(5))
+    queued = db.scalar(select(ToolCall).where(ToolCall.operation==af.OP, ToolCall.status=="queued"))
+    assert queued
+    # A pause and resume between enqueue and worker must invalidate the old job.
+    vk_inbox.lock_product(db, product.id)
+    ho.set_state(db, settings, product.id, channel.id, 42, "manual", cmid=5)
+    db.commit()
+    vk_inbox.lock_product(db, product.id)
+    ho.set_state(db, settings, product.id, channel.id, 42, "auto", cmid=5)
+    db.commit()
+    api = ReplyAPI(5, "Есть парковка?")
+    assert not await af.process(db, settings, queued.id, product.id, adapter=api)
+    assert "messages.send" not in api.calls
+    assert ho.get_state(db, settings, product.id, channel.id, 42)["mode"] == "auto"
+    cb.verified_event(db, settings, product.id, channel.id, event(6))
+    queued = db.scalar(select(ToolCall).where(ToolCall.operation==af.OP, ToolCall.status=="queued"))
+    assert await af.process(db, settings, queued.id, product.id, adapter=ReplyAPI(6, "Есть парковка?"))
     await af.configure(db, settings, product.id, channel.id, "servgo:7", enabled=False, ai=False, raw="")
     cb.verified_event(db, settings, product.id, channel.id, event(4))
     assert not list(db.scalars(select(ToolCall).where(ToolCall.operation==af.OP, ToolCall.status=="queued")))
@@ -652,3 +684,30 @@ async def test_vk_auto_faq_model_only_selects_approved_vocabulary():
     assert selected is None
     with pytest.raises(ValueError):
         parse_faq("Сколько стоит услуга? | Стоит 1000 рублей")
+
+
+def test_vk_handoff_isolation_and_stale_resume(db, tmp_path):
+    from app import vk_handoff as ho
+    settings = Settings(products_root=tmp_path)
+    product = company(db, "vk-handoff-owner")
+    other = company(db, "vk-handoff-other")
+    channel = connect_community(db, settings, product.id, "123", "key-123")
+    second = connect_community(db, settings, product.id, "456", "key-456", additional=True)
+    vk_inbox.lock_product(db, product.id)
+    first = ho.set_state(db, settings, product.id, channel.id, 42, "manual", cmid=10)
+    db.commit()
+    assert ho.get_state(db, settings, product.id, second.id, 42)["mode"] == "auto"
+    assert not ho.queue_page(db, settings, other.id)[0]
+    with pytest.raises(ValueError):
+        ho.get_state(db, settings, other.id, channel.id, 42)
+    with pytest.raises(LookupError):
+        ho.set_state(db, settings, other.id, channel.id, 43, "manual")
+    vk_inbox.lock_product(db, product.id)
+    with pytest.raises(ValueError):
+        ho.set_state(db, settings, product.id, channel.id, 42, "auto", expected="")
+    ho.set_state(db, settings, product.id, channel.id, 42, "auto", cmid=12, expected=first["revision"])
+    db.commit()
+    vk_inbox.lock_product(db, product.id)
+    ho.mark_waiting(db, settings, product.id, channel.id, 42, 11, first["revision"], "needs_review")
+    db.commit()
+    assert ho.get_state(db, settings, product.id, channel.id, 42)["mode"] == "auto"
