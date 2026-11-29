@@ -74,6 +74,8 @@ def test_v4_company_switcher_is_inline_dropdown():
     )
     request = SimpleNamespace(url=SimpleNamespace(path=f"/studio/products/{pid}/materials", query=""))
     result = render_v4(page, request, pid, "/studio?design=classic")
+    head = result.split("</head>", 1)[0]
+    assert head.count('<link rel="icon" type="image/svg+xml" href="/studio/assets/servgo.svg">') == 1
     assert '<button class="biz-switch" id="bizBtn" type="button"' in result
     assert 'id="sgOrgMenu" hidden' in result
     assert 'aria-label="Сменить компанию"' in result
