@@ -25,7 +25,7 @@ from app.llm.xai import XAIProvider
 from app.privacy import PrivacyGateway
 from app.voice.dictionary import SLUG
 from app.voice.service import DictationResult, VoiceService
-from app.voice.stt import OpenAICompatibleSTT, STTError, STTProvider
+from app.voice.stt import STTError, STTProvider
 from app.voice.usage import notify_owner, spend_alert
 
 studio_router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
@@ -35,14 +35,9 @@ _LANGUAGE = re.compile(r"^[a-z]{2,3}$")
 
 
 def get_stt(settings: Settings = Depends(get_settings)) -> STTProvider | None:
-    """Recognition adapter; tests replace this dependency. None means no OpenRouter key is configured.
-
-    From the production server OpenRouter answers 403 directly, so the already configured trusted proxy
-    (WHITEBOARD_PROXY_URL, the same connection the whiteboard video uses) carries these calls too."""
-    if not settings.openrouter_api_key:
-        return None
-    return OpenAICompatibleSTT(api_key=settings.openrouter_api_key, model=settings.voice_stt_model,
-                               base_url=settings.voice_stt_base_url, proxy_url=settings.whiteboard_proxy_url)
+    """One configured batch STT provider. No silent cross-provider replay."""
+    from app.voice.providers import batch_provider
+    return batch_provider(settings)
 
 
 def get_voice_llm(settings: Settings = Depends(get_settings)) -> LLMService | None:
