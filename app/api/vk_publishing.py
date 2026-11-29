@@ -283,6 +283,7 @@ def vk_page(product_id: UUID, request: Request, done: str = "", error: str = "",
             '⚙ Настройки ВКонтакте</a>'
         )
         current += (f'<a class="btn secondary small" href="/studio/products/{product_id}/vk/wall">Стена ВКонтакте</a>')
+        current += f'<a class="btn primary small" href="/studio/products/{product_id}/vk/inbox">Сообщения ВКонтакте</a>'
         options_vk = connected_options(db, product_id)
         current += '<p>Подключённые сообщества для публикаций: ' + ", ".join(
             esc(ch.account_name) + " (ID " + esc(ch.account_id) + ")" for ch in options_vk) + '</p>'
@@ -1069,6 +1070,68 @@ async def vk_publish_source_submit(product_id: UUID, source_id: UUID, request: R
         db.rollback()
         return RedirectResponse(base + "?error=media_publish_failed", status_code=303)
     return RedirectResponse(base + "?done=scheduled", status_code=303)
+
+
+@router.get("/studio/products/{product_id}/vk/inbox", response_class=HTMLResponse)
+async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID | None = None,
+                        peer_id: int | None = None, offset: int = 0,
+                        db: Session = Depends(get_db), settings=Depends(get_settings)):
+    from app.vk_inbox import conversations, history, PAGE_SIZE, MAX_OFFSET
+    product = _owner_product(db, product_id)
+    scope = getattr(request.state, "studio_product_ids", None)
+    if scope is not None and str(product_id) not in scope:
+        raise HTTPException(404, "Компания не найдена")
+    base = f"/studio/products/{product_id}/vk"
+    inbox = base + "/inbox"
+    options = [ch for ch in connected_options(db, product_id) if ch.is_community_token]
+    selected = next((ch for ch in options if ch.id == connection_id), None) if connection_id else (options[0] if options else None)
+    if connection_id and selected is None:
+        raise HTTPException(404, "Сообщество не найдено")
+    body = '<section class="sg-surface"><h2>Сообщения клиентов</h2>'
+    if not selected:
+        body += f'<p>Подключите сообщество через VK OAuth.</p><a class="btn primary" href="{base}">Подключить VK</a>'
+    else:
+        choices = "".join(
+            f'<option value="{ch.id}"{" selected" if ch.id == selected.id else ""}>{esc(ch.account_name)} · ID {esc(ch.account_id)}</option>'
+            for ch in options)
+        body += (f'<form action="{inbox}" method="get"><label class="sg-field">Сообщество'
+                 f'<select name="connection_id">{choices}</select></label>'
+                 '<button type="submit" class="btn secondary">Открыть сообщения</button></form>')
+        here = f"{inbox}?connection_id={selected.id}"
+        if peer_id is not None:
+            body += f'<p><a class="btn ghost" href="{here}">← Все диалоги</a></p>'
+        body += '<p class="sg-footnote">Чтение непосредственно из VK, без сохранения переписки в ServGo и без отметки о прочтении. Пока только личные диалоги.</p>'
+        try:
+            if peer_id is None:
+                _, rows, total = await conversations(db, settings, product_id, selected.id, offset=offset)
+            else:
+                _, rows, total = await history(db, settings, product_id, selected.id, peer_id, offset=offset)
+                here += f"&peer_id={peer_id}"
+            if not rows:
+                body += '<p>На этой странице нет доступных личных сообщений.</p>'
+            for row in rows:
+                text = esc(row["text"]).replace("\\n", "<br>") or "Без текста"
+                heading = ("Сообщество" if row["out"] else "Клиент") if peer_id is not None else f'Клиент VK #{row["peer_id"]}'
+                attachment = '<p>Есть вложения — откройте их в VK.</p>' if row["has_attachments"] else ""
+                forward = '<p>Есть пересланное сообщение или ответ на другое сообщение.</p>' if row["has_forward"] else ""
+                link = "" if peer_id is not None else f'<p><a class="btn secondary" href="{here}&amp;peer_id={row["peer_id"]}">Открыть диалог ({row["unread"]} новых)</a></p>'
+                body += (f'<article class="sg-surface"><h3>{esc(heading)}</h3>'
+                         f'<small>{esc(row["date"])}</small><p>{text}</p>{attachment}{forward}{link}</article>')
+            if offset:
+                body += f'<a class="btn secondary" href="{here}&amp;offset={max(0, offset-PAGE_SIZE)}">Назад</a> '
+            if offset + PAGE_SIZE < total and offset + PAGE_SIZE <= MAX_OFFSET:
+                body += f'<a class="btn secondary" href="{here}&amp;offset={offset+PAGE_SIZE}">Далее</a> '
+            body += f'<a class="btn ghost" href="{here}&amp;offset={offset}">Обновить</a>'
+        except LookupError:
+            raise HTTPException(404, "Диалог не найден") from None
+        except (ValueError, OSError, RuntimeError, TypeError, KeyError):
+            body += '<p role="alert">VK не подтвердил чтение сообщений. Проверьте доступ к сообщениям сообщества и повторите запрос.</p>'
+        body += '<p>Отправка ответов и автоматический консультант будут подключены следующим этапом.</p>'
+    body += '</section>'
+    return HTMLResponse(studio_page_shell(product, active="channels", title="Сообщения ВКонтакте",
+                        subtitle="Входящие диалоги выбранного сообщества", body=body,
+                        actions=f'<a class="btn ghost" href="{base}">← ВКонтакте</a>'),
+                        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
 
 
 @router.get("/studio/products/{product_id}/vk/wall", response_class=HTMLResponse)
