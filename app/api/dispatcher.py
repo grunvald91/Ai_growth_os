@@ -31,7 +31,7 @@ from app.voice.dictionary import SLUG
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
 ASSETS = Path(__file__).parent / "dispatcher_assets"
-ASSET_VERSION = "35"
+ASSET_VERSION = "36"
 MAX_BODY_BYTES = 1_000_000  # same guard as the Studio forms
 
 
@@ -583,3 +583,36 @@ def dispatch_new(product_id: UUID, request: Request, db: Session = Depends(get_d
     product = _owner_product(db, product_id)
     service.open_conversation(db, product.id, _account(request), fresh=True)
     return JSONResponse({"messages": [], "hints": _hints(db, product, settings)}, headers={"Cache-Control": "no-store"})
+
+
+class NewBookingContactIn(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    name: str = Field(min_length=1,max_length=160)
+    phone: str = Field(min_length=10,max_length=32)
+
+
+@router.post("/studio/products/{product_id}/dispatch/booking-contacts/new")
+async def dispatch_new_booking_contact(product_id: UUID, request: Request,
+    db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    """Private form submission. No chat message, LLM call, or ToolCall audit payload."""
+    import asyncio
+    import re
+    from app.dispatcher.booking_confirm import _scope, _call
+    product=_owner_product(db,product_id)
+    scope=_scope(_context(db,product,settings,request))
+    if not scope:
+        raise HTTPException(403,"Нет доступа к CRM этой организации")
+    body=await _json(request,NewBookingContactIn)
+    code,data=await asyncio.to_thread(_call,settings,scope,"booking-contacts/new",
+                                      payload=body.model_dump())
+    if code==403:
+        raise HTTPException(403,"ServGo не подтвердил права доступа")
+    if code==409:
+        raise HTTPException(409,"Возможное совпадение или компания недоступна. Проверьте CRM.")
+    if code==422:
+        raise HTTPException(422,"Проверьте имя и телефон с кодом страны")
+    if (code!=200 or not isinstance(data,dict) or data.get("business_id")!=scope[1]
+        or not isinstance(data.get("contact_key"),str)
+        or not re.fullmatch(r"^m:[1-9][0-9]{0,17}$",data["contact_key"])):
+        raise HTTPException(503,"Результат не подтверждён. Проверьте CRM перед повторным вводом.")
+    return JSONResponse({"contact_key":data["contact_key"]},headers={"Cache-Control":"private, no-store"})
