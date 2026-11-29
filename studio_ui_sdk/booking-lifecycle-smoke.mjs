@@ -15,7 +15,7 @@ const card=(revision,state="pending")=>({id:"booking",seq:2,role:"assistant",tex
     confirm_label:"Записать клиента",cancel_label:"Отмена",paid:false}]});
 const html=()=>`<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/dispatcher.css"><link rel="stylesheet" href="/resource-widgets.css"></head><body>
 <section class="dp-home" data-api="/fake" data-voice-url=""><div id="dp-feed" class="dp-feed"></div><div id="dp-chips"></div><form id="dp-form"><textarea id="dp-input"></textarea><button id="dp-send" type="submit">Отправить</button></form><button id="dp-new">Новая тема</button><button id="dp-mic" hidden>Голос</button><div id="dp-live" hidden><span id="dp-live-label"></span><p id="dp-live-text"></p></div><p id="dp-voice-note" hidden></p></section>
-<script type="application/json" id="dp-state">${JSON.stringify({messages:[form],hints:[],workflows:[]})}</script><script src="/dispatcher.js"></script><script src="/resource-widgets.js"></script></body></html>`;
+<script type="application/json" id="dp-state">${JSON.stringify({messages:[form],hints:[],workflows:[],booking_ready:true})}</script><script src="/dispatcher.js"></script><script src="/resource-widgets.js"></script></body></html>`;
 const server=createServer((req,res)=>{
   const p=new URL(req.url,"http://localhost").pathname, file=p.split("/").pop();
   if(assets[file]){res.writeHead(200,{"content-type":file.endsWith(".css")?"text/css":"application/javascript"});res.end(assets[file]);}
@@ -64,6 +64,10 @@ try{
     return reply({messages:[],hints:[]});
   });
   await page.goto(origin,{waitUntil:"networkidle"});
+  await page.locator("#dp-chips").getByRole("button",{name:"Записать клиента",exact:true}).click();
+  assert.equal(await page.locator("#dp-input").inputValue(),"Найди клиента ");
+  assert.equal(requests.filter(r=>r.path==="/fake/messages").length,0);
+  await page.locator("#dp-input").fill("");
   const panel=page.locator('[data-sg-resource-widget="new_booking_contact"]');
   await panel.locator('input[type="text"]').fill("Тест");
   await panel.locator('input[type="tel"]').fill("+79991112233");
@@ -77,9 +81,9 @@ try{
   await page.locator("#dp-send").click();
   await expect(page.getByText("Дата и время: 15:30",{exact:true})).toBeVisible();
   assert.equal(await page.getByText("Дата и время: 12:00",{exact:true}).count(),0);
-  assert.equal(await page.getByRole("button",{name:"Записать клиента",exact:true}).count(),1);
+  assert.equal(await page.locator(".dp-booking-confirm").getByRole("button",{name:"Записать клиента",exact:true}).count(),1);
   assert.equal(confirmations,0);
-  await page.getByRole("button",{name:"Записать клиента",exact:true}).click();
+  await page.locator(".dp-booking-confirm").getByRole("button",{name:"Записать клиента",exact:true}).click();
   await expect(page.getByText("Запись №8 создана",{exact:true})).toBeVisible();
   assert.equal(saves,1);assert.equal(confirmations,1);assert.deepEqual(errors,[]);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true);
