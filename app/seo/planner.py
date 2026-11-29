@@ -62,7 +62,9 @@ PLAN_PROMPT = (
     "they appear in collected clusters. Do not substitute a consumer how-to article "
     "and a tiny business CTA for a buyer-focused page. "
     "Each item must cite existing cluster_ids and copy its primary_query VERBATIM from "
-    "a cited cluster, with the same stage and intent. If buyer_segments were provided, "
+    "a cited cluster. Stage and intent are derived by the application from that source; "
+    "copy them from the primary query's cluster and cite only related clusters with "
+    "the same stage and intent. If buyer_segments were provided, "
     "set target_segment to one of them VERBATIM; otherwise describe the likely buyer "
     "based on the stated industry in target_segment. In reader_problem state the "
     "buyer's concrete operational or purchasing question. In next_step suggest an "
@@ -191,10 +193,50 @@ def validate_plan(plan: SeoContentPlan, core: SemanticCore, taken: frozenset[str
             raise PlanError("Plan offers an unavailable product as a ready-to-buy CTA")
 
 
+def bind_plan_classification(data, core: SemanticCore):
+    """Bind only derived classification; never invent or substitute search evidence."""
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        return data  # The ordinary schema validator rejects malformed shapes.
+    clusters = {c.id: c for c in core.clusters}
+    items = []
+    for item in data["items"]:
+        if (not isinstance(item, dict) or not isinstance(item.get("primary_query"), str)
+                or not isinstance(item.get("cluster_ids"), list)
+                or not item["cluster_ids"]
+                or not all(isinstance(cid, str) for cid in item["cluster_ids"])):
+            items.append(item)
+            continue
+        cited = []
+        for cid in item["cluster_ids"]:
+            cluster = clusters.get(cid.strip())
+            if cluster is None:
+                raise PlanError(f"Unknown cluster {cid[:80]}")
+            cited.append(cluster)
+        key = normalize(item["primary_query"])
+        anchors = [c for c in cited if key in {normalize(q) for q in c.queries}]
+        if not anchors:
+            raise PlanError("Primary query of plan item is not a collected query of its clusters")
+        classifications = {(c.stage, c.intent) for c in anchors}
+        if len(classifications) != 1:
+            raise PlanError("Stage or intent of the primary query differs from cluster evidence")
+        stage, intent = next(iter(classifications))
+        # An incompatible secondary cluster cannot contribute related queries
+        # to this page. Keep the primary and all compatible cited evidence.
+        compatible = list(dict.fromkeys(c.id for c in cited
+                                       if (c.stage, c.intent) == (stage, intent)))
+        items.append({**item, "cluster_ids": compatible, "stage": stage, "intent": intent})
+    return {**data, "items": items}
+
+
 async def _ask(llm: LLMService, *, model: str, prompt: str, payload: dict, schema: type[BaseModel],
-               role: str, validate) -> BaseModel:
+               role: str, validate, bind=None) -> BaseModel:
+    def parse(data) -> BaseModel:
+        parsed = schema.model_validate(bind(data) if bind else data)
+        validate(parsed)
+        return parsed
+
     def check(data: dict) -> None:
-        validate(schema.model_validate(data))
+        parse(data)
 
     request = LLMRequest(
         system_prompt=f"{prompt} Schema: {json.dumps(schema.model_json_schema())}",
@@ -208,10 +250,8 @@ async def _ask(llm: LLMService, *, model: str, prompt: str, payload: dict, schem
     response = await llm.generate(request, validate_revision=check,
                                   review_enabled=False if is_plan else None)
     try:
-        parsed = schema.model_validate_json(response.content)
-        validate(parsed)
-        return parsed
-    except (ValidationError, PlanError) as exc:
+        return parse(json.loads(response.content))
+    except (ValidationError, PlanError, json.JSONDecodeError) as exc:
         if isinstance(exc, PlanError) and not is_plan:
             raise
         # A malformed JSON/schema response also gets one bounded correction.
@@ -226,16 +266,25 @@ async def _ask(llm: LLMService, *, model: str, prompt: str, payload: dict, schem
                     content=("The previous response failed validation: " + problem
                              + ". Return a corrected complete JSON object matching the schema. "
                              + ("Every cluster id and primary query must exist in the provided "
-                                "real search data, and stage/intent must equal that cluster. "
+                                "real search data. Cite the primary query's cluster and only "
+                                "related clusters of the same stage and intent. "
                                 "Keep distinct relevant topics without duplicating queries."
                                 if is_plan else "Return relevant buyer search seeds only.")),
                 ),
             ],
         })
         repaired = await llm.generate(corrected, validate_revision=check, review_enabled=False)
-        revised = schema.model_validate_json(repaired.content)
-        validate(revised)
-        return revised
+        # Preserve Pydantic's error type for malformed JSON after the bounded correction.
+        if bind is None:
+            revised = schema.model_validate_json(repaired.content)
+            validate(revised)
+            return revised
+        try:
+            raw = json.loads(repaired.content)
+        except json.JSONDecodeError:
+            schema.model_validate_json(repaired.content)
+            raise
+        return parse(raw)
 
 
 def _company(db: Session, product: Product, products_root: Path, privacy: PrivacyGateway) -> dict:
@@ -336,7 +385,8 @@ async def plan_content(db: Session, llm: LLMService, privacy: PrivacyGateway, pr
     db.commit()
     try:
         plan = await _ask(llm, model=model, prompt=PLAN_PROMPT, payload=payload, schema=SeoContentPlan,
-                          role="seo_editor", validate=lambda p: validate_plan(
+                          role="seo_editor", bind=lambda data: bind_plan_classification(data, core),
+                          validate=lambda p: validate_plan(
                               p, core, frozenset(taken), tuple(company["buyer_segments"]),
                               b2b_provider=("b2b" in str(company["industry"] or "").casefold()
                                    or any(marker in segment.casefold()

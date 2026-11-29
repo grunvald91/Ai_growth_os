@@ -326,3 +326,37 @@ async def test_cancelled_plan_does_not_leave_running_child(db, product, tmp_path
                            model="fake")
     assert db.query(Task).one().status == TaskStatus.FAILED
     assert not db.query(Artifact).filter(Artifact.kind == "seo_content_plan").count()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("classification", ["wrong", "missing", "invalid", "mixed"])
+async def test_planner_derives_classification_from_primary_query(db, product, tmp_path, classification):
+    proposed = item(stage="decision", intent="transactional")
+    if classification == "missing":
+        proposed.pop("stage")
+        proposed.pop("intent")
+    elif classification == "invalid":
+        proposed.update(stage="made-up", intent=None)
+    elif classification == "mixed":
+        proposed["cluster_ids"] = ["c002", "c001"]
+    provider = Provider({"items": [proposed]})
+    artifact = await plan_content(db, service(provider), PrivacyGateway(), product.id, core(),
+                                  products_root=tmp_path / "products", model="fake")
+    saved = SeoContentPlan.model_validate_json(artifact.content).items[0]
+    assert (saved.stage, saved.intent, saved.cluster_ids) == ("awareness", "informational", ["c001"])
+    assert saved.primary_query == proposed["primary_query"]
+    assert saved.working_title == proposed["working_title"]
+    assert len(provider.requests) == 1
+    validate_plan(SeoContentPlan(items=[saved]), core())
+
+
+def test_cluster_binding_rejects_invented_or_ambiguous_evidence():
+    from app.seo.planner import bind_plan_classification
+    source = core()
+    with pytest.raises(PlanError, match="Unknown cluster"):
+        bind_plan_classification({"items": [item(cluster_ids=["c001", "c999"])]}, source)
+    with pytest.raises(PlanError, match="not a collected query"):
+        bind_plan_classification({"items": [item(cluster_ids=["c002"])]}, source)
+    source.clusters[1].queries.append(item()["primary_query"])
+    with pytest.raises(PlanError, match="differs from cluster"):
+        bind_plan_classification({"items": [item(cluster_ids=["c001", "c002"])]}, source)
