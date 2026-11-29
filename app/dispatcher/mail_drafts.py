@@ -150,7 +150,7 @@ async def launch_preview(ctx, params: LaunchRequest):
     except ValidationError:
         raise HTTPException(502,"Некорректный ответ Mail.") from None
     if (parsed.campaign_id != params.campaign_id or len(parsed.recipients) != min(25,parsed.approved)
-            or (parsed.eligible and (parsed.status != "draft" or not 1 <= parsed.approved <= 25
+            or (parsed.eligible and (parsed.status not in ("draft", "paused") or not 1 <= parsed.approved <= 25
                                     or not parsed.sender or not parsed.automation_enabled))):
         raise HTTPException(502,"Состав запуска не подтверждён.")
     return parsed.model_dump()
@@ -182,3 +182,49 @@ async def launch_result(ctx, params: LaunchReceiptRequest):
     if not isinstance(data,dict) or data.get("found") is not True:
         raise HTTPException(502,"Квитанция не подтверждена.")
     return {"found":True,**_launch_receipt(data,params)}
+
+
+class CampaignStatus(LaunchRequest):
+    model_config = ConfigDict(extra="ignore", strict=True)
+    name: str = Field(max_length=160)
+    status: Literal["draft","paused","running","finished"]
+    not_before: str = Field(max_length=64)
+    revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    automation_enabled: bool
+    worker_alive: bool
+    total: int = Field(ge=0)
+    status_counts: dict[str,int]
+    smtp_accepted: int = Field(ge=0)
+    replies: int = Field(ge=0)
+    interested: int = Field(ge=0)
+    delivery_unknown: int = Field(ge=0)
+
+
+class PauseCommit(LaunchRequest):
+    revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+async def campaign_status(ctx, params: LaunchRequest):
+    code,data = await _request(ctx,"campaign-status",campaign_id=params.campaign_id)
+    _check(code)
+    try:
+        parsed = CampaignStatus.model_validate(data)
+    except ValidationError:
+        raise HTTPException(502,"Некорректная статистика Mail.") from None
+    if (parsed.campaign_id != params.campaign_id
+            or any(n < 0 for n in parsed.status_counts.values())
+            or sum(parsed.status_counts.values()) != parsed.total
+            or parsed.delivery_unknown != parsed.status_counts.get("unknown",0)
+            or not 0 <= parsed.smtp_accepted <= parsed.total
+            or not 0 <= parsed.interested <= parsed.replies <= parsed.total):
+        raise HTTPException(502,"Статистика Mail не подтверждена.")
+    return parsed.model_dump()
+
+
+async def pause_campaign(ctx, params: PauseCommit):
+    code,data = await _request(ctx,"campaign-pause",campaign_id=params.campaign_id,
+                              payload={"revision":params.revision})
+    _check(code)
+    if not isinstance(data,dict) or data.get("campaign_id") != params.campaign_id or data.get("status") != "paused":
+        raise HTTPException(502,"Приостановка не подтверждена.")
+    return {"campaign_id":params.campaign_id,"status":"paused"}

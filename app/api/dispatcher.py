@@ -395,6 +395,29 @@ async def dispatch_mail_launch_result(product_id: UUID, campaign_id: str, reques
                         headers={"Cache-Control":"private, no-store"})
 
 
+@router.get("/studio/products/{product_id}/dispatch/mail-campaign-status")
+async def dispatch_mail_campaign_status(product_id: UUID, campaign_id: str, request: Request,
+                                         db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    from app.dispatcher.mail_drafts import LaunchRequest, campaign_status
+    product = _owner_product(db, product_id)
+    try:
+        params = LaunchRequest(campaign_id=campaign_id)
+    except ValidationError:
+        raise HTTPException(422,"Неверная кампания") from None
+    return JSONResponse(await campaign_status(_context(db, product, settings, request),params),
+                        headers={"Cache-Control":"private, no-store"})
+
+
+@router.post("/studio/products/{product_id}/dispatch/mail-campaign-pause")
+async def dispatch_mail_campaign_pause(product_id: UUID, request: Request,
+                                        db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    from app.dispatcher.mail_drafts import PauseCommit, pause_campaign
+    product = _owner_product(db, product_id)
+    params = await _json(request, PauseCommit)
+    return JSONResponse(await pause_campaign(_context(db, product, settings, request),params),
+                        headers={"Cache-Control":"private, no-store"})
+
+
 @router.post("/studio/products/{product_id}/dispatch/messages")
 async def dispatch_message(product_id: UUID, request: Request, db: Session = Depends(get_db),
                            settings: Settings = Depends(get_settings),

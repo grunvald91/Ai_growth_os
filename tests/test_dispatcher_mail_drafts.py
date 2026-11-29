@@ -129,3 +129,40 @@ async def test_launch_preview_and_receipt_are_private_and_bound(db, monkeypatch)
     with pytest.raises(HTTPException) as denied:
         await mail_drafts.launch_campaign(ctx,params)
     assert denied.value.status_code == 403 and len(calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_campaign_status_pause_and_resume_contract(db, monkeypatch):
+    p = Product(name="ServGo",slug="servgo")
+    db.add(p)
+    db.commit()
+    ctx = Context(db=db,product=p,account="servgo:7",settings=Settings(_env_file=None,servgo_internal_key="k"*40))
+    cid = "a"*32
+    status = {"campaign_id":cid,"name":"Test","status":"running","not_before":"","revision":"c"*64,
+        "automation_enabled":True,"worker_alive":False,"total":3,"status_counts":{"approved":1,"accepted":1,"unknown":1},
+        "smtp_accepted":1,"replies":1,"interested":1,"delivery_unknown":1}
+    def handler(req):
+        assert req.url.params["user_id"] == "7"
+        assert req.url.params["campaign_id"] == cid
+        if req.url.path.endswith("campaign-status"):
+            return httpx.Response(200,json={**status,"email":"PRIVATE"})
+        if req.url.path.endswith("launch-preview"):
+            return httpx.Response(200,json={"campaign_id":cid,"name":"Test","status":"paused","approved":1,
+                "eligible":True,"sender":"sender@example.org","automation_enabled":True,"worker_alive":False,
+                "fingerprint":"d"*64,"recipients":[{"company":"Test","email":"client@example.org","subject":"Subject"}]})
+        assert req.url.path.endswith("campaign-pause")
+        assert json.loads(req.content) == {"revision":"c"*64}
+        return httpx.Response(200,json={"campaign_id":cid,"status":"paused"})
+    monkeypatch.setattr(access,"_transport",httpx.MockTransport(handler))
+    params = mail_drafts.LaunchRequest(campaign_id=cid)
+    assert await mail_drafts.campaign_status(ctx,params) == status
+    assert await mail_drafts.pause_campaign(ctx,mail_drafts.PauseCommit(campaign_id=cid,revision="c"*64)) == {"campaign_id":cid,"status":"paused"}
+    assert (await mail_drafts.launch_preview(ctx,params))["status"] == "paused"
+    status["total"] = 4
+    with pytest.raises(HTTPException) as mismatch:
+        await mail_drafts.campaign_status(ctx,params)
+    assert mismatch.value.status_code == 502
+    ctx.account = "local-owner"
+    with pytest.raises(HTTPException) as denied:
+        await mail_drafts.pause_campaign(ctx,mail_drafts.PauseCommit(campaign_id=cid,revision="c"*64))
+    assert denied.value.status_code == 403
