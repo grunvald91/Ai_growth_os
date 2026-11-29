@@ -294,3 +294,11 @@
 .dp-mail-widget ul{padding-inline-start:1.3em;margin-block:6px;overflow-wrap:anywhere}
 .dp-mail-widget button{white-space:normal;max-width:100%;overflow-wrap:anywhere}
 .dp-mail-widget input[type=checkbox]{width:20px;height:20px;flex:none;vertical-align:middle;margin-inline-start:8px}
+
+/* Booking actions reuse the dispatcher cards/chips and palette. */
+.dp-booking-entry{font-weight:650;box-shadow:inset 0 0 0 1px currentColor}
+.dp-booking-confirm{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.dp-booking-confirm .dp-confirm-actions{display:flex;flex-wrap:wrap;gap:8px}
+.dp-booking-confirm .dp-confirm-actions .dp-btn{flex:1 1 140px;min-height:44px;white-space:normal;max-width:100%}
+.dp-booking-cancel .dp-btn.primary{background:#a92525;color:#fff;border-color:#a92525}
+@media(max-width:420px){.dp-booking-confirm .dp-confirm-actions .dp-btn{flex-basis:100%}}

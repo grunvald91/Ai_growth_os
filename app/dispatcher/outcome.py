@@ -17,6 +17,7 @@ class Context:
     settings: object
     account: str
     studio_role: str | None = None
+    servgo_user_id: int | None = None
 
 
 @dataclass
