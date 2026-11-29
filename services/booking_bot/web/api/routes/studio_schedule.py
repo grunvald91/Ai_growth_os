@@ -228,3 +228,95 @@ async def studio_schedule(
         services=[ServiceOut(id=item.id, name=item.name, duration_minutes=item.duration_minutes,
                              price_estimate=item.price) for item in active_services],
         bookings=bookings, paused_client_ids=paused_client_ids, free_slots=free_slots)
+
+
+class BookingOptionSlot(BaseModel):
+    resource_id: int
+    times: list[str]
+
+
+class BookingOptionsOut(BaseModel):
+    business_id: int
+    today: str
+    timezone: str
+    day: str | None
+    service_id: int | None
+    services: list[ServiceOut]
+    resources: list[ResourceOut]
+    slots: list[BookingOptionSlot]
+    prepayment_enabled: bool
+    business_type: str
+
+
+@router.get("/internal/studio/booking-options", response_model=BookingOptionsOut)
+async def studio_booking_options(
+    business_id: int = Query(ge=1),
+    user_id: int = Query(ge=1),
+    service_id: int | None = Query(None, ge=1),
+    resource_id: int | None = Query(None, ge=1),
+    service_query: str = Query("", max_length=100),
+    resource_query: str = Query("", max_length=100),
+    day: date | None = None,
+    x_studio_key: str = Header(default=""),
+    db: AsyncSession = Depends(get_db),
+):
+    """Customer-safe options only. No booking rows, CRM contacts or customer identity."""
+    if not hmac.compare_digest(x_studio_key.encode(), _secret("STUDIO_INTERNAL_KEY")):
+        raise HTTPException(403, "Forbidden")
+    if await studio_role(db, user_id, business_id) not in {"owner", "co_owner", "administrator"}:
+        raise HTTPException(403, "Forbidden")
+    business = await db.get(Business, business_id)
+    if not business or not business.is_active:
+        raise HTTPException(404, "Business not found")
+    today = datetime.now(ZoneInfo(SCHEDULE_TZ)).date()
+    if day is not None and not today <= day <= today + timedelta(days=90):
+        raise HTTPException(422, "Date outside supported window")
+    services_stmt = select(Service).where(Service.business_id == business_id,
+        Service.is_active.is_(True), Service.is_additional.is_(False))
+    if service_id is not None:
+        services_stmt = services_stmt.where(Service.id == service_id)
+    elif service_query.strip():
+        services_stmt = services_stmt.where(Service.name.icontains(service_query.strip(), autoescape=True))
+    services = list((await db.scalars(services_stmt.order_by(Service.id).limit(51))).all())
+    if service_id is not None and not services:
+        raise HTTPException(404, "Service not found")
+    if len(services) > 50:
+        raise HTTPException(422, "Narrow the service search")
+    resource_stmt = select(Employee).where(Employee.business_id == business_id,
+        Employee.is_active.is_(True), Employee.role.notin_(["administrator", "admin"]))
+    if resource_id is not None:
+        resource_stmt = resource_stmt.where(Employee.id == resource_id)
+    elif resource_query.strip():
+        resource_stmt = resource_stmt.where(Employee.name.icontains(resource_query.strip(), autoescape=True))
+    resources = list((await db.scalars(resource_stmt.order_by(Employee.id).limit(51))).all())
+    if resource_id is not None and not resources:
+        raise HTTPException(404, "Resource not found")
+    if len(resources) > 50:
+        raise HTTPException(422, "Narrow the resource search")
+    slots = []
+    if day is not None and service_id is not None:
+        # Overnight schedules cannot be represented safely by a date and HH:MM alone.
+        if (business.working_hours_start and business.working_hours_end
+                and business.working_hours_end <= business.working_hours_start):
+            raise HTTPException(422, "Use the booking page for overnight schedules")
+        if len(resources) > 12:
+            raise HTTPException(422, "Narrow the resource search before checking slots")
+        from .client import get_slots
+        for resource in resources:
+            try:
+                available = await get_slots(business_id=business_id, date=day,
+                    service_id=service_id, employee_id=resource.id, duration_minutes=None,
+                    include_unavailable=False, exclude_booking_id=None, db=db)
+            except HTTPException as exc:
+                if exc.status_code == 422:
+                    continue
+                raise
+            slots.append(BookingOptionSlot(resource_id=resource.id,
+                times=[slot.time for slot in available if slot.available is True]))
+    return BookingOptionsOut(business_id=business_id, today=today.isoformat(),
+        timezone=SCHEDULE_TZ, day=day.isoformat() if day else None, service_id=service_id,
+        services=[ServiceOut(id=s.id, name=s.name, duration_minutes=s.duration_minutes,
+                             price_estimate=s.price) for s in services],
+        resources=[ResourceOut(id=r.id, name=r.name) for r in resources],
+        slots=slots, prepayment_enabled=bool(business.prepayment_enabled),
+        business_type=business.business_type or "")
