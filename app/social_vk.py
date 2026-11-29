@@ -1062,7 +1062,8 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
         try:
             data = json.loads(intent.content) if intent else {}
             if (intent is None or intent.status != ArtifactStatus.APPROVED
-                    or post is None or post.status != ArtifactStatus.APPROVED
+                    or post is None
+                    or (not data.get("media_mode") and post.status != ArtifactStatus.APPROVED)
                     or channel is None or str(channel.id) != data.get("channel_id")
                     or channel.account_id != data.get("group_id")
                     or str(post.id) != data.get("post_id")
@@ -1070,12 +1071,19 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
                     or source_fingerprint(post) != data.get("source_digest")
                     or closing_campaign_for_material(db, pub.product_id, post.id)):
                 raise ValueError("Материал или доступ изменились после подтверждения")
-            image_pair = prepared_image(db, settings.products_root, post)
-            if (str(image_pair[0].id) if image_pair else None) != data.get("image_artifact_id"):
-                raise ValueError("Согласованное изображение было заменено")
-            if (json.loads(image_pair[0].content)["sha256"] if image_pair else None) != data.get("image_sha256"):
-                raise ValueError("Изображение было изменено после согласования")
-        except (ValueError, TypeError, KeyError):
+            media_mode = data.get("media_mode")
+            media_file = None
+            image_pair = None
+            if media_mode:
+                from app.vk_media import validate_intent
+                media_file = validate_intent(db, settings, post, data)
+            else:
+                image_pair = prepared_image(db, settings.products_root, post)
+                if (str(image_pair[0].id) if image_pair else None) != data.get("image_artifact_id"):
+                    raise ValueError("Согласованное изображение было заменено")
+                if (json.loads(image_pair[0].content)["sha256"] if image_pair else None) != data.get("image_sha256"):
+                    raise ValueError("Изображение было изменено после согласования")
+        except (ValueError, TypeError, KeyError, OSError, LookupError):
             pub.status = "failed_before_send"
             db.commit()
             return 1
@@ -1102,6 +1110,7 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
         photo_path = image_pair[1] if image_pair else None
         db.commit()
     wall_post_started = False
+    native_reference = None
     try:
         if sender is None:
             with session_factory() as db:
@@ -1116,7 +1125,23 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
             if not ch.is_community_token:
                 await adapter.manager(group, token)
             attachment = None
-            if photo_path is not None:
+            if media_mode in {"video", "story"}:
+                from app.vk_media import upload
+                if media_mode == "video":
+                    from app.vk_wall import user_wall_token
+                    with session_factory() as db:
+                        token = await user_wall_token(db, settings, ch, adapter)
+                # video.save allocates a remote asset; stories.save publishes.
+                # Never retry automatically if any remote mutation is uncertain.
+                wall_post_started = True
+                native_reference = await upload(adapter, token, group, media_mode, media_file, data)
+                post_id = None
+            elif media_mode == "image":
+                with session_factory() as db:
+                    photo_token = await photo_token_for_connected_group(db, settings, ch, group, adapter, token)
+                attachment = await upload_wall_photo(adapter, photo_token, group, media_file,
+                                                     expected_sha256=data["media_sha256"])
+            elif photo_path is not None:
                 with session_factory() as db:
                     photo_token = await photo_token_for_connected_group(
                         db, settings, ch, group, adapter, token,
@@ -1125,24 +1150,21 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
                     adapter, photo_token, group, photo_path,
                     expected_sha256=data.get("image_sha256"),
                 )
-            options = {"attachments": attachment} if attachment is not None else {}
-            # Schema 5.199 documents user authorization for wall.post. If the
-            # image was uploaded by a verified admin USER key, use the same
-            # authorized key to publish the attachment. Text-only keeps the
-            # proven community-key route.
-            publish_token = photo_token if photo_path is not None else token
-            wall_post_started = True
-            response = await adapter.call("wall.post", publish_token, owner_id=-int(group),
-                    from_group=1, message=text, guid=str(publication_id), **options)
-            post_id = response.get("post_id") if isinstance(response, dict) else None
+            if native_reference is None:
+                options = {"attachments": attachment} if attachment is not None else {}
+                publish_token = photo_token if attachment is not None else token
+                wall_post_started = True
+                response = await adapter.call("wall.post", publish_token, owner_id=-int(group),
+                        from_group=1, message=text, guid=str(publication_id), **options)
+                post_id = response.get("post_id") if isinstance(response, dict) else None
         else:
             # The injected sender is only used by offline tests. A real image
             # requires the live adapter/upload pipeline, not a fake text sender.
-            if photo_path is not None:
-                raise VKPhotoUploadError("Нельзя отправить изображение без VK-загрузчика")
+            if photo_path is not None or media_mode in {"video", "story", "image"}:
+                raise VKPhotoUploadError("Нельзя отправить медиа без VK-загрузчика")
             wall_post_started = True
             post_id = await sender(group, text, str(publication_id))
-        if not isinstance(post_id, int) or post_id < 1:
+        if native_reference is None and (type(post_id) is not int or post_id < 1):
             raise ValueError("VK не подтвердил ID опубликованного поста")
     except Exception as exc:
         with session_factory() as db:
@@ -1151,13 +1173,13 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
                 # No wall.post call means there cannot be a VK post to reconcile.
                 # A timed-out wall.post is ambiguous and must never be retried.
                 pub.status = "delivery_unknown" if wall_post_started else "failed_before_send"
-                if photo_path is not None and not wall_post_started:
+                if (photo_path is not None or media_mode) and not wall_post_started:
                     db.add(Artifact(
                         product_id=publication_product_id, kind="vk_publish_issue",
                         title="VK upload " + str(publication_id),
                         status=ArtifactStatus.APPROVED,
                         content=json.dumps({
-                            "stage": "photo_upload", "publication_id": str(publication_id),
+                            "stage": media_mode or "photo_upload", "publication_id": str(publication_id),
                             "reason": str(exc) if isinstance(exc, VKPhotoUploadError)
                                         else "Не удалось загрузить изображение в VK",
                         }, ensure_ascii=False),
@@ -1168,10 +1190,10 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
         pub = db.get(Publication, publication_id)
         if pub and pub.status == "sending":
             pub.status = "published"
-            pub.external_reference = f"vk:-{group}_{post_id}"
+            pub.external_reference = native_reference or f"vk:-{group}_{post_id}"
             pub.published_at = datetime.now(timezone.utc)
             db.commit()
-    if sender is None and getattr(ch, "auth_type", None) == "community_oauth":
+    if sender is None and native_reference is None and getattr(ch, "auth_type", None) == "community_oauth":
         # Only real VK wall.post success verifies this OAuth app's ability
         # to publish, never an authorization success or injected test sender.
         from app.vk_service import (_group_app_fingerprint, group_app_credentials,
