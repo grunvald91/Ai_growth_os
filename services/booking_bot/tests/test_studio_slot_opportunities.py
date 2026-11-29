@@ -42,6 +42,7 @@ class StudioSlotOpportunitiesTest(unittest.IsolatedAsyncioTestCase):
                 Employee(business_id=business.id, name="Админ", role="administrator", is_active=True),
             ])
             await db.commit()
+            self.owner_id = owner.id
             self.business_id = business.id
             self.service_id = (await db.scalars(
                 __import__("sqlalchemy").select(Service.id).where(
@@ -127,3 +128,30 @@ class StudioSlotOpportunitiesTest(unittest.IsolatedAsyncioTestCase):
                 headers={"X-Studio-Key": SECRET})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["free_slots"], [])
+
+
+    async def test_booking_options_uses_same_slot_engine_and_excludes_private_rows(self):
+        from web.api.schemas import SlotOut
+        params = {"business_id": self.business_id, "user_id": self.owner_id,
+                  "service_id": self.service_id,
+                  "day": (date.today() + timedelta(days=2)).isoformat()}
+        with patch("web.api.routes.client.get_slots",
+                   new=AsyncMock(return_value=[SlotOut(time="11:30", available=True),
+                                               SlotOut(time="12:00", available=False)])) as engine:
+            result = self.client.get("/internal/studio/booking-options", params=params,
+                                     headers={"X-Studio-Key": SECRET})
+            self.assertEqual(result.status_code, 200, result.text)
+            data = result.json()
+            self.assertEqual(data["business_id"], self.business_id)
+            self.assertEqual(data["services"][0]["id"], self.service_id)
+            self.assertEqual(len(data["resources"]), 1)
+            self.assertEqual(data["slots"][0]["times"], ["11:30"])
+            self.assertNotIn("bookings", data)
+            self.assertNotIn("paused_client_ids", data)
+            self.assertEqual(engine.call_args.kwargs["service_id"], self.service_id)
+            self.assertIsNone(engine.call_args.kwargs["duration_minutes"])
+        for changes, expected in [({"user_id": 999999}, 403),
+                                  ({"service_id": self.other_service_id}, 404)]:
+            result = self.client.get("/internal/studio/booking-options",
+                                     params={**params, **changes}, headers={"X-Studio-Key": SECRET})
+            self.assertEqual(result.status_code, expected, result.text)
