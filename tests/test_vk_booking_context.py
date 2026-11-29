@@ -145,7 +145,8 @@ async def test_vk_booking_offer_page_requires_live_slot_and_customer_confirmatio
     markup = result.body.decode()
     assert "https://servgo.ru/book/17?service=21&amp;employee=31&amp;date=2026-12-01&amp;time=11%3A30" in markup
     assert "Отправить предложение клиенту" in markup
-    assert 'name="reply_kind" value="vk_reviewed_reply"' in markup
+    assert 'name="reply_kind" value="vk_booking_offer"' in markup
+    assert "&amp;vk_offer=" in markup
     assert "не забронировано" in markup
     invalid = await vk_inbox_booking_options(product.id, request, channel.id, 42,
         service_id=21, resource_id="31", day="2026-12-01", offer_time="12:00", db=db, settings=settings)
