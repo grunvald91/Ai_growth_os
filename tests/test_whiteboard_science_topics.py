@@ -243,7 +243,7 @@ def test_science_review_requires_complete_beat_coverage():
     }), req, story)
 
 
-def test_automatic_science_review_detects_supplied_script_and_quote(environment):
+def test_legacy_auto_detects_script_but_new_quote_requires_opt_in(environment):
     from app.content.whiteboard.science import requires_science_review
     _, settings, product_id, _ = environment
     req = WhiteboardRequest(product_id=product_id, topic="Короткое объяснение для зрителей",
@@ -256,8 +256,8 @@ def test_automatic_science_review_detects_supplied_script_and_quote(environment)
               "duration_seconds": "30", "visual_review": "off",
               "max_api_calls": "auto"})
     assert quote.status_code == 200
-    assert quote.json()["science_review"] is True
-    assert quote.json()["required_calls"] == 15
+    assert quote.json()["science_review"] is False
+    assert quote.json()["required_calls"] == 14
 
 
 def test_model_science_schema_has_no_server_only_fields_and_is_strict():
@@ -282,7 +282,7 @@ def test_science_v1_enforced_even_if_general_selected_and_legacy_remains_unchang
     assert WhiteboardRequest.model_validate_json(request.model_dump_json()).science_policy_version == 1
 
 
-def test_scientific_general_quote_does_not_bypass_review(environment):
+def test_scientific_quote_matches_explicit_checkbox(environment):
     _, settings, product_id, _ = environment
     browser = client()
     quote = browser.post(f"/studio/products/{product_id}/whiteboard/quote.json", data={
@@ -291,8 +291,16 @@ def test_scientific_general_quote_does_not_bypass_review(environment):
         "max_api_calls": "auto", "visual_review": "off",
     })
     assert quote.status_code == 200
-    assert quote.json()["science_review"] is True
-    assert quote.json()["required_calls"] == 15
+    assert quote.json()["science_review"] is False
+    assert quote.json()["required_calls"] == 14
+    checked = browser.post(f"/studio/products/{product_id}/whiteboard/quote.json", data={
+        "topic": "Почему заряженный аккумулятор обладает большей массой?",
+        "duration_seconds": "30", "science_mode": "scientific",
+        "max_api_calls": "auto", "visual_review": "off",
+    })
+    assert checked.status_code == 200
+    assert checked.json()["science_review"] is True
+    assert checked.json()["required_calls"] == 15
 
 
 @pytest.mark.asyncio
@@ -557,3 +565,14 @@ async def test_empty_science_lookup_retries_but_keeps_paid_checkpoints(tmp_path,
     assert calls == 2
     assert reviewer._sources[0]["id"] == "CR1"
     assert store.load("scene-01-image") == b"existing-media"
+
+
+@pytest.mark.parametrize("mode,expected", [("general", False), ("auto", False), ("scientific", True)])
+def test_science_v2_explicit_choice_preserves_script_and_approved_legacy(mode, expected):
+    request = science_request(science_mode=mode, science_policy_version=2,
+                              source_script="Энергия нагрева увеличивает массу тела.")
+    restored = WhiteboardRequest.model_validate_json(request.model_dump_json())
+    assert restored.source_script == request.source_script
+    assert requires_science_review(restored) is expected
+    assert required_calls(restored) == (15 if expected else 14)
+    assert requires_science_review(request.model_copy(update={"science_policy_version": 1}))
