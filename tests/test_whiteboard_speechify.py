@@ -72,7 +72,7 @@ async def test_preflight_checks_exact_voice_without_openrouter(name, ready):
     def speech(req):
         assert req.method == 'GET' and req.url.path == '/v1/voices/egor_test'
         return httpx.Response(200, json={'display_name': name, 'gender': 'male', 'locale': 'ru-RU',
-                                        'id': 'egor_test', 'models': [{'name': 'simba-3.5'}]})
+                                        'id': 'egor_test', 'type': 'shared', 'models': [{'name': 'simba-3.5'}]})
     def forbidden(req):
         pytest.fail('OpenRouter must not be contacted')
     async with (
@@ -85,3 +85,30 @@ async def test_preflight_checks_exact_voice_without_openrouter(name, ready):
         else:
             with pytest.raises(ReadinessError, match='model_unavailable'):
                 await preflight(s, models, voice, client=o, claudehub_client=h, speechify_client=f)
+
+
+@pytest.mark.asyncio
+async def test_speechify_ambiguous_post_timeout_is_not_auto_resumed():
+    from app.content.whiteboard.jobs import RESUMABLE_ERRORS
+    def handler(req):
+        raise httpx.ReadTimeout('provider may already have received request', request=req)
+    async with httpx.AsyncClient(base_url='https://api.speechify.ai/v1/',
+                                 transport=httpx.MockTransport(handler)) as c:
+        with pytest.raises(ReadinessError, match='speechify_outcome_unknown'):
+            await SpeechifySpeechProvider(api_key='test', client=c).synthesize(
+                'Привет!', language='ru', voice='egor_test')
+    assert 'speechify_outcome_unknown' not in RESUMABLE_ERRORS
+    assert 'speechify_quota' not in RESUMABLE_ERRORS
+
+
+@pytest.mark.asyncio
+async def test_speechify_rejects_mismatched_or_malformed_catalogue():
+    from app.content.whiteboard.speechify import check_speechify_voice
+    entry = {'display_name': 'Egor', 'gender': 'male', 'locale': 'ru-RU',
+             'type': 'shared', 'id': 'other', 'models': [{'name': 'simba-3.5'}]}
+    for data in (entry, {**entry, 'id': 'egor_test', 'models': None},
+                 {**entry, 'id': 'egor_test', 'type': 'personal'}):
+        async with httpx.AsyncClient(base_url='https://api.speechify.ai/v1/',
+                                     transport=httpx.MockTransport(lambda r: httpx.Response(200, json=data))) as c:
+            with pytest.raises(ReadinessError, match='model_unavailable'):
+                await check_speechify_voice(c, 'test', 'egor_test')
