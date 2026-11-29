@@ -98,6 +98,10 @@ def schedule_media(db, settings, product_id, source_id, connection_id, mode, whe
         raise ValueError("Материал изменился или ещё не утверждён")
     if closing_campaign_for_material(db, product_id, source.id):
         raise ValueError("Кампания остановлена")
+    if db.scalar(select(Task.id).where(Task.product_id == product_id,
+            Task.assigned_agent == "content_editor", Task.title == "EDIT: " + str(source.id),
+            Task.status.in_([TaskStatus.QUEUED, TaskStatus.RUNNING])).limit(1)):
+        raise ValueError("Редактирование материала ещё не завершено")
     if mode == "post":
         value = json.loads(source.content)
         if value.get("channel") == "vk":
