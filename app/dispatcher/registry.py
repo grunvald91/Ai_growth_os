@@ -68,6 +68,14 @@ class NoParams(_Params):
     pass
 
 
+class MailPreparationParams(_Params):
+    campaign_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class MailPreparationProgressParams(MailPreparationParams):
+    request_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
 class MailSearchParams(_Params):
     niche: str = Field(min_length=2, max_length=100)
     city: str = Field(min_length=2, max_length=60)
@@ -471,6 +479,18 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
                "поэтому требует подтверждения. Показывает название, адрес, категории, сайт. "
                "Не ищет email, не добавляет получателей и не отправляет письма.",
                ToolOperation.RESEARCH, Cost.PAID, OrganizationSearchParams, always_confirm=True),
+    Capability("list_mail_preparation_campaigns", "Выбрать кампанию для подготовки писем",
+               "До 20 собственных черновых или приостановленных кампаний ServGo; число адресатов для подготовки.",
+               ToolOperation.ANALYTICS, Cost.NONE, NoParams),
+    Capability("prepare_mail_drafts", "Подготовить персонализированные черновики Mail",
+               "Для выбранной существующей кампании ServGo, 1–25 ранее добавленных адресатов. "
+               "Исследование, подготовка и критик через существующую очередь Mail. "
+               "Подтверждение обязательно; не импортирует, не согласует, не отправляет.",
+               ToolOperation.GENERATE_DRAFT, Cost.PAID, MailPreparationParams, always_confirm=True),
+    Capability("show_mail_preparation", "Проверить подготовку писем Mail",
+               "Сохранённые статусы точного поручения по известным campaign_id и request_id. "
+               "Не запускает повторную генерацию и не отправляет письма.",
+               ToolOperation.ANALYTICS, Cost.NONE, MailPreparationProgressParams),
     Capability("start_mail_search", "Начать поиск для Mail",
                "Найти потенциальные организации для ServGo через выбранный Exa, 2ГИС или Яндекс. "
                "Нужны ниша, город, источник и число подходящих организаций от 1 до 25. "
