@@ -58,6 +58,9 @@ app.include_router(instagram_studio_router, dependencies=[Depends(require_studio
 app.include_router(instagram_webhook_router)
 from app.api.vk_publishing import router as vk_publishing_router
 app.include_router(vk_publishing_router)
+from app.api.vk_callbacks import public_router as vk_callback_public, studio_router as vk_callback_studio
+app.include_router(vk_callback_public)
+app.include_router(vk_callback_studio)
 from app.api.team_dashboard import router as team_dashboard_router
 app.include_router(team_dashboard_router)
 
