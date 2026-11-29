@@ -560,3 +560,32 @@ def test_saved_form_submission_http_scope_and_payload(env):
     assert result.status_code == 200
     assert any(b["type"] == "confirm" for b in result.json()["messages"][-1]["blocks"])
     assert not list(db.scalars(select(Task)))
+
+
+def test_mail_lifecycle_http_routes_require_auth_origin_and_central_owner(env,tmp_path):
+    _, _, servgo, other, _ = env
+    app.dependency_overrides[get_settings] = lambda: production_settings(tmp_path)
+    client = TestClient(app)
+    base = f"/studio/products/{servgo.id}/dispatch"
+    cid,rid = "a"*32,"b"*32
+    auth = ("owner","correct-secret")
+    origin = {"origin":"https://studio.test"}
+    reads = [("/mail-campaign-status",{"campaign_id":cid}),
+             ("/mail-launch",{"campaign_id":cid}),
+             ("/mail-launch/result",{"campaign_id":cid,"request_id":rid}),
+             ("/mail-drafts",{"campaign_id":cid,"request_id":rid})]
+    for route,params in reads:
+        assert client.get(base+route,params=params).status_code == 401
+        assert client.get(base+route,params=params,auth=auth).status_code == 403
+    writes = [("/mail-campaign-pause",{"campaign_id":cid,"revision":"c"*64}),
+              ("/mail-launch",{"campaign_id":cid,"request_id":rid,"fingerprint":"c"*64,"legal_basis_confirmed":True}),
+              ("/mail-drafts/approve",{"campaign_id":cid,"request_id":rid,"recipient_id":"r1","revision":"c"*64}),
+              ("/mail-drafts/approve-batch",{"campaign_id":cid,"request_id":rid,"selections":[{"recipient_id":"r1","revision":"c"*64}]})]
+    for route,payload in writes:
+        assert client.post(base+route,json=payload).status_code == 401
+        assert client.post(base+route,json=payload,auth=auth).status_code == 403
+        assert client.post(base+route,json=payload,auth=auth,headers={"origin":"https://evil.example"}).status_code == 403
+        # Local Studio owner is not a centrally authenticated Mail owner.
+        assert client.post(base+route,json=payload,auth=auth,headers=origin).status_code == 403
+    assert client.get(f"/studio/products/{other.id}/dispatch/mail-campaign-status",
+                      params={"campaign_id":cid},auth=auth).status_code == 403
