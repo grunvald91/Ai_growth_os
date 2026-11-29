@@ -94,6 +94,7 @@ def failure_report(db: Session, product_id: UUID, *, limit: int = 100) -> dict:
         "recorded_error_families": dict(Counter(r["last_recorded_error_family"] for r in rows)),
         "tasks": rows,
         "latest_planning_failure": latest_planning_failure(db, product_id),
+        "semantic_evidence": semantic_evidence(db, product_id),
     }
 
 
@@ -150,3 +151,73 @@ def latest_planning_failure(db: Session, product_id: UUID) -> dict | None:
             result["retryable"] = value["retryable"]
         return result
     return {"task_id": str(task.id), "error_code": "not_recorded"}
+
+
+def semantic_evidence(db: Session, product_id: UUID) -> dict:
+    """Inspect the latest factory's persisted core, not an older unrelated run.
+
+    Counts are search suggestions, not search volumes. No query text or private
+    profile is included in production logs.
+    """
+    from app.seo.contracts import SemanticCore
+    from app.seo.clustering import normalize
+    from app.seo.planner import consumer_appointment_query, planned_queries
+    from app.seo.service import KIND
+    task = db.scalar(select(Task).where(
+        Task.product_id == product_id, Task.assigned_agent == "seo_factory",
+    ).order_by(Task.created_at.desc(), Task.id.desc()).limit(1))
+    if task is None:
+        return {"status": "no_factory"}
+    result = {"task_id": str(task.id)}
+    row = db.scalar(select(Artifact).where(
+        Artifact.product_id == product_id, Artifact.task_id == task.id,
+        Artifact.kind == KIND,
+    ).order_by(Artifact.created_at.desc(), Artifact.id.desc()).limit(1))
+    if row is None:
+        return {**result, "status": "no_saved_core"}
+    try:
+        core = SemanticCore.model_validate_json(row.content)
+    except (ValueError, TypeError):
+        return {**result, "status": "invalid_core"}
+    queries = {normalize(q) for c in core.clusters for q in c.queries}
+    taken = planned_queries(db, product_id)
+    fresh = queries - taken
+    consumer = {q for q in fresh if consumer_appointment_query(q)}
+    result.update(status="saved_core", collected_at=core.collected_at.isoformat(),
+                  seeds=len(core.seeds), clusters=len(core.clusters),
+                  unique_queries=len(queries), previously_planned=len(queries & taken),
+                  fresh_queries=len(fresh), direct_consumer_queries=len(consumer),
+                  fresh_non_consumer_candidates=len(fresh - consumer),
+                  fresh_clusters=sum(any(normalize(q) in fresh for q in c.queries)
+                                     for c in core.clusters),
+                  intent_clusters=dict(Counter(c.intent for c in core.clusters)),
+                  sources=[s.model_dump() for s in core.sources])
+    checkpoint = db.scalar(select(Artifact).where(
+        Artifact.product_id == product_id, Artifact.task_id == task.id,
+        Artifact.kind == "seo_suggest_checkpoint",
+    ).order_by(Artifact.created_at.desc(), Artifact.id.desc()).limit(1))
+    if checkpoint is None:
+        result["checkpoint_status"] = "missing"
+        return result
+    try:
+        raw = json.loads(checkpoint.content)["results"]
+        by_engine = {}
+        for engine in ("google", "yandex"):
+            if engine not in raw:
+                continue
+            values = raw[engine]["queries"]
+            if not isinstance(values, list) or not all(isinstance(q, str) for q in values):
+                raise ValueError("invalid query list")
+            by_engine[engine] = {normalize(q) for q in values if len(normalize(q)) >= 2}
+        if not by_engine:
+            raise ValueError("missing engine results")
+    except (ValueError, TypeError, KeyError):
+        result["checkpoint_status"] = "invalid"
+        return result
+    union = set().union(*by_engine.values())
+    result.update(checkpoint_status="saved", checkpoint_unique_queries=len(union),
+                  checkpoint_engine_unique={e: len(q) for e, q in by_engine.items()},
+                  checkpoint_overlap=len(by_engine.get("google", set()) & by_engine.get("yandex", set())),
+                  core_queries_missing_from_checkpoint=len(queries - union),
+                  checkpoint_queries_missing_from_core=len(union - queries))
+    return result

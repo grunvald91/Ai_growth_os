@@ -974,3 +974,38 @@ def test_failed_seed_schema_recovery_is_bounded_and_requires_evidence(env, error
         db.execute(update(Task).where(Task.id == task_id).values(updated_at=now-timedelta(hours=1)))
         db.commit()
         assert not enqueue_servgo_if_due(db, settings, now=now)
+
+
+def test_reference_recovery_after_seed_replay_is_once_only(env):
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import update
+    from app.seo.autoschedule import enqueue_servgo_if_due
+    from app.seo.factory import REPORT_KIND
+    from app.seo.service import KIND as CORE_KIND
+    factory, settings, product_id = env
+    settings = settings.model_copy(update={"seo_servgo_autorun_enabled": True,
+                                           "seo_reserve_enabled": True})
+    now = datetime.now(timezone.utc)
+    with factory() as db:
+        task = queue_factory(db, product_id)
+        task_id = task.id
+        task.status = TaskStatus.FAILED
+        for kind, content in [
+            (CORE_KIND, "{}"), ("seo_planner_schema_recovery", "{}"),
+            (REPORT_KIND, json.dumps({"stage": "build_plan", "error_code": "plan_validation_failed",
+                                      "plan_issue": "query_not_in_collected_clusters"})),
+        ]:
+            db.add(Artifact(product_id=product_id, task_id=task_id, kind=kind,
+                            title="Test evidence", content=content))
+        db.commit()
+        db.execute(update(Task).where(Task.id == task_id).values(updated_at=now-timedelta(hours=2)))
+        db.commit()
+        assert enqueue_servgo_if_due(db, settings, now=now)
+        assert db.get(Task, task_id).status == TaskStatus.QUEUED
+        assert len(list(db.scalars(select(Artifact).where(Artifact.task_id == task_id,
+            Artifact.kind == "seo_planner_reference_recovery")))) == 1
+        db.get(Task, task_id).status = TaskStatus.FAILED
+        db.commit()
+        db.execute(update(Task).where(Task.id == task_id).values(updated_at=now-timedelta(hours=1)))
+        db.commit()
+        assert not enqueue_servgo_if_due(db, settings, now=now)

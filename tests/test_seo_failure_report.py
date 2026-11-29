@@ -101,3 +101,32 @@ def test_historical_planning_error_type_is_safe_and_visible(env):
         assert result["error_type"] == "ValidationError"
         assert result["stage"] == "prepare_queries"
         assert not db.new and not db.dirty and not db.deleted
+
+
+def test_semantic_evidence_counts_saved_checkpoint_without_query_text(env):
+    from app.seo.failure_report import semantic_evidence
+    from test_seo_planner import core
+    factory, _, company = env
+    with factory() as db:
+        task = Task(product_id=company, title="SEO plan", assigned_agent="seo_factory",
+                    status=TaskStatus.FAILED)
+        db.add(task)
+        db.flush()
+        saved = core()
+        queries = [q for c in saved.clusters for q in c.queries]
+        db.add(Artifact(product_id=company, task_id=task.id, kind="semantic_core",
+                        title="Core", content=saved.model_dump_json()))
+        db.add(Artifact(product_id=company, task_id=task.id, kind="seo_suggest_checkpoint",
+                        title="Checkpoint", content=json.dumps({"results": {
+                            "yandex": {"queries": queries},
+                            "google": {"queries": queries[:1]},
+                        }})))
+        db.commit()
+        report = semantic_evidence(db, company)
+        assert report["status"] == "saved_core"
+        assert report["unique_queries"] == report["fresh_queries"] == 3
+        assert report["clusters"] == 2
+        assert report["checkpoint_overlap"] == 1
+        assert report["core_queries_missing_from_checkpoint"] == 0
+        assert all(q not in json.dumps(report, ensure_ascii=False) for q in queries)
+        assert not db.new and not db.dirty and not db.deleted

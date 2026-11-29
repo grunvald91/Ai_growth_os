@@ -61,10 +61,10 @@ PLAN_PROMPT = (
     "and its industry. Reject consumer-intent queries for B2B products even when "
     "they appear in collected clusters. Do not substitute a consumer how-to article "
     "and a tiny business CTA for a buyer-focused page. "
-    "Each item must cite existing cluster_ids and copy its primary_query VERBATIM from "
-    "a cited cluster. Stage and intent are derived by the application from that source; "
-    "copy them from the primary query's cluster and cite only related clusters with "
-    "the same stage and intent. If buyer_segments were provided, "
+    "Each item must select primary_query_ref from the supplied query_refs (same order "
+    "as queries) and cite that existing cluster in cluster_ids. Do not rewrite the query "
+    "or invent a reference. The application resolves the exact query, stage and intent. "
+    "Cite only related clusters with the same stage and intent. If buyer_segments were provided, "
     "set target_segment to one of them VERBATIM; otherwise describe the likely buyer "
     "based on the stated industry in target_segment. In reader_problem state the "
     "buyer's concrete operational or purchasing question. In next_step suggest an "
@@ -200,13 +200,49 @@ def validate_plan(plan: SeoContentPlan, core: SemanticCore, taken: frozenset[str
             raise PlanError("Plan offers an unavailable product as a ready-to-buy CTA")
 
 
+def query_reference(cluster_id: str, index: int) -> str:
+    return f"{cluster_id}:{index + 1}"
+
+
+def plan_reference_schema() -> dict:
+    """Wire schema only; saved plans retain the existing validated contract."""
+    schema = SeoContentPlan.model_json_schema()
+    item = schema["$defs"]["PlanItem"]
+    properties = item["properties"]
+    for key in ("primary_query", "stage", "intent"):
+        properties.pop(key)
+    properties["primary_query_ref"] = {"type": "string", "pattern": r"^c\d{3,5}:[1-9]\d*$"}
+    item["required"] = [key for key in item["required"]
+                        if key not in {"primary_query", "stage", "intent"}]
+    item["required"].append("primary_query_ref")
+    return schema
+
+
 def bind_plan_classification(data, core: SemanticCore):
     """Bind only derived classification; never invent or substitute search evidence."""
     if not isinstance(data, dict) or not isinstance(data.get("items"), list):
         return data  # The ordinary schema validator rejects malformed shapes.
     clusters = {c.id: c for c in core.clusters}
+    refs = {query_reference(c.id, i): (c.id, q)
+            for c in core.clusters for i, q in enumerate(c.queries)}
     items = []
     for item in data["items"]:
+        if isinstance(item, dict) and "primary_query_ref" in item:
+            ref = item["primary_query_ref"]
+            if not isinstance(ref, str) or ref not in refs:
+                raise PlanError("Primary query of plan item has an unknown collected query reference")
+            cid, query = refs[ref]
+            cited_ids = item.get("cluster_ids")
+            if not isinstance(cited_ids, list) or cid not in cited_ids:
+                raise PlanError("Primary query of plan item is not a collected query of its clusters")
+            # Ref is authoritative. Reject conflicting legacy fields rather than
+            # silently attaching a different query to the model's article idea.
+            supplied = item.get("primary_query")
+            if supplied is not None and (not isinstance(supplied, str)
+                                         or normalize(supplied) != normalize(query)):
+                raise PlanError("Primary query of plan item conflicts with its collected query reference")
+            item = {k: v for k, v in item.items() if k != "primary_query_ref"}
+            item["primary_query"] = query
         if (not isinstance(item, dict) or not isinstance(item.get("primary_query"), str)
                 or not isinstance(item.get("cluster_ids"), list)
                 or not item["cluster_ids"]
@@ -245,10 +281,11 @@ async def _ask(llm: LLMService, *, model: str, prompt: str, payload: dict, schem
     def check(data: dict) -> None:
         parse(data)
 
+    wire_schema = plan_reference_schema() if schema is SeoContentPlan else schema.model_json_schema()
     request = LLMRequest(
-        system_prompt=f"{prompt} Schema: {json.dumps(schema.model_json_schema())}",
+        system_prompt=f"{prompt} Schema: {json.dumps(wire_schema)}",
         messages=[LLMMessage(role="user", content=json.dumps(payload, ensure_ascii=False))],
-        model=model, max_tokens=16000, response_schema=schema.model_json_schema(),
+        model=model, max_tokens=16000, response_schema=wire_schema,
         metadata={"reasoning_effort": "low", "team_role": role, "task_type": "seo_content_plan"},
     )
     # The article has its own required editorial critic. A structured search plan
@@ -272,8 +309,8 @@ async def _ask(llm: LLMService, *, model: str, prompt: str, payload: dict, schem
                     role="user",
                     content=("The previous response failed validation: " + problem
                              + ". Return a corrected complete JSON object matching the schema. "
-                             + ("Every cluster id and primary query must exist in the provided "
-                                "real search data. Cite the primary query's cluster and only "
+                             + ("Select primary_query_ref from the supplied query_refs, never rewrite "
+                                "the query. Cite the selected query's cluster and only "
                                 "related clusters of the same stage and intent. "
                                 "Keep distinct relevant topics without duplicating queries."
                                 if is_plan else "Return relevant buyer search seeds only.")),
@@ -405,7 +442,9 @@ async def plan_content(db: Session, llm: LLMService, privacy: PrivacyGateway, pr
             "target_article_count": max(horizon_days, len(reserve_missing_days))}
            if reserve_missing_days is not None else {}),
         "clusters": [{"id": c.id, "intent": c.intent, "stage": c.stage, "engines": c.engines,
-                      "queries": c.queries} for c in clusters],
+                      "queries": c.queries,
+                      "query_refs": [query_reference(c.id, i) for i in range(len(c.queries))]}
+                     for c in clusters],
     }
     task = TaskService(db).create(product_id=product_id, title="SEO content plan", assigned_agent="seo_editor",
                                   status=TaskStatus.RUNNING)

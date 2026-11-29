@@ -76,11 +76,11 @@ def _resume_failed_plan(db, product_id, task, now):
     rows = list(db.scalars(select(Artifact).where(
         Artifact.product_id == product_id, Artifact.task_id == task.id,
         Artifact.kind.in_([REPORT_KIND, REQUEST_KIND, CORE_KIND, PLAN_KIND,
-                           "seo_planner_schema_recovery"])
+                           "seo_planner_schema_recovery", "seo_planner_reference_recovery"])
     ).order_by(Artifact.created_at.desc(), Artifact.id.desc())))
     kinds = {row.kind for row in rows}
     if (not {REPORT_KIND, REQUEST_KIND} <= kinds
-            or PLAN_KIND in kinds or "seo_planner_schema_recovery" in kinds):
+            or PLAN_KIND in kinds or "seo_planner_reference_recovery" in kinds):
         return False
     report = next(row for row in rows if row.kind == REPORT_KIND)
     try:
@@ -102,11 +102,19 @@ def _resume_failed_plan(db, product_id, task, now):
         and details.get("error_code") == "invalid_data_or_configuration"
         and details.get("error") in ("ValidationError", "JSONDecodeError")
     )
-    if not (plan_failure or seed_failure):
+    # One additional replay only for the new reference-based planner, using
+    # a saved core. Never reset attempts, repeat a reference replay, or allow
+    # arbitrary configuration/semantic failures to bypass the daily interval.
+    reference_failure = plan_failure and details.get("plan_issue") == "query_not_in_collected_clusters"
+    if reference_failure:
+        marker_kind = "seo_planner_reference_recovery"
+    elif (plan_failure or seed_failure) and "seo_planner_schema_recovery" not in kinds:
+        marker_kind = "seo_planner_schema_recovery"
+    else:
         return False
     task.status = TaskStatus.QUEUED
     db.add(Artifact(product_id=product_id, task_id=task.id,
-                    kind="seo_planner_schema_recovery", title="Bounded planner recovery",
+                    kind=marker_kind, title="Bounded planner recovery",
                     content=json.dumps({"policy": 1, "report_id": str(report.id)})))
     db.commit()
     return True
