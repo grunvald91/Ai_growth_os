@@ -98,6 +98,10 @@ def enqueue(db, settings, product_id, channel, payload):
     row_id = uuid5(channel.id, f"vk-faq:{peer}:{cmid}")
     if db.get(ToolCall, row_id):
         return
+    if (db.scalar(select(func.count(ToolCall.id)).where(
+            ToolCall.product_id == product_id, ToolCall.tool_name == "vk_inbox",
+            ToolCall.operation == OP, ToolCall.status == "queued")) or 0) >= 100:
+        return
     store = VKStore(settings.products_root)
     route = {"product": str(product_id), "connection": str(channel.id), "peer": peer,
              "cmid": cmid, "stamp": stamp, "revision": current["revision"]}
@@ -157,6 +161,8 @@ def question_for(rows, route):
 async def choose_model(settings, question, entries, llm=None):
     """Only approved question vocabulary goes to the model. It selects an ID, never writes a reply."""
     words = set(question.split())
+    if words & {"не", "нет", "нельзя", "без", "not", "no", "never", "without"}:
+        return None, None
     vocab = set().union(*(set(normalize(e["question"]).split()) for e in entries))
     if not words or not words <= vocab:
         return None, None
@@ -219,7 +225,8 @@ async def process(db, settings, row_id, product_id, *, adapter=None, llm=None):
         return False
     if chosen is None:
         vocab = set().union(*(set(normalize(e["question"]).split()) for e in entries))
-        if not set(question.split()) <= vocab:
+        if (not set(question.split()) <= vocab or set(question.split()) &
+                {"не", "нет", "нельзя", "без", "not", "no", "never", "without"}):
             finish(db, row, "human_review", "unknown_vocabulary")
             return False
     revision = history_revision(rows)
