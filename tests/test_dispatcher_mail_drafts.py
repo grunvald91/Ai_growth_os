@@ -28,6 +28,9 @@ async def test_mail_draft_editor_is_transient_and_scoped(db, monkeypatch):
         if req.method == "POST":
             data = json.loads(req.content)
             assert data["revision"] == "c"*64 and data["recipient_id"] == "r1"
+            if req.url.path.endswith("preparation-draft-approve"):
+                assert set(data) == {"recipient_id", "revision"}
+                return httpx.Response(200, json={"approved":True,"status":"approved"})
             return httpx.Response(200, json={"saved":True,"status":"review"})
         if req.url.path.endswith("preparation-progress"):
             return httpx.Response(200, json={**params,"found":True,"queued":1,"status_counts":{"review":1}})
@@ -46,8 +49,13 @@ async def test_mail_draft_editor_is_transient_and_scoped(db, monkeypatch):
     edit = mail_drafts.DraftEdit(**params, recipient_id="r1", revision="c"*64,
         subject="New subject", body="New body long enough to save a draft")
     assert (await mail_drafts.save_draft(ctx, edit))["status"]=="review"
-    assert len(calls)==3
+    approval = mail_drafts.DraftApproval(**params, recipient_id="r1", revision="c"*64)
+    assert (await mail_drafts.approve_draft(ctx, approval)) == {"approved":True,"status":"approved"}
+    assert len(calls)==4
     ctx.account = "local-owner"
     with pytest.raises(HTTPException) as denied:
         await mail_drafts.read_drafts(ctx, mail_drafts.DraftRequest(**params))
-    assert denied.value.status_code==403 and len(calls)==3
+    assert denied.value.status_code==403 and len(calls)==4
+    with pytest.raises(HTTPException) as denied_approval:
+        await mail_drafts.approve_draft(ctx, approval)
+    assert denied_approval.value.status_code==403 and len(calls)==4
