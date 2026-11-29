@@ -17,7 +17,7 @@ def batch_provider(settings: Settings) -> STTProvider | None:
             return None
         return OpenAICompatibleSTT(api_key=settings.openai_api_key,
             model=settings.voice_openai_model, base_url="https://api.openai.com/v1",
-            proxy_url=settings.voice_openai_proxy_url, send_prompt=True,
+            proxy_url=settings.voice_openai_proxy_url,
             modern_openai=settings.voice_openai_model == "gpt-transcribe")
     if settings.voice_stt_provider == "compatible":
         url = urlsplit(settings.voice_compatible_base_url)
