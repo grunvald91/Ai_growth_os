@@ -198,10 +198,10 @@ REPLY_TTL = 900
 MAX_REPLY = 4000
 
 
-def reply_ticket(settings, product_id, connection_id, peer_id, login):
+def reply_ticket(settings, product_id, connection_id, peer_id, login, *, kind="vk_reply"):
     if not login or not _positive(peer_id) or peer_id >= 2_000_000_000:
         raise ValueError("Ответ недоступен")
-    payload = {"kind": "vk_reply", "product": str(product_id), "connection": str(connection_id),
+    payload = {"kind": kind, "product": str(product_id), "connection": str(connection_id),
                "peer": peer_id, "login": login, "id": str(uuid4()),
                "random_id": secrets.randbelow(2**31 - 1) + 1}
     store = VKStore(settings.products_root)
@@ -209,7 +209,7 @@ def reply_ticket(settings, product_id, connection_id, peer_id, login):
         return store.cipher().encrypt(json.dumps(payload).encode()).decode()
 
 
-def _read_ticket(settings, ticket, product_id, connection_id, peer_id, login):
+def _read_ticket(settings, ticket, product_id, connection_id, peer_id, login, *, kind="vk_reply"):
     if not isinstance(ticket, str) or not 0 < len(ticket) <= 4096 or not login:
         raise ValueError("Подтверждение ответа недействительно")
     store = VKStore(settings.products_root)
@@ -217,7 +217,7 @@ def _read_ticket(settings, ticket, product_id, connection_id, peer_id, login):
         with store.locked():
             value = json.loads(store.cipher().decrypt(ticket.encode(), ttl=REPLY_TTL))
         if (value["kind"], value["product"], value["connection"], value["peer"], value["login"]) != (
-                "vk_reply", str(product_id), str(connection_id), peer_id, login):
+                kind, str(product_id), str(connection_id), peer_id, login):
             raise ValueError("Подтверждение относится к другому диалогу")
         if type(value["random_id"]) is not int or not 0 < value["random_id"] < 2**31:
             raise ValueError("Некорректное подтверждение")
