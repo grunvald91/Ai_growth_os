@@ -3,7 +3,7 @@ import asyncio
 import json
 import re
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid5
 
 from sqlalchemy import select, func
@@ -266,7 +266,10 @@ async def process(db, settings, row_id, product_id, *, adapter=None, llm=None):
             db.commit()
         lock_product(db, product_id)
         db.refresh(row)
-        if chosen is None or row.status != "claimed" or not await live_policy(db, settings, product_id, route):
+        if row.status != "claimed":
+            db.rollback()
+            return False
+        if chosen is None or not await live_policy(db, settings, product_id, route):
             finish(db, row, "human_review", "no_safe_answer", settings=settings, route=route)
             return False
         if datetime.now(timezone.utc).timestamp() - route["stamp"] > MAX_AGE:
@@ -305,6 +308,26 @@ async def process(db, settings, row_id, product_id, *, adapter=None, llm=None):
 
 
 async def run_once(session_factory, settings):
+    # A worker crash after claiming a message must never replay the send.
+    # Recover the orphan into manual review once the freshness window expires.
+    from app.vk_inbox import lock_product
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=MAX_AGE)
+    with session_factory() as db:
+        abandoned = list(db.execute(select(ToolCall.id, ToolCall.product_id).where(
+            ToolCall.tool_name == "vk_inbox", ToolCall.operation == OP,
+            ToolCall.status == "claimed", ToolCall.updated_at <= cutoff)
+            .order_by(ToolCall.updated_at, ToolCall.id).limit(10)))
+    for row_id, product_id in abandoned:
+        with session_factory() as db:
+            try:
+                lock_product(db, product_id)
+                row = db.scalar(select(ToolCall).where(ToolCall.id == row_id,
+                    ToolCall.product_id == product_id, ToolCall.status == "claimed",
+                    ToolCall.updated_at <= cutoff).execution_options(populate_existing=True))
+                if row:
+                    finish(db, row, "delivery_unknown", "abandoned_claim", settings=settings, route=route_for(settings, row))
+            except Exception:
+                db.rollback()
     with session_factory() as db:
         candidates = list(db.execute(select(ToolCall.id, ToolCall.product_id).where(
             ToolCall.tool_name == "vk_inbox", ToolCall.operation == OP, ToolCall.status == "queued")
