@@ -270,6 +270,7 @@ def vk_page(product_id: UUID, request: Request, done: str = "", error: str = "",
             f'<a class="btn ghost small" href="/studio/products/{product_id}/vk/settings">'
             '⚙ Настройки ВКонтакте</a>'
         )
+        current += (f'<a class="btn secondary small" href="/studio/products/{product_id}/vk/wall">Стена ВКонтакте</a>')
         if photo_access_state(db, channel) == "consent_required":
             current += (
                 '<p class="sg-footnote">VK запросил дополнительный доступ для публикаций с фото.</p>'
@@ -925,6 +926,76 @@ async def vk_check_photo(product_id: UUID, db: Session = Depends(get_db),
     return RedirectResponse(
         f"/studio/products/{product_id}/vk/settings?done=photo_checked", status_code=303,
     )
+
+
+@router.get("/studio/products/{product_id}/vk/wall", response_class=HTMLResponse)
+async def vk_wall_page(product_id: UUID, request: Request, offset: int = 0, result: str = "",
+                       db: Session = Depends(get_db), settings=Depends(get_settings)):
+    from app.vk_wall import list_wall
+    product = _owner_product(db, product_id)
+    main_url = f"/studio/products/{product_id}/vk"
+    notices = {"confirmed": "VK подтвердил операцию. Список обновлён.",
+               "unknown": "VK не подтвердил результат. Проверьте стену, не повторяйте операцию вслепую.",
+               "rejected": "Операция не выполнена: проверьте права и актуальность публикации."}
+    body = '<section class="sg-surface"><h2>Публикации сообщества</h2>'
+    if result in notices:
+        body += f'<p role="status">{esc(notices[result])}</p>'
+    try:
+        channel, rows, total = await list_wall(db, settings, product_id, offset=offset)
+        body += '<p>Просмотр фактической стены VK. Изменения требуют подтверждения.</p>'
+        for row in rows:
+            form = ""
+            hidden = (f'<input type="hidden" name="connection_id" value="{channel.id}">'
+                      f'<input type="hidden" name="post_id" value="{row["id"]}">'
+                      f'<input type="hidden" name="revision" value="{row["revision"]}">')
+            action_url = main_url + "/wall/change"
+            confirm = ('<label><input type="checkbox" name="confirmed" value="yes" required> '
+                       'Подтверждаю изменение во ВКонтакте</label>')
+            if row["editable"]:
+                form += (f'<details><summary>Редактировать текст</summary><form method="post" action="{action_url}">'
+                         + hidden + '<input type="hidden" name="action" value="edit">'
+                         + f'<textarea name="message" maxlength="16000" required>{esc(row["text"])}</textarea>'
+                         + confirm + '<button class="btn secondary" type="submit">Сохранить текст</button></form></details>')
+            if row["deletable"]:
+                form += (f'<details><summary>Удалить публикацию</summary><form method="post" action="{action_url}">'
+                         + hidden + '<input type="hidden" name="action" value="delete">'
+                         + '<p>Публикация будет удалена из VK.</p>' + confirm
+                         + '<button class="btn secondary" type="submit">Удалить из VK</button></form></details>')
+            body += (f'<article><h3>Пост №{row["id"]}</h3><p>{esc(row["text"] or "Пост без текста")}</p>'
+                     f'<a href="https://vk.com/wall-{channel.account_id}_{row["id"]}" target="_blank" rel="noopener noreferrer">Открыть в VK</a>'
+                     + form + '</article>')
+        if not rows:
+            body += '<p>Нет публикаций на этой странице.</p>'
+        if offset > 0:
+            body += f'<a class="btn secondary" href="{main_url}/wall?offset={max(0, offset - 20)}">Назад</a>'
+        if len(rows) == 20 and (total is None or total > offset + 20) and offset < 10000:
+            body += f'<a class="btn secondary" href="{main_url}/wall?offset={offset + 20}">Далее</a>'
+    except (ValueError, OSError, TypeError, RuntimeError):
+        body += '<p>VK не подтвердил чтение стены. Проверьте подключение и повторите попытку.</p>'
+    body += '</section>'
+    return HTMLResponse(studio_page_shell(product, active="channels", title="Стена ВКонтакте",
+        subtitle="Публикации подключённого сообщества", body=body,
+        actions=f'<a class="btn ghost" href="{main_url}">← К публикациям VK</a>'),
+        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "same-origin"})
+
+
+@router.post("/studio/products/{product_id}/vk/wall/change")
+async def vk_wall_change(product_id: UUID, request: Request, db: Session = Depends(get_db),
+                         settings=Depends(get_settings)):
+    from app.vk_wall import change_wall
+    _owner_product(db, product_id)
+    fields = await _studio_form(request)
+    result = "rejected"
+    if fields.get("confirmed") == "yes":
+        try:
+            result = await change_wall(db, settings, product_id,
+                UUID(fields.get("connection_id", "")), int(fields.get("post_id", "")),
+                fields.get("revision", ""), fields.get("action", ""), fields.get("message", ""))
+        except (ValueError, OSError, TypeError, RuntimeError):
+            pass
+    db.rollback()
+    return RedirectResponse(f"/studio/products/{product_id}/vk/wall?result={result}", status_code=303,
+                            headers={"Cache-Control": "no-store"})
 
 
 @router.post("/studio/products/{product_id}/vk/schedule")
