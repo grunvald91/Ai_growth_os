@@ -263,6 +263,50 @@ async def begin_community_oauth(settings, product_id, reference, *, owner_login=
     return "https://oauth.vk.com/authorize?" + query, cookie
 
 
+def begin_photo_oauth(settings, channel, *, owner_login):
+    """Classic user Authorization Code Flow; never replace the wall key."""
+    if not owner_login:
+        raise ValueError("Необходим вход в ServGo")
+    app_id, secret = community_oauth_config(settings)
+    state = secrets.token_urlsafe(32)
+    payload = {"kind": "photo_oauth", "state": state,
+               "product_id": str(channel.product_id), "connection_id": str(channel.id),
+               "group_id": group_id(channel.account_id), "owner_login": owner_login,
+               "redirect_uri": community_oauth_redirect(settings),
+               "app_fingerprint": hashlib.sha256((app_id + ":" + secret).encode()).hexdigest()}
+    query = urlencode({"client_id": app_id, "redirect_uri": payload["redirect_uri"],
+                       "response_type": "code", "scope": "photos,wall,groups",
+                       "display": "page", "v": "5.199", "state": state})
+    return "https://oauth.vk.com/authorize?" + query, _seal_discovery(settings, payload)
+
+
+def read_photo_oauth_cookie(settings, cookie, state):
+    data = _open_discovery(settings, cookie, "photo_oauth")
+    if not isinstance(state, str) or not secrets.compare_digest(data["state"], state):
+        raise ValueError("Состояние OAuth не совпало")
+    return data
+
+
+async def finish_photo_oauth(db, settings, payload, code):
+    if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{5,4000}", code):
+        raise ValueError("VK не предоставил код авторизации пользователя")
+    product_id = UUID(payload["product_id"])
+    channel = connected(db, product_id)
+    if not channel or str(channel.id) != payload["connection_id"] or channel.account_id != payload["group_id"]:
+        raise ValueError("Подключённое сообщество изменилось")
+    result = await _legacy_oauth_token(settings, code=code)
+    token = result.get("access_token")
+    if not isinstance(token, str) or not token or not str(result.get("user_id", "")).isdigit():
+        raise ValueError("VK не предоставил пользовательский ключ API")
+    lifetime = result.get("expires_in")
+    if type(lifetime) is not int or lifetime < 0:
+        raise ValueError("VK не подтвердил срок действия ключа")
+    deadline = None if lifetime == 0 else expiry(lifetime)
+    return await connect_photo_user_key(db, settings, product_id, token,
+                                        auth_type="user_oauth", expires_at=deadline,
+                                        expected_connection_id=channel.id)
+
+
 def read_community_oauth_cookie(settings, cookie, state):
     if not cookie or not isinstance(cookie, str) or len(cookie) > 12000:
         raise ValueError("Подключение VK истекло. Попробуйте заново")
@@ -336,9 +380,14 @@ def _open_discovery(settings, value, kind):
         with store.locked():
             data = json.loads(store.cipher().decrypt(value.encode("ascii"), ttl=OAUTH_TTL))
         app_id, secret = community_oauth_config(settings)
-        fingerprint = hashlib.sha256((app_id + ":" + secret + ":" + client_id(settings)).encode()).hexdigest()
+        if kind == "photo_oauth":
+            fingerprint = hashlib.sha256((app_id + ":" + secret).encode()).hexdigest()
+            expected_redirect = community_oauth_redirect(settings)
+        else:
+            fingerprint = hashlib.sha256((app_id + ":" + secret + ":" + client_id(settings)).encode()).hexdigest()
+            expected_redirect = redirect_uri(settings)
         if (not isinstance(data, dict) or data.get("kind") != kind
-                or data.get("redirect_uri") != redirect_uri(settings)
+                or data.get("redirect_uri") != expected_redirect
                 or data.get("app_fingerprint") != fingerprint):
             raise ValueError("invalid")
         UUID(data["product_id"])
@@ -569,14 +618,15 @@ def photo_upload_connection(db, product_id, group):
     return None
 
 
-async def connect_photo_user_key(db, settings, product_id, token, *, adapter=None):
+async def connect_photo_user_key(db, settings, product_id, token, *, adapter=None,
+                                 auth_type="user_api_token", expires_at=None, expected_connection_id=None):
     """Verify actual USER admin and upload permission without publishing a post.
 
     Keep this credential separate from the community wall and comment tokens.
-    Only accept an owner-supplied credential from their own official VK app.
+    Accept only verified user credentials; manual or server-side OAuth.
     """
     channel = connected(db, product_id)
-    if channel is None:
+    if channel is None or (expected_connection_id is not None and channel.id != expected_connection_id):
         raise ValueError("Сначала подключите сообщество для публикаций")
     if (not isinstance(token, str) or not token or len(token) > 8000
             or any(ord(ch) < 33 for ch in token) or token.startswith("vk2.a.")):
@@ -616,7 +666,7 @@ async def connect_photo_user_key(db, settings, product_id, token, *, adapter=Non
     if product is None:
         raise LookupError("Компания не найдена")
     current = connected(db, product_id)
-    if current is None or current.account_id != channel.account_id:
+    if current is None or current.id != channel.id or current.account_id != channel.account_id:
         raise ValueError("Подключённое сообщество изменилось")
     if db.scalar(select(Publication.id).where(
         Publication.product_id == product_id, Publication.channel == "vk",
@@ -632,7 +682,7 @@ async def connect_photo_user_key(db, settings, product_id, token, *, adapter=Non
         title="Пользовательский доступ VK к фотографиям",
         status=ArtifactStatus.APPROVED,
         content=json.dumps({"group_id": channel.account_id,
-                            "auth_type": "user_api_token"}, ensure_ascii=False),
+                            "auth_type": auth_type, "expires_at": expires_at}, ensure_ascii=False),
     )
     db.add(row)
     db.flush()
@@ -652,7 +702,7 @@ async def photo_token_for_connected_group(db, settings, channel, group, adapter,
     VK ID (vk2.a) is not a proven replacement for legacy VK API user tokens.
     Only use another credential bound to the SAME tenant and SAME community;
     verify that the user can administer the group. Never send that user token
-    to the upload URL or use it for the final wall.post call.
+    to the upload URL; the final wall.post uses the verified uploader.
     """
     if not channel.is_community_token:
         return wall_token
@@ -660,6 +710,9 @@ async def photo_token_for_connected_group(db, settings, channel, group, adapter,
     if independent is not None:
         from app.content.vk_photo_upload import VKPhotoUploadError
         try:
+            info = json.loads(independent.content)
+            if info.get("expires_at") and datetime.fromisoformat(info["expires_at"]) <= datetime.now(timezone.utc):
+                raise ValueError("Истёк срок действия ключа")
             user_token = VKStore(settings.products_root).load_token(independent.id)
             await adapter.manager(group, user_token)
             return user_token
