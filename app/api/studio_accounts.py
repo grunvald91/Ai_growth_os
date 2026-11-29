@@ -279,7 +279,7 @@ def _identity_html(*, connected: bool = False, linked: bool = False, error: str 
     if connected and linked:
         form = ('<form method="post" action="/studio/identity/disconnect" class="sg-link-form">'
                 '<button type="submit" class="sg-link-revoke">Отвязать профиль Growth</button></form>')
-    content = ('<!doctype html><html lang="ru"><head><meta charset="utf-8">'
+    content = ('<!doctype html><html lang="ru"><head><link rel="icon" type="image/svg+xml" href="/studio/assets/servgo.svg"><meta charset="utf-8">'
                '<meta name="viewport" content="width=device-width,initial-scale=1">'
                '<title>Единый профиль · ServGo</title>'
                '<style>'
