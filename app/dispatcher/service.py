@@ -1154,6 +1154,11 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
     card.confirmation_state = "confirmed" if accept else "declined"
     card.decided_at = datetime.now(timezone.utc)
     card.blocks = [({**b, "state": card.confirmation_state} if b.get("type") == "confirm" else b) for b in card.blocks]
+    if accept and capability_id == "resume_mail_search":
+        from app.dispatcher.mail_search import recovery_chip
+        recovery = recovery_chip(stored.get("job_id"))
+        if recovery is not None:
+            card.blocks = clean_blocks([*card.blocks, recovery])
     if accept and capability_id == "start_mail_search":
         # Persist the exact read-only recovery action in the approved card
         # before the network call. Even a crash before the reply is stored

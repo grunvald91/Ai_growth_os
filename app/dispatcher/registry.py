@@ -104,6 +104,10 @@ class MailSearchParams(_Params):
     provider: Literal["exa", "2gis", "yandex"]
 
 
+class MailSearchResumeParams(_Params):
+    job_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
 class MailSearchProgressParams(_Params):
     job_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
@@ -534,6 +538,10 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
                "Расходует квоту и может использовать ИИ; отдельное подтверждение обязательно. "
                "Не добавляет адресатов в кампанию, не генерирует и не отправляет письма.",
                ToolOperation.RESEARCH, Cost.PAID, MailSearchParams, always_confirm=True),
+    Capability("resume_mail_search", "Возобновить существующий поиск Mail",
+               "Только известный job_id прерванного, ошибочного, заблокированного или отменённого поиска ServGo. "
+               "Сохраняет результаты, требует отдельного подтверждения расхода квоты. Не создаёт новый поиск.",
+               ToolOperation.RESEARCH, Cost.PAID, MailSearchResumeParams, always_confirm=True),
     Capability("show_mail_search", "Проверить прогресс поиска Mail",
                "Прочитать сохранённые агрегаты поиска ServGo, по ID задания или последнему поиску. "
                "Только для владельца платформы, без адресов, персональных данных и повторного запуска.",

@@ -80,3 +80,41 @@ async def test_mail_search_confirmation_receipt_survives_interrupted_handler(db,
     chips = [i for b in replay["messages"][0]["blocks"] if b["type"] == "chips" for i in b["items"]]
     assert any(i["capability"] == "show_mail_search" and i["params"] == {"job_id": calls[0]} for i in chips)
     assert next(b for b in replay["messages"][0]["blocks"] if b["type"] == "confirm")["state"] == "confirmed"
+
+
+@pytest.mark.asyncio
+async def test_resume_mail_search_exact_job_confirmation_and_recovery(db,monkeypatch):
+    import json
+    p = Product(name="ServGo",slug="servgo")
+    db.add(p)
+    db.commit()
+    ctx = Context(db=db,product=p,account="servgo:7",settings=Settings(_env_file=None,servgo_internal_key="k"*40))
+    jid = "a"*32
+    calls = []
+    def handler(req):
+        calls.append(req)
+        assert req.url.params["job_id"] == jid and req.url.params["user_id"] == "7"
+        if req.url.path.endswith("resume-preview"):
+            return httpx.Response(200,json={"id":jid,"status":"interrupted","provider":"exa",
+                "want":5,"found":3,"ready":2,"revision":"b"*64})
+        if req.method == "POST":
+            body = json.loads(req.content)
+            assert body["revision"] == "b"*64
+            return httpx.Response(200,json={"id":jid,"request_id":body["request_id"],"resumed":True})
+        return httpx.Response(200,json={"available":True,"job":{"id":jid,"provider":"exa",
+            "status":"interrupted","want":5,"found":3,"with_email":2,"fit":2,"ready":2}})
+    monkeypatch.setattr(access,"_transport",httpx.MockTransport(handler))
+    result,_,_ = await service.act(ctx,"show_mail_search",{"job_id":jid})
+    chip = next(i for b in result.blocks if b["type"]=="chips" for i in b["items"] if i["capability"]=="resume_mail_search")
+    prepared = await service.handle_message(db,ctx,None,text="",client_key="resume-mail",mode="chip",chip=chip)
+    card = next(b for b in prepared["messages"][-1]["blocks"] if b["type"]=="confirm")
+    assert len(calls)==2 and all(r.method=="GET" for r in calls)
+    await service.confirm(db,ctx,card["confirmation_id"],accept=True)
+    assert len(calls)==3 and calls[-1].method=="POST"
+    replay = await service.confirm(db,ctx,card["confirmation_id"],accept=True)
+    assert replay["replayed"] and len(calls)==3
+    assert any(i["capability"]=="show_mail_search" and i["params"]=={"job_id":jid}
+               for b in replay["messages"][0]["blocks"] if b["type"]=="chips" for i in b["items"])
+    ctx.account = "local-owner"
+    assert not (await service.act(ctx,"resume_mail_search",{"job_id":jid}))[0].ok
+    assert len(calls)==3

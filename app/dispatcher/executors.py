@@ -998,3 +998,6 @@ EXECUTORS["show_mail_campaign_import"] = mail_campaign_chain.show_result
 
 EXECUTORS["list_mail_campaigns"] = mail_preparation.list_existing_campaigns
 EXECUTORS["open_mail_campaign"] = mail_preparation.open_campaign
+
+DESCRIBERS["resume_mail_search"] = mail_search.describe_resume
+CONFIRMERS["resume_mail_search"] = mail_search.confirm_resume
