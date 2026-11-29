@@ -562,7 +562,12 @@ async def test_vk_booking_status_only_notifies_consented_actual_status_once(db, 
     db.commit()
     assert not await vs.poll_offer(db, settings, row.id, product.id, adapter=api)
     assert api.calls.count("messages.send") == 1
-    assert vs.dialog_statuses(db, settings, product.id, channel.id, 42)[0]["state"] == "prepayment_confirmed"
+    row.response_data = {**row.response_data, "last_checked": "2000-01-01T00:00:00+00:00"}
+    db.commit()
+    monkeypatch.setattr(vs, "fetch_status", lambda *args: {"business_id":17,"state":"confirmed","notify":False})
+    assert not await vs.poll_offer(db, settings, row.id, product.id, adapter=api)
+    assert "delivery" not in row.response_data
+    assert vs.dialog_statuses(db, settings, product.id, channel.id, 42)[0]["state"] == "confirmed"
     assert not vs.dialog_statuses(db, settings, product.id, channel.id, 43)
 
 
@@ -611,6 +616,13 @@ async def test_vk_auto_faq_opt_in_duplicate_and_handoff(db, tmp_path, monkeypatc
     assert await af.process(db, settings, row.id, product.id, adapter=api)
     assert not await af.process(db, settings, row.id, product.id, adapter=api)
     assert api.calls.count("messages.send") == 1
+    assert row.response_data["claim_day"] == datetime.now(timezone.utc).date().isoformat()
+    # A rejected attempt must not refund a quota claim.
+    assert row.response_data["model_claim"] is False
+    old_event = event(99)
+    old_event["object"]["message"]["date"] = stamp - 120
+    cb.verified_event(db, settings, product.id, channel.id, old_event)
+    assert not list(db.scalars(select(ToolCall).where(ToolCall.operation==af.OP, ToolCall.status=="queued")))
     cb.verified_event(db, settings, product.id, channel.id, event(3))
     row = db.scalar(select(ToolCall).where(ToolCall.operation==af.OP, ToolCall.status=="queued"))
     api = ReplyAPI(3, "Сколько стоит запись?")
