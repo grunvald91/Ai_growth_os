@@ -23,7 +23,7 @@ from app.models.domain import Artifact, Publication
 from app.vk_service import platform_service_token, group_app_verified
 from app.social_vk import (
     OAUTH_COOKIE, OAUTH_PATH, VKStore, approved_posts, begin_oauth,
-    cancel, connected, connect_community, connect_photo_user_key,
+    cancel, connected, connected_options, connect_community, connect_photo_user_key,
     photo_upload_connection, finish_oauth, read_oauth_cookie, schedule,
     community_reference, resolve_community, resolve_publisher_community, verify_community_key, VKKeyVerificationError, client_id, redirect_uri,
     GROUP_OAUTH_COOKIE, GROUP_OAUTH_PATH, community_oauth_config,
@@ -281,6 +281,17 @@ def vk_page(product_id: UUID, request: Request, done: str = "", error: str = "",
             '⚙ Настройки ВКонтакте</a>'
         )
         current += (f'<a class="btn secondary small" href="/studio/products/{product_id}/vk/wall">Стена ВКонтакте</a>')
+        options_vk = connected_options(db, product_id)
+        current += '<p>Подключённые сообщества для публикаций: ' + ", ".join(
+            esc(ch.account_name) + " (ID " + esc(ch.account_id) + ")" for ch in options_vk) + '</p>'
+        if _can_begin_community_oauth(settings, request):
+            try:
+                client_id(settings)
+                current += (f'<form method="post" action="/studio/products/{product_id}/vk/group-discover">'
+                            '<input type="hidden" name="additional" value="yes">'
+                            '<button class="btn secondary" type="submit">Добавить сообщество VK</button></form>')
+            except ValueError:
+                pass
         if photo_access_state(db, channel) == "consent_required":
             current += (
                 '<p class="sg-footnote">VK запросил дополнительный доступ для публикаций с фото.</p>'
@@ -409,7 +420,9 @@ async def vk_group_discover(product_id: UUID, request: Request,
         return RedirectResponse(
             f"/studio/products/{product_id}/vk?error=group_oauth_not_configured", status_code=303)
     try:
-        url, cookie = begin_admin_group_discovery(settings, product_id, owner_login=login)
+        fields = await _studio_form(request)
+        url, cookie = begin_admin_group_discovery(settings, product_id, owner_login=login,
+                                                 additional=fields.get("additional") == "yes")
     except ValueError:
         return RedirectResponse(
             f"/studio/products/{product_id}/vk?error=group_oauth_input", status_code=303)
@@ -433,7 +446,7 @@ def _check_discovery_owner(db, settings, request, payload):
     return _owner_product(db, UUID(payload["product_id"]))
 
 
-def _group_picker_page(product, groups):
+def _group_picker_page(product, groups, *, additional=False):
     product_id = product.id
     options = "".join(
         f'<option value="{esc(ticket)}">{esc(name)} · ID {esc(gid)}</option>'
@@ -441,6 +454,7 @@ def _group_picker_page(product, groups):
     form = (f'<form method="post" action="/studio/products/{product_id}/vk/group-connect" '
             f'class="sg-fields sg-compact-form"><label class="sg-field">Сообщество '
             f'<select name="selection_ticket" required>{options}</select></label>'
+            f'<input type="hidden" name="additional" value="{"yes" if additional else "no"}">'
             '<button class="btn primary" type="submit">Подтвердить доступ сообщества</button></form>'
             if options else '<p>VK не вернул сообществ, где вы администратор.</p>')
     body = (f'<section class="sg-surface"><h2>Выберите сообщество ВКонтакте</h2>{form}'
@@ -461,13 +475,14 @@ async def vk_group_connect(product_id: UUID, request: Request,
     try:
         login = getattr(request.state, "studio_login", None)
         reference = fields.get("community_link", "")
+        additional = fields.get("additional") == "yes"
         if fields.get("selection_ticket"):
             if not login:
                 raise ValueError("Необходим вход в ServGo")
             reference = read_admin_group_selection(settings, fields["selection_ticket"],
-                                                   product_id, login)
+                                                   product_id, login, additional=additional)
         url, cookie = await begin_community_oauth(
-            settings, product_id, reference, owner_login=login)
+            settings, product_id, reference, owner_login=login, additional=additional)
     except ValueError:
         return RedirectResponse(
             f"/studio/products/{product_id}/vk?error=group_oauth_input", status_code=303)
@@ -518,6 +533,14 @@ async def vk_group_callback(request: Request, state: str = "", code: str = "",
             raise ValueError("Подключение отменено во ВКонтакте")
         row = await finish_community_oauth(db, settings, payload, code)
         result = "connected_via_vk"
+        primary = connected(db, row.product_id)
+        if primary and primary.id != row.id:
+            # Additional communities are publishing destinations. Preserve the
+            # primary community comment channel and callback configuration.
+            response = RedirectResponse(f"/studio/products/{row.product_id}/vk?done=connected_via_vk",
+                status_code=303, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+            response.delete_cookie(GROUP_OAUTH_COOKIE, path=GROUP_OAUTH_PATH)
+            return response
         try:
             await assess_photo_access(db, settings, row.product_id)
         except (ValueError, LookupError, OSError, TypeError):
@@ -667,7 +690,7 @@ async def vk_callback(request: Request, state: str = "", code: str = "", device_
             if error:
                 raise ValueError("Подключение отменено во ВКонтакте")
             groups = await list_admin_communities(settings, discovery, code, device_id)
-            response = _group_picker_page(product, groups)
+            response = _group_picker_page(product, groups, additional=bool(discovery.get("additional")))
             response.delete_cookie(OAUTH_COOKIE, path=OAUTH_PATH)
             return response
         data = read_oauth_cookie(settings, cookie, state)
@@ -985,7 +1008,8 @@ def vk_publish_source(product_id: UUID, source_id: UUID, request: Request,
             options = "".join(f'<option value="{m}">{labels[m]}</option>' for m in choices)
             body += (f'<form method="post" action="{base}/publish/{source.id}" class="sg-fields">'
                      f'<label class="sg-field">Сообщество<select name="connection_id" required>'
-                     f'<option value="{channel.id}">{esc(channel.account_name)} · ID {esc(channel.account_id)}</option></select></label>'
+                     + "".join(f'<option value="{ch.id}">{esc(ch.account_name)} · ID {esc(ch.account_id)}</option>' for ch in connected_options(db, product_id))
+                     + '</select></label>'
                      f'<label class="sg-field">Формат<select name="media_mode">{options}</select></label>'
                      f'<input type="hidden" name="source_digest" value="{source_fingerprint(source)}">'
                      f'<input type="hidden" name="file_hash" value="{digest}">'
