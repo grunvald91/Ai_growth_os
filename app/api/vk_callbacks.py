@@ -50,6 +50,21 @@ async def setup(product_id: UUID, request: Request,
                             status_code=303, headers={"Cache-Control": "no-store"})
 
 
+@studio_router.get("/studio/products/{product_id}/vk/inbox/all/events")
+def all_inbox_events(product_id: UUID, request: Request, group_offset: int = 0,
+                     db: Session = Depends(get_db), settings=Depends(get_settings)):
+    from app.vk_callbacks import combined_message_state
+    _owner_product(db, product_id)
+    scope = getattr(request.state, "studio_product_ids", None)
+    if scope is not None and str(product_id) not in scope:
+        raise HTTPException(404, "Компания не найдена")
+    try:
+        state = combined_message_state(db, settings, product_id, group_offset)
+    except ValueError:
+        raise HTTPException(422, "Некорректная страница") from None
+    return JSONResponse(state, headers={"Cache-Control": "private, no-store"})
+
+
 @studio_router.get("/studio/products/{product_id}/vk/inbox/{connection_id}/events")
 def inbox_events(product_id: UUID, connection_id: UUID, request: Request,
                  db: Session = Depends(get_db), settings=Depends(get_settings)):
