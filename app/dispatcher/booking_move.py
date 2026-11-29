@@ -80,7 +80,9 @@ async def list_booking_moves(ctx:Context,params):
         v=page.bookings[0]
         if v.status in ("pending","confirmed"):
             blocks.append({"type":"chips","items":[{"label":"Подготовить отмену записи",
-                "capability":"cancel_booking","params":{"booking_id":str(v.booking_id)}}]})
+                "capability":"cancel_booking","params":{"booking_id":str(v.booking_id)}},
+                {"label":"Заменить услугу","capability":"find_booking_options",
+                 "params":{"replacement_booking_id":str(v.booking_id)}}]})
         blocks.append(links_block(ctx,"schedule"))
         if v.status not in ("pending","confirmed"):
             return Outcome(f"Запись №{v.booking_id} имеет статус {v.status}. Изменение здесь недоступно.",blocks=blocks)
