@@ -538,8 +538,13 @@ async def vk_group_callback(request: Request, state: str = "", code: str = "",
         result = "connected_via_vk"
         primary = connected(db, row.product_id)
         if primary and primary.id != row.id:
-            # Additional communities are publishing destinations. Preserve the
-            # primary community comment channel and callback configuration.
+            # Additional communities have their own webhook, but keep the
+            # primary comment channel untouched.
+            from app.vk_callbacks import setup_callback
+            try:
+                await setup_callback(db, settings, row.product_id, connection_id=row.id)
+            except (ValueError, LookupError, OSError, TypeError):
+                db.rollback()
             response = RedirectResponse(f"/studio/products/{row.product_id}/vk?done=connected_via_vk",
                 status_code=303, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
             response.delete_cookie(GROUP_OAUTH_COOKIE, path=GROUP_OAUTH_PATH)
@@ -1072,11 +1077,49 @@ async def vk_publish_source_submit(product_id: UUID, source_id: UUID, request: R
     return RedirectResponse(base + "?done=scheduled", status_code=303)
 
 
+VK_INBOX_REFRESH_SCRIPT = r"""<script>
+(() => {
+  const status = document.getElementById("vk-inbox-events");
+  if (!status) return;
+  const refresh = document.getElementById("vk-inbox-refresh");
+  const draft = document.querySelector('textarea[name="message"]');
+  let busy = false, changed = false, submitting = false;
+  const safeToReload = () => !submitting && !document.hidden &&
+      (!draft || !draft.value.trim()) &&
+      !["TEXTAREA", "INPUT", "SELECT", "BUTTON"].includes(document.activeElement?.tagName);
+  document.addEventListener("submit", () => { submitting = true; }, true);
+  refresh.addEventListener("click", () => {
+    if (!draft || !draft.value.trim() || window.confirm("Черновик ответа будет потерян. Обновить?"))
+      window.location.reload();
+  });
+  const check = async () => {
+    if (busy || submitting || document.hidden) return;
+    busy = true;
+    try {
+      const response = await fetch(status.dataset.url, {credentials: "same-origin", cache: "no-store"});
+      if (response.ok) {
+        const data = await response.json();
+        if (data.ready && data.revision !== status.dataset.revision) changed = true;
+      }
+      if (changed) {
+        status.hidden = false;
+        if (status.dataset.auto === "1" && safeToReload()) window.location.reload();
+      }
+    } catch (_) { /* Keep manual refresh available on transient failures. */ }
+    finally { busy = false; }
+  };
+  window.setInterval(check, 10000);
+  document.addEventListener("visibilitychange", check);
+})();
+</script>"""
+
+
 @router.get("/studio/products/{product_id}/vk/inbox", response_class=HTMLResponse)
 async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID | None = None,
                         peer_id: int | None = None, offset: int = 0, result: str = "",
                         db: Session = Depends(get_db), settings=Depends(get_settings)):
     from app.vk_inbox import conversations, history, reply_ticket, PAGE_SIZE, MAX_OFFSET, MAX_REPLY
+    from app.vk_callbacks import callback_state
     product = _owner_product(db, product_id)
     scope = getattr(request.state, "studio_product_ids", None)
     if scope is not None and str(product_id) not in scope:
@@ -1090,7 +1133,9 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
     body = '<section class="sg-surface"><h2>Сообщения клиентов</h2>'
     notices = {"sent": "VK подтвердил отправку ответа.",
                "unknown": "Результат отправки неизвестен. Проверьте переписку, не отправляйте тот же ответ повторно.",
-               "rejected": "Ответ не отправлен: проверьте доступ, текст и актуальность диалога."}
+               "rejected": "Ответ не отправлен: проверьте доступ, текст и актуальность диалога.",
+               "events_ready": "VK подтвердил подписку на новые сообщения.",
+               "events_unavailable": "VK пока не подтвердил события сообщений. Проверьте права и доступность Callback API."}
     if result in notices:
         body += f'<p role="status">{esc(notices[result])}</p>'
     if not selected:
@@ -1103,6 +1148,14 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
                  f'<select name="connection_id">{choices}</select></label>'
                  '<button type="submit" class="btn secondary">Открыть сообщения</button></form>')
         here = f"{inbox}?connection_id={selected.id}"
+        event_state = callback_state(settings, selected)
+        events_base = f"{inbox}/{selected.id}"
+        if event_state.get("messages_ready"):
+            body += '<p class="sg-footnote">Новые сообщения: автоматическое обновление включено.</p>'
+        else:
+            body += (f'<form method="post" action="{events_base}/setup">'
+                     '<p>Автоматическое получение событий сообщений пока не подтверждено.</p>'
+                     '<button type="submit" class="btn secondary">Подключить события сообщений</button></form>')
         if peer_id is not None:
             body += f'<p><a class="btn ghost" href="{here}">← Все диалоги</a></p>'
         body += '<p class="sg-footnote">Чтение непосредственно из VK, без сохранения переписки в ServGo и без отметки о прочтении. Пока только личные диалоги.</p>'
@@ -1140,6 +1193,13 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
             raise HTTPException(404, "Диалог не найден") from None
         except (ValueError, OSError, RuntimeError, TypeError, KeyError):
             body += '<p role="alert">VK не подтвердил чтение сообщений. Проверьте доступ к сообщениям сообщества и повторите запрос.</p>'
+        if event_state.get("messages_ready"):
+            body += (f'<div id="vk-inbox-events" data-url="{events_base}/events" '
+                     f'data-revision="{esc(event_state.get("message_revision", ""))}" '
+                     f'data-auto="{1 if offset == 0 and result != "unknown" else 0}" hidden>'
+                     '<p role="status">Поступили новые сообщения. Обновите переписку, когда закончите ввод ответа.</p>'
+                     '<button type="button" class="btn secondary" id="vk-inbox-refresh">Обновить</button></div>'
+                     + VK_INBOX_REFRESH_SCRIPT)
         body += '<p>Автоматические ответы пока не включены.</p>'
     body += '</section>'
     return HTMLResponse(studio_page_shell(product, active="channels", title="Сообщения ВКонтакте",
