@@ -35,7 +35,7 @@ class API:
             return {"count": 1, "items": [{"conversation": {"peer": peer, "unread_count": 1},
                                           "last_message": message}]}
         if method == "messages.getConversationsById":
-            return {"count": 1, "items": [{"peer": peer}]}
+            return {"count": 1, "items": [{"peer": peer, "can_write": {"allowed": True}}]}
         if method == "messages.getHistory":
             return {"count": 1, "items": [message]}
         raise AssertionError(method)
@@ -113,3 +113,72 @@ async def test_vk_inbox_page_escapes_private_text_and_restricts_tenant(db, tmp_p
         await vk_inbox_page(product.id, SimpleNamespace(state=SimpleNamespace(studio_product_ids=[str(uuid4())])),
                             connection_id=channel.id, db=db, settings=settings)
     assert exc.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_vk_reply_is_bound_to_dialog_and_is_single_use(db, tmp_path):
+    from app.models.domain import ToolCall
+    settings = Settings(products_root=tmp_path)
+    product = company(db, "vk-inbox-reply")
+    channel = connect_community(db, settings, product.id, "123", "key-123")
+    class ReplyAPI(API):
+        async def call(self, method, token, **params):
+            if method == "messages.send":
+                self.calls.append(method)
+                assert token == "key-123" and params["group_id"] == 123
+                assert params["peer_id"] == 42 and params["message"] == "private reply"
+                assert 0 < params["random_id"] < 2**31
+                return 77
+            return await super().call(method, token, **params)
+    api = ReplyAPI()
+    ticket = vk_inbox.reply_ticket(settings, product.id, channel.id, 42, "owner")
+    with pytest.raises(ValueError):
+        await vk_inbox.send_reply(db, settings, product.id, channel.id, 43, "owner", ticket,
+                                  "private reply", adapter=api)
+    with pytest.raises(ValueError):
+        await vk_inbox.send_reply(db, settings, product.id, channel.id, 42, "other-login", ticket,
+                                  "private reply", adapter=api)
+    assert not api.calls
+    assert await vk_inbox.send_reply(db, settings, product.id, channel.id, 42, "owner", ticket,
+                                     "private reply", adapter=api) == "sent"
+    assert await vk_inbox.send_reply(db, settings, product.id, channel.id, 42, "owner", ticket,
+                                     "private reply", adapter=api) == "sent"
+    assert api.calls.count("messages.send") == 1
+    from sqlalchemy import select
+    row = db.scalar(select(ToolCall).where(ToolCall.product_id == product.id,
+                                            ToolCall.tool_name == "vk_inbox"))
+    assert row.status == "executed"
+    assert row.request_data == {"connection_id": str(channel.id)}
+    assert row.response_data is None and row.error is None
+
+
+@pytest.mark.asyncio
+async def test_vk_reply_unknown_is_not_retried_and_denied_write_never_sends(db, tmp_path):
+    settings = Settings(products_root=tmp_path)
+    product = company(db, "vk-inbox-timeout")
+    channel = connect_community(db, settings, product.id, "123", "key-123")
+    class TimeoutAPI(API):
+        async def call(self, method, token, **params):
+            if method == "messages.send":
+                self.calls.append(method)
+                raise OSError("timeout")
+            return await super().call(method, token, **params)
+    api = TimeoutAPI()
+    ticket = vk_inbox.reply_ticket(settings, product.id, channel.id, 42, "owner")
+    for _ in range(2):
+        assert await vk_inbox.send_reply(db, settings, product.id, channel.id, 42, "owner", ticket,
+                                         "answer", adapter=api) == "unknown"
+    assert api.calls.count("messages.send") == 1
+
+    class DeniedAPI(API):
+        async def call(self, method, token, **params):
+            response = await super().call(method, token, **params)
+            if method == "messages.getConversationsById":
+                response["items"][0]["can_write"]["allowed"] = False
+            return response
+    denied = DeniedAPI()
+    ticket = vk_inbox.reply_ticket(settings, product.id, channel.id, 42, "owner")
+    with pytest.raises(ValueError):
+        await vk_inbox.send_reply(db, settings, product.id, channel.id, 42, "owner", ticket,
+                                  "answer", adapter=denied)
+    assert "messages.send" not in denied.calls
