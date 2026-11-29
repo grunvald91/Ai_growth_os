@@ -1271,7 +1271,7 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
                             label += " · обновление временно недоступно"
                         if offer.get("tracking") == "expired":
                             label += " · срок отслеживания завершён"
-                        delivery = {"sent": "Уведомление доставлено VK", "unknown": "Результат уведомления неизвестен"}.get(offer.get("delivery"), "")
+                        delivery = {"sent": "VK подтвердил отправку уведомления", "unknown": "Результат уведомления неизвестен"}.get(offer.get("delivery"), "")
                         body += f'<p>{esc(offer["day"])} · {esc(label)} {esc(delivery)}</p>'
                     body += '</section>'
                 reviewed = excerpt(rows) if offset == 0 else ""
