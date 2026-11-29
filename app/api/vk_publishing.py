@@ -1259,6 +1259,21 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
                          f'<input type="hidden" name="reply_ticket" value="{esc(ticket)}">'
                          f'<label class="sg-field">Ответ от имени сообщества<textarea name="message" maxlength="{MAX_REPLY}" required></textarea></label>'
                          '<button class="btn primary" type="submit">Отправить ответ</button></form>')
+                from app.vk_booking_status import dialog_statuses, STATUS_TEXT
+                offers = dialog_statuses(db, settings, product_id, selected.id, peer_id)
+                if offers:
+                    body += '<section class="sg-surface"><h3>Статусы предложений записи</h3>'
+                    for offer in offers:
+                        label = STATUS_TEXT.get(offer.get("state"), "Статус ещё не подтверждён")
+                        if offer.get("state") == "not_redeemed":
+                            label = "По предложению ещё нет записи"
+                        if offer.get("tracking") == "unavailable":
+                            label += " · обновление временно недоступно"
+                        if offer.get("tracking") == "expired":
+                            label += " · срок отслеживания завершён"
+                        delivery = {"sent": "Уведомление доставлено VK", "unknown": "Результат уведомления неизвестен"}.get(offer.get("delivery"), "")
+                        body += f'<p>{esc(offer["day"])} · {esc(label)} {esc(delivery)}</p>'
+                    body += '</section>'
                 reviewed = excerpt(rows) if offset == 0 else ""
                 if reviewed and CommentService(db, settings).config(product_id)[0].enabled:
                     draft_ticket = reply_ticket(settings, product_id, selected.id, peer_id, login, kind=DRAFT_KIND, revision=revision)
@@ -1370,7 +1385,7 @@ async def vk_inbox_booking_options(product_id: UUID, request: Request, connectio
                 from app.vk_inbox import history, history_revision, reply_ticket, MAX_REPLY
                 from app.vk_booking_context import booking_context, booking_receipt, verify_booking_receipt, slot_context
                 from app.schedule.source import linked_business_ids
-                from urllib.parse import urlencode
+                from app.vk_booking_status import make_offer, OFFER_KIND
                 try:
                     if not login or not selected_resource or not any(
                             s.resource_id == selected_resource and offer_time in s.times for s in data.slots):
@@ -1391,17 +1406,18 @@ async def vk_inbox_booking_options(product_id: UUID, request: Request, connectio
                     if not messages:
                         raise ValueError("Нет переписки")
                     await verify_booking_receipt(db, settings, product_id, login, receipt)
-                    link = "https://servgo.ru/book/" + str(data.business_id) + "?" + urlencode({
-                        "service": service_id, "employee": selected_resource, "date": day, "time": offer_time})
+                    offer = make_offer(settings, data.business_id, service_id, selected_resource, day, offer_time)
+                    receipt["offer"] = offer
+                    link = offer["url"]
                     message = (f"Можем предложить: {data.services[0].name}, {names[selected_resource]}, "
                                f"{day} в {offer_time} (Москва). Окно пока не забронировано. "
                                "Проверьте актуальную стоимость, условия и подтвердите запись на странице ServGo: " + link)
                     ticket = reply_ticket(settings, product_id, connection_id, peer_id, login,
-                        kind="vk_reviewed_reply", revision=history_revision(messages), booking_receipt=receipt)
+                        kind=OFFER_KIND, revision=history_revision(messages), booking_receipt=receipt)
                     body += (f'<section class="sg-surface"><h3>Предложение клиенту</h3><p>Клиент сам проверит стоимость, введёт контакты и подтвердит запись. До этого окно не зарезервировано.</p>'
                              f'<form method="post" action="{inbox}/reply" class="sg-fields">{hidden}'
                              f'<input type="hidden" name="reply_ticket" value="{esc(ticket)}">'
-                             '<input type="hidden" name="reply_kind" value="vk_reviewed_reply">'
+                             f'<input type="hidden" name="reply_kind" value="{OFFER_KIND}">'
                              f'<label class="sg-field">Сообщение<textarea name="message" required maxlength="{MAX_REPLY}">{esc(message)}</textarea></label>'
                              '<label><input type="checkbox" name="reviewed" value="yes" required> Проверил предложение и переписку.</label>'
                              '<button class="btn primary" type="submit">Отправить предложение клиенту</button></form></section>')
@@ -1489,7 +1505,8 @@ async def vk_inbox_reply(product_id: UUID, request: Request,
         peer_id = int(fields.get("peer_id", ""))
         base += f"?connection_id={connection_id}&peer_id={peer_id}"
         kind = fields.get("reply_kind", "vk_reply")
-        if kind not in {"vk_reply", "vk_reviewed_reply"} or (kind == "vk_reviewed_reply" and fields.get("reviewed") != "yes"):
+        from app.vk_booking_status import OFFER_KIND
+        if kind not in {"vk_reply", "vk_reviewed_reply", OFFER_KIND} or (kind != "vk_reply" and fields.get("reviewed") != "yes"):
             raise ValueError("Ответ не подтверждён")
         login = getattr(request.state, "studio_login", None)
         _, _, revision = _read_ticket(settings, fields.get("reply_ticket", ""), product_id,
