@@ -319,6 +319,102 @@ async def finish_community_oauth(db, settings, payload, code):
                              auth_type="community_oauth")
 
 
+
+def _seal_discovery(settings, payload):
+    store = VKStore(settings.products_root)
+    with store.locked():
+        return store.cipher().encrypt(json.dumps(payload).encode("utf-8")).decode("ascii")
+
+
+def _open_discovery(settings, value, kind):
+    try:
+        if (not isinstance(value, str) or len(value) > 12000
+                or not re.fullmatch(r"[A-Za-z0-9_-]+={0,2}", value)
+                or base64.urlsafe_b64encode(base64.urlsafe_b64decode(value)).decode("ascii") != value):
+            raise ValueError("invalid")
+        store = VKStore(settings.products_root)
+        with store.locked():
+            data = json.loads(store.cipher().decrypt(value.encode("ascii"), ttl=OAUTH_TTL))
+        app_id, secret = community_oauth_config(settings)
+        fingerprint = hashlib.sha256((app_id + ":" + secret).encode()).hexdigest()
+        if (not isinstance(data, dict) or data.get("kind") != kind
+                or data.get("redirect_uri") != community_oauth_redirect(settings)
+                or data.get("app_fingerprint") != fingerprint):
+            raise ValueError("invalid")
+        UUID(data["product_id"])
+        return data
+    except (InvalidToken, OSError, TypeError, ValueError, KeyError, UnicodeError):
+        raise ValueError("Выбор сообщества VK истёк или не подтверждён") from None
+
+
+def begin_admin_group_discovery(settings, product_id, *, owner_login=None):
+    """Authorize a user only to enumerate administrator communities."""
+    app_id, secret = community_oauth_config(settings)
+    state = secrets.token_urlsafe(32)
+    payload = {"kind": "group_discovery", "state": state,
+               "product_id": str(UUID(str(product_id))), "owner_login": owner_login,
+               "redirect_uri": community_oauth_redirect(settings),
+               "app_fingerprint": hashlib.sha256((app_id + ":" + secret).encode()).hexdigest()}
+    query = urlencode({"client_id": app_id, "redirect_uri": payload["redirect_uri"],
+                       "response_type": "code", "scope": "groups", "display": "page",
+                       "v": "5.199", "state": state})
+    return "https://oauth.vk.com/authorize?" + query, _seal_discovery(settings, payload)
+
+
+def read_admin_group_discovery(settings, cookie, state):
+    data = _open_discovery(settings, cookie, "group_discovery")
+    if not isinstance(state, str) or not secrets.compare_digest(data.get("state", ""), state):
+        raise ValueError("Недействительная авторизация VK")
+    return data
+
+
+async def list_admin_communities(settings, payload, code, *, adapter=None):
+    """Discard the transient user token after a bounded, paginated read."""
+    if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{5,4000}", code):
+        raise ValueError("ВКонтакте не предоставил код авторизации")
+    response = await _legacy_oauth_token(settings, code=code)
+    token = response.get("access_token")
+    if not isinstance(token, str) or not token or not response.get("user_id"):
+        raise ValueError("VK не предоставил пользовательский доступ к списку сообществ")
+    adapter = adapter or VKAdapter(CommentGateway(), "vk")
+    groups = {}
+    offset = 0
+    for _ in range(20):
+        try:
+            result = await adapter.call("groups.get", token, filter="admin",
+                                        extended=1, count=100, offset=offset)
+        except ValueError:
+            raise ValueError("VK не предоставил список администрируемых сообществ") from None
+        if (not isinstance(result, dict) or type(result.get("count")) is not int
+                or result["count"] < 0 or not isinstance(result.get("items"), list)
+                or len(result["items"]) > 100):
+            raise ValueError("VK вернул некорректный список сообществ")
+        items = result["items"]
+        for item in items:
+            if not isinstance(item, dict) or type(item.get("id")) is not int:
+                raise ValueError("VK вернул некорректное сообщество")
+            gid = group_id(str(item["id"]))
+            # The API applies filter=admin; reject explicitly contradictory roles.
+            if item.get("is_admin") == 0 or ("admin_level" in item and item["admin_level"] != 3):
+                continue
+            name = str(item.get("name") or ("Сообщество VK #" + gid))[:255]
+            selection = {**payload, "kind": "group_selection", "group_id": gid}
+            groups[gid] = (name, _seal_discovery(settings, selection))
+        offset += len(items)
+        if offset >= result["count"]:
+            return [(gid, name, ticket) for gid, (name, ticket) in groups.items()]
+        if not items:
+            raise ValueError("VK вернул неполный список сообществ")
+    raise ValueError("Слишком много сообществ для автоматического выбора; подключите по ссылке")
+
+
+def read_admin_group_selection(settings, ticket, product_id, owner_login):
+    data = _open_discovery(settings, ticket, "group_selection")
+    if data["product_id"] != str(UUID(str(product_id))) or data.get("owner_login") != owner_login:
+        raise ValueError("Выбор сообщества принадлежит другой организации или пользователю")
+    return group_id(data["group_id"])
+
+
 def begin_oauth(settings, product_id, account_id, *, owner_login=None):
     account_id = community_reference(account_id)
     app_id = client_id(settings)
