@@ -576,3 +576,31 @@ def test_science_v2_explicit_choice_preserves_script_and_approved_legacy(mode, e
     assert requires_science_review(restored) is expected
     assert required_calls(restored) == (15 if expected else 14)
     assert requires_science_review(request.model_copy(update={"science_policy_version": 1}))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["general", "auto"])
+async def test_new_unchecked_science_skips_all_science_calls_and_renders(tmp_path, mode):
+    from app.content.whiteboard.pipeline import WhiteboardPipeline
+    from app.privacy import PrivacyGateway
+    from test_whiteboard import FakePlanner, FakeImages, FakeSpeech, FakeRegions, FakeRenderer
+
+    class ForbiddenReviewer:
+        async def prepare_sources(self, *args, **kwargs):
+            pytest.fail("Unchecked scientific confirmation must not search sources")
+        async def review(self, *args, **kwargs):
+            pytest.fail("Unchecked scientific confirmation must not review facts")
+
+    planner, speech = FakePlanner(), FakeSpeech()
+    pipeline = WhiteboardPipeline(storyboard=planner, images=FakeImages(),
+        speech=speech, regions=FakeRegions(), renderer=FakeRenderer(),
+        sanitizer=PrivacyGateway(), science_reviewer=ForbiddenReviewer())
+    req = science_request(science_policy_version=2, science_mode=mode,
+        source_script="Энергия нагрева увеличивает массу тела.", request_generation=True)
+    output = await pipeline.produce(req, tmp_path/"video.mp4", approval_verified=True)
+    assert output.video_path.is_file() and planner.calls == 1 and speech.seen
+
+
+def test_missing_evidence_retry_waits_five_minutes():
+    from app.content.whiteboard.jobs import resume_delay
+    assert resume_delay("science_sources_missing", {}) == 300
