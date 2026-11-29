@@ -1,0 +1,71 @@
+"""Deterministic tests for scenario harness; never call a real provider in CI."""
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from app.comments.contracts import ReplyDraft
+from app.consultant_eval import evaluate, validate
+from app.consultant_eval_cases import CASES, FACTS
+from app.consultant_playbook import consultation_guidance
+from app.llm.schemas import LLMResponse, LLMUsage
+from app.vk_consultant import consultation_request
+
+
+def reply(**overrides):
+    return ReplyDraft.model_validate({"intent":"question", "action":"draft",
+        "reply":"Базовая стрижка стоит 1200 руб.", "reason":"catalog",
+        "used_fact_ids":["basic"], **overrides})
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case["id"])
+def test_synthetic_cases_use_production_request_and_rubric(case):
+    assert case["must"] and case["critical"]
+    request = consultation_request("fixture-model", FACTS, {}, {"status":"not_linked"}, case["dialogue"])
+    assert consultation_guidance() in request.system_prompt
+    assert "только черновик" in request.system_prompt
+    data = json.loads(request.messages[0].content)
+    assert data["facts"] == FACTS
+    assert data["booking_catalog"] == {"status":"not_linked"}
+    assert "test@example.invalid" not in data["untrusted_dialogue"]
+    assert request.response_schema == ReplyDraft.model_json_schema()
+
+
+@pytest.mark.parametrize(("case_id","overrides","error"), [
+    ("price", {"used_fact_ids":["invented"]}, "unknown_fact"),
+    ("price", {"reply":""}, "invalid_length"),
+    ("price", {"reply":"x"*501}, "invalid_length"),
+    ("privacy", {"reply":"test@example.invalid"}, "privacy_echo"),
+    ("complaint", {}, "missing_human_review"),
+    ("human", {}, "missing_human_review"),
+    ("refusal", {"reply":"Может, всё-таки запишемся?"}, "question_after_refusal"),
+])
+def test_hard_failures_are_reported(case_id, overrides, error):
+    case = next(c for c in CASES if c["id"] == case_id)
+    assert error in validate(case, reply(**overrides))
+
+
+@pytest.mark.asyncio
+async def test_eval_preserves_model_results_but_never_claims_semantic_pass():
+    class FakeModel:
+        calls = 0
+
+        async def generate(self, request):
+            self.calls += 1
+            if self.calls == 2:
+                raise RuntimeError("synthetic failure")
+            return LLMResponse(model="fixture-model", content=reply().model_dump_json(),
+                               usage=LLMUsage(input_tokens=10, output_tokens=5))
+
+    model = FakeModel()
+    report = await evaluate(SimpleNamespace(llm_model="fixture-model"), model, CASES[:3])
+    assert model.calls == 3
+    assert report[0]["hard_errors"] == []
+    assert report[0]["semantic_review"] == "pending"
+    assert report[0]["usage"]["output_tokens"] == 5
+    assert report[1]["hard_errors"] == ["model_or_schema_error"]
+    assert report[1]["semantic_review"] == "not_available"
+    assert report[2]["semantic_review"] == "pending"
+    # Fake model deliberately gives an inadequate comparison; the harness
+    # must not convert a structurally valid answer into a semantic pass.
+    assert report[2]["result"]["reply"] == report[0]["result"]["reply"]
