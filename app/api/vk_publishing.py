@@ -1188,6 +1188,7 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
     from app.vk_inbox import conversations, history, history_revision, reply_ticket, PAGE_SIZE, MAX_OFFSET, MAX_REPLY
     from app.vk_callbacks import callback_state
     from app.vk_consultant import excerpt, DRAFT_KIND, MAX_CONTEXT
+    from app.vk_auto_faq import policy, dialog_review
     product = _owner_product(db, product_id)
     scope = getattr(request.state, "studio_product_ids", None)
     if scope is not None and str(product_id) not in scope:
@@ -1204,7 +1205,9 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
                "rejected": "Ответ не отправлен: проверьте доступ, актуальность диалога, каталога и свободных окон.",
                "events_ready": "VK подтвердил подписку на новые сообщения.",
                "events_unavailable": "VK пока не подтвердил события сообщений. Проверьте права и доступность Callback API.",
-               "consultation_failed": "Не удалось подготовить черновик. Проверьте профиль бизнеса, настройки ИИ и актуальность диалога."}
+               "consultation_failed": "Не удалось подготовить черновик. Проверьте профиль бизнеса, настройки ИИ и актуальность диалога.",
+               "faq_saved": "Настройки автоответов сохранены.",
+               "faq_failed": "Настройки не сохранены. Проверьте формат FAQ, права владельца и Callback API."}
     if result in notices:
         body += f'<p role="status">{esc(notices[result])}</p>'
     if not selected:
@@ -1225,8 +1228,22 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
             body += (f'<form method="post" action="{events_base}/setup">'
                      '<p>Автоматическое получение событий сообщений пока не подтверждено.</p>'
                      '<button type="submit" class="btn secondary">Подключить события сообщений</button></form>')
+        faq = policy(settings, selected)
+        body += '<p>Автоответы: ' + ('включены для утверждённых FAQ' if faq.get("enabled") else 'выключены') + '</p>'
+        if getattr(request.state, "studio_sso_role", None) in {"owner", "co_owner"} or scope is None:
+            raw_faq = "\n".join(e["question"] + " | " + e["answer"] for e in faq.get("entries", []))
+            body += (f'<details class="sg-surface"><summary>Настройки автоответов сообщества</summary>'
+                     f'<form method="post" action="{events_base}/auto-faq" class="sg-fields">'
+                     f'<label><input type="checkbox" name="enabled" value="yes"{" checked" if faq.get("enabled") else ""}> Автоматически отвечать утверждёнными FAQ</label>'
+                     f'<label><input type="checkbox" name="ai" value="yes"{" checked" if faq.get("ai") else ""}> Разрешить ИИ-подбор близких формулировок (только словарь публичных FAQ)</label>'
+                     '<p>До 10 пар, по одной на строку: вопрос | утверждённый ответ. Без персональных данных, цен, оплаты, свободных окон и обещаний записи. До 20 попыток автоответа и 10 запросов к ИИ в сутки на компанию (UTC).</p>'
+                     f'<label class="sg-field">Утверждённые FAQ<textarea name="faq" maxlength="8000" rows="6">{esc(raw_faq)}</textarea></label>'
+                     '<button class="btn primary" type="submit">Сохранить</button></form></details>')
         if peer_id is not None:
             body += f'<p><a class="btn ghost" href="{here}">← Все диалоги</a></p>'
+            review = dialog_review(db, settings, product_id, selected.id, peer_id)
+            if review in {"human_review", "delivery_unknown", "claimed"}:
+                body += '<p role="status">Автоответ требует проверки администратором. Проверьте последнее сообщение и не повторяйте неизвестную отправку.</p>'
         body += '<p class="sg-footnote">Чтение непосредственно из VK, без сохранения переписки в ServGo и без отметки о прочтении. Пока только личные диалоги.</p>'
         try:
             if peer_id is None:
@@ -1306,7 +1323,7 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
                      '<p role="status">Поступили новые сообщения. Обновите переписку, когда закончите ввод ответа.</p>'
                      '<button type="button" class="btn secondary" id="vk-inbox-refresh">Обновить</button></div>'
                      + VK_INBOX_REFRESH_SCRIPT)
-        body += '<p>Автоматические ответы пока не включены.</p>'
+        body += '<p>Автоответы ограничены утверждёнными FAQ; остальные вопросы обрабатывает администратор.</p>'
     body += '</section>'
     return HTMLResponse(studio_page_shell(product, active="channels", title="Сообщения ВКонтакте",
                         subtitle="Входящие диалоги выбранного сообщества", body=body,
@@ -1427,6 +1444,29 @@ async def vk_inbox_booking_options(product_id: UUID, request: Request, connectio
     return HTMLResponse(studio_page_shell(product, active="channels", title="Подбор записи",
                         subtitle="Актуальные данные BookingBot", body=body),
                         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
+
+
+@router.post("/studio/products/{product_id}/vk/inbox/{connection_id}/auto-faq")
+async def vk_auto_faq_settings(product_id: UUID, connection_id: UUID, request: Request,
+                               db: Session = Depends(get_db), settings=Depends(get_settings)):
+    from app.vk_auto_faq import configure
+    _owner_product(db, product_id)
+    scope = getattr(request.state, "studio_product_ids", None)
+    if scope is not None and (str(product_id) not in scope or
+            getattr(request.state, "studio_sso_role", None) not in {"owner", "co_owner"}):
+        raise HTTPException(403, "Настройки доступны владельцу компании")
+    fields = await _studio_form(request)
+    result = "faq_failed"
+    try:
+        configure(db, settings, product_id, connection_id,
+                  getattr(request.state, "studio_login", None),
+                  enabled=fields.get("enabled") == "yes", ai=fields.get("ai") == "yes",
+                  raw=fields.get("faq", ""))
+        result = "faq_saved"
+    except (ValueError, LookupError, OSError, RuntimeError, TypeError):
+        db.rollback()
+    return RedirectResponse(f"/studio/products/{product_id}/vk/inbox?connection_id={connection_id}&result={result}",
+                            status_code=303, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/studio/products/{product_id}/vk/inbox/consult", response_class=HTMLResponse)
