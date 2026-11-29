@@ -134,6 +134,7 @@ def feedback(key):
             "checked": "Результат ручной проверки сохранён.",
             "disconnected": "VK отключён, будущие публикации отменены.",
             "connected_key": "Подключены текстовые публикации и чтение комментариев. Отправку тестового поста и ответа нужно проверить отдельно.",
+            "disconnected_callback_pending": "ServGo отключён. VK не подтвердил удаление старого Callback-сервера; его события больше не принимаются.",
             "photo_oauth_connected": "VK подтвердил пользовательский доступ к загрузке фотографий.",
             "callback_connected": "Callback API настроен: VK подтвердил сервер и подписку на новые комментарии.",
             "connected_via_vk": "Разрешение ВКонтакте сохранено. Реальная отправка ещё не подтверждена: опубликуйте один утверждённый тестовый пост.",
@@ -995,6 +996,14 @@ async def vk_disconnect(product_id: UUID, request: Request,
     if sending:
         raise HTTPException(409, "Публикация ещё отправляется. Проверьте её статус")
     channel = connected(db, product_id)
+    callback_token = None
+    if channel and channel.is_community_token:
+        from app.vk_callbacks import callback_state
+        if callback_state(settings, channel).get("secret"):
+            try:
+                callback_token = VKStore(settings.products_root).load_token(channel.id)
+            except (ValueError, OSError):
+                pass
     if channel:
         service = CommentService(db, settings)
         if service.channel(product_id, "vk"):
@@ -1023,4 +1032,11 @@ async def vk_disconnect(product_id: UUID, request: Request,
         Publication.status == "scheduled")):
         pub.status = "cancelled"
     db.commit()
+    if callback_token:
+        from app.vk_callbacks import delete_owned_callback
+        try:
+            await delete_owned_callback(settings, product_id, channel, callback_token)
+        except (ValueError, OSError, TypeError):
+            return RedirectResponse(
+                f"/studio/products/{product_id}/vk?done=disconnected_callback_pending", status_code=303)
     return RedirectResponse(f"/studio/products/{product_id}/vk?done=disconnected", status_code=303)
