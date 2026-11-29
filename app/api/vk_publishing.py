@@ -29,7 +29,7 @@ from app.social_vk import (
     GROUP_OAUTH_COOKIE, GROUP_OAUTH_PATH, community_oauth_config,
     begin_community_oauth, read_community_oauth_cookie, finish_community_oauth,
     begin_admin_group_discovery, read_admin_group_discovery, list_admin_communities,
-    read_admin_group_selection,
+    read_admin_group_selection, begin_photo_oauth, read_photo_oauth_cookie, finish_photo_oauth,
 )
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
@@ -134,6 +134,7 @@ def feedback(key):
             "checked": "Результат ручной проверки сохранён.",
             "disconnected": "VK отключён, будущие публикации отменены.",
             "connected_key": "Подключены текстовые публикации и чтение комментариев. Отправку тестового поста и ответа нужно проверить отдельно.",
+            "photo_oauth_connected": "VK подтвердил пользовательский доступ к загрузке фотографий.",
             "callback_connected": "Callback API настроен: VK подтвердил сервер и подписку на новые комментарии.",
             "connected_via_vk": "Разрешение ВКонтакте сохранено. Реальная отправка ещё не подтверждена: опубликуйте один утверждённый тестовый пост.",
             "connected_post_only": "Ключ сообщества сохранён для текстовых публикаций. Чтение комментариев пока недоступно: сервисный ключ не настроен или проверка чтения не прошла.",
@@ -466,8 +467,22 @@ async def vk_group_callback(request: Request, state: str = "", code: str = "",
                             error: str = "", db: Session = Depends(get_db),
                             settings=Depends(get_settings)):
     try:
-        payload = read_community_oauth_cookie(
-            settings, request.cookies.get(GROUP_OAUTH_COOKIE), state)
+        cookie = request.cookies.get(GROUP_OAUTH_COOKIE)
+        try:
+            photo = read_photo_oauth_cookie(settings, cookie, state)
+        except ValueError:
+            photo = None
+        if photo is not None:
+            _check_discovery_owner(db, settings, request, photo)
+            if error:
+                raise ValueError("Подключение фотографий отменено")
+            await finish_photo_oauth(db, settings, photo, code)
+            response = RedirectResponse(
+                f"/studio/products/{photo['product_id']}/vk/settings?done=photo_oauth_connected",
+                status_code=303, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+            response.delete_cookie(GROUP_OAUTH_COOKIE, path=GROUP_OAUTH_PATH)
+            return response
+        payload = read_community_oauth_cookie(settings, cookie, state)
         if (payload.get("owner_login") is not None
                 and payload["owner_login"] != getattr(request.state, "studio_login", None)):
             raise ValueError("Войдите в ServGo под тем же аккаунтом, с которого начали подключение")
@@ -694,6 +709,13 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
         update = (
             'Заменить сохранённый ключ' if record else 'Сохранить доступ к фото'
         )
+        photo_oauth_form = (
+            f'<form method="post" action="/studio/products/{product_id}/vk/photo-oauth">'
+            '<button class="btn primary" type="submit">Подключить фотографии через VK</button></form>'
+            '<p class="sg-footnote">Подтвердите права пользователя. ServGo проверит доступ без публикации. '
+            'Если VK не выдаст совместимый ключ, сохранённый доступ останется прежним.</p>'
+            if _can_begin_community_oauth(settings, request) else ""
+        )
         body = f"""
 <section class="sg-surface">
   <div class="sg-section-head"><div>
@@ -704,6 +726,7 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
   {note}
   <p role="status"><strong>{esc(state)}</strong></p>
   <p class="sg-footnote">{esc(status_hint)}</p>
+  {photo_oauth_form}
   <form method="post" action="/studio/products/{product_id}/vk/check-photo">
     <button type="submit" class="btn secondary small">Проверить доступ VK</button>
   </form>
@@ -807,6 +830,28 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
     ))
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "same-origin"
+    return response
+
+
+@router.post("/studio/products/{product_id}/vk/photo-oauth")
+async def vk_photo_oauth_start(product_id: UUID, request: Request,
+                               db: Session = Depends(get_db), settings=Depends(get_settings)):
+    _owner_product(db, product_id)
+    channel = connected(db, product_id)
+    if channel is None or not _can_begin_community_oauth(settings, request):
+        return RedirectResponse(
+            f"/studio/products/{product_id}/vk/settings?error=group_oauth_not_configured", status_code=303)
+    try:
+        url, cookie = begin_photo_oauth(settings, channel,
+                                       owner_login=getattr(request.state, "studio_login", None))
+    except ValueError:
+        return RedirectResponse(
+            f"/studio/products/{product_id}/vk/settings?error=group_oauth_input", status_code=303)
+    response = RedirectResponse(url, status_code=303,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    response.set_cookie(GROUP_OAUTH_COOKIE, cookie, max_age=600, path=GROUP_OAUTH_PATH,
+                        secure=settings.app_env.casefold() in {"prod", "production"},
+                        httponly=True, samesite="lax")
     return response
 
 
