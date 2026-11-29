@@ -154,6 +154,10 @@ async def poll_offer(db, settings, row_id, product_id, *, adapter=None):
         if row.response_data != snapshot or linked_business_ids(db, product_id) != [route["business_id"]]:
             db.rollback()
             return False
+        current = await asyncio.to_thread(fetch_status, settings, route)
+        if current != data or not current["notify"]:
+            db.rollback()
+            return False
         channel, adapter, token = await _context(db, settings, product_id, UUID(route["connection"]), adapter)
         conversation = await _conversation(channel, adapter, token, route["peer"])
         if not isinstance(conversation.get("can_write"), dict) or conversation["can_write"].get("allowed") is not True:
