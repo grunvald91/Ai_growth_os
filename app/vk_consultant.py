@@ -74,6 +74,28 @@ def consultation_request(model, supplied_facts, instructions, booking_status, re
         }, ensure_ascii=False))])
 
 
+_REVIEW_REQUIRED = re.compile(
+    r"(?i)возврат|верните|жалоб|\bсуд\w*|обман|мошенн|refund|complaint|lawsuit|"
+    r"(?:позовите|соедините|переключите|передайте|нужен|хочу)\s+(?:меня\s+)?(?:с\s+)?"
+    r"(?:администратор\w*|оператор\w*|человек\w*|менеджер\w*)|(?:speak to|talk to) (?:a human|an operator|a manager)"
+)
+
+
+def validate_draft(result, facts, max_length, dialogue):
+    """Shared production and eval policy; cannot establish semantic truth by ID alone."""
+    if set(result.used_fact_ids) - {f["id"] for f in facts}:
+        raise ValueError("Неизвестный источник факта")
+    if len(result.reply) > max_length or (result.action != "skip" and not result.reply.strip()):
+        raise ValueError("Некорректная длина черновика")
+    if _REVIEW_REQUIRED.search(dialogue) or result.intent == "complaint":
+        if result.action == "skip" or not result.reply.strip():
+            result.reply = "Ваш вопрос требует участия администратора."
+        result.action = "human_review"
+    elif result.action != "skip" and (result.missing_information or not result.used_fact_ids):
+        result.action = "human_review"
+    return result
+
+
 async def draft_reply(db, settings, product_id, connection_id, peer_id, login, ticket,
                       reviewed_context, *, llm=None, adapter=None, booking_selection=None, return_receipt=False):
     if not isinstance(reviewed_context, str) or not reviewed_context.strip() or len(reviewed_context) > MAX_CONTEXT:
@@ -127,15 +149,13 @@ async def draft_reply(db, settings, product_id, connection_id, peer_id, login, t
                           input_tokens=max(0, response.usage.input_tokens) if response.usage else None,
                           output_tokens=max(0, response.usage.output_tokens) if response.usage else None,
                           details={"cost_known": False, "usage_known": bool(response.usage)}))
-        result = ReplyDraft.model_validate_json(response.content)
-        if set(result.used_fact_ids) - {f["id"] for f in supplied_facts}:
-            raise ValueError("Неизвестный источник факта")
-        if len(result.reply) > config.max_length or (result.action != "skip" and not result.reply.strip()):
-            raise ValueError("Некорректная длина черновика")
-        if result.action != "skip" and (re.search(r"(?i)возврат|верните|жалоб|суд|обман|мошенн|refund|complaint|lawsuit",
-                      reviewed_context + "\n" + excerpt(rows)) or result.intent == "complaint"
-                or result.missing_information or not result.used_fact_ids):
-            result.action = "human_review"
+        result = validate_draft(ReplyDraft.model_validate_json(response.content), supplied_facts,
+                                config.max_length, reviewed_context + "\n" + excerpt(rows))
+        # Reacquire the company lock and check the real dialogue after generation.
+        lock_product(db, product_id)
+        _, latest_rows, _ = await history(db, settings, product_id, connection_id, peer_id, adapter=adapter)
+        if history_revision(latest_rows) != history_revision(rows):
+            raise ValueError("Переписка изменилась во время подготовки ответа")
         # A pause or knowledge change during the paid request invalidates the draft.
         latest_facts, latest_digest, latest_config, _ = service.knowledge(product_id)
         if not latest_config.enabled or latest_digest != profile_digest or latest_facts != facts or latest_config != config:
