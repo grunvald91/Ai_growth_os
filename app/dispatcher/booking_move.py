@@ -3,6 +3,7 @@ import asyncio
 import re
 import time
 from uuid import uuid4
+from datetime import date
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -18,8 +19,8 @@ class Visit(BaseModel):
     service_name:str
     resource_id:int|None
     resource_name:str|None
-    day:str
-    time:str
+    day:str=Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    time:str=Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
     duration_minutes:int
     status:str
     version:int
@@ -61,6 +62,10 @@ async def list_booking_moves(ctx:Context,params):
             raise ValueError
         if params.booking_id and [v.booking_id for v in page.bookings]!=[params.booking_id]:
             raise ValueError
+        if params.day is not None and any(v.day!=params.day.isoformat() for v in page.bookings):
+            raise ValueError
+        if any(not date.fromisoformat(v.day) for v in page.bookings):
+            raise ValueError
     except (ValueError,ValidationError,TypeError):
         return Outcome("Не удалось подтвердить список записей этой компании.",ok=False)
     if not page.bookings:
@@ -77,7 +82,10 @@ async def list_booking_moves(ctx:Context,params):
             blocks.append({"type":"chips","items":[{"label":"Подготовить отмену записи",
                 "capability":"cancel_booking","params":{"booking_id":str(v.booking_id)}}]})
         blocks.append(links_block(ctx,"schedule"))
-        return Outcome(f"Выбрана запись №{v.booking_id}. Для переноса укажите новую дату, время и мастера; для отмены выберите действие. Изменение требует отдельного подтверждения.",blocks=blocks)
+        if v.status not in ("pending","confirmed"):
+            return Outcome(f"Запись №{v.booking_id} имеет статус {v.status}. Изменение здесь недоступно.",blocks=blocks)
+        resource=f" Мастер: {v.resource_name} (ID {v.resource_id})." if v.resource_id else ""
+        return Outcome(f"Выбрана запись №{v.booking_id}."+resource+" Для переноса укажите новую дату и время; для отмены выберите действие. Изменение требует отдельного подтверждения.",blocks=blocks)
     return Outcome("Выберите конкретную запись. Ничего не изменено."+(" Показаны первые 20, уточните дату или клиента." if page.has_more else ""),blocks=blocks)
 
 
@@ -106,7 +114,8 @@ async def describe_move(ctx:Context,params):
         expiry=data["expires_at"]
         fp=data["fingerprint"]
         if (code!=200 or data["business_id"]!=scope[1] or data["timezone"]!="Europe/Moscow"
-            or old.booking_id!=params.booking_id or any(new.get(k)!=v for k,v in selection.items())
+            or old.booking_id!=params.booking_id or old.status not in ("pending","confirmed")
+            or not isinstance(new,dict) or any(new.get(k)!=v for k,v in selection.items())
             or type(expiry) is not int or not int(time.time())<expiry<=int(time.time())+660
             or not isinstance(fp,str) or not re.fullmatch(r"[0-9a-f]{64}",fp)
             or not isinstance(new.get("resource_name"),str)):
@@ -140,7 +149,7 @@ async def confirm_move(ctx:Context,stored,via):
         fp=values.pop("fingerprint")
         expiry=values.pop("expires_at")
         selection=MoveBookingParams.model_validate(values).model_dump(mode="json")
-        if not recovery_chip(rid) or not re.fullmatch(r"[0-9a-f]{64}",fp) or type(expiry) is not int:
+        if not recovery_chip(rid) or not isinstance(fp,str) or not re.fullmatch(r"[0-9a-f]{64}",fp) or type(expiry) is not int or expiry<=0:
             raise ValueError
     except (ValueError,TypeError,KeyError):
         return Outcome("Некорректная карточка переноса.",ok=False)

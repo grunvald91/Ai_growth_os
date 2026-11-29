@@ -70,7 +70,7 @@ async def confirm_cancel(ctx:Context,stored,via):
         fp=values.pop("fingerprint")
         expiry=values.pop("expires_at")
         selection=CancelBookingParams.model_validate(values).model_dump(mode="json")
-        if not recovery_chip(rid) or not re.fullmatch(r"[0-9a-f]{64}",fp) or type(expiry) is not int:
+        if not recovery_chip(rid) or not isinstance(fp,str) or not re.fullmatch(r"[0-9a-f]{64}",fp) or type(expiry) is not int or expiry<=0:
             raise ValueError
     except (ValueError,TypeError,KeyError):
         return Outcome("Некорректная карточка отмены.",ok=False)
