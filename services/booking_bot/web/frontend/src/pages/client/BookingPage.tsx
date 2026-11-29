@@ -924,6 +924,10 @@ function BookingPageInner() {
         booking_terms_accepted: business?.legal_documents_enabled ? bookingTermsAccepted : undefined,
         repeat_weeks: repeatEnabled ? repeatWeeks : undefined,
         seo_ref: seoRef,
+        vk_offer: selectedServices.length === 1 && selectedServices[0].id === preselectedServiceId &&
+          selectedResource?.id === preselectedEmployeeId && selectedDate === offeredDay && selectedTime === offeredTime &&
+          !repeatEnabled && selectedAddons.size === 0 && !isSoloPricing && /^[A-Za-z0-9_-]{1,512}\.[0-9a-f]{64}$/.test(searchParams.get('vk_offer') || '')
+          ? searchParams.get('vk_offer') || undefined : undefined,
       })
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const firstResult: any = Array.isArray(result) && result.length > 0
