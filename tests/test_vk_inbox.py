@@ -520,3 +520,47 @@ async def test_vk_reviewed_reply_revalidates_booking_snapshot_before_send(db, tm
     assert await vk_inbox.send_reply(db, settings, product.id, channel.id, 42, "servgo:7",
         ticket, "11:30", adapter=api, kind="vk_reviewed_reply") == "sent"
     assert api.calls.count("messages.send") == 1
+
+
+@pytest.mark.asyncio
+async def test_vk_booking_status_only_notifies_consented_actual_status_once(db, tmp_path, monkeypatch):
+    from datetime import date, timedelta
+    from app import vk_booking_status as vs
+    from app.sso.models import StudioBusinessLink
+    from app.models.domain import ToolCall
+    settings = Settings(products_root=tmp_path, servgo_internal_key="k"*40)
+    product = company(db, "vk-status")
+    channel = connect_community(db, settings, product.id, "123", "key-123")
+    db.add(StudioBusinessLink(product_id=product.id, servgo_business_id=17))
+    db.commit()
+    offer = vs.make_offer(settings, 17, 21, 31, (date.today()+timedelta(days=1)).isoformat(), "11:30")
+    def record(peer):
+        row = ToolCall(product_id=product.id, tool_name="vk_inbox", operation=vs.OFFER_OPERATION,
+                       status="executed", request_data={"connection_id": str(channel.id),
+                       "route": vs.seal_route(settings, product.id, channel.id, peer, "servgo:7", offer)})
+        db.add(row)
+        db.commit()
+        return row
+    row = record(42)
+    class SendAPI(API):
+        async def call(self, method, token, **params):
+            if method == "messages.send":
+                assert params["peer_id"] == 42
+                assert "11:30" not in params["message"] and "https://" not in params["message"]
+                self.calls.append(method)
+                return 123
+            return await super().call(method, token, **params)
+    api = SendAPI()
+    monkeypatch.setattr(vs, "fetch_status", lambda *args: {"business_id":17,"state":"pending_prepayment","notify":False})
+    assert not await vs.poll_offer(db, settings, row.id, product.id, adapter=api)
+    assert "messages.send" not in api.calls
+    row.response_data = {**row.response_data, "last_checked": "2000-01-01T00:00:00+00:00"}
+    db.commit()
+    monkeypatch.setattr(vs, "fetch_status", lambda *args: {"business_id":17,"state":"prepayment_confirmed","notify":True})
+    assert await vs.poll_offer(db, settings, row.id, product.id, adapter=api)
+    row.response_data = {**row.response_data, "last_checked": "2000-01-01T00:00:00+00:00"}
+    db.commit()
+    assert not await vs.poll_offer(db, settings, row.id, product.id, adapter=api)
+    assert api.calls.count("messages.send") == 1
+    assert vs.dialog_statuses(db, settings, product.id, channel.id, 42)[0]["state"] == "prepayment_confirmed"
+    assert not vs.dialog_statuses(db, settings, product.id, channel.id, 43)
