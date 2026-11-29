@@ -184,3 +184,28 @@ class StudioSlotOpportunitiesTest(unittest.IsolatedAsyncioTestCase):
         response = self.client.get("/internal/studio/vk-booking-status",
             params={**params,"offer_digest":"b"*64}, headers={"X-Studio-Key":SECRET})
         self.assertEqual(response.json()["state"], "not_redeemed")
+
+
+    async def test_vk_invitation_signature_and_exact_booking_binding(self):
+        import base64
+        import hashlib
+        import hmac
+        import json
+        from web.api.vk_offers import read_offer, matches_booking
+        from web.api.schemas import CreateBookingIn
+        day = date.today() + timedelta(days=1)
+        payload = {"business":self.business_id,"service":self.service_id,"resource":31,
+                   "day":day.isoformat(),"time":"11:30","issued":100000,"nonce":"a"*32}
+        encoded = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+        sig = hmac.new(SECRET.encode(), b"servgo-vk-offer-v1:"+encoded.encode(),
+                       hashlib.sha256).hexdigest()
+        token = encoded+"."+sig
+        self.assertEqual(read_offer(token, SECRET.encode(), self.business_id, redeem=True, now=100001), payload)
+        self.assertIsNone(read_offer(token, SECRET.encode(), self.business_id+1, now=100001))
+        self.assertIsNone(read_offer(token, SECRET.encode(), self.business_id, redeem=True, now=100000+172801))
+        self.assertIsNone(read_offer(token+"0", SECRET.encode(), self.business_id, now=100001))
+        body = CreateBookingIn(business_id=self.business_id, service_id=self.service_id,
+                               employee_id=31, date=day, time="11:30")
+        self.assertTrue(matches_booking(payload, body, [self.service_id]))
+        self.assertFalse(matches_booking(payload, body.model_copy(update={"time":"12:30"}), [self.service_id]))
+        self.assertFalse(matches_booking(payload, body.model_copy(update={"repeat_weeks":2}), [self.service_id]))
