@@ -283,7 +283,7 @@ def vk_page(product_id: UUID, request: Request, done: str = "", error: str = "",
             '⚙ Настройки ВКонтакте</a>'
         )
         current += (f'<a class="btn secondary small" href="/studio/products/{product_id}/vk/wall">Стена ВКонтакте</a>')
-        current += f'<a class="btn primary small" href="/studio/products/{product_id}/vk/inbox">Сообщения ВКонтакте</a>'
+        current += f'<a class="btn primary small" href="/studio/products/{product_id}/vk/inbox/all">Сообщения ВКонтакте</a>'
         options_vk = connected_options(db, product_id)
         current += '<p>Подключённые сообщества для публикаций: ' + ", ".join(
             esc(ch.account_name) + " (ID " + esc(ch.account_id) + ")" for ch in options_vk) + '</p>'
@@ -1114,6 +1114,71 @@ VK_INBOX_REFRESH_SCRIPT = r"""<script>
 </script>"""
 
 
+@router.get("/studio/products/{product_id}/vk/inbox/all", response_class=HTMLResponse)
+async def vk_combined_inbox_page(product_id: UUID, request: Request, group_offset: int = 0,
+                                 unread: bool = False, db: Session = Depends(get_db),
+                                 settings=Depends(get_settings)):
+    from app.vk_inbox import combined_inbox, COMMUNITY_BATCH, PAGE_SIZE
+    from app.vk_callbacks import combined_message_state
+    product = _owner_product(db, product_id)
+    scope = getattr(request.state, "studio_product_ids", None)
+    if scope is not None and str(product_id) not in scope:
+        raise HTTPException(404, "Компания не найдена")
+    base = f"/studio/products/{product_id}/vk"
+    inbox = base + "/inbox"
+    here = f"{inbox}/all?group_offset={group_offset}&unread={str(unread).lower()}"
+    try:
+        # Snapshot before reading so an arriving event cannot be lost during loading.
+        state = combined_message_state(db, settings, product_id, group_offset)
+        rows, coverage, failures, total_groups = await combined_inbox(
+            db, settings, product_id, group_offset=group_offset, unread_only=unread)
+    except ValueError:
+        raise HTTPException(422, "Некорректная страница") from None
+    body = ('<section class="sg-surface"><h2>Все обращения ВКонтакте</h2>'
+            f'<a class="btn {"primary" if not unread else "secondary"}" href="{inbox}/all?group_offset={group_offset}">Все</a> '
+            f'<a class="btn {"primary" if unread else "secondary"}" href="{inbox}/all?group_offset={group_offset}&amp;unread=true">Непрочитанные</a> '
+            f'<a class="btn ghost" href="{inbox}">Выбрать сообщество</a> '
+            f'<a class="btn ghost" href="{here}">Обновить</a>'
+            f'<p class="sg-footnote">Последние {PAGE_SIZE} диалогов каждого сообщества в этой выборке. Сортировка по времени последнего сообщения. Для полной истории откройте конкретное сообщество.</p>')
+    if total_groups == 0:
+        body += f'<p>Нет подключённых сообществ.</p><a class="btn primary" href="{base}">Подключить VK</a>'
+    else:
+        body += (f'<p>Сообщества в выборке: {min(group_offset + 1, total_groups)}–'
+                 f'{min(group_offset + COMMUNITY_BATCH, total_groups)} из {total_groups}. '
+                 f'Ответили VK API: {len(coverage)}. Подписка на события: {state["ready_count"]} из {state["total"]}.</p>')
+    for channel, total in coverage:
+        body += (f'<p><a href="{inbox}?connection_id={channel.id}">{esc(channel.account_name)}</a>'
+                 f' · диалогов по фильтру VK: {total}</p>')
+    if failures:
+        body += '<p role="alert">Часть сообществ недоступна. Лента неполная:</p>'
+        for channel in failures:
+            body += f'<p><a href="{inbox}?connection_id={channel.id}">{esc(channel.account_name)}</a> — проверить доступ</p>'
+    if not rows:
+        body += '<p>В доступной выборке нет диалогов по этому фильтру.</p>'
+    for row in rows:
+        text = esc(row["text"][:400]).replace("\\n", "<br>") or "Без текста"
+        sender = "Сообщество" if row["out"] else "Клиент"
+        attachment = ' · есть вложения' if row["has_attachments"] else ""
+        body += (f'<article class="sg-surface"><h3>{esc(row["community_name"])} · клиент VK #{row["peer_id"]}</h3>'
+                 f'<small>{esc(row["date"])} · {sender}{attachment}</small><p>{text}</p>'
+                 f'<a class="btn secondary" href="{inbox}?connection_id={row["connection_id"]}&amp;peer_id={row["peer_id"]}">Открыть диалог ({row["unread"]} новых)</a></article>')
+    if group_offset:
+        body += f'<a class="btn secondary" href="{inbox}/all?group_offset={max(0, group_offset-COMMUNITY_BATCH)}&amp;unread={str(unread).lower()}">Предыдущие сообщества</a> '
+    if group_offset + COMMUNITY_BATCH < total_groups:
+        body += f'<a class="btn secondary" href="{inbox}/all?group_offset={group_offset+COMMUNITY_BATCH}&amp;unread={str(unread).lower()}">Следующие сообщества</a>'
+    if state["ready"]:
+        body += (f'<div id="vk-inbox-events" data-url="{inbox}/all/events?group_offset={group_offset}" '
+                 f'data-revision="{esc(state["revision"])}" data-auto="0" hidden>'
+                 '<p role="status">Появились новые сообщения в подключённых сообществах.</p>'
+                 '<button type="button" class="btn secondary" id="vk-inbox-refresh">Обновить ленту</button></div>'
+                 + VK_INBOX_REFRESH_SCRIPT)
+    body += '</section>'
+    return HTMLResponse(studio_page_shell(product, active="channels", title="Все обращения VK",
+                        subtitle="Единая лента личных диалогов подключённых сообществ", body=body,
+                        actions=f'<a class="btn ghost" href="{base}">← ВКонтакте</a>'),
+                        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
+
+
 @router.get("/studio/products/{product_id}/vk/inbox", response_class=HTMLResponse)
 async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID | None = None,
                         peer_id: int | None = None, offset: int = 0, result: str = "",
@@ -1130,7 +1195,7 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
     selected = next((ch for ch in options if ch.id == connection_id), None) if connection_id else (options[0] if options else None)
     if connection_id and selected is None:
         raise HTTPException(404, "Сообщество не найдено")
-    body = '<section class="sg-surface"><h2>Сообщения клиентов</h2>'
+    body = f'<section class="sg-surface"><h2>Сообщения клиентов</h2><p><a class="btn secondary" href="{inbox}/all">Все сообщества</a></p>'
     notices = {"sent": "VK подтвердил отправку ответа.",
                "unknown": "Результат отправки неизвестен. Проверьте переписку, не отправляйте тот же ответ повторно.",
                "rejected": "Ответ не отправлен: проверьте доступ, текст и актуальность диалога.",
