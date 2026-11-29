@@ -82,8 +82,8 @@ def generation_profile(settings, profile: str, image_model: str = DEFAULT_IMAGE_
         raise ValueError('Unknown ClaudeHub image model')
     if profile == 'speechify' or (profile == 'gemini_ru' and getattr(settings, 'speechify_api_key', None)):
         voice = getattr(settings, 'speechify_voice_id', '')
-        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}', voice):
-            raise ReadinessError('configuration_missing')
+        if not getattr(settings, 'speechify_api_key', None) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}', voice):
+            raise ValueError('Speechify key or voice is not configured')
         return WhiteboardModels(storyboard=storyboard_model(settings), image=image_model,
                                 speech=SPEECHIFY_MODEL, regions=CLAUDEHUB_VISION_MODEL), voice
     if profile in ('gemini_ru', 'fish', 'grok'):
