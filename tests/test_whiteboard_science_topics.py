@@ -523,3 +523,37 @@ async def test_scientific_visual_repair_imports_factcheck_and_never_rebuys_it(tm
         pytest.fail("No second paid scientific call")
     result = await destination.json_stage("science-review", must_not_run, FactReview)
     assert result.model_dump() == assessment.model_dump()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("legacy_empty", [False, True])
+async def test_empty_science_lookup_retries_but_keeps_paid_checkpoints(tmp_path, monkeypatch, legacy_empty):
+    from app.content.whiteboard import science
+    from app.content.whiteboard.checkpoints import CheckpointStore
+    from app.content.whiteboard.runtime import ReadinessError
+    req = science_request(topic="Почему движутся электроны?", science_policy_version=1,
+                          request_generation=True)
+    store = CheckpointStore(tmp_path/"recovery", req,
+        models={"storyboard":"test", "image":"test", "speech":"test", "regions":"test"})
+    async def paid():
+        return b"existing-media"
+    await store.bytes_stage("scene-01-image", paid)
+    if legacy_empty:
+        async def old():
+            return science.ScienceSources(sources=[])
+        await store.json_stage("science-sources", old, science.ScienceSources)
+    calls = 0
+    async def discover(request):
+        nonlocal calls
+        calls += 1
+        return [] if calls == 1 else [{"id":"CR1", "url":"https://doi.org/10.9999/record",
+            "claim":"Published abstract on electron motion and energy."}]
+    monkeypatch.setattr(science, "retrieved_references", discover)
+    reviewer = science.FactReviewer(None, "test")
+    with pytest.raises(ReadinessError, match="science_sources_missing"):
+        await reviewer.prepare_sources(req, checkpoints=store)
+    await reviewer.prepare_sources(req, checkpoints=store)
+    await reviewer.prepare_sources(req, checkpoints=store)
+    assert calls == 2
+    assert reviewer._sources[0]["id"] == "CR1"
+    assert store.load("scene-01-image") == b"existing-media"
