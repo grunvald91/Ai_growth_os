@@ -79,6 +79,16 @@ class MailCampaignResultParams(_Params):
     campaign_id: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
+class MailCampaignListParams(_Params):
+    query: str = Field(default="", max_length=160)
+    page: int = Field(default=1, ge=1, le=10000)
+
+
+class MailCampaignOpenParams(_Params):
+    campaign_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    page: int = Field(default=1, ge=1, le=10000)
+
+
 class MailPreparationParams(_Params):
     campaign_id: str = Field(pattern=r"^[0-9a-f]{32}$")
 
@@ -498,6 +508,14 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
     Capability("show_mail_campaign_import", "Проверить создание кампании Mail",
                "Проверить квитанцию создания по точным job_id и campaign_id. Только чтение.",
                ToolOperation.ANALYTICS, Cost.NONE, MailCampaignResultParams),
+    Capability("list_mail_campaigns", "Найти и открыть существующие кампании Mail",
+               "Список собственных кампаний ServGo любого статуса, необязательный поиск по названию и страница. "
+               "Только чтение; не запускает рассылку. Выбор кампании отдельной кнопкой.",
+               ToolOperation.ANALYTICS, Cost.NONE, MailCampaignListParams),
+    Capability("open_mail_campaign", "Открыть конкретную кампанию Mail",
+               "Только известный campaign_id; восстановить сохранённые поручения подготовки, "
+               "показать панель состояния и управления. Любой запуск или пауза требует отдельного действия.",
+               ToolOperation.ANALYTICS, Cost.NONE, MailCampaignOpenParams),
     Capability("list_mail_preparation_campaigns", "Выбрать кампанию для подготовки писем",
                "До 20 собственных черновых или приостановленных кампаний ServGo; число адресатов для подготовки.",
                ToolOperation.ANALYTICS, Cost.NONE, NoParams),
