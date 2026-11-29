@@ -55,6 +55,11 @@ def repair_image_model(models):
 
 
 FISH_SPEECH_MODEL = 'fish/s2.1-pro-free'
+SPEECHIFY_MODEL = 'speechify/simba-3.5'
+
+
+def speech_on_speechify(models) -> bool:
+    return models.speech == SPEECHIFY_MODEL
 
 
 def speech_on_fish(models) -> bool:
@@ -75,6 +80,12 @@ def storyboard_model(settings) -> str:
 def generation_profile(settings, profile: str, image_model: str = DEFAULT_IMAGE_MODEL):
     if image_model not in CLAUDEHUB_IMAGE_MODELS:
         raise ValueError('Unknown ClaudeHub image model')
+    if profile == 'speechify' or (profile == 'gemini_ru' and getattr(settings, 'speechify_api_key', None)):
+        voice = getattr(settings, 'speechify_voice_id', '')
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}', voice):
+            raise ReadinessError('configuration_missing')
+        return WhiteboardModels(storyboard=storyboard_model(settings), image=image_model,
+                                speech=SPEECHIFY_MODEL, regions=CLAUDEHUB_VISION_MODEL), voice
     if profile in ('gemini_ru', 'fish', 'grok'):
         fish = profile == 'fish' or (profile == 'gemini_ru' and bool(settings.fish_api_key))
         return WhiteboardModels(storyboard=storyboard_model(settings),
@@ -95,6 +106,10 @@ class ReadinessError(RuntimeError):
 
 
 MESSAGES = {
+    'speechify_unavailable': 'Speechify временно недоступен. Готовые этапы сохранены.',
+    'speechify_key_invalid': 'Speechify отклонил API-ключ или доступ.',
+    'speechify_quota': 'Speechify: исчерпан лимит или требуется оплата. Генерация остановлена.',
+    'speechify_request_rejected': 'Speechify отклонил запрос или голос. Замены диктора нет.',
     'fish_unavailable': 'Fish Audio временно недоступен. Завершённые этапы сохранены.',
     'fish_key_invalid': 'Fish Audio не принял API-ключ или отклонил доступ.',
     'fish_request_rejected': 'Fish Audio отклонил параметры запроса или доступ к модели.',
@@ -142,6 +157,15 @@ def safe_error(exc) -> str:
             host = exc.response.request.url.host
         except RuntimeError:
             host = None
+        if host == 'api.speechify.ai':
+            status = exc.response.status_code
+            if status in (401, 403):
+                return 'speechify_key_invalid'
+            if status == 402:
+                return 'speechify_quota'
+            if status in TRANSIENT_STATUSES:
+                return 'speechify_unavailable'
+            return 'speechify_request_rejected'
         if host == 'api.fish.audio':
             if exc.response.status_code in (401, 403):
                 return 'fish_key_invalid'
@@ -159,12 +183,14 @@ def safe_error(exc) -> str:
     return 'generation_failed'
 
 
-async def preflight(settings, models: WhiteboardModels, voice: str, *, client=None, claudehub_client=None, skip_speech=False, fish_client=None):
+async def preflight(settings, models: WhiteboardModels, voice: str, *, client=None, claudehub_client=None, skip_speech=False, fish_client=None, speechify_client=None):
     """Only GETs. Fail before any paid call, using the actual adapter's HTTP client."""
     fish_required = not skip_speech and speech_on_fish(models)
+    speechify_required = not skip_speech and speech_on_speechify(models)
     openrouter_required = (not regions_on_claudehub(models) or models.image not in CLAUDEHUB_IMAGE_MODELS
-                           or (not skip_speech and not fish_required))
+                           or (not skip_speech and not fish_required and not speechify_required))
     if (not settings.xai_api_key or (fish_required and not settings.fish_api_key)
+            or (speechify_required and not settings.speechify_api_key)
             or (openrouter_required and not settings.openrouter_api_key)):
         raise ReadinessError('configuration_missing')
     try:
@@ -182,7 +208,7 @@ async def preflight(settings, models: WhiteboardModels, voice: str, *, client=No
             raise ReadinessError('openrouter_key_invalid')
         if response.status_code != 200:
             raise ReadinessError('openrouter_unavailable' if response.status_code in TRANSIENT_STATUSES else 'openrouter_catalog_error')
-        catalogues = [] if skip_speech or fish_required else [('models?output_modalities=speech', models.speech)]
+        catalogues = [] if skip_speech or fish_required or speechify_required else [('models?output_modalities=speech', models.speech)]
         if not regions_on_claudehub(models):
             catalogues.append(('models', models.regions))
         if models.image not in CLAUDEHUB_IMAGE_MODELS:
@@ -254,7 +280,15 @@ async def preflight(settings, models: WhiteboardModels, voice: str, *, client=No
             else:
                 async with httpx.AsyncClient(base_url='https://api.fish.audio/', timeout=15, follow_redirects=False, trust_env=False) as connection:
                     await check_fish(connection)
-        # No OpenRouter calls for an independent Fish + ClaudeHub pipeline.
+        if speechify_required:
+            from .speechify import check_speechify_voice
+            if speechify_client is not None:
+                await check_speechify_voice(speechify_client, settings.speechify_api_key, voice)
+            else:
+                async with httpx.AsyncClient(base_url='https://api.speechify.ai/v1/', timeout=15,
+                                             follow_redirects=False, trust_env=False) as connection:
+                    await check_speechify_voice(connection, settings.speechify_api_key, voice)
+        # Independent speech providers do not require OpenRouter.
         if not openrouter_required:
             return {'ready': True, 'code': 'ready'}
         if client is not None:
