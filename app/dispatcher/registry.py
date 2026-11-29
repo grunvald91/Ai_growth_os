@@ -241,6 +241,11 @@ class ListBookingMovesParams(_Params):
         return self
 
 
+class ChangeBookingServiceParams(_Params):
+    booking_id: int = Field(ge=1)
+    service_id: int = Field(ge=1)
+
+
 class CancelBookingParams(_Params):
     booking_id: int = Field(ge=1)
 
@@ -515,6 +520,13 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
                "Точный booking_id из карточки, либо day YYYY-MM-DD или contact_key u:... из CRM. "
                "Без фильтра ближайшие 30 дней. Только просмотр, без изменений.",
                ToolOperation.ANALYTICS, Cost.NONE, ListBookingMovesParams),
+    Capability("change_booking_service", "Подготовить замену услуги в существующей записи",
+               "Точный booking_id и service_id из каталога. Проверка мастера, цены и длительности. "
+               "Подтверждение кнопкой, без изменения времени начала.",
+               ToolOperation.CHANGE_BOOKING, Cost.NONE, ChangeBookingServiceParams, always_confirm=True),
+    Capability("show_booking_service_result", "Проверить квитанцию замены услуги",
+               "Точный request_id из карточки, не повторяет изменение.",
+               ToolOperation.ANALYTICS, Cost.NONE, BookingResultParams),
     Capability("cancel_booking", "Подготовить отмену существующей записи",
                "Только точный booking_id выбранной записи. Отдельное кнопочное подтверждение; "
                "обычный одиночный визит без предоплаты. Не удаляет запись из истории.",

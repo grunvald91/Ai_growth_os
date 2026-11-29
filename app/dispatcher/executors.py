@@ -1026,3 +1026,8 @@ from app.dispatcher import booking_cancel  # noqa: E402
 DESCRIBERS["cancel_booking"] = booking_cancel.describe_cancel
 CONFIRMERS["cancel_booking"] = booking_cancel.confirm_cancel
 EXECUTORS["show_booking_cancel_result"] = booking_cancel.show_cancel_result
+
+from app.dispatcher import booking_service  # noqa: E402
+DESCRIBERS["change_booking_service"] = booking_service.describe_service
+CONFIRMERS["change_booking_service"] = booking_service.confirm_service
+EXECUTORS["show_booking_service_result"] = booking_service.show_service_result
