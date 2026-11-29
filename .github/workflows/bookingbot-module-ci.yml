@@ -58,7 +58,7 @@ jobs:
     env:
       PYTHONPATH: ${{ github.workspace }}/services/booking_bot
       BOT_TOKEN: test-token
-      DATABASE_URL: sqlite+aiosqlite:///:memory:
+      DATABASE_URL: 'sqlite+aiosqlite:///:memory:'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
