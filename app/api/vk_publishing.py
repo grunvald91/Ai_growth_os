@@ -1183,7 +1183,8 @@ async def vk_combined_inbox_page(product_id: UUID, request: Request, group_offse
 @router.get("/studio/products/{product_id}/vk/inbox", response_class=HTMLResponse)
 async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID | None = None,
                         peer_id: int | None = None, offset: int = 0, result: str = "",
-                        db: Session = Depends(get_db), settings=Depends(get_settings)):
+                        booking_service_id: int | None = None, booking_resource_id: int | None = None,
+                        booking_day: str = "", db: Session = Depends(get_db), settings=Depends(get_settings)):
     from app.vk_inbox import conversations, history, history_revision, reply_ticket, PAGE_SIZE, MAX_OFFSET, MAX_REPLY
     from app.vk_callbacks import callback_state
     from app.vk_consultant import excerpt, DRAFT_KIND, MAX_CONTEXT
@@ -1261,12 +1262,20 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
                 reviewed = excerpt(rows) if offset == 0 else ""
                 if reviewed and CommentService(db, settings).config(product_id)[0].enabled:
                     draft_ticket = reply_ticket(settings, product_id, selected.id, peer_id, login, kind=DRAFT_KIND, revision=revision)
-                    body += (f'<details class="sg-surface"><summary>Подготовить ответ с ИИ</summary>'
+                    selection_fields = ""
+                    if booking_service_id and booking_day:
+                        selection_fields = (f'<p>Подобранные окна на {esc(booking_day)} будут проверены заново перед генерацией.</p>'
+                            f'<input type="hidden" name="booking_service_id" value="{booking_service_id}">'
+                            f'<input type="hidden" name="booking_day" value="{esc(booking_day)}">'
+                            f'<input type="hidden" name="booking_resource_id" value="{booking_resource_id or ""}">')
+                    body += (f'<details class="sg-surface"{" open" if selection_fields else ""}><summary>Подготовить ответ с ИИ</summary>'
+                             f'<p><a class="btn secondary" href="{inbox}/booking-options?connection_id={selected.id}&amp;peer_id={peer_id}">Подобрать услугу, мастера и время</a></p>'
                              '<p>ИИ получит факты компании и этот фрагмент переписки. Проверьте и удалите имена, адреса, номера заказов и другие личные данные. Автоматическое скрытие не гарантирует обезличивание.</p>'
                              f'<form class="sg-fields" method="post" action="{inbox}/consult">'
                              f'<input type="hidden" name="connection_id" value="{selected.id}">'
                              f'<input type="hidden" name="peer_id" value="{peer_id}">'
                              f'<input type="hidden" name="draft_ticket" value="{esc(draft_ticket)}">'
+                             f'{selection_fields}'
                              f'<label class="sg-field">Контекст для ИИ<textarea name="reviewed_context" maxlength="{MAX_CONTEXT}" required>{esc(reviewed)}</textarea></label>'
                              '<label><input type="checkbox" name="reviewed" value="yes" required> Я проверил контекст и разрешаю передать его настроенному ИИ-провайдеру.</label>'
                              '<button class="btn secondary" type="submit">Создать черновик</button></form>'
@@ -1287,6 +1296,71 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
     return HTMLResponse(studio_page_shell(product, active="channels", title="Сообщения ВКонтакте",
                         subtitle="Входящие диалоги выбранного сообщества", body=body,
                         actions=f'<a class="btn ghost" href="{base}">← ВКонтакте</a>'),
+                        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
+
+
+@router.get("/studio/products/{product_id}/vk/inbox/booking-options", response_class=HTMLResponse)
+async def vk_inbox_booking_options(product_id: UUID, request: Request, connection_id: UUID,
+                                   peer_id: int, service_id: int | None = None,
+                                   resource_id: str = "", day: str = "",
+                                   service_query: str = "", resource_query: str = "",
+                                   db: Session = Depends(get_db), settings=Depends(get_settings)):
+    from datetime import date
+    from app.dispatcher.booking_options import read_booking_options
+    product = _owner_product(db, product_id)
+    scope = getattr(request.state, "studio_product_ids", None)
+    if scope is not None and str(product_id) not in scope:
+        raise HTTPException(404, "Компания не найдена")
+    channel = connected(db, product_id, connection_id)
+    if not channel or not channel.is_community_token or not 0 < peer_id < 2_000_000_000:
+        raise HTTPException(404, "Диалог не найден")
+    inbox = f"/studio/products/{product_id}/vk/inbox"
+    here = f"{inbox}?connection_id={connection_id}&amp;peer_id={peer_id}"
+    url = inbox + "/booking-options"
+    login = getattr(request.state, "studio_login", None)
+    body = '<section class="sg-surface"><h2>Подбор записи в BookingBot</h2><p>Поиск не создаёт и не резервирует запись. Все даты и время — Москва.</p>'
+    data = None
+    selected_resource = None
+    try:
+        selected_resource = int(resource_id) if resource_id else None
+        if (len(service_query) > 100 or len(resource_query) > 100
+                or (day and date.fromisoformat(day).isoformat() != day)
+                or (service_id is not None and service_id <= 0)
+                or (selected_resource is not None and selected_resource <= 0)):
+            raise ValueError("Проверьте параметры поиска")
+        data = await read_booking_options(db, settings, product_id, login,
+            service_id=service_id, resource_id=selected_resource, day=day or None,
+            service_query=service_query, resource_query=resource_query)
+    except (ValueError, LookupError, OSError, RuntimeError, TypeError):
+        body += '<p role="alert">BookingBot не подтвердил варианты. Проверьте вход через ServGo, связь компании или сузьте поиск.</p>'
+    hidden = (f'<input type="hidden" name="connection_id" value="{connection_id}">'
+              f'<input type="hidden" name="peer_id" value="{peer_id}">')
+    body += (f'<form class="sg-fields" method="get" action="{url}">{hidden}'
+             f'<label class="sg-field">Найти услугу<input name="service_query" maxlength="100" value="{esc(service_query)}"></label>'
+             f'<label class="sg-field">Найти мастера<input name="resource_query" maxlength="100" value="{esc(resource_query)}"></label>'
+             '<button class="btn secondary" type="submit">Найти в каталоге</button></form>')
+    if data:
+        services = '<option value="">Выберите услугу</option>' + "".join(
+            f'<option value="{s.id}"{" selected" if s.id == service_id else ""}>{esc(s.name)}</option>' for s in data.services)
+        resources = '<option value="">Любой подходящий мастер</option>' + "".join(
+            f'<option value="{r.id}"{" selected" if r.id == selected_resource else ""}>{esc(r.name)}</option>' for r in data.resources)
+        body += (f'<form class="sg-fields" method="get" action="{url}">{hidden}'
+                 f'<label class="sg-field">Услуга<select name="service_id" required>{services}</select></label>'
+                 f'<label class="sg-field">Мастер или ресурс<select name="resource_id">{resources}</select></label>'
+                 f'<label class="sg-field">Дата<input type="date" name="day" min="{esc(data.today)}" value="{esc(day)}" required></label>'
+                 '<button class="btn primary" type="submit">Проверить окна</button></form>')
+        if service_id and day:
+            names = {r.id: r.name for r in data.resources}
+            rows = [f'<li>{esc(names[s.resource_id])}: {esc(", ".join(sorted(set(s.times))[:12]))}</li>'
+                    for s in data.slots if s.times]
+            body += '<ul>' + "".join(rows) + '</ul>' if rows else '<p>Подтверждённых свободных окон по выбранным параметрам нет.</p>'
+            body += '<p>Показано до 12 окон на мастера.</p>'
+            resource_arg = f"&amp;booking_resource_id={selected_resource}" if selected_resource else ""
+            body += (f'<a class="btn primary" href="{here}&amp;booking_service_id={service_id}&amp;booking_day={esc(day)}{resource_arg}">'
+                     'Использовать в черновике ответа</a>')
+    body += f'<p><a class="btn ghost" href="{here}">Вернуться к диалогу</a></p></section>'
+    return HTMLResponse(studio_page_shell(product, active="channels", title="Подбор записи",
+                        subtitle="Актуальные данные BookingBot", body=body),
                         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
 
 
@@ -1313,8 +1387,14 @@ async def vk_inbox_consult(product_id: UUID, request: Request,
                                       connection_id, peer_id, login, kind=DRAFT_KIND)
         if revision is None:
             raise ValueError("Откройте актуальный диалог")
+        booking_selection = None
+        if any(fields.get(key) for key in ("booking_service_id", "booking_day", "booking_resource_id")):
+            booking_selection = {"service_id": int(fields.get("booking_service_id", "")),
+                                 "day": fields.get("booking_day", ""),
+                                 "resource_id": int(fields["booking_resource_id"]) if fields.get("booking_resource_id") else None}
         result = await draft_reply(db, settings, product_id, connection_id, peer_id, login,
-                                   fields.get("draft_ticket", ""), fields.get("reviewed_context", ""))
+                                   fields.get("draft_ticket", ""), fields.get("reviewed_context", ""),
+                                   booking_selection=booking_selection)
     except (ValueError, LookupError, OSError, RuntimeError, TypeError, KeyError):
         db.rollback()
         return RedirectResponse(here + ("&" if "?" in here else "?") + "result=consultation_failed",
@@ -1322,6 +1402,8 @@ async def vk_inbox_consult(product_id: UUID, request: Request,
     body = '<section class="sg-surface"><h2>Черновик ответа ИИ</h2><p>Ничего не отправлено в VK. Проверьте факты и актуальность переписки.</p>'
     if result.action == "human_review":
         body += '<p role="alert">Требуется проверка администратором. Не обещайте клиенту неподтверждённые условия.</p>'
+    if booking_selection is not None:
+        body += '<p role="status">Окна проверены при генерации, но не зарезервированы. Перед отправкой убедитесь, что они ещё доступны.</p>'
     if result.missing_information:
         body += '<p>Недостающие сведения: ' + esc("; ".join(result.missing_information)) + '</p>'
     if result.action == "skip":
