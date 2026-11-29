@@ -424,6 +424,67 @@
     return wrapper;
   }
 
+  function renderNewBookingContact() {
+    var wrapper = el('article', 'sg-resource-widget dp-mail-widget');
+    wrapper.setAttribute('data-sg-resource-widget','new_booking_contact');
+    var details = resourceDetails('Новый клиент', 'Имя и телефон отправляются только в CRM, не в историю чата.');
+    details.open = true;
+    var body = details.querySelector('.sg-resource-details-body');
+    var form = el('form', 'dp-tool-form');
+    form.autocomplete = 'off';
+    var name = el('input', '');
+    name.type = 'text'; name.required = true; name.maxLength = 160; name.autocomplete = 'off';
+    var phone = el('input', '');
+    phone.type = 'tel'; phone.required = true; phone.maxLength = 32; phone.autocomplete = 'off';
+    phone.placeholder = '+7 999 000-00-00';
+    [['Имя клиента', name], ['Телефон с кодом страны', phone]].forEach(function (pair) {
+      var label = el('label', 'dp-tool-field');
+      label.appendChild(el('span','',pair[0]));
+      label.appendChild(pair[1]); form.appendChild(label);
+    });
+    var save = el('button', 'dp-chip', 'Сохранить клиента в CRM');
+    save.type = 'submit';
+    var note = el('p', 'dp-create-note');
+    note.setAttribute('role','status');
+    form.appendChild(save); form.appendChild(note);
+    var busy = false;
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      if (busy || save.disabled) return;
+      if (!window.confirm('Создать контакт в CRM? Запись на услугу будет подтверждена отдельно.')) return;
+      busy = true; save.disabled = true; name.disabled = true; phone.disabled = true;
+      note.textContent = 'Сохранение…';
+      post('/booking-contacts/new', {name:name.value.trim(),phone:phone.value.trim()}, 30000).then(function (data) {
+        if (!data || !/^m:[1-9][0-9]{0,17}$/.test(data.contact_key)) throw new Error('Результат неизвестен');
+        name.value = ''; phone.value = '';
+        note.textContent = 'Контакт сохранён. Запись ещё не создана.';
+        var next = el('button','dp-chip','Подобрать услугу и время');
+        next.type = 'button';
+        next.addEventListener('click',function () {
+          sendChip({label:'Подобрать услугу и время',capability:'find_booking_options',
+                    params:{contact_key:data.contact_key}});
+        });
+        form.appendChild(next);
+      }).catch(function (error) {
+        if (error && error.httpStatus === 422) {
+          note.textContent = 'Проверьте имя и телефон.';
+          save.disabled = false; name.disabled = false; phone.disabled = false;
+        } else {
+          name.value = ''; phone.value = '';
+          note.textContent = 'Контакт не подтверждён. Сначала найдите клиента в CRM, не повторяйте ввод.';
+          var search = el('button','dp-chip','Найти клиента в CRM');
+          search.type = 'button';
+          search.addEventListener('click',function () {
+            input.value = 'Найди клиента в CRM по имени '; grow(); input.focus();
+          });
+          form.appendChild(search);
+        }
+      }).finally(function () {busy = false;});
+    });
+    body.appendChild(form); wrapper.appendChild(details);
+    return wrapper;
+  }
+
   function renderMailDrafts(block) {
     var wrapper = el('article', 'sg-resource-widget dp-mail-widget');
     var heading = el('p', 'dp-create-note', 'Письма загружаются из Mail по запросу. Сохранение не согласует и не отправляет письмо.');
@@ -1546,6 +1607,7 @@
         if (!duplicate) bubble.appendChild(el('p', 'dp-text', shortProgress && started ? 'Видео создаётся' : voiceHoldEnabled ?
           String(block.text).replace(/^Запустил рисованное видео\./, 'Запустил простое видео.') : block.text));
       }
+      else if (block.type === 'new_booking_contact') bubble.appendChild(renderNewBookingContact());
       else if (block.type === 'mail_drafts' || block.type === 'mail_campaign') bubble.appendChild(renderMailDrafts(block));
       else if (block.type === 'tool_form') bubble.appendChild(renderToolForm(block, message.id));
       else if (block.type === 'clarification') bubble.appendChild(renderClarification(block));

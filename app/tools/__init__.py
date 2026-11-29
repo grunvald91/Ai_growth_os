@@ -16,6 +16,7 @@ class ToolOperation(StrEnum):
     PUBLISH = "publish"
     SEND_EMAIL = "send_email"
     CREATE_BOOKING = "create_booking"
+    CHANGE_BOOKING = "change_booking"
     MODIFY_WEBSITE = "modify_website"
     LAUNCH_AD = "launch_ad"
     INCREASE_BUDGET = "increase_budget"

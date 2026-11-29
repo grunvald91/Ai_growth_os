@@ -1151,11 +1151,21 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
     stored = dict(card.params or {})
     capability_id = str(stored.pop("_capability", card.capability or ""))
     stored.pop("_reply_to", None)
-    if accept and capability_id == "create_booking" and via != "button":
+    if accept and capability_id in {"create_booking","move_booking","cancel_booking"} and via != "button":
         raise PermissionError("Запись клиента подтверждается только кнопкой")
     card.confirmation_state = "confirmed" if accept else "declined"
     card.decided_at = datetime.now(timezone.utc)
     card.blocks = [({**b, "state": card.confirmation_state} if b.get("type") == "confirm" else b) for b in card.blocks]
+    if accept and capability_id == "cancel_booking":
+        from app.dispatcher.booking_cancel import recovery_chip
+        recovery = recovery_chip(stored.get("request_id"))
+        if recovery is not None:
+            card.blocks = clean_blocks([*card.blocks, recovery])
+    if accept and capability_id == "move_booking":
+        from app.dispatcher.booking_move import recovery_chip
+        recovery = recovery_chip(stored.get("request_id"))
+        if recovery is not None:
+            card.blocks = clean_blocks([*card.blocks, recovery])
     if accept and capability_id == "create_booking":
         from app.dispatcher.booking_confirm import recovery_chip
         recovery = recovery_chip(stored.get("request_id"))

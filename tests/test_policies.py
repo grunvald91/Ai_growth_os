@@ -7,7 +7,7 @@ from app.tools import ToolOperation
 @pytest.mark.parametrize("operation,risk", [
     ("research", "GREEN"), ("analytics", "GREEN"), ("calculate", "GREEN"),
     ("generate_draft", "GREEN"), ("delegate_task", "GREEN"),
-    ("publish", "YELLOW"), ("send_email", "YELLOW"), ("create_booking", "YELLOW"),
+    ("publish", "YELLOW"), ("send_email", "YELLOW"), ("create_booking", "YELLOW"), ("change_booking", "YELLOW"),
     ("modify_website", "YELLOW"), ("launch_ad", "YELLOW"),
     ("increase_budget", "RED"), ("change_pricing", "RED"),
     ("change_billing", "RED"), ("change_credentials", "RED"),
@@ -21,7 +21,7 @@ def test_every_baseline_action(operation, risk):
 
 
 def test_all_enum_operations_have_policy():
-    assert len(ToolOperation) == 16
+    assert len(ToolOperation) == 17
     for operation in ToolOperation:
         PolicyEvaluator().evaluate(operation)
 
