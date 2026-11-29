@@ -406,3 +406,32 @@ async def test_seed_schema_error_from_provider_gets_bounded_correction(db, produ
                              products_root=tmp_path / "products", model="fake")
     assert len(seeds) == 3
     assert len(provider.requests) == 2
+
+
+@pytest.mark.asyncio
+async def test_reference_plan_resolves_exact_collected_query(db, product, tmp_path):
+    proposal = item()
+    for key in ("primary_query", "stage", "intent"):
+        proposal.pop(key)
+    proposal["primary_query_ref"] = "c001:2"
+    provider = Provider({"items": [proposal]})
+    artifact = await plan_content(db, service(provider), PrivacyGateway(), product.id, core(),
+                                  products_root=tmp_path / "products", model="fake")
+    saved = SeoContentPlan.model_validate_json(artifact.content).items[0]
+    assert saved.primary_query == core().clusters[0].queries[1]
+    assert (saved.stage, saved.intent) == ("awareness", "informational")
+    wire = provider.requests[0].response_schema["$defs"]["PlanItem"]
+    assert "primary_query_ref" in wire["required"]
+    assert "primary_query" not in wire["properties"]
+    payload = json.loads(provider.requests[0].messages[0].content)
+    assert payload["clusters"][0]["query_refs"] == ["c001:1", "c001:2"]
+
+
+@pytest.mark.parametrize("ref,cluster_ids", [("c001:99", ["c001"]), ("c002:1", ["c001"])])
+def test_reference_plan_rejects_unknown_or_uncited_query(ref, cluster_ids):
+    from app.seo.planner import bind_plan_classification
+    proposal = item(cluster_ids=cluster_ids)
+    proposal.pop("primary_query")
+    proposal["primary_query_ref"] = ref
+    with pytest.raises(PlanError, match="Primary query"):
+        bind_plan_classification({"items": [proposal]}, core())
