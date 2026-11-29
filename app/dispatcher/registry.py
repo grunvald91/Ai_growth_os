@@ -232,7 +232,7 @@ class NewBookingContactParams(_Params):
 class ListBookingMovesParams(_Params):
     booking_id: int | None = Field(default=None,ge=1)
     day: date | None = None
-    contact_key: str | None = Field(default=None,pattern=r"^u:[1-9][0-9]{0,17}$")
+    contact_key: str | None = Field(default=None,pattern=r"^[um]:[1-9][0-9]{0,17}$")
 
     @model_validator(mode="after")
     def exact_or_filters(self):
@@ -285,6 +285,7 @@ class BookingContactParams(_Params):
 
 
 class BookingOptionsParams(_Params):
+    replacement_booking_id: int | None = Field(default=None, ge=1)
     contact_key: str | None = Field(default=None, pattern=r"^[um]:[1-9][0-9]{0,17}$")
     service_query: str = Field(default="", max_length=100)
     resource_query: str = Field(default="", max_length=100)
@@ -296,6 +297,9 @@ class BookingOptionsParams(_Params):
 
     @model_validator(mode="after")
     def one_date(self):
+        if self.replacement_booking_id is not None and (self.contact_key is not None or self.day is not None
+                or self.relative_day is not None or self.desired_time is not None):
+            raise ValueError("Замена услуги не создаёт новую запись и не меняет время")
         if self.day is not None and self.relative_day is not None:
             raise ValueError("Укажите только одну дату")
         return self
