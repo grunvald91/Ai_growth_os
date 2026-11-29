@@ -988,3 +988,9 @@ EXECUTORS["list_mail_preparation_campaigns"] = mail_preparation.list_campaigns
 DESCRIBERS["prepare_mail_drafts"] = mail_preparation.describe_prepare
 CONFIRMERS["prepare_mail_drafts"] = mail_preparation.confirm_prepare
 EXECUTORS["show_mail_preparation"] = mail_preparation.show_progress
+
+from app.dispatcher import mail_campaign_chain  # noqa: E402
+
+DESCRIBERS["create_mail_campaign"] = mail_campaign_chain.describe_create
+CONFIRMERS["create_mail_campaign"] = mail_campaign_chain.confirm_create
+EXECUTORS["show_mail_campaign_import"] = mail_campaign_chain.show_result
