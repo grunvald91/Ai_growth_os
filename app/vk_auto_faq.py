@@ -3,10 +3,10 @@ import asyncio
 import json
 import re
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from uuid import UUID, uuid5
 
-from sqlalchemy import select, func, or_
+from sqlalchemy import select, func
 from app.models.domain import ToolCall, CostRecord
 from app.social_vk import VKStore, connected
 from app.comments.service import CommentService
@@ -75,7 +75,8 @@ async def configure(db, settings, product_id, connection_id, login, *, enabled, 
     info = store.load_oauth(channel.id)
     info["auto_faq"] = {"enabled": bool(enabled), "ai": bool(enabled and ai),
                         "entries": entries, "login": login, "business_id": ids[0] if len(ids) == 1 else None,
-                        "revision": secrets.token_hex(16)}
+                        "revision": secrets.token_hex(16),
+                        "enabled_at": int(datetime.now(timezone.utc).timestamp())}
     store.save_oauth(channel.id, info)
     db.commit()
 
@@ -93,6 +94,7 @@ def enqueue(db, settings, product_id, channel, payload):
     if (type(peer) is not int or not 0 < peer < 2_000_000_000
             or message.get("from_id") != peer or message.get("out") not in (0, False)
             or type(cmid) is not int or cmid <= 0 or type(stamp) is not int
+            or stamp < current.get("enabled_at", 0)
             or not -60 <= datetime.now(timezone.utc).timestamp() - stamp <= MAX_AGE):
         return
     row_id = uuid5(channel.id, f"vk-faq:{peer}:{cmid}")
@@ -124,7 +126,8 @@ def route_for(settings, row):
 
 def finish(db, row, status, reason):
     row.status = status
-    row.response_data = {"reason": reason, **({"model_claim": True} if (row.response_data or {}).get("model_claim") else {})}
+    previous = row.response_data or {}
+    row.response_data = {"reason": reason, **{k: previous[k] for k in ("model_claim", "claim_day") if k in previous}}
     row.executed_at = datetime.now(timezone.utc)
     db.commit()
 
@@ -214,11 +217,14 @@ async def process(db, settings, row_id, product_id, *, adapter=None, llm=None):
     entries = p["entries"]
     chosen = next((i for i,e in enumerate(entries) if normalize(e["question"]) == question), None)
     # Company-wide quota includes in-flight/unknown attempts, not only successes.
-    since = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    # Count on the day a claim is made, not when the callback arrived.
+    # Keep the claim even if delivery fails or review becomes necessary.
+    claim_day = now.date().isoformat()
     claimed = select(func.count(ToolCall.id)).where(ToolCall.product_id == product_id,
-        ToolCall.tool_name == "vk_inbox", ToolCall.operation == OP, ToolCall.created_at >= since)
+        ToolCall.tool_name == "vk_inbox", ToolCall.operation == OP,
+        ToolCall.response_data["claim_day"].as_string() == claim_day)
     model_claim = ToolCall.response_data["model_claim"].as_boolean().is_(True)
-    used = db.scalar(claimed.where(or_(ToolCall.status.in_(["claimed","sending","executed","delivery_unknown"]), model_claim))) or 0
+    used = db.scalar(claimed) or 0
     model_used = db.scalar(claimed.where(model_claim)) or 0
     if used >= DAILY_LIMIT or (chosen is None and (not p.get("ai") or model_used >= MODEL_LIMIT)):
         finish(db, row, "human_review", "quota_or_no_match")
@@ -231,7 +237,7 @@ async def process(db, settings, row_id, product_id, *, adapter=None, llm=None):
             return False
     revision = history_revision(rows)
     row.status = "claimed"
-    row.response_data = {"model_claim": chosen is None}
+    row.response_data = {"model_claim": chosen is None, "claim_day": claim_day}
     db.commit()
     attempted = False
     try:
