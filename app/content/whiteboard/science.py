@@ -378,9 +378,14 @@ class FactReviewer:
         from .runtime import ReadinessError
 
         async def gather():
-            return ScienceSources(sources=await retrieved_references(request))
+            sources = await retrieved_references(request)
+            if not sources:
+                raise ReadinessError('science_sources_missing')
+            return ScienceSources(sources=sources)
         # Evidence lookup is free of model calls, but its result is immutable
         # and reused after interruption: no dependency on a second live search.
+        if checkpoints is not None:
+            checkpoints.reset_empty_science_sources()
         result = (await checkpoints.json_stage("science-sources", gather, ScienceSources)
                   if checkpoints is not None else await gather())
         self._sources = result.sources
