@@ -228,7 +228,7 @@ async def _legacy_oauth_token(settings, *, code=None, service=False):
         raise ValueError("VK не завершил авторизацию. Можно подключить ключ сообщества вручную") from None
 
 
-async def begin_community_oauth(settings, product_id, reference, *, owner_login=None):
+async def begin_community_oauth(settings, product_id, reference, *, owner_login=None, additional=False):
     """For the owner: link -> official VK community consent -> return to Studio."""
     app_id, _ = community_oauth_config(settings)
     name_or_id = community_reference(reference)
@@ -248,7 +248,9 @@ async def begin_community_oauth(settings, product_id, reference, *, owner_login=
     state = secrets.token_urlsafe(32)
     payload = {"kind": "group", "state": state, "group_id": account_id,
                "product_id": str(UUID(str(product_id))),
-               "owner_login": owner_login, "redirect_uri": community_oauth_redirect(settings)}
+               "owner_login": owner_login, "redirect_uri": community_oauth_redirect(settings),
+               "additional": bool(additional),
+               "app_fingerprint": hashlib.sha256((app_id + ":" + community_oauth_config(settings)[1]).encode()).hexdigest()}
     store = VKStore(settings.products_root)
     with store.locked():
         cookie = store.cipher().encrypt(json.dumps(payload).encode("utf-8")).decode("ascii")
@@ -257,10 +259,54 @@ async def begin_community_oauth(settings, product_id, reference, *, owner_login=
     query = urlencode({
         "client_id": app_id, "group_ids": account_id,
         "redirect_uri": payload["redirect_uri"], "response_type": "code",
-        "scope": 262144 | 8192, "display": "page", "v": "5.199",
+        "scope": 262144 | 8192 | 4096 | 4 | 64, "display": "page", "v": "5.199",
         "state": state,
     })
     return "https://oauth.vk.com/authorize?" + query, cookie
+
+
+def begin_photo_oauth(settings, channel, *, owner_login):
+    """Classic user Authorization Code Flow; never replace the wall key."""
+    if not owner_login:
+        raise ValueError("Необходим вход в ServGo")
+    app_id, secret = community_oauth_config(settings)
+    state = secrets.token_urlsafe(32)
+    payload = {"kind": "photo_oauth", "state": state,
+               "product_id": str(channel.product_id), "connection_id": str(channel.id),
+               "group_id": group_id(channel.account_id), "owner_login": owner_login,
+               "redirect_uri": community_oauth_redirect(settings),
+               "app_fingerprint": hashlib.sha256((app_id + ":" + secret).encode()).hexdigest()}
+    query = urlencode({"client_id": app_id, "redirect_uri": payload["redirect_uri"],
+                       "response_type": "code", "scope": "photos,video,wall,groups",
+                       "display": "page", "v": "5.199", "state": state})
+    return "https://oauth.vk.com/authorize?" + query, _seal_discovery(settings, payload)
+
+
+def read_photo_oauth_cookie(settings, cookie, state):
+    data = _open_discovery(settings, cookie, "photo_oauth")
+    if not isinstance(state, str) or not secrets.compare_digest(data["state"], state):
+        raise ValueError("Состояние OAuth не совпало")
+    return data
+
+
+async def finish_photo_oauth(db, settings, payload, code):
+    if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{5,4000}", code):
+        raise ValueError("VK не предоставил код авторизации пользователя")
+    product_id = UUID(payload["product_id"])
+    channel = connected(db, product_id, payload["connection_id"])
+    if not channel or channel.account_id != payload["group_id"]:
+        raise ValueError("Подключённое сообщество изменилось")
+    result = await _legacy_oauth_token(settings, code=code)
+    token = result.get("access_token")
+    if not isinstance(token, str) or not token or not str(result.get("user_id", "")).isdigit():
+        raise ValueError("VK не предоставил пользовательский ключ API")
+    lifetime = result.get("expires_in")
+    if type(lifetime) is not int or lifetime < 0:
+        raise ValueError("VK не подтвердил срок действия ключа")
+    deadline = None if lifetime == 0 else expiry(lifetime)
+    return await connect_photo_user_key(db, settings, product_id, token,
+                                        auth_type="user_oauth", expires_at=deadline,
+                                        expected_connection_id=channel.id)
 
 
 def read_community_oauth_cookie(settings, cookie, state):
@@ -278,7 +324,8 @@ def read_community_oauth_cookie(settings, cookie, state):
         if (not isinstance(data, dict) or data.get("kind") != "group"
                 or not isinstance(state, str)
                 or not secrets.compare_digest(data.get("state", ""), state)
-                or data.get("redirect_uri") != community_oauth_redirect(settings)):
+                or data.get("redirect_uri") != community_oauth_redirect(settings)
+                or data.get("app_fingerprint") != hashlib.sha256(":".join(community_oauth_config(settings)).encode()).hexdigest()):
             raise ValueError("Недействительная авторизация VK")
         group_id(data["group_id"])
         UUID(data["product_id"])
@@ -316,7 +363,119 @@ async def finish_community_oauth(db, settings, payload, code):
     # remains off until a real (non-mocked) approved post returns post_id.
     return connect_community(db, settings, product_id, group, token,
                              name=name, expires_at=expires_at,
-                             auth_type="community_oauth")
+                             auth_type="community_oauth", additional=bool(payload.get("additional")))
+
+
+
+def _seal_discovery(settings, payload):
+    store = VKStore(settings.products_root)
+    with store.locked():
+        return store.cipher().encrypt(json.dumps(payload).encode("utf-8")).decode("ascii")
+
+
+def _open_discovery(settings, value, kind):
+    try:
+        if (not isinstance(value, str) or len(value) > 12000
+                or not re.fullmatch(r"[A-Za-z0-9_-]+={0,2}", value)
+                or base64.urlsafe_b64encode(base64.urlsafe_b64decode(value)).decode("ascii") != value):
+            raise ValueError("invalid")
+        store = VKStore(settings.products_root)
+        with store.locked():
+            data = json.loads(store.cipher().decrypt(value.encode("ascii"), ttl=OAUTH_TTL))
+        app_id, secret = community_oauth_config(settings)
+        if kind == "photo_oauth":
+            fingerprint = hashlib.sha256((app_id + ":" + secret).encode()).hexdigest()
+            expected_redirect = community_oauth_redirect(settings)
+        else:
+            fingerprint = hashlib.sha256((app_id + ":" + secret + ":" + client_id(settings)).encode()).hexdigest()
+            expected_redirect = redirect_uri(settings)
+        if (not isinstance(data, dict) or data.get("kind") != kind
+                or data.get("redirect_uri") != expected_redirect
+                or data.get("app_fingerprint") != fingerprint):
+            raise ValueError("invalid")
+        UUID(data["product_id"])
+        return data
+    except (InvalidToken, OSError, TypeError, ValueError, KeyError, UnicodeError):
+        raise ValueError("Выбор сообщества VK истёк или не подтверждён") from None
+
+
+def begin_admin_group_discovery(settings, product_id, *, owner_login=None, additional=False):
+    """Authorize a user only to enumerate administrator communities."""
+    group_app_id, secret = community_oauth_config(settings)
+    app_id = client_id(settings)
+    state = secrets.token_urlsafe(32)
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
+    payload = {"kind": "group_discovery", "state": state, "verifier": verifier,
+               "product_id": str(UUID(str(product_id))), "owner_login": owner_login,
+               "redirect_uri": redirect_uri(settings), "additional": bool(additional),
+               "app_fingerprint": hashlib.sha256((group_app_id + ":" + secret + ":" + app_id).encode()).hexdigest()}
+    query = urlencode({"client_id": app_id, "app_id": app_id, "redirect_uri": payload["redirect_uri"],
+                       "response_type": "code", "scope": "groups", "state": state,
+                       "code_challenge": challenge, "code_challenge_method": "s256"})
+    return "https://id.vk.ru/authorize?" + query, _seal_discovery(settings, payload)
+
+
+def read_admin_group_discovery(settings, cookie, state):
+    data = _open_discovery(settings, cookie, "group_discovery")
+    if not isinstance(state, str) or not secrets.compare_digest(data.get("state", ""), state):
+        raise ValueError("Недействительная авторизация VK")
+    return data
+
+
+async def list_admin_communities(settings, payload, code, device_id, *, adapter=None):
+    """Discard the transient VK ID user token after a bounded, paginated read."""
+    if (not isinstance(code, str) or not code or len(code) > 4000
+            or not re.fullmatch(r"[A-Za-z0-9_-]{10,200}", device_id or "")):
+        raise ValueError("ВКонтакте не предоставил код авторизации")
+    response = await token_request(settings, params={
+        "grant_type": "authorization_code", "client_id": client_id(settings),
+        "redirect_uri": redirect_uri(settings), "code_verifier": payload["verifier"],
+        "state": payload["state"], "device_id": device_id,
+    }, data={"code": code})
+    token = response.get("access_token")
+    if response.get("state") != payload["state"] or not isinstance(token, str) or not token:
+        raise ValueError("VK не предоставил пользовательский доступ к списку сообществ")
+    adapter = adapter or VKAdapter(CommentGateway(), "vk")
+    groups = {}
+    offset = 0
+    for _ in range(20):
+        try:
+            result = await adapter.call("groups.get", token, filter="admin",
+                                        extended=1, count=100, offset=offset)
+        except ValueError:
+            raise ValueError("VK не предоставил список администрируемых сообществ") from None
+        if (not isinstance(result, dict) or type(result.get("count")) is not int
+                or result["count"] < 0 or not isinstance(result.get("items"), list)
+                or len(result["items"]) > 100):
+            raise ValueError("VK вернул некорректный список сообществ")
+        items = result["items"]
+        for item in items:
+            if not isinstance(item, dict) or type(item.get("id")) is not int:
+                raise ValueError("VK вернул некорректное сообщество")
+            gid = group_id(str(item["id"]))
+            # The API applies filter=admin; reject explicitly contradictory roles.
+            if item.get("is_admin") == 0 or ("admin_level" in item and item["admin_level"] != 3):
+                continue
+            name = str(item.get("name") or ("Сообщество VK #" + gid))[:255]
+            selection = {k: v for k, v in payload.items() if k != "verifier"}
+            selection.update(kind="group_selection", group_id=gid)
+            groups[gid] = (name, _seal_discovery(settings, selection))
+        offset += len(items)
+        if offset >= result["count"]:
+            return [(gid, name, ticket) for gid, (name, ticket) in groups.items()]
+        if not items:
+            raise ValueError("VK вернул неполный список сообществ")
+    raise ValueError("Слишком много сообществ для автоматического выбора; подключите по ссылке")
+
+
+def read_admin_group_selection(settings, ticket, product_id, owner_login, *, additional=None):
+    data = _open_discovery(settings, ticket, "group_selection")
+    if data["product_id"] != str(UUID(str(product_id))) or data.get("owner_login") != owner_login:
+        raise ValueError("Выбор сообщества принадлежит другой организации или пользователю")
+    if additional is not None and bool(data.get("additional")) != additional:
+        raise ValueError("Режим подключения изменился")
+    return group_id(data["group_id"])
 
 
 def begin_oauth(settings, product_id, account_id, *, owner_login=None):
@@ -454,23 +613,24 @@ def photo_upload_connection(db, product_id, group):
         Artifact.product_id == product_id,
         Artifact.kind == "vk_photo_upload_connection",
         Artifact.status == ArtifactStatus.APPROVED,
-    ).order_by(Artifact.created_at.desc()).limit(5)):
+    ).order_by(Artifact.created_at.desc())):
         try:
             data = json.loads(row.content)
             if data.get("group_id") == group:
                 return row
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, AttributeError):
             continue
     return None
 
 
-async def connect_photo_user_key(db, settings, product_id, token, *, adapter=None):
+async def connect_photo_user_key(db, settings, product_id, token, *, adapter=None,
+                                 auth_type="user_api_token", expires_at=None, expected_connection_id=None):
     """Verify actual USER admin and upload permission without publishing a post.
 
     Keep this credential separate from the community wall and comment tokens.
-    Only accept an owner-supplied credential from their own official VK app.
+    Accept only verified user credentials; manual or server-side OAuth.
     """
-    channel = connected(db, product_id)
+    channel = connected(db, product_id, expected_connection_id)
     if channel is None:
         raise ValueError("Сначала подключите сообщество для публикаций")
     if (not isinstance(token, str) or not token or len(token) > 8000
@@ -510,7 +670,7 @@ async def connect_photo_user_key(db, settings, product_id, token, *, adapter=Non
         Product.id == product_id).with_for_update())
     if product is None:
         raise LookupError("Компания не найдена")
-    current = connected(db, product_id)
+    current = connected(db, product_id, channel.id)
     if current is None or current.account_id != channel.account_id:
         raise ValueError("Подключённое сообщество изменилось")
     if db.scalar(select(Publication.id).where(
@@ -522,12 +682,20 @@ async def connect_photo_user_key(db, settings, product_id, token, *, adapter=Non
         Artifact.kind == "vk_photo_upload_connection",
         Artifact.status == ArtifactStatus.APPROVED,
     ).with_for_update()))
+    matching = []
+    for old in previous:
+        try:
+            if json.loads(old.content).get("group_id") == channel.account_id:
+                matching.append(old)
+        except (ValueError, TypeError, AttributeError):
+            continue
+    previous = matching
     row = Artifact(
         product_id=product_id, kind="vk_photo_upload_connection",
         title="Пользовательский доступ VK к фотографиям",
         status=ArtifactStatus.APPROVED,
         content=json.dumps({"group_id": channel.account_id,
-                            "auth_type": "user_api_token"}, ensure_ascii=False),
+                            "auth_type": auth_type, "expires_at": expires_at}, ensure_ascii=False),
     )
     db.add(row)
     db.flush()
@@ -540,6 +708,68 @@ async def connect_photo_user_key(db, settings, product_id, token, *, adapter=Non
     return row
 
 
+def photo_access_state(db, channel):
+    if channel is None or not channel.is_community_token:
+        return "unverified"
+    row = db.get(Artifact, channel.id)
+    try:
+        data = json.loads(row.content)
+        state = data.get("photo_access")
+        return state if state in {"community", "user", "consent_required", "unverified"} else "unverified"
+    except (ValueError, TypeError, AttributeError):
+        return "unverified"
+
+
+async def assess_photo_access(db, settings, product_id, *, adapter=None, connection_id=None):
+    """Prefer existing permissions. Only explicit VK access denial warrants consent."""
+    from app.content.vk_photo_upload import _upload_destination
+    channel = connected(db, product_id, connection_id)
+    if channel is None:
+        return "unverified"
+    adapter = adapter or VKAdapter(CommentGateway(), "vk")
+    async def probe(token):
+        reply = await adapter.call("photos.getWallUploadServer", token,
+                                   group_id=int(channel.account_id))
+        _upload_destination(reply["upload_url"])
+    state = "unverified"
+    try:
+        token = (VKStore(settings.products_root).load_token(channel.id)
+                 if channel.is_community_token else await active_token(settings, channel))
+        await probe(token)
+        state = "community" if channel.is_community_token else "user"
+    except (ValueError, OSError, RuntimeError, TypeError, KeyError) as exc:
+        if getattr(exc, "vk_code", None) in {7, 15, 27}:
+            state = "consent_required"
+        if channel.is_community_token:
+            # Try previously verified user credentials before asking again.
+            record = photo_upload_connection(db, product_id, channel.account_id)
+            if record is not None:
+                try:
+                    info = json.loads(record.content)
+                    if info.get("expires_at") and datetime.fromisoformat(info["expires_at"]) <= datetime.now(timezone.utc):
+                        state = "consent_required"
+                        raise ValueError("Expired")
+                    user_token = VKStore(settings.products_root).load_token(record.id)
+                    await adapter.manager(channel.account_id, user_token)
+                    await probe(user_token)
+                    state = "user"
+                except (ValueError, OSError, RuntimeError, TypeError, KeyError) as user_exc:
+                    if getattr(user_exc, "vk_code", None) in {5, 7, 15, 27} or str(user_exc) == "Expired":
+                        state = "consent_required"
+                    else:
+                        state = "unverified"
+    if channel.is_community_token:
+        db.scalar(select(Product).where(Product.id == product_id).with_for_update())
+        current = connected(db, product_id, channel.id)
+        if not current or current.id != channel.id:
+            db.rollback()
+            return "unverified"
+        row = db.scalar(select(Artifact).where(Artifact.id == channel.id).with_for_update())
+        row.content = json.dumps({**json.loads(row.content), "photo_access": state})
+        db.commit()
+    return state
+
+
 async def photo_token_for_connected_group(db, settings, channel, group, adapter, wall_token):
     """Prefer a separately linked classic user token for photo uploads.
 
@@ -547,14 +777,17 @@ async def photo_token_for_connected_group(db, settings, channel, group, adapter,
     VK ID (vk2.a) is not a proven replacement for legacy VK API user tokens.
     Only use another credential bound to the SAME tenant and SAME community;
     verify that the user can administer the group. Never send that user token
-    to the upload URL or use it for the final wall.post call.
+    to the upload URL; the final wall.post uses the verified uploader.
     """
-    if not channel.is_community_token:
+    if not channel.is_community_token or photo_access_state(db, channel) == "community":
         return wall_token
     independent = photo_upload_connection(db, channel.product_id, group)
     if independent is not None:
         from app.content.vk_photo_upload import VKPhotoUploadError
         try:
+            info = json.loads(independent.content)
+            if info.get("expires_at") and datetime.fromisoformat(info["expires_at"]) <= datetime.now(timezone.utc):
+                raise ValueError("Истёк срок действия ключа")
             user_token = VKStore(settings.products_root).load_token(independent.id)
             await adapter.manager(group, user_token)
             return user_token
@@ -624,34 +857,47 @@ async def verify_photo_upload_access(db, settings, product_id, *, adapter=None):
     return True
 
 
-def connected(db, product_id):
-    # Dedicated publisher token takes precedence over legacy comment-token connection.
-    row = db.scalar(select(Artifact).where(
+def connected_options(db, product_id):
+    """All authorized communities of this company; primary first."""
+    rows = db.scalars(select(Artifact).where(
         Artifact.product_id == product_id, Artifact.kind == "vk_publish_connection",
-        Artifact.status == ArtifactStatus.APPROVED).order_by(Artifact.created_at.desc()).limit(1))
-    if row:
+        Artifact.status == ArtifactStatus.APPROVED).order_by(Artifact.created_at.desc()))
+    options, seen = [], set()
+    for row in rows:
         try:
             details = json.loads(row.content)
             account_id = group_id(details["group_id"])
         except (TypeError, ValueError, KeyError):
-            return None
-        return SimpleNamespace(id=row.id, product_id=product_id, account_id=account_id,
+            continue
+        if account_id in seen:
+            continue
+        seen.add(account_id)
+        options.append(SimpleNamespace(id=row.id, product_id=product_id, account_id=account_id,
             account_name=str(details.get("name") or "Сообщество VK #" + account_id)[:255],
             is_community_token=True, expires_at=details.get("expires_at"),
             auth_type=details.get("auth_type", "community_token"),
-            app_fingerprint=details.get("app_fingerprint"))
-    account = db.scalar(select(CommentChannel).where(
-        CommentChannel.product_id == product_id,
-        CommentChannel.platform == "vk", CommentChannel.status == "connected"))
-    if account:
-        return SimpleNamespace(id=account.id, product_id=product_id,
-            account_id=account.account_id, account_name=account.account_name,
-            is_community_token=False)
-    return None
+            app_fingerprint=details.get("app_fingerprint"), additional=bool(details.get("additional"))))
+    options.sort(key=lambda ch: ch.additional)
+    if not options:
+        account = db.scalar(select(CommentChannel).where(
+            CommentChannel.product_id == product_id, CommentChannel.platform == "vk",
+            CommentChannel.status == "connected"))
+        if account:
+            options.append(SimpleNamespace(id=account.id, product_id=product_id,
+                account_id=account.account_id, account_name=account.account_name,
+                is_community_token=False, additional=False))
+    return options
+
+
+def connected(db, product_id, connection_id=None):
+    options = connected_options(db, product_id)
+    if connection_id is None:
+        return options[0] if options else None
+    return next((ch for ch in options if str(ch.id) == str(connection_id)), None)
 
 
 def connect_community(db, settings, product_id, account_id, token, *,
-                      name=None, expires_at=None, auth_type="community_token"):
+                      name=None, expires_at=None, auth_type="community_token", additional=False):
     """Owner supplies the official community key; never claim permission before a real post."""
     group_id(account_id)
     if auth_type not in {"community_token", "community_oauth"}:
@@ -677,19 +923,47 @@ def connect_community(db, settings, product_id, account_id, token, *,
     existing = list(db.scalars(select(Artifact).where(
         Artifact.product_id == product_id, Artifact.kind == "vk_publish_connection",
         Artifact.status == ArtifactStatus.APPROVED).with_for_update()))
+    replace = []
+    primary = not additional or not existing
+    for old in existing:
+        try:
+            old_data = json.loads(old.content)
+        except (ValueError, TypeError):
+            old_data = {}
+        same_group = old_data.get("group_id") == account_id
+        if same_group and not old_data.get("additional"):
+            primary = True
+        if same_group or (not additional and not old_data.get("additional")):
+            replace.append(old)
     row = Artifact(product_id=product_id, kind="vk_publish_connection",
         title="Публикации VK: сообщество #" + account_id,
         status=ArtifactStatus.APPROVED,
         content=json.dumps({"group_id": account_id, "auth_type": auth_type,
                             "name": name, "expires_at": expires_at,
-                            "app_fingerprint": app_fingerprint}))
+                            "app_fingerprint": app_fingerprint, "additional": not primary}))
     db.add(row)
     db.flush()
     VKStore(settings.products_root).save_token(row.id, token)
-    for previous in existing:
+    retired_groups = set()
+    for previous in replace:
         previous.status = ArtifactStatus.REJECTED
+        try:
+            retired_groups.add(json.loads(previous.content)["group_id"])
+        except (ValueError, TypeError, KeyError):
+            pass
+    retired_media = []
+    for old in db.scalars(select(Artifact).where(Artifact.product_id == product_id,
+            Artifact.kind == "vk_photo_upload_connection",
+            Artifact.status == ArtifactStatus.APPROVED).with_for_update()):
+        try:
+            old_group = json.loads(old.content).get("group_id")
+        except (ValueError, TypeError, AttributeError):
+            old_group = None
+        if old_group in retired_groups:
+            old.status = ArtifactStatus.REJECTED
+            retired_media.append(old)
     db.commit()
-    for previous in existing:
+    for previous in [*replace, *retired_media]:
         VKStore(settings.products_root).forget(previous.id)
     return row
 
@@ -710,7 +984,27 @@ def approved_posts(db, product_id):
     return output
 
 
-def schedule(db, product_id, post_id, when, *, products_root=None, commit=True):
+def already_scheduled(db, product_id, source_id, group, mode="post"):
+    for pub in db.scalars(select(Publication).where(
+            Publication.product_id == product_id, Publication.artifact_id == source_id,
+            Publication.channel == "vk",
+            Publication.status.notin_(["cancelled", "failed_before_send"]))):
+        intent = db.scalar(select(Artifact).where(Artifact.product_id == product_id,
+            Artifact.kind == "vk_publish_intent", Artifact.title == "VK schedule " + str(pub.id)))
+        try:
+            if not intent:
+                return True
+            details = json.loads(intent.content)
+            if not details.get("group_id"):
+                return True
+            if details["group_id"] == group and details.get("media_mode", "post") == mode:
+                return True
+        except (ValueError, TypeError, AttributeError):
+            return True
+    return False
+
+
+def schedule(db, product_id, post_id, when, *, products_root=None, commit=True, connection_id=None):
     if when.tzinfo is None or when.utcoffset() is None:
         raise ValueError("Для публикации укажите часовой пояс")
     now = datetime.now(timezone.utc)
@@ -719,7 +1013,7 @@ def schedule(db, product_id, post_id, when, *, products_root=None, commit=True):
     product = db.scalar(select(Product).where(Product.id == product_id).with_for_update())
     if product is None:
         raise LookupError("Компания не найдена")
-    channel = connected(db, product_id)
+    channel = connected(db, product_id, connection_id)
     if channel is None:
         raise ValueError("Подключите сообщество VK")
     if channel.is_community_token and channel.expires_at:
@@ -762,11 +1056,7 @@ def schedule(db, product_id, post_id, when, *, products_root=None, commit=True):
         Task.status.in_([TaskStatus.QUEUED, TaskStatus.RUNNING])))
     if pending or closing_campaign_for_material(db, product_id, post.id):
         raise ValueError("Редактирование или остановка кампании запрещает отправку")
-    existing = db.scalar(select(Publication.id).where(
-        Publication.product_id == product_id, Publication.artifact_id == post.id,
-        Publication.channel == "vk",
-        Publication.status.notin_(["cancelled", "failed_before_send"])).limit(1))
-    if existing:
+    if already_scheduled(db, product_id, post.id, channel.account_id):
         raise ValueError("Публикация этого материала уже назначена или выполнена")
     pub = Publication(product_id=product_id, artifact_id=post.id, channel="vk",
                       status="scheduled", scheduled_at=when.astimezone(timezone.utc))
@@ -819,11 +1109,20 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
             db.commit()
         if not settings.content_vk_autopost_enabled:
             return 0
-        pub = db.scalar(select(Publication).where(
+        candidate = db.execute(select(Publication.id, Publication.product_id).where(
             Publication.channel == "vk", Publication.status == "scheduled",
             Publication.scheduled_at <= now
-        ).order_by(Publication.scheduled_at, Publication.id)
-            .limit(1).with_for_update(skip_locked=True))
+        ).order_by(Publication.scheduled_at, Publication.id).limit(1)).first()
+        if candidate is None:
+            return 0
+        # Same lock order as scheduling, key rotation and disconnection.
+        if db.scalar(select(Product).where(Product.id == candidate.product_id)
+                     .with_for_update(skip_locked=True)) is None:
+            return 0
+        pub = db.scalar(select(Publication).where(Publication.id == candidate.id,
+            Publication.channel == "vk", Publication.status == "scheduled",
+            Publication.scheduled_at <= now).with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True))
         if pub is None:
             return 0
         scheduled = pub.scheduled_at
@@ -841,11 +1140,13 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
             Artifact.title == "VK schedule " + str(pub.id)))
         post = db.scalar(select(Artifact).where(
             Artifact.id == pub.artifact_id, Artifact.product_id == pub.product_id))
-        channel = connected(db, pub.product_id)
         try:
             data = json.loads(intent.content) if intent else {}
+            channel = connected(db, pub.product_id, data.get("channel_id"))
             if (intent is None or intent.status != ArtifactStatus.APPROVED
-                    or post is None or post.status != ArtifactStatus.APPROVED
+                    or data.get("publication_id") != str(pub.id)
+                    or post is None
+                    or (not data.get("media_mode") and post.status != ArtifactStatus.APPROVED)
                     or channel is None or str(channel.id) != data.get("channel_id")
                     or channel.account_id != data.get("group_id")
                     or str(post.id) != data.get("post_id")
@@ -853,12 +1154,19 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
                     or source_fingerprint(post) != data.get("source_digest")
                     or closing_campaign_for_material(db, pub.product_id, post.id)):
                 raise ValueError("Материал или доступ изменились после подтверждения")
-            image_pair = prepared_image(db, settings.products_root, post)
-            if (str(image_pair[0].id) if image_pair else None) != data.get("image_artifact_id"):
-                raise ValueError("Согласованное изображение было заменено")
-            if (json.loads(image_pair[0].content)["sha256"] if image_pair else None) != data.get("image_sha256"):
-                raise ValueError("Изображение было изменено после согласования")
-        except (ValueError, TypeError, KeyError):
+            media_mode = data.get("media_mode")
+            media_file = None
+            image_pair = None
+            if media_mode:
+                from app.vk_media import validate_intent
+                media_file = validate_intent(db, settings, post, data)
+            else:
+                image_pair = prepared_image(db, settings.products_root, post)
+                if (str(image_pair[0].id) if image_pair else None) != data.get("image_artifact_id"):
+                    raise ValueError("Согласованное изображение было заменено")
+                if (json.loads(image_pair[0].content)["sha256"] if image_pair else None) != data.get("image_sha256"):
+                    raise ValueError("Изображение было изменено после согласования")
+        except (ValueError, TypeError, KeyError, OSError, LookupError, RuntimeError, AttributeError):
             pub.status = "failed_before_send"
             db.commit()
             return 1
@@ -885,10 +1193,11 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
         photo_path = image_pair[1] if image_pair else None
         db.commit()
     wall_post_started = False
+    native_reference = None
     try:
         if sender is None:
             with session_factory() as db:
-                ch = connected(db, publication_product_id)
+                ch = connected(db, publication_product_id, channel_id)
                 if ch is None or ch.id != channel_id or ch.account_id != group:
                     raise ValueError("VK отключён или сменилось сообщество")
                 if ch.is_community_token:
@@ -899,7 +1208,23 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
             if not ch.is_community_token:
                 await adapter.manager(group, token)
             attachment = None
-            if photo_path is not None:
+            if media_mode in {"video", "story"}:
+                from app.vk_media import upload
+                if media_mode == "video":
+                    from app.vk_wall import user_wall_token
+                    with session_factory() as db:
+                        token = await user_wall_token(db, settings, ch, adapter)
+                # video.save allocates a remote asset; stories.save publishes.
+                # Never retry automatically if any remote mutation is uncertain.
+                wall_post_started = True
+                native_reference = await upload(adapter, token, group, media_mode, media_file, data)
+                post_id = None
+            elif media_mode == "image":
+                with session_factory() as db:
+                    photo_token = await photo_token_for_connected_group(db, settings, ch, group, adapter, token)
+                attachment = await upload_wall_photo(adapter, photo_token, group, media_file,
+                                                     expected_sha256=data["media_sha256"])
+            elif photo_path is not None:
                 with session_factory() as db:
                     photo_token = await photo_token_for_connected_group(
                         db, settings, ch, group, adapter, token,
@@ -908,24 +1233,21 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
                     adapter, photo_token, group, photo_path,
                     expected_sha256=data.get("image_sha256"),
                 )
-            options = {"attachments": attachment} if attachment is not None else {}
-            # Schema 5.199 documents user authorization for wall.post. If the
-            # image was uploaded by a verified admin USER key, use the same
-            # authorized key to publish the attachment. Text-only keeps the
-            # proven community-key route.
-            publish_token = photo_token if photo_path is not None else token
-            wall_post_started = True
-            response = await adapter.call("wall.post", publish_token, owner_id=-int(group),
-                    from_group=1, message=text, guid=str(publication_id), **options)
-            post_id = response.get("post_id") if isinstance(response, dict) else None
+            if native_reference is None:
+                options = {"attachments": attachment} if attachment is not None else {}
+                publish_token = photo_token if attachment is not None else token
+                wall_post_started = True
+                response = await adapter.call("wall.post", publish_token, owner_id=-int(group),
+                        from_group=1, message=text, guid=str(publication_id), **options)
+                post_id = response.get("post_id") if isinstance(response, dict) else None
         else:
             # The injected sender is only used by offline tests. A real image
             # requires the live adapter/upload pipeline, not a fake text sender.
-            if photo_path is not None:
-                raise VKPhotoUploadError("Нельзя отправить изображение без VK-загрузчика")
+            if photo_path is not None or media_mode in {"video", "story", "image"}:
+                raise VKPhotoUploadError("Нельзя отправить медиа без VK-загрузчика")
             wall_post_started = True
             post_id = await sender(group, text, str(publication_id))
-        if not isinstance(post_id, int) or post_id < 1:
+        if native_reference is None and (type(post_id) is not int or post_id < 1):
             raise ValueError("VK не подтвердил ID опубликованного поста")
     except Exception as exc:
         with session_factory() as db:
@@ -934,15 +1256,15 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
                 # No wall.post call means there cannot be a VK post to reconcile.
                 # A timed-out wall.post is ambiguous and must never be retried.
                 pub.status = "delivery_unknown" if wall_post_started else "failed_before_send"
-                if photo_path is not None and not wall_post_started:
+                if (photo_path is not None or media_mode) and not wall_post_started:
                     db.add(Artifact(
                         product_id=publication_product_id, kind="vk_publish_issue",
                         title="VK upload " + str(publication_id),
                         status=ArtifactStatus.APPROVED,
                         content=json.dumps({
-                            "stage": "photo_upload", "publication_id": str(publication_id),
+                            "stage": media_mode or "photo_upload", "publication_id": str(publication_id),
                             "reason": str(exc) if isinstance(exc, VKPhotoUploadError)
-                                        else "Не удалось загрузить изображение в VK",
+                                        else "Не удалось подготовить материал или подтвердить доступ VK",
                         }, ensure_ascii=False),
                     ))
                 db.commit()
@@ -950,11 +1272,14 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
     with session_factory() as db:
         pub = db.get(Publication, publication_id)
         if pub and pub.status == "sending":
-            pub.status = "published"
-            pub.external_reference = f"vk:-{group}_{post_id}"
-            pub.published_at = datetime.now(timezone.utc)
+            pub.status = "processing" if media_mode == "video" else "published"
+            pub.external_reference = native_reference or f"vk:-{group}_{post_id}"
+            if media_mode != "video":
+                pub.published_at = datetime.now(timezone.utc)
             db.commit()
-    if sender is None and getattr(ch, "auth_type", None) == "community_oauth":
+    if (sender is None and native_reference is None and ch.is_community_token
+            and secrets.compare_digest(publish_token, token)
+            and getattr(ch, "auth_type", None) == "community_oauth"):
         # Only real VK wall.post success verifies this OAuth app's ability
         # to publish, never an authorization success or injected test sender.
         from app.vk_service import (_group_app_fingerprint, group_app_credentials,

@@ -45,7 +45,12 @@ class CommentGateway:
                 raise PlatformError("Площадка отклонила запрос. Проверьте доступ и комментарий.")
             data = response.json()
             if not isinstance(data, dict) or data.get("error") or (telegram and not data.get("ok")):
-                raise PlatformError("Площадка отклонила запрос. Проверьте настройки подключения.")
+                error = PlatformError("Площадка отклонила запрос. Проверьте настройки подключения.")
+                # Preserve only the numeric VK code, never the response or token.
+                vk_error = data.get("error") if direct and isinstance(data, dict) else None
+                if isinstance(vk_error, dict) and type(vk_error.get("error_code")) is int:
+                    error.vk_code = vk_error["error_code"]
+                raise error
             return data.get("result") if telegram else data
         except (httpx.HTTPError, ValueError) as exc:
             if isinstance(exc, PlatformError):

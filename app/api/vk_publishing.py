@@ -19,15 +19,18 @@ from app.comments.service import CommentService
 from app.comments.contracts import ConnectInput
 from app.core.config import get_settings
 from app.db.session import get_db
-from app.models.domain import Artifact, Publication
+from app.models.domain import Artifact, Product, Publication
 from app.vk_service import platform_service_token, group_app_verified
 from app.social_vk import (
     OAUTH_COOKIE, OAUTH_PATH, VKStore, approved_posts, begin_oauth,
-    cancel, connected, connect_community, connect_photo_user_key,
+    cancel, connected, connected_options, connect_community, connect_photo_user_key,
     photo_upload_connection, finish_oauth, read_oauth_cookie, schedule,
     community_reference, resolve_community, resolve_publisher_community, verify_community_key, VKKeyVerificationError, client_id, redirect_uri,
     GROUP_OAUTH_COOKIE, GROUP_OAUTH_PATH, community_oauth_config,
     begin_community_oauth, read_community_oauth_cookie, finish_community_oauth,
+    begin_admin_group_discovery, read_admin_group_discovery, list_admin_communities,
+    read_admin_group_selection, begin_photo_oauth, read_photo_oauth_cookie, finish_photo_oauth,
+    photo_access_state, assess_photo_access,
 )
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
@@ -132,6 +135,9 @@ def feedback(key):
             "checked": "Результат ручной проверки сохранён.",
             "disconnected": "VK отключён, будущие публикации отменены.",
             "connected_key": "Подключены текстовые публикации и чтение комментариев. Отправку тестового поста и ответа нужно проверить отдельно.",
+            "disconnected_callback_pending": "ServGo отключён. VK не подтвердил удаление старого Callback-сервера; его события больше не принимаются.",
+            "photo_oauth_connected": "VK подтвердил пользовательский доступ к загрузке фотографий.",
+            "callback_connected": "Callback API настроен: VK подтвердил сервер и подписку на новые комментарии.",
             "connected_via_vk": "Разрешение ВКонтакте сохранено. Реальная отправка ещё не подтверждена: опубликуйте один утверждённый тестовый пост.",
             "connected_post_only": "Ключ сообщества сохранён для текстовых публикаций. Чтение комментариев пока недоступно: сервисный ключ не настроен или проверка чтения не прошла.",
             }.get(key, "")
@@ -191,6 +197,8 @@ def connection_error(key):
         "publish_bad_time": "Укажите корректное время публикации в будущем.",
         "publish_disabled": "Автопубликация ВКонтакте отключена на сервере. Проверьте настройки работника.",
 
+        "callback_setup_failed": "VK не подтвердил настройку Callback API. Публикации продолжают работать; проверьте разрешения сообщества и повторите подключение.",
+        "media_publish_failed": "Материал не поставлен в очередь: проверьте его версию, разрешения и выбранное сообщество.",
         "group_oauth_input": "Не удалось начать авторизацию сообщества VK. Проверьте ссылку или воспользуйтесь подключением по ключу.",
         "group_oauth_not_configured": "Авторизация через VK сейчас недоступна. Пока можно подключить ключ сообщества вручную.",
     }.get(key, "")
@@ -211,6 +219,7 @@ def vk_page(product_id: UUID, request: Request, done: str = "", error: str = "",
         Publication.product_id == product_id, Publication.channel == "vk",
     ).order_by(Publication.created_at.desc()).limit(30))
     statuses = {"scheduled": "Запланировано", "sending": "Отправляется",
+                "processing": "Видео принято VK — ожидает подтверждения обработки",
                 "delivery_unknown": "Требует проверки", "published": "Опубликовано",
                 "cancelled": "Отменено", "failed_before_send": "Не отправлено"}
     history = ""
@@ -225,26 +234,36 @@ def vk_page(product_id: UUID, request: Request, done: str = "", error: str = "",
             continue
     for row in rows:
         buttons = ""
+        intent = db.scalar(select(Artifact).where(
+            Artifact.product_id == product_id, Artifact.kind == "vk_publish_intent",
+            Artifact.title == "VK schedule " + str(row.id)))
+        try:
+            media_mode = json.loads(intent.content).get("media_mode") if intent else None
+        except (ValueError, TypeError, AttributeError):
+            media_mode = None
+        native_label = {"video": "видео", "story": "история"}.get(media_mode, "пост")
         if row.status == "scheduled":
             buttons = (f'<form method="post" action="/studio/products/{product_id}/vk/cancel">'
                        f'<input type="hidden" name="publication_id" value="{row.id}">'
                        '<button class="btn secondary small">Отменить</button></form>')
-        elif row.status == "delivery_unknown":
+        elif row.status in {"delivery_unknown", "processing"}:
             buttons = (f'<form method="post" action="/studio/products/{product_id}/vk/reconcile" class="sg-fields sg-compact-form">'
                        f'<input type="hidden" name="publication_id" value="{row.id}">'
-                       '<label class="sg-field">Результат после проверки стены '
-                       '<select name="outcome"><option value="published">Пост опубликован</option>'
-                       '<option value="not_sent">Поста нет</option></select></label>'
-                       '<label class="sg-field">ID поста (если опубликован) '
+                       f'<label class="sg-field">Результат после проверки VK ({native_label}) '
+                       '<select name="outcome"><option value="published">Материал опубликован</option>'
+                       + ('<option value="not_sent">Материала нет</option>' if row.status == "delivery_unknown" else "")
+                       + '</select></label>'
+                       '<label class="sg-field">ID материала (если опубликован) '
                        '<input name="post_id" type="number" min="1"></label>'
                        '<label><input type="checkbox" name="confirmed" value="yes" required> '
-                       'Я лично проверил стену сообщества</label>'
+                       'Я лично проверил выбранное сообщество и формат материала</label>'
                        '<button class="btn secondary small">Сохранить проверку</button></form>')
         stamp = row.scheduled_at.astimezone(MOSCOW).strftime("%d.%m.%Y %H:%M") if row.scheduled_at else "—"
         reference = (f'<small>{esc(row.external_reference)}</small>' if row.external_reference else "")
         issue = issues.get(str(row.id), "") if row.status == "failed_before_send" else ""
         note = f'<small role="status">{esc(issue)}</small>' if issue else ""
-        history += (f'<li class="sg-publication-row"><div><b>{esc(statuses.get(row.status, row.status))}</b>'
+        row_label = statuses.get(row.status, row.status)
+        history += (f'<li class="sg-publication-row"><div><b>{esc(row_label)}</b>'
                     f'<small>{esc(stamp)} МСК</small>{reference}{note}</div>{buttons}</li>')
     alert = f'<p role="status" class="sg-notice">{esc(feedback(done))}</p>' if feedback(done) else ""
     if connection_error(error):
@@ -263,6 +282,23 @@ def vk_page(product_id: UUID, request: Request, done: str = "", error: str = "",
             f'<a class="btn ghost small" href="/studio/products/{product_id}/vk/settings">'
             '⚙ Настройки ВКонтакте</a>'
         )
+        current += (f'<a class="btn secondary small" href="/studio/products/{product_id}/vk/wall">Стена ВКонтакте</a>')
+        options_vk = connected_options(db, product_id)
+        current += '<p>Подключённые сообщества для публикаций: ' + ", ".join(
+            esc(ch.account_name) + " (ID " + esc(ch.account_id) + ")" for ch in options_vk) + '</p>'
+        if _can_begin_community_oauth(settings, request):
+            try:
+                client_id(settings)
+                current += (f'<form method="post" action="/studio/products/{product_id}/vk/group-discover">'
+                            '<input type="hidden" name="additional" value="yes">'
+                            '<button class="btn secondary" type="submit">Добавить сообщество VK</button></form>')
+            except ValueError:
+                pass
+        if photo_access_state(db, channel) == "consent_required":
+            current += (
+                '<p class="sg-footnote">VK запросил дополнительный доступ для публикаций с фото.</p>'
+                f'<a class="btn secondary small" href="/studio/products/{product_id}/vk/settings">Завершить подключение VK</a>'
+            )
         if channel.is_community_token and channel.expires_at:
             current += '<p class="sg-footnote">Доступ VK ограничен по сроку. Для продления подключите сообщество заново до окончания действия ключа.</p>'
         if replies_ready:
@@ -277,12 +313,23 @@ def vk_page(product_id: UUID, request: Request, done: str = "", error: str = "",
     group_oauth_ready = _can_begin_community_oauth(settings, request)
     pilot_mode = group_oauth_ready and not group_app_verified(settings)
     settings_link = _vk_owner_settings_link(settings, request, product_id)
+    try:
+        client_id(settings)
+        discovery_ready = group_oauth_ready and bool(getattr(request.state, "studio_login", None))
+    except ValueError:
+        discovery_ready = False
+    discovery_form = (f"""
+ <form method="post" action="/studio/products/{product_id}/vk/group-discover" class="sg-fields sg-compact-form">
+  <button class="btn primary" type="submit">Выбрать моё сообщество ВКонтакте</button>
+  <p class="sg-footnote">Войдите в VK, выберите сообщество, которым управляете, и подтвердите разрешения. Ключи копировать не нужно.</p>
+ </form>""" if discovery_ready else "")
     oauth_first = (f"""
+ {discovery_form}
  <form method="post" action="/studio/products/{product_id}/vk/group-connect" class="sg-fields sg-compact-form">
   <label class="sg-field"><span>Ссылка на сообщество ВКонтакте <a id="sg-vk-oauth-group-link" target="_blank" rel="noopener noreferrer" hidden>Открыть указанное сообщество</a></span>
    <input id="sg-vk-oauth-community-link" type="text" name="community_link" maxlength="255" autocomplete="url"
      placeholder="https://vk.com/my_community" required></label>
-  <button class="btn primary" type="submit">{"Проверить вход ВКонтакте" if pilot_mode else "Подключить ВКонтакте"}</button>
+  <button class="btn primary" type="submit">{"Проверить вход ВКонтакте" if pilot_mode else "Подключить по ссылке через VK"}</button>
   <p class="sg-footnote">Вы перейдёте во ВКонтакте, чтобы подтвердить доступ ServGo.
   Ключи копировать не требуется. Подключение станет активным только после проверки прав.
   {"Пробный режим: совместимость с вашим VK-приложением ещё не подтверждена." if pilot_mode else ""}{settings_link if pilot_mode else ""}</p>
@@ -366,6 +413,59 @@ def vk_page(product_id: UUID, request: Request, done: str = "", error: str = "",
         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "same-origin"})
 
 
+@router.post("/studio/products/{product_id}/vk/group-discover")
+async def vk_group_discover(product_id: UUID, request: Request,
+                            db: Session = Depends(get_db), settings=Depends(get_settings)):
+    _owner_product(db, product_id)
+    login = getattr(request.state, "studio_login", None)
+    if not login or not _can_begin_community_oauth(settings, request):
+        return RedirectResponse(
+            f"/studio/products/{product_id}/vk?error=group_oauth_not_configured", status_code=303)
+    try:
+        fields = await _studio_form(request)
+        url, cookie = begin_admin_group_discovery(settings, product_id, owner_login=login,
+                                                 additional=fields.get("additional") == "yes")
+    except ValueError:
+        return RedirectResponse(
+            f"/studio/products/{product_id}/vk?error=group_oauth_input", status_code=303)
+    response = RedirectResponse(url, status_code=303,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    response.set_cookie(OAUTH_COOKIE, cookie, max_age=600, path=OAUTH_PATH,
+                        secure=settings.app_env.casefold() in {"prod", "production"},
+                        httponly=True, samesite="lax")
+    return response
+
+
+def _check_discovery_owner(db, settings, request, payload):
+    login = getattr(request.state, "studio_login", None)
+    if not login or payload.get("owner_login") != login:
+        raise ValueError("Войдите в ServGo под тем же аккаунтом")
+    scope = getattr(request.state, "studio_product_ids", None)
+    if scope is not None and payload["product_id"] not in scope:
+        raise ValueError("Нет доступа к организации")
+    if not _can_begin_community_oauth(settings, request):
+        raise ValueError("Авторизация VK недоступна")
+    return _owner_product(db, UUID(payload["product_id"]))
+
+
+def _group_picker_page(product, groups, *, additional=False):
+    product_id = product.id
+    options = "".join(
+        f'<option value="{esc(ticket)}">{esc(name)} · ID {esc(gid)}</option>'
+        for gid, name, ticket in groups)
+    form = (f'<form method="post" action="/studio/products/{product_id}/vk/group-connect" '
+            f'class="sg-fields sg-compact-form"><label class="sg-field">Сообщество '
+            f'<select name="selection_ticket" required>{options}</select></label>'
+            f'<input type="hidden" name="additional" value="{"yes" if additional else "no"}">'
+            '<button class="btn primary" type="submit">Подтвердить доступ сообщества</button></form>'
+            if options else '<p>VK не вернул сообществ, где вы администратор.</p>')
+    body = (f'<section class="sg-surface"><h2>Выберите сообщество ВКонтакте</h2>{form}'
+            f'<p><a href="/studio/products/{product_id}/vk">Вернуться к настройкам VK</a></p></section>')
+    return HTMLResponse(studio_page_shell(product, active="channels", title="ВКонтакте",
+        subtitle="Выбор администрируемого сообщества", body=body),
+        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "same-origin"})
+
+
 @router.post("/studio/products/{product_id}/vk/group-connect")
 async def vk_group_connect(product_id: UUID, request: Request,
                            db: Session = Depends(get_db), settings=Depends(get_settings)):
@@ -375,9 +475,16 @@ async def vk_group_connect(product_id: UUID, request: Request,
             f"/studio/products/{product_id}/vk?error=group_oauth_not_configured", status_code=303)
     fields = await _studio_form(request)
     try:
+        login = getattr(request.state, "studio_login", None)
+        reference = fields.get("community_link", "")
+        additional = fields.get("additional") == "yes"
+        if fields.get("selection_ticket"):
+            if not login:
+                raise ValueError("Необходим вход в ServGo")
+            reference = read_admin_group_selection(settings, fields["selection_ticket"],
+                                                   product_id, login, additional=additional)
         url, cookie = await begin_community_oauth(
-            settings, product_id, fields.get("community_link", ""),
-            owner_login=getattr(request.state, "studio_login", None))
+            settings, product_id, reference, owner_login=login, additional=additional)
     except ValueError:
         return RedirectResponse(
             f"/studio/products/{product_id}/vk?error=group_oauth_input", status_code=303)
@@ -395,8 +502,26 @@ async def vk_group_callback(request: Request, state: str = "", code: str = "",
                             error: str = "", db: Session = Depends(get_db),
                             settings=Depends(get_settings)):
     try:
-        payload = read_community_oauth_cookie(
-            settings, request.cookies.get(GROUP_OAUTH_COOKIE), state)
+        cookie = request.cookies.get(GROUP_OAUTH_COOKIE)
+        try:
+            photo = read_photo_oauth_cookie(settings, cookie, state)
+        except ValueError:
+            photo = None
+        if photo is not None:
+            _check_discovery_owner(db, settings, request, photo)
+            if error:
+                raise ValueError("Подключение фотографий отменено")
+            await finish_photo_oauth(db, settings, photo, code)
+            try:
+                await assess_photo_access(db, settings, UUID(photo["product_id"]), connection_id=photo["connection_id"])
+            except (ValueError, LookupError, OSError, TypeError):
+                db.rollback()
+            response = RedirectResponse(
+                f"/studio/products/{photo['product_id']}/vk/settings?done=photo_oauth_connected",
+                status_code=303, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+            response.delete_cookie(GROUP_OAUTH_COOKIE, path=GROUP_OAUTH_PATH)
+            return response
+        payload = read_community_oauth_cookie(settings, cookie, state)
         if (payload.get("owner_login") is not None
                 and payload["owner_login"] != getattr(request.state, "studio_login", None)):
             raise ValueError("Войдите в ServGo под тем же аккаунтом, с которого начали подключение")
@@ -404,10 +529,24 @@ async def vk_group_callback(request: Request, state: str = "", code: str = "",
         if scope is not None and payload["product_id"] not in scope:
             raise ValueError("Нет доступа к организации")
         _owner_product(db, UUID(payload["product_id"]))
+        if not _can_begin_community_oauth(settings, request):
+            raise ValueError("Авторизация VK больше недоступна")
         if error:
             raise ValueError("Подключение отменено во ВКонтакте")
         row = await finish_community_oauth(db, settings, payload, code)
         result = "connected_via_vk"
+        primary = connected(db, row.product_id)
+        if primary and primary.id != row.id:
+            # Additional communities are publishing destinations. Preserve the
+            # primary community comment channel and callback configuration.
+            response = RedirectResponse(f"/studio/products/{row.product_id}/vk?done=connected_via_vk",
+                status_code=303, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+            response.delete_cookie(GROUP_OAUTH_COOKIE, path=GROUP_OAUTH_PATH)
+            return response
+        try:
+            await assess_photo_access(db, settings, row.product_id)
+        except (ValueError, LookupError, OSError, TypeError):
+            db.rollback()
         if platform_service_token(settings):
             try:
                 token = VKStore(settings.products_root).load_token(row.id)
@@ -417,6 +556,13 @@ async def vk_group_callback(request: Request, state: str = "", code: str = "",
                 result = "connected_key"
             except (ValueError, LookupError):
                 db.rollback()  # publication key is already committed
+        # Registration is additive. A rejected Callback API must never undo
+        # a successful OAuth connection or existing publishing credentials.
+        from app.vk_callbacks import setup_callback
+        try:
+            await setup_callback(db, settings, UUID(payload["product_id"]))
+        except (ValueError, LookupError, OSError, TypeError):
+            db.rollback()
         response = RedirectResponse(
             f"/studio/products/{payload['product_id']}/vk?done={result}", status_code=303)
     except (ValueError, LookupError) as exc:
@@ -536,7 +682,20 @@ async def vk_callback(request: Request, state: str = "", code: str = "", device_
                       settings=Depends(get_settings)):
     # Even an admin's OAuth callback must retain the original business scope.
     try:
-        data = read_oauth_cookie(settings, request.cookies.get(OAUTH_COOKIE), state)
+        cookie = request.cookies.get(OAUTH_COOKIE)
+        try:
+            discovery = read_admin_group_discovery(settings, cookie, state)
+        except ValueError:
+            discovery = None
+        if discovery is not None:
+            product = _check_discovery_owner(db, settings, request, discovery)
+            if error:
+                raise ValueError("Подключение отменено во ВКонтакте")
+            groups = await list_admin_communities(settings, discovery, code, device_id)
+            response = _group_picker_page(product, groups, additional=bool(discovery.get("additional")))
+            response.delete_cookie(OAUTH_COOKIE, path=OAUTH_PATH)
+            return response
+        data = read_oauth_cookie(settings, cookie, state)
         if data.get("owner_login") is not None and data["owner_login"] != getattr(request.state, "studio_login", None):
             raise ValueError("Вы вошли под другим аккаунтом ServGo. Начните подключение VK заново")
         scope = getattr(request.state, "studio_product_ids", None)
@@ -601,6 +760,23 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
         update = (
             'Заменить сохранённый ключ' if record else 'Сохранить доступ к фото'
         )
+        photo_state = photo_access_state(db, channel)
+        if photo_state == "community":
+            state = "VK подтвердил запрос сервера загрузки с существующим ключом"
+            status_hint = "Дополнительное согласие не требуется. Полный цикл подтверждается тестовой публикацией."
+        elif photo_state == "consent_required":
+            state = "VK запросил дополнительное разрешение"
+            status_hint = "Завершите подключение через VK. Рабочие публикации сохраняются."
+        elif not record:
+            state = "Доступ к загрузке фото ещё не подтверждён"
+            status_hint = "Сначала проверьте существующие разрешения. При временной ошибке повторите проверку."
+        photo_oauth_form = (
+            f'<form method="post" action="/studio/products/{product_id}/vk/photo-oauth">'
+            '<button class="btn primary" type="submit">Завершить подключение VK</button></form>'
+            '<p class="sg-footnote">Подтвердите права пользователя. ServGo проверит доступ без публикации. '
+            'Если VK не выдаст совместимый ключ, сохранённый доступ останется прежним.</p>'
+            if photo_state == "consent_required" and _can_begin_community_oauth(settings, request) else ""
+        )
         body = f"""
 <section class="sg-surface">
   <div class="sg-section-head"><div>
@@ -611,6 +787,7 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
   {note}
   <p role="status"><strong>{esc(state)}</strong></p>
   <p class="sg-footnote">{esc(status_hint)}</p>
+  {photo_oauth_form}
   <form method="post" action="/studio/products/{product_id}/vk/check-photo">
     <button type="submit" class="btn secondary small">Проверить доступ VK</button>
   </form>
@@ -618,6 +795,7 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
   отправляет фото и не публикует пост.</p>
 </section>
 <section class="sg-surface">
+  <details><summary>Резервный способ: ручной ключ пользователя</summary>
   <h2>Где получить ключ пользователя</h2>
   <p>Понадобится пользовательский доступ вашего VK-приложения с разрешениями
   <code>photos</code> и <code>wall</code>. Это <strong>не</strong> ключ
@@ -660,6 +838,7 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
       После сохранения значение не показывается на сайте.</p>
     </form>
   </details>
+  </details>
 </section>
 """
     if channel is not None:
@@ -679,16 +858,29 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
             + ('подключено.' if replies_ready else 'недоступно в текущем подключении.')
             + '</p>'
         )
+        if channel.is_community_token:
+            from app.vk_callbacks import callback_state
+            callback_ready = bool(callback_state(settings, channel).get("ready"))
+            body += (
+                '<section class="sg-surface"><h2>События сообщества (Callback API)</h2>'
+                '<p>' + ('VK подтвердил подписку при последней настройке.' if callback_ready
+                          else 'Подписка на новые комментарии пока не подтверждена.') + '</p>'
+                '<p class="sg-footnote">События ускоряют существующий импорт комментариев. '
+                'Требуются подключённое чтение, включённый автоматический импорт и фоновый worker.</p>'
+                f'<form method="post" action="/studio/products/{product_id}/vk/setup-callback">'
+                '<button type="submit" class="btn secondary">Проверить и настроить события VK</button>'
+                '</form></section>'
+            )
         body += (
             '<section class="sg-surface">'
             '<details><summary>Другие настройки сообщества</summary>'
             + comments_form +
-            '<details><summary>Отключить сообщество ВКонтакте</summary>'
-            '<p class="sg-footnote">Отключение также отменит назначенные публикации '
+            '<details><summary>Отключить все сообщества ВКонтакте</summary>'
+            '<p class="sg-footnote">Отключение всех сообществ этой компании отменит назначенные публикации '
             'и удалит сохранённый доступ к фотографиям. Уже опубликованные посты не удаляются.</p>'
             f'<form method="post" action="/studio/products/{product_id}/vk/disconnect">'
             '<label><input type="checkbox" name="confirmed" value="yes" required>'
-            'Я хочу отключить ВКонтакте от ServGo</label>'
+            'Я хочу отключить ВКонтакте от ServGo (все сообщества этой компании)</label>'
             '<button type="submit" class="btn secondary">Отключить VK</button>'
             '</form></details>'
             '</details></section>'
@@ -701,6 +893,50 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
     ))
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "same-origin"
+    return response
+
+
+@router.post("/studio/products/{product_id}/vk/photo-oauth")
+async def vk_photo_oauth_start(product_id: UUID, request: Request,
+                               db: Session = Depends(get_db), settings=Depends(get_settings)):
+    _owner_product(db, product_id)
+    fields = await _studio_form(request)
+    channel = connected(db, product_id, fields.get("connection_id") or None)
+    if channel is None or not _can_begin_community_oauth(settings, request):
+        return RedirectResponse(
+            f"/studio/products/{product_id}/vk/settings?error=group_oauth_not_configured", status_code=303)
+    selected_id = channel.id
+    access = await assess_photo_access(db, settings, product_id, connection_id=selected_id)
+    if fields.get("media_mode") == "video" and channel.is_community_token:
+        record = photo_upload_connection(db, product_id, channel.account_id)
+        # video.save requires a compatible user token. Ask for the combined
+        # media grant only when no verified user credential exists.
+        if record is None:
+            access = "consent_required"
+        else:
+            try:
+                deadline = json.loads(record.content).get("expires_at")
+                if deadline and datetime.fromisoformat(deadline) <= datetime.now(timezone.utc):
+                    access = "consent_required"
+            except (ValueError, TypeError):
+                pass
+    if access != "consent_required":
+        result = "done=photo_checked" if access in {"community", "user"} else "error=photo_check_failed"
+        return RedirectResponse(f"/studio/products/{product_id}/vk/settings?{result}", status_code=303)
+    channel = connected(db, product_id, selected_id)
+    if channel is None:
+        return RedirectResponse(f"/studio/products/{product_id}/vk/settings?error=photo_check_failed", status_code=303)
+    try:
+        url, cookie = begin_photo_oauth(settings, channel,
+                                       owner_login=getattr(request.state, "studio_login", None))
+    except ValueError:
+        return RedirectResponse(
+            f"/studio/products/{product_id}/vk/settings?error=group_oauth_input", status_code=303)
+    response = RedirectResponse(url, status_code=303,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    response.set_cookie(GROUP_OAUTH_COOKIE, cookie, max_age=600, path=GROUP_OAUTH_PATH,
+                        secure=settings.app_env.casefold() in {"prod", "production"},
+                        httponly=True, samesite="lax")
     return response
 
 
@@ -728,11 +964,11 @@ async def vk_connect_photo_key(product_id: UUID, request: Request,
 @router.post("/studio/products/{product_id}/vk/check-photo")
 async def vk_check_photo(product_id: UUID, db: Session = Depends(get_db),
                          settings=Depends(get_settings)):
-    from app.social_vk import verify_photo_upload_access
     _owner_product(db, product_id)
     try:
-        await verify_photo_upload_access(db, settings, product_id)
-    except ValueError:
+        if await assess_photo_access(db, settings, product_id) not in {"community", "user"}:
+            raise ValueError("VK не подтвердил доступ")
+    except (ValueError, OSError, TypeError):
         db.rollback()
         return RedirectResponse(
             f"/studio/products/{product_id}/vk/settings?error=photo_check_failed", status_code=303,
@@ -740,6 +976,169 @@ async def vk_check_photo(product_id: UUID, db: Session = Depends(get_db),
     return RedirectResponse(
         f"/studio/products/{product_id}/vk/settings?done=photo_checked", status_code=303,
     )
+
+
+@router.get("/studio/products/{product_id}/vk/publish/{source_id}", response_class=HTMLResponse)
+def vk_publish_source(product_id: UUID, source_id: UUID, request: Request,
+                      db: Session = Depends(get_db), settings=Depends(get_settings)):
+    from app.vk_media import modes, media_path, file_hash
+    from app.content.revisions import source_fingerprint
+    from app.content.vk_photo_upload import prepared_image
+    product = _owner_product(db, product_id)
+    source = db.get(Artifact, source_id)
+    if not source or source.product_id != product_id or not modes(source):
+        raise HTTPException(404, "Материал недоступен для публикации")
+    base = f"/studio/products/{product_id}/vk"
+    channel = connected(db, product_id)
+    body = f'<section class="sg-surface"><h2>{esc(source.title)}</h2>'
+    if not channel:
+        body += f'<p>Сначала подключите ВКонтакте.</p><a class="btn primary" href="{base}">Подключить ВКонтакте</a>'
+    elif not settings.content_vk_autopost_enabled:
+        body += '<p>Отправка VK отключена на сервере.</p>'
+    else:
+        choices = modes(source)
+        try:
+            if choices == ("post",):
+                value = json.loads(source.content)
+                if value.get("channel") != "vk" and (value.get("image_artifact_id") or value.get("image_model", "none") != "none" or value.get("attachments")):
+                    raise ValueError("Подготовьте версию VK с вложениями")
+                pair = prepared_image(db, settings.products_root, source) if value.get("channel") == "vk" else None
+                digest = file_hash(pair[1], video=False) if pair else ""
+                body += f'<p>{esc(value.get("body") or "")}</p>'
+                if pair:
+                    body += f'<img style="max-width:100%;max-height:360px" src="/studio/products/{product_id}/tasks/{source.task_id}/images/{pair[0].id}" alt="Изображение публикации">'
+                caption = ""
+            else:
+                path = media_path(db, settings.products_root, source)
+                digest = file_hash(path, video="video" in choices)
+                if "video" in choices:
+                    if source.kind == "whiteboard_video":
+                        preview = f"/studio/products/{product_id}/whiteboard/{source.task_id}/files/video.mp4"
+                    else:
+                        preview = f"/studio/products/{product_id}/renders/{source.id}/video.mp4?preview=1"
+                    body += f'<video controls playsinline preload="metadata" style="max-width:100%;max-height:420px" src="{preview}"></video>'
+                else:
+                    body += f'<img style="max-width:100%;max-height:420px" src="/studio/products/{product_id}/tasks/{source.task_id}/images/{source.id}" alt="Выбранный кадр">'
+                caption = '<label class="sg-field">Подпись (не используется в Stories)<textarea name="message" maxlength="15000"></textarea></label>'
+            labels = {"post": "Пост на стене", "image": "Изображение на стене",
+                      "video": "Видео сообщества", "story": "История ВКонтакте"}
+            options = "".join(f'<option value="{m}">{labels[m]}</option>' for m in choices)
+            body += (f'<form method="post" action="{base}/publish/{source.id}" class="sg-fields">'
+                     f'<label class="sg-field">Сообщество<select name="connection_id" required>'
+                     + "".join(f'<option value="{ch.id}">{esc(ch.account_name)} · ID {esc(ch.account_id)}</option>' for ch in connected_options(db, product_id))
+                     + '</select></label>'
+                     f'<label class="sg-field">Формат<select name="media_mode">{options}</select></label>'
+                     f'<input type="hidden" name="source_digest" value="{source_fingerprint(source)}">'
+                     f'<input type="hidden" name="file_hash" value="{digest}">'
+                     + caption + '<label class="sg-field">Дата и время (МСК, для отложенной отправки)<input type="datetime-local" name="when"></label>'
+                     '<label><input type="checkbox" name="confirmed" value="yes" required> Я просмотрел этот материал и разрешаю публикацию в выбранном сообществе</label>'
+                     '<button name="mode" value="now" class="btn primary" type="submit">Опубликовать сейчас</button> '
+                     '<button name="mode" value="scheduled" class="btn secondary" type="submit">Запланировать</button>'
+                     + (f' <button type="submit" class="btn ghost" formaction="{base}/photo-oauth" formnovalidate>Проверить доступ к медиа</button>' if choices != ("post",) and _can_begin_community_oauth(settings, request) else "")
+                     + '</form>'
+                     '<p class="sg-footnote">Статус отправки появится в истории VK. Stories и видео зависят от разрешений VK; при отказе не заменяются публикацией текста.</p>')
+        except (ValueError, LookupError, OSError, TypeError, KeyError, RuntimeError):
+            body += '<p>Не удалось проверить готовый файл или версию материала. Публикация недоступна.</p>'
+    body += '</section>'
+    return HTMLResponse(studio_page_shell(product, active="channels", title="Публикация ВКонтакте",
+        subtitle="Проверьте материал, выберите сообщество и время", body=body,
+        actions=f'<a class="btn ghost" href="{base}">История публикаций VK</a>'),
+        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "same-origin"})
+
+
+@router.post("/studio/products/{product_id}/vk/publish/{source_id}")
+async def vk_publish_source_submit(product_id: UUID, source_id: UUID, request: Request,
+                                    db: Session = Depends(get_db), settings=Depends(get_settings)):
+    from app.vk_media import schedule_media
+    _owner_product(db, product_id)
+    fields = await _studio_form(request)
+    base = f"/studio/products/{product_id}/vk"
+    if fields.get("confirmed") != "yes" or not settings.content_vk_autopost_enabled:
+        return RedirectResponse(base + "?error=publish_not_confirmed", status_code=303)
+    try:
+        if fields.get("mode") == "now":
+            when = datetime.now(timezone.utc) + timedelta(seconds=1)
+        elif fields.get("mode") == "scheduled":
+            when = datetime.fromisoformat(fields.get("when", "")).replace(tzinfo=MOSCOW)
+        else:
+            raise ValueError("Некорректное время")
+        schedule_media(db, settings, product_id, source_id, UUID(fields.get("connection_id", "")),
+                       fields.get("media_mode", ""), when, fields.get("message", ""),
+                       fields.get("source_digest", ""), fields.get("file_hash", ""))
+    except (ValueError, LookupError, OSError, TypeError, KeyError, RuntimeError):
+        db.rollback()
+        return RedirectResponse(base + "?error=media_publish_failed", status_code=303)
+    return RedirectResponse(base + "?done=scheduled", status_code=303)
+
+
+@router.get("/studio/products/{product_id}/vk/wall", response_class=HTMLResponse)
+async def vk_wall_page(product_id: UUID, request: Request, offset: int = 0, result: str = "",
+                       db: Session = Depends(get_db), settings=Depends(get_settings)):
+    from app.vk_wall import list_wall
+    product = _owner_product(db, product_id)
+    main_url = f"/studio/products/{product_id}/vk"
+    notices = {"confirmed": "VK подтвердил операцию. Список обновлён.",
+               "unknown": "VK не подтвердил результат. Проверьте стену, не повторяйте операцию вслепую.",
+               "rejected": "Операция не выполнена: проверьте права и актуальность публикации."}
+    body = '<section class="sg-surface"><h2>Публикации сообщества</h2>'
+    if result in notices:
+        body += f'<p role="status">{esc(notices[result])}</p>'
+    try:
+        channel, rows, total = await list_wall(db, settings, product_id, offset=offset)
+        body += '<p>Просмотр фактической стены VK. Изменения требуют подтверждения.</p>'
+        for row in rows:
+            form = ""
+            hidden = (f'<input type="hidden" name="connection_id" value="{channel.id}">'
+                      f'<input type="hidden" name="post_id" value="{row["id"]}">'
+                      f'<input type="hidden" name="revision" value="{row["revision"]}">')
+            action_url = main_url + "/wall/change"
+            confirm = ('<label><input type="checkbox" name="confirmed" value="yes" required> '
+                       'Подтверждаю изменение во ВКонтакте</label>')
+            if row["editable"]:
+                form += (f'<details><summary>Редактировать текст</summary><form method="post" action="{action_url}">'
+                         + hidden + '<input type="hidden" name="action" value="edit">'
+                         + f'<textarea name="message" maxlength="16000" required>{esc(row["text"])}</textarea>'
+                         + confirm + '<button class="btn secondary" type="submit">Сохранить текст</button></form></details>')
+            if row["deletable"]:
+                form += (f'<details><summary>Удалить публикацию</summary><form method="post" action="{action_url}">'
+                         + hidden + '<input type="hidden" name="action" value="delete">'
+                         + '<p>Публикация будет удалена из VK.</p>' + confirm
+                         + '<button class="btn secondary" type="submit">Удалить из VK</button></form></details>')
+            body += (f'<article><h3>Пост №{row["id"]}</h3><p>{esc(row["text"] or "Пост без текста")}</p>'
+                     f'<a href="https://vk.com/wall-{channel.account_id}_{row["id"]}" target="_blank" rel="noopener noreferrer">Открыть в VK</a>'
+                     + form + '</article>')
+        if not rows:
+            body += '<p>Нет публикаций на этой странице.</p>'
+        if offset > 0:
+            body += f'<a class="btn secondary" href="{main_url}/wall?offset={max(0, offset - 20)}">Назад</a>'
+        if len(rows) == 20 and (total is None or total > offset + 20) and offset < 10000:
+            body += f'<a class="btn secondary" href="{main_url}/wall?offset={offset + 20}">Далее</a>'
+    except (ValueError, OSError, TypeError, RuntimeError):
+        body += '<p>VK не подтвердил чтение стены. Проверьте подключение и повторите попытку.</p>'
+    body += '</section>'
+    return HTMLResponse(studio_page_shell(product, active="channels", title="Стена ВКонтакте",
+        subtitle="Публикации подключённого сообщества", body=body,
+        actions=f'<a class="btn ghost" href="{main_url}">← К публикациям VK</a>'),
+        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "same-origin"})
+
+
+@router.post("/studio/products/{product_id}/vk/wall/change")
+async def vk_wall_change(product_id: UUID, request: Request, db: Session = Depends(get_db),
+                         settings=Depends(get_settings)):
+    from app.vk_wall import change_wall
+    _owner_product(db, product_id)
+    fields = await _studio_form(request)
+    result = "rejected"
+    if fields.get("confirmed") == "yes":
+        try:
+            result = await change_wall(db, settings, product_id,
+                UUID(fields.get("connection_id", "")), int(fields.get("post_id", "")),
+                fields.get("revision", ""), fields.get("action", ""), fields.get("message", ""))
+        except (ValueError, OSError, TypeError, RuntimeError):
+            pass
+    db.rollback()
+    return RedirectResponse(f"/studio/products/{product_id}/vk/wall?result={result}", status_code=303,
+                            headers={"Cache-Control": "no-store"})
 
 
 @router.post("/studio/products/{product_id}/vk/schedule")
@@ -799,7 +1198,7 @@ async def vk_reconcile(product_id: UUID, request: Request, db: Session = Depends
         pub = db.scalar(select(Publication).where(
             Publication.product_id == product_id, Publication.channel == "vk",
             Publication.id == UUID(fields.get("publication_id", ""))).with_for_update())
-        if pub is None or pub.status != "delivery_unknown":
+        if pub is None or pub.status not in {"delivery_unknown", "processing"}:
             raise ValueError("Нет неопределённой отправки для проверки")
         if fields.get("outcome") == "published":
             post_id = int(fields.get("post_id") or "")
@@ -815,8 +1214,14 @@ async def vk_reconcile(product_id: UUID, request: Request, db: Session = Depends
             if not original_group.isdigit() or original_group.startswith("0"):
                 raise ValueError("Нет действительного ID сообщества")
             pub.status = "published"
-            pub.external_reference = f"vk:-{original_group}_{post_id}"
-        elif fields.get("outcome") == "not_sent":
+            media_mode = details.get("media_mode")
+            prefix = {"video": "video", "story": "story"}.get(media_mode, "")
+            reference = f"vk:{prefix}-{original_group}_{post_id}"
+            if pub.external_reference and pub.external_reference != reference:
+                raise ValueError("ID не совпадает с подтверждённой загрузкой")
+            pub.external_reference = reference
+            pub.published_at = datetime.now(timezone.utc)
+        elif fields.get("outcome") == "not_sent" and pub.status == "delivery_unknown":
             pub.status = "failed_before_send"
         else:
             raise ValueError("Неизвестный результат проверки")
@@ -838,38 +1243,52 @@ async def vk_disconnect(product_id: UUID, request: Request,
             f"/studio/products/{product_id}/vk/settings?error=disconnect_not_confirmed",
             status_code=303,
         )
+    db.scalar(select(Product).where(Product.id == product_id).with_for_update())
     sending = db.scalar(select(Publication.id).where(
         Publication.product_id == product_id, Publication.channel == "vk",
         Publication.status == "sending").limit(1))
     if sending:
         raise HTTPException(409, "Публикация ещё отправляется. Проверьте её статус")
-    channel = connected(db, product_id)
-    if channel:
-        service = CommentService(db, settings)
-        if service.channel(product_id, "vk"):
+    from app.vk_callbacks import callback_state, delete_owned_callback
+    store = VKStore(settings.products_root)
+    callback_tokens = []
+    cleanup_pending = False
+    for channel in connected_options(db, product_id):
+        if channel.is_community_token and callback_state(settings, channel).get("secret"):
             try:
-                service.disconnect(product_id, "vk")
-            except ValueError as exc:
-                db.rollback()
-                raise HTTPException(409, str(exc)) from None
-        publishers = list(db.scalars(select(Artifact).where(
-            Artifact.product_id == product_id,
-            Artifact.kind == "vk_publish_connection",
-            Artifact.status == "approved")))
-        for publisher in publishers:
-            publisher.status = "rejected"
-            VKStore(settings.products_root).forget(publisher.id)
-        photos = list(db.scalars(select(Artifact).where(
-            Artifact.product_id == product_id,
-            Artifact.kind == "vk_photo_upload_connection",
-            Artifact.status == "approved",
-        )))
-        for photo in photos:
-            photo.status = "rejected"
-            VKStore(settings.products_root).forget(photo.id)
+                callback_tokens.append((channel, store.load_token(channel.id)))
+            except (ValueError, OSError):
+                cleanup_pending = True
+    service = CommentService(db, settings)
+    try:
+        comment_id = service.disconnect(product_id, "vk", commit=False)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from None
+    retired = list(db.scalars(select(Artifact).where(
+        Artifact.product_id == product_id,
+        Artifact.kind.in_(["vk_publish_connection", "vk_photo_upload_connection"]),
+        Artifact.status == "approved").with_for_update()))
+    for row in retired:
+        row.status = "rejected"
     for pub in db.scalars(select(Publication).where(
         Publication.product_id == product_id, Publication.channel == "vk",
-        Publication.status == "scheduled")):
+        Publication.status == "scheduled").with_for_update()):
         pub.status = "cancelled"
+    if comment_id:
+        store.forget(comment_id)
     db.commit()
+    for connection_id in [row.id for row in retired]:
+        try:
+            store.forget(connection_id)
+        except OSError:
+            cleanup_pending = True
+    for channel, token in callback_tokens:
+        try:
+            await delete_owned_callback(settings, product_id, channel, token)
+        except (ValueError, OSError, TypeError):
+            cleanup_pending = True
+    if cleanup_pending:
+        return RedirectResponse(
+            f"/studio/products/{product_id}/vk?done=disconnected_callback_pending", status_code=303)
     return RedirectResponse(f"/studio/products/{product_id}/vk?done=disconnected", status_code=303)

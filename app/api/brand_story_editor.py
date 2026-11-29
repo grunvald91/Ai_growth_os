@@ -206,6 +206,7 @@ def _page(product, task_id, artifact_id, *, style, frame, metadata,
        <p>Кадр {esc(metadata['frame_number'])} · версия {int(metadata.get("revision",0))+1}.
        Редактирование ниже не вызывает платных моделей.</p>
        <a class="btn secondary" href="{base}/images/{artifact_id}?download=true">Скачать PNG</a>
+       <a class="btn primary" href="/studio/products/{product.id}/vk/publish/{artifact_id}">Опубликовать в VK</a>
       </section>
       <section class="sg-surface"><h2>Редактировать кадр</h2>
        <form method="post" action="{here}" class="sg-form">

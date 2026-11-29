@@ -94,6 +94,8 @@ PUBLIC = {"/health", "/health/version", "/studio/login", "/studio/logout", "/stu
           # Meta's public endpoint authenticates with verify token (GET)
           # or raw-body HMAC-SHA256 (POST), tested in test_instagram_unified.py.
           "/api/integrations/instagram/webhook",
+          # VK sends server-to-server events, authenticated by a per-connection secret.
+          "/api/integrations/vk/callback/{product_id}/{connection_id}",
           # Read-only feed of already published blog articles; the public blog on servgo.ru renders pages from it.
           "/public/blog/{product_slug}/articles", "/public/blog/{product_slug}/articles/{slug}",
           "/public/blog/businesses/with-articles", "/public/blog/businesses/{business_id}/articles",
@@ -117,6 +119,29 @@ def test_every_private_route_requires_studio_login(studio):
                 open_routes.append((method, path, response.status_code))
     assert len(app.openapi()["paths"]) > 100
     assert open_routes == [], "\n".join(map(str, open_routes))
+
+
+def test_vk_public_callback_requires_matching_connection_and_secret(studio):
+    from app.social_vk import connect_community, connected
+    from app.vk_callbacks import _save
+    db, settings, mine, other = studio.db, studio.settings, studio.mine, studio.other
+    publisher = connect_community(db, settings, mine.id, "123", "test-community-token")
+    channel = connected(db, mine.id)
+    _save(settings, channel, {"group_id": "123", "secret": "test-secret",
+                             "confirmation": "test-confirmation", "ready": True})
+    url = f"/api/integrations/vk/callback/{mine.id}/{publisher.id}"
+    payload = {"type": "confirmation", "group_id": 123, "secret": "test-secret"}
+    assert studio.client.post(url).status_code == 403
+    assert studio.client.post(url, json={**payload, "secret": "wrong"}).status_code == 403
+    assert studio.client.post(url, json={**payload, "group_id": 999}).status_code == 403
+    assert studio.client.post(
+        f"/api/integrations/vk/callback/{other.id}/{publisher.id}", json=payload
+    ).status_code == 404
+    response = studio.client.post(url, json=payload)
+    assert response.status_code == 200
+    assert response.text == "test-confirmation"
+    # The configuration route is still private, unlike the provider receiver.
+    assert studio.client.post(f"/studio/products/{mine.id}/vk/setup-callback").status_code == 401
 
 
 def test_read_all_hides_current_notifications_only(studio):

@@ -1662,6 +1662,7 @@ def material_detail_page(db: Session, product: Product, record: Artifact, *, roo
           </video>
           <div class="sg-inline-actions">
             <a class="btn primary" href="{vid}">Скачать видео MP4</a>
+            <a class="btn secondary" href="/studio/products/{product.id}/vk/publish/{record.id}">Опубликовать в VK</a>
             <a class="btn secondary" href="/studio/products/{product.id}/renders/{record.id}/subtitles.srt">
             Скачать субтитры</a>
             <a class="btn secondary" href="/studio/products/{product.id}/renders/{record.id}/script.txt">
@@ -1963,18 +1964,13 @@ def material_detail_page(db: Session, product: Product, record: Artifact, *, roo
             )
             if vk_connection:
                 form_actions += (
-                    f'<form class="sg-inline-form" method="post" action="/studio/products/{product.id}/vk/schedule">'
-                    f'<input type="hidden" name="post_id" value="{record.id}">'
-                    '<input type="hidden" name="mode" value="now">'
-                    '<label><input type="checkbox" name="confirmed" value="yes" required> '
-                    'Публикую этот пост в подключённом сообществе ВКонтакте</label>'
-                    '<button class="btn primary" type="submit">Опубликовать в ВК автоматически</button>'
-                    '<small>Задание отправится в очередь. История и ошибки — в разделе ВКонтакте. '
-                    'Без повторной отправки при неопределённом ответе VK.</small></form>'
+                    f'<a class="btn primary" href="/studio/products/{product.id}/vk/publish/{record.id}">Опубликовать в VK</a>'
                 )
             else:
                 form_actions += ('<p class="sg-footnote">Для отправки '
                                  'подключите сообщество ВКонтакте.</p>')
+        if record.kind == "channel_text" and status == ArtifactStatus.APPROVED and value.get("channel") != "vk":
+            form_actions += f'<a class="btn secondary" href="/studio/products/{product.id}/vk/publish/{record.id}">Опубликовать в VK</a>'
         if status == ArtifactStatus.APPROVED and value.get("channel") == "telegram":
             form_actions += (
                 f'<div class="sg-inline-form"><a class="btn secondary" '
