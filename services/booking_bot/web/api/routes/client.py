@@ -941,7 +941,7 @@ async def create_booking_visit(
         if vk_digest and created_bookings:
             await db.flush()
             db.add(VKBookingAttribution(offer_digest=vk_digest, business_id=body.business_id,
-                                       booking_id=created_bookings[0].id))
+                                       booking_id=created_bookings[0].id, notify_vk=body.vk_notify is True))
             await db.flush()
         if seo_article_slug and created_bookings:
             # One reference per visit. A failure in optional marketing storage
