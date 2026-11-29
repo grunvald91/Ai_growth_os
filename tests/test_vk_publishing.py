@@ -1199,8 +1199,12 @@ async def test_vk_callback_setup_reuses_own_server_and_authenticates_confirmatio
                 assert cb.verified_event(db, settings, company.id, publisher.id, {
                     "type": "confirmation", "group_id": 123,
                     "secret": params["secret_key"]}) == "confirm-code"
-                servers.append({"id": 7, "url": params["url"], "status": "ok"})
+                servers.append({"id": 7, "url": params["url"], "status": "ok", "secret_key": params["secret_key"]})
                 return {"server_id": 7}
+            if method == "groups.editCallbackServer":
+                assert params["server_id"] == 7
+                servers[1]["secret_key"] = params["secret_key"]
+                return 1
             if method == "groups.setCallbackSettings":
                 assert params["server_id"] == 7 and params["wall_reply_new"] == 1
                 return 1
@@ -1211,6 +1215,9 @@ async def test_vk_callback_setup_reuses_own_server_and_authenticates_confirmatio
     assert await cb.setup_callback(db, settings, company.id, adapter=Adapter())
     assert await cb.setup_callback(db, settings, company.id, adapter=Adapter())
     assert calls.count("groups.addCallbackServer") == 1
+    servers[1]["secret_key"] = "changed-in-vk"
+    assert await cb.setup_callback(db, settings, company.id, adapter=Adapter())
+    assert calls.count("groups.editCallbackServer") == 1
     state = cb.callback_state(settings, connected(db, company.id))
     assert state["ready"] and state["server_id"] == 7
     with pytest.raises(ValueError):
@@ -1517,3 +1524,52 @@ async def test_vk_publish_chooses_between_two_connected_groups_without_replacing
     assert sorted(sent) == ["123456", "234567"]
     assert first.external_reference == "vk:-123456_42"
     assert other.external_reference == "vk:-234567_42"
+
+
+@pytest.mark.asyncio
+async def test_vk_review_key_rotation_retires_only_replaced_group_media(db, tmp_path):
+    from app import social_vk as vk
+    product, _ = business_and_post(db, slug="vk-review-rotation")
+    settings = Settings(products_root=tmp_path)
+    first = connect_community(db, settings, product.id, "123", "first-key")
+    second = connect_community(db, settings, product.id, "456", "second-key", additional=True)
+    for group in ("123", "456"):
+        row = Artifact(product_id=product.id, kind="vk_photo_upload_connection",
+                       title="grant", status="approved", content=json.dumps({"group_id": group}))
+        db.add(row)
+        db.flush()
+        VKStore(settings.products_root).save_token(row.id, "user-" + group)
+    db.commit()
+    old = vk.photo_upload_connection(db, product.id, "123")
+    kept = vk.photo_upload_connection(db, product.id, "456")
+    connect_community(db, settings, product.id, "123", "rotated-key")
+    assert vk.photo_upload_connection(db, product.id, "123") is None
+    assert vk.photo_upload_connection(db, product.id, "456").id == kept.id
+    assert VKStore(settings.products_root).load_token(kept.id) == "user-456"
+    assert not VKStore(settings.products_root).path(old.id).exists()
+    assert vk.connected(db, product.id, first.id) is None
+    assert vk.connected(db, product.id, second.id) is not None
+
+
+def test_vk_review_same_image_can_publish_to_wall_and_story(db, tmp_path, monkeypatch):
+    from app import vk_media
+    from app.content.revisions import source_fingerprint
+    product, _ = business_and_post(db, slug="vk-review-formats")
+    settings = Settings(products_root=tmp_path)
+    ch = connect_community(db, settings, product.id, "123", "group-key")
+    source = Artifact(product_id=product.id, kind="generated_image", title="Image",
+                      status="draft", content="{}")
+    db.add(source)
+    db.commit()
+    path = tmp_path / "frame.png"
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"test-media")
+    monkeypatch.setattr(vk_media, "media_path", lambda *a: path)
+    when = datetime.now(timezone.utc) + timedelta(seconds=10)
+    args = (db, settings, product.id, source.id, ch.id)
+    tail = (when, "", source_fingerprint(source), vk_media.file_hash(path, video=False))
+    image = vk_media.schedule_media(*args, "image", *tail)
+    story = vk_media.schedule_media(*args, "story", *tail)
+    assert image.id != story.id
+    for mode in ("story", "image"):
+        with pytest.raises(ValueError):
+            vk_media.schedule_media(*args, mode, *tail)
