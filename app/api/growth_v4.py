@@ -555,7 +555,6 @@ def render_v4(page, request, pid, switch):
         '<head><meta name="theme-color" content="#ffffff">'
         '<script src="/studio/assets/servgo-air-theme.js?v=1"></script>'
     ), 1)
-    template = template.replace('body.dark{', 'html[data-theme="dark"] body{', 1)
     nav = ''.join(link(r,True) for r in links[:3])
     if pid:
         calendar = next((r for r in links if r[0] == 'calendar'), None)
@@ -614,6 +613,11 @@ def render_v4(page, request, pid, switch):
         '}</style></head>', 1)
     template = template.replace('data-page="home"',f'onclick="location.href=\'{base}\'"')
     template = template.replace('<body>', '<body data-growth-design="v4"'+(' class="home-page home-empty"' if home else '')+'>')
+    # The head bootstrap has resolved the root theme; synchronize the legacy
+    # body class before any visible descendants, without changing CSS specificity.
+    template = template.replace('data-growth-design="v4"'+(' class="home-page home-empty"' if home else '')+'>',
+        'data-growth-design="v4"'+(' class="home-page home-empty"' if home else '')+'>'
+        '<script>document.body.classList.toggle("dark",document.documentElement.dataset.theme==="dark");</script>', 1)
     # Retain scripts and outside-main dialogs, avoiding duplicate inline scripts.
     extras = ''.join(original.outer(e) for e in original.elements if
                      e[0]=='script' and (not main or not main[3] <= e[2] < main[4]))
