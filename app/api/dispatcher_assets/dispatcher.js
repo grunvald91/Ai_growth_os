@@ -587,6 +587,27 @@
     var launchBusy = false;
     var launchQuery = '?campaign_id=' + encodeURIComponent(block.campaign_id);
     var pendingLaunch = null;
+    // Opaque operation identity only, scoped to the Studio product and campaign.
+    // A rerender or reload must not lose the receipt after an uncertain POST.
+    var launchStorageKey = 'servgo-mail-launch:' + api + ':' + block.campaign_id;
+    function restorePendingLaunch() {
+      try {
+        var saved = JSON.parse(window.sessionStorage.getItem(launchStorageKey) || 'null');
+        if (saved && /^[0-9a-f]{32}$/.test(saved.request_id) &&
+            Number.isInteger(saved.approved) && saved.approved >= 1 && saved.approved <= 25) {
+          pendingLaunch = saved;
+        }
+      } catch (_) { /* Receipt lookup remains available while this widget is alive. */ }
+      return pendingLaunch;
+    }
+    function rememberPendingLaunch(value) {
+      pendingLaunch = value;
+      try {
+        if (value) window.sessionStorage.setItem(launchStorageKey,JSON.stringify(value));
+        else window.sessionStorage.removeItem(launchStorageKey);
+      } catch (_) { /* Never store recipient data; server remains authoritative. */ }
+    }
+    restorePendingLaunch();
     var statusOpen = el('button','dp-chip','Обновить статистику кампании');
     statusOpen.type = 'button';
     var statusPanel = el('div','dp-tool-form');
@@ -627,13 +648,17 @@
             if (statusBusy || launchBusy || active || dirty) return;
             if (!window.confirm('Приостановить новые отправки? Уже начатая отправка может завершиться.')) return;
             statusBusy = true; pause.disabled = statusOpen.disabled = launchOpen.disabled = true;
+            var paused = false;
             post('/mail-campaign-pause',{campaign_id:block.campaign_id,revision:data.revision})
               .then(function (result) {
                 if (result.campaign_id !== block.campaign_id || result.status !== 'paused') throw new Error('Пауза не подтверждена.');
-                statusBusy = false; refreshCampaignStatus();
+                paused = true;
               }).catch(function () {
                 statusNote('Приостановка не подтверждена. Обновите статистику, не повторяйте действие вслепую.');
-              }).finally(function () { statusBusy = false; statusOpen.disabled = launchOpen.disabled = false; });
+              }).finally(function () {
+                statusBusy = false; statusOpen.disabled = launchOpen.disabled = false;
+                if (paused) refreshCampaignStatus();
+              });
           });
           statusPanel.appendChild(pause);
         } else if (data.status === 'paused') {
@@ -655,7 +680,7 @@
       if (result.launched !== true || result.campaign_id !== block.campaign_id ||
           !pendingLaunch || result.request_id !== pendingLaunch.request_id ||
           result.approved !== pendingLaunch.approved) throw new Error('Квитанция не совпала.');
-      pendingLaunch = null;
+      rememberPendingLaunch(null);
       launchNote('Mail подтвердил запуск кампании: ' + result.approved + ' согласованных писем. Это не подтверждение доставки.');
       if (!active && !dirty) refresh();
     }
@@ -680,7 +705,7 @@
     }
     launchOpen.addEventListener('click',function () {
       if (launchBusy || statusBusy || active || dirty) return;
-      if (pendingLaunch) { recoverLaunch(); return; }
+      if (restorePendingLaunch()) { recoverLaunch(); return; }
       launchBusy = true; launchOpen.disabled = true;
       launchNote('Проверяю состояние кампании…');
       readLaunch('/mail-launch' + launchQuery).then(function (data) {
@@ -705,10 +730,11 @@
         launch.type = 'button'; launch.disabled = true;
         legal.addEventListener('change',function () { launch.disabled = !legal.checked; });
         launch.addEventListener('click',function () {
-          if (launchBusy || statusBusy || active || dirty || pendingLaunch || !legal.checked) return;
+          if (launchBusy || statusBusy || active || dirty || !legal.checked) return;
+          if (restorePendingLaunch()) { recoverLaunch(); return; }
           if (!window.confirm((resuming ? 'Возобновить рассылку оставшихся ' : 'Запустить рассылку ') + data.approved + ' согласованных писем?')) return;
           if (!window.crypto || !window.crypto.randomUUID) { launchNote('Не удалось создать ключ поручения.'); return; }
-          pendingLaunch = {request_id:window.crypto.randomUUID().replace(/-/g,''),approved:data.approved};
+          rememberPendingLaunch({request_id:window.crypto.randomUUID().replace(/-/g,''),approved:data.approved});
           launchBusy = true; launch.disabled = legal.disabled = launchOpen.disabled = true;
           panel.inert = true; load.disabled = true;
           post('/mail-launch',{campaign_id:block.campaign_id,request_id:pendingLaunch.request_id,
@@ -723,6 +749,7 @@
     wrapper.appendChild(heading); wrapper.appendChild(load); wrapper.appendChild(note); wrapper.appendChild(panel);
     wrapper.appendChild(statusOpen); wrapper.appendChild(statusPanel);
     wrapper.appendChild(launchOpen); wrapper.appendChild(launchPanel);
+    if (pendingLaunch) recoverLaunch();
     return wrapper;
   }
 
