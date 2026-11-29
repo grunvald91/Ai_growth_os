@@ -975,3 +975,9 @@ CONFIRMERS["search_organizations"] = confirm_search_organizations
 from app.dispatcher.mail_status import show_mail_status  # noqa: E402
 
 EXECUTORS["show_mail_status"] = show_mail_status
+
+from app.dispatcher import mail_search  # noqa: E402
+
+DESCRIBERS["start_mail_search"] = mail_search.describe_start
+CONFIRMERS["start_mail_search"] = mail_search.confirm_start
+EXECUTORS["show_mail_search"] = mail_search.show_progress

@@ -422,6 +422,8 @@ def _missing(error: ValidationError) -> str:
              "extra_calls": "число дополнительных обращений (от 0 до 10)",
              "topic": "тему", "channel": "площадку", "target": "раздел", "kind": "что именно",
              "feedback": "что поправить (хотя бы несколько слов)", "when": "дату и время",
+             "niche": "нишу", "city": "город", "provider": "источник поиска (Exa, 2ГИС или Яндекс)",
+             "want": "число подходящих организаций (от 1 до 25)",
              "length": "длину видео: 30 секунд или минута", "days": "срок в днях (от 7 до 365)", "call_to_action": "призыв в конце (от 6 символов)"}
     fields = []
     for item in error.errors():
@@ -1152,6 +1154,14 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
     card.confirmation_state = "confirmed" if accept else "declined"
     card.decided_at = datetime.now(timezone.utc)
     card.blocks = [({**b, "state": card.confirmation_state} if b.get("type") == "confirm" else b) for b in card.blocks]
+    if accept and capability_id == "start_mail_search":
+        # Persist the exact read-only recovery action in the approved card
+        # before the network call. Even a crash before the reply is stored
+        # leaves a way to inspect the original request without another POST.
+        from app.dispatcher.mail_search import recovery_chip
+        recovery = recovery_chip(stored.get("request_id"))
+        if recovery is not None:
+            card.blocks = clean_blocks([*card.blocks, recovery])
     # Consume the user decision durably before any handler that may commit or roll back.
     # A failed or interrupted operation needs a fresh card, never a replay of this approval.
     db.commit()

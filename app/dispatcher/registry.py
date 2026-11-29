@@ -68,6 +68,17 @@ class NoParams(_Params):
     pass
 
 
+class MailSearchParams(_Params):
+    niche: str = Field(min_length=2, max_length=100)
+    city: str = Field(min_length=2, max_length=60)
+    want: int = Field(ge=1, le=25)
+    provider: Literal["exa", "2gis", "yandex"]
+
+
+class MailSearchProgressParams(_Params):
+    job_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+
+
 class OrganizationSearchParams(_Params):
     query: str = Field(min_length=2, max_length=100, description="Ниша или организация")
     city: str = Field(min_length=2, max_length=80, description="Город поиска")
@@ -460,6 +471,16 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
                "поэтому требует подтверждения. Показывает название, адрес, категории, сайт. "
                "Не ищет email, не добавляет получателей и не отправляет письма.",
                ToolOperation.RESEARCH, Cost.PAID, OrganizationSearchParams, always_confirm=True),
+    Capability("start_mail_search", "Начать поиск для Mail",
+               "Найти потенциальные организации для ServGo через выбранный Exa, 2ГИС или Яндекс. "
+               "Нужны ниша, город, источник и число подходящих организаций от 1 до 25. "
+               "Расходует квоту и может использовать ИИ; отдельное подтверждение обязательно. "
+               "Не добавляет адресатов в кампанию, не генерирует и не отправляет письма.",
+               ToolOperation.RESEARCH, Cost.PAID, MailSearchParams, always_confirm=True),
+    Capability("show_mail_search", "Проверить прогресс поиска Mail",
+               "Прочитать сохранённые агрегаты поиска ServGo, по ID задания или последнему поиску. "
+               "Только для владельца платформы, без адресов, персональных данных и повторного запуска.",
+               ToolOperation.ANALYTICS, Cost.NONE, MailSearchProgressParams),
     Capability("show_mail_status", "Проверить состояние Mail",
                "Только для центрального аккаунта владельца платформы в компании ServGo. "
                "Проверить наличие настроек почты и агрегированные показатели всех почтовых кампаний "

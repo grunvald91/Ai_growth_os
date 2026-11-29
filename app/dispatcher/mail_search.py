@@ -1,0 +1,139 @@
+"""Confirmed Mail search launch and read-only progress, separate from directory lookup."""
+import asyncio
+import re
+from datetime import datetime
+from uuid import uuid4
+
+import httpx
+
+from app.dispatcher.mail_status import _fetch as mail_permission
+from app.dispatcher.outcome import Confirmation, Context, Outcome
+from app.dispatcher.registry import MailSearchParams
+from app.sso.access import http_client
+
+PATH = "/owner-mail/api/company-search/internal/studio/"
+PROVIDERS = {"exa": "Exa", "2gis": "2ГИС", "yandex": "Яндекс"}
+STATES = {"running": "В базе отмечен как выполняющийся", "done": "Завершён",
+          "blocked": "Источник ограничил доступ", "interrupted": "Прерван",
+          "error": "Ошибка", "cancelled": "Отменён"}
+
+
+def _user(ctx):
+    match = re.fullmatch(r"servgo:([1-9][0-9]{0,17})", ctx.account)
+    return int(match.group(1)) if match and ctx.product.slug == "servgo" else None
+
+
+def _call(settings, user, route, *, payload=None, job_id=None):
+    key = settings.servgo_internal_key or ""
+    if len(key) < 32:
+        return None, None
+    query = {"user_id": user}
+    if job_id:
+        query["job_id"] = job_id
+    try:
+        with http_client(15.0) as client:
+            url = settings.servgo_api_url.rstrip("/") + PATH + route
+            headers = {"X-Studio-Key": key}
+            if payload is None:
+                response = client.get(url, params=query, headers=headers)
+            else:
+                response = client.post(url, params=query, headers=headers, json=payload)
+        return response.status_code, response.json() if response.status_code == 200 else None
+    except (httpx.HTTPError, ValueError, TypeError):
+        return None, None
+
+
+def recovery_chip(job_id):
+    if not isinstance(job_id, str) or not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        return None
+    return {"type": "chips", "items": [{"label": "Проверить этот поиск",
+             "capability": "show_mail_search", "params": {"job_id": job_id}}]}
+
+
+_refresh = recovery_chip
+
+
+async def describe_start(ctx: Context, params: MailSearchParams):
+    user = _user(ctx)
+    if user is None:
+        return Outcome("Поиск Mail доступен только владельцу платформы в компании ServGo.", ok=False)
+    permission = await asyncio.to_thread(mail_permission, ctx.settings, user)
+    if not permission or permission.get("allowed") is not True:
+        return Outcome("Не удалось подтвердить право на поиск Mail.", ok=False)
+    return Confirmation("Начать поиск организаций для Mail?",
+        [f"Источник: {PROVIDERS[params.provider]}", f"Ниша: {params.niche}",
+         f"Город: {params.city}", f"Цель: {params.want} подходящих организаций",
+         "Поиск расходует квоту и может использовать ИИ. Письма не отправляются."],
+        {**params.model_dump(mode="json"), "request_id": uuid4().hex},
+        paid=True, confirm_label="Начать поиск")
+
+
+async def confirm_start(ctx: Context, stored: dict, via: str):
+    user = _user(ctx)
+    if user is None:
+        return Outcome("Нет доступа к поиску Mail.", ok=False)
+    try:
+        values = dict(stored)
+        job_id = values.pop("request_id")
+        if not isinstance(job_id, str) or not re.fullmatch(r"[0-9a-f]{32}", job_id):
+            raise ValueError("invalid id")
+        params = MailSearchParams.model_validate(values)
+    except (ValueError, TypeError, KeyError):
+        return Outcome("Некорректное сохранённое поручение.", ok=False)
+    code, data = await asyncio.to_thread(_call, ctx.settings, user, "start",
+        payload={**params.model_dump(mode="json"), "request_id": job_id})
+    if code == 403:
+        return Outcome("Mail не подтвердил право на поиск.", ok=False)
+    if code == 409:
+        return Outcome("Mail отклонил запуск: другой поиск выполняется или ключ уже использован.",
+                       blocks=[_refresh(job_id)], ok=False)
+    if code == 422:
+        return Outcome("Mail отклонил параметры поиска.", ok=False)
+    if code == 200 and isinstance(data, dict) and data.get("id") == job_id:
+        return Outcome("Mail подтвердил запись поискового задания. Готовность результата пока не подтверждена.",
+                       blocks=[_refresh(job_id)])
+    return Outcome("Не удалось подтвердить запуск. Не повторяйте поиск: сначала проверьте состояние этого задания.",
+                   blocks=[_refresh(job_id)], ok=False)
+
+
+async def show_progress(ctx: Context, params):
+    user = _user(ctx)
+    if user is None:
+        return Outcome("Нет доступа к поиску Mail.", ok=False)
+    code, data = await asyncio.to_thread(_call, ctx.settings, user, "progress", job_id=params.job_id)
+    if code == 403:
+        return Outcome("Mail не подтвердил право на просмотр.", ok=False)
+    if code != 200 or not isinstance(data, dict) or data.get("available") is not True:
+        return Outcome("Данные поисковых заданий недоступны. Состояние неизвестно.", ok=False)
+    job = data.get("job")
+    if job is None and "job" in data:
+        return Outcome("Сохранённое задание не найдено. Новый поиск не запускаю.", no_data=True)
+    if not isinstance(job, dict):
+        return Outcome("Некорректный ответ Mail.", ok=False)
+    job_id = job.get("id")
+    provider, status = job.get("provider"), job.get("status")
+    keys = ("found", "with_email", "fit", "ready")
+    if (not isinstance(job_id, str) or not re.fullmatch(r"[0-9a-f]{32}", job_id)
+            or (params.job_id is not None and params.job_id != job_id)
+            or not isinstance(provider, str) or provider not in PROVIDERS
+            or not isinstance(status, str) or status not in STATES
+            or any(type(job.get(k)) is not int or job[k] < 0 for k in keys)
+            or any(job[k] > job["found"] for k in keys[1:])
+            or job["ready"] > min(job["fit"], job["with_email"])):
+        return Outcome("Не удалось проверить показатели поиска Mail.", ok=False)
+    rows = [["Источник", PROVIDERS[provider]], ["Статус", STATES[status]],
+            ["Найдено", str(job["found"])], ["С email", str(job["with_email"])],
+            ["Подходят по оценке", str(job["fit"])], ["Подходят, с email, ещё не импортированы", str(job["ready"])]]
+    if type(job.get("want")) is int and job["want"] > 0:
+        rows.insert(2, ["Цель поиска", str(job["want"])])
+    updated = job.get("updated_at")
+    if isinstance(updated, str) and len(updated) <= 64:
+        try:
+            timestamp = datetime.fromisoformat(updated)
+            if timestamp.tzinfo is not None:
+                rows.append(["Последнее изменение записи", timestamp.isoformat(timespec="seconds")])
+        except ValueError:
+            pass
+    return Outcome("Показатели сохранённого поиска Mail. Наличие email не подтверждает доставку; "
+                   "статус в базе не является проверкой живости исполнителя.",
+        blocks=[{"type": "table", "columns": ["Показатель", "Значение"], "rows": rows}, _refresh(job_id)])
