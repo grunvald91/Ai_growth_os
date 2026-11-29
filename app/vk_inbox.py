@@ -225,18 +225,18 @@ REPLY_TTL = 900
 MAX_REPLY = 4000
 
 
-def reply_ticket(settings, product_id, connection_id, peer_id, login, *, kind="vk_reply", revision=None):
+def reply_ticket(settings, product_id, connection_id, peer_id, login, *, kind="vk_reply", revision=None, booking_receipt=None):
     if not login or not _positive(peer_id) or peer_id >= 2_000_000_000:
         raise ValueError("Ответ недоступен")
     payload = {"kind": kind, "product": str(product_id), "connection": str(connection_id),
                "peer": peer_id, "login": login, "id": str(uuid4()), "revision": revision,
-               "random_id": secrets.randbelow(2**31 - 1) + 1}
+               "random_id": secrets.randbelow(2**31 - 1) + 1, "booking_receipt": booking_receipt}
     store = VKStore(settings.products_root)
     with store.locked():
         return store.cipher().encrypt(json.dumps(payload).encode()).decode()
 
 
-def _read_ticket(settings, ticket, product_id, connection_id, peer_id, login, *, kind="vk_reply"):
+def _read_ticket(settings, ticket, product_id, connection_id, peer_id, login, *, kind="vk_reply", with_receipt=False):
     if not isinstance(ticket, str) or not 0 < len(ticket) <= 4096 or not login:
         raise ValueError("Подтверждение ответа недействительно")
     store = VKStore(settings.products_root)
@@ -251,7 +251,8 @@ def _read_ticket(settings, ticket, product_id, connection_id, peer_id, login, *,
         revision = value.get("revision")
         if revision is not None and (not isinstance(revision, str) or len(revision) != 64):
             raise ValueError("Некорректная версия диалога")
-        return UUID(value["id"]), value["random_id"], revision
+        result = (UUID(value["id"]), value["random_id"], revision)
+        return (*result, value.get("booking_receipt")) if with_receipt else result
     except (InvalidToken, ValueError, TypeError, KeyError, AttributeError):
         raise ValueError("Подтверждение ответа недействительно или устарело") from None
 
@@ -260,7 +261,9 @@ async def send_reply(db, settings, product_id, connection_id, peer_id, login, ti
     """One explicit owner action, one remote attempt; never save private message text."""
     if not isinstance(message, str) or not message.strip() or len(message) > MAX_REPLY:
         raise ValueError("Введите текст ответа до 4000 символов")
-    call_id, random_id, revision = _read_ticket(settings, ticket, product_id, connection_id, peer_id, login, kind=kind)
+    call_id, random_id, revision, receipt = _read_ticket(settings, ticket, product_id, connection_id, peer_id, login, kind=kind, with_receipt=True)
+    if kind == "vk_reviewed_reply" and not isinstance(receipt, dict):
+        raise ValueError("Сформируйте актуальный черновик заново")
     lock_product(db, product_id)
     existing = db.get(ToolCall, call_id)
     if existing:
@@ -292,6 +295,9 @@ async def send_reply(db, settings, product_id, connection_id, peer_id, login, ti
             items, _ = _page(response)
             if history_revision([_message(item, peer_id) for item in items]) != revision:
                 raise ValueError("Переписка изменилась; откройте диалог заново")
+        if kind == "vk_reviewed_reply":
+            from app.vk_booking_context import verify_booking_receipt
+            await verify_booking_receipt(db, settings, product_id, login, receipt)
         attempted = True
         result = await adapter.call("messages.send", token, group_id=int(channel.account_id),
                                     peer_id=peer_id, random_id=random_id, message=message.strip())
