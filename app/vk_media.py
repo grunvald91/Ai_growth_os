@@ -130,8 +130,8 @@ def schedule_media(db, settings, product_id, source_id, connection_id, mode, whe
         deadline = datetime.fromisoformat(channel.expires_at)
         if not deadline.tzinfo or deadline <= when:
             raise ValueError("Срок ключа истечёт до отправки")
-    # Same artifact and destination must not be published twice by repeated clicks.
-    if already_scheduled(db, product_id, source.id, channel.account_id):
+    # Same artifact, destination and format must not be published twice.
+    if already_scheduled(db, product_id, source.id, channel.account_id, mode):
         raise ValueError("Материал уже поставлен в очередь или опубликован")
     pub = Publication(product_id=product_id, artifact_id=source.id, channel="vk",
                       status="scheduled", scheduled_at=when.astimezone(timezone.utc))
@@ -182,6 +182,8 @@ def upload_url(value):
 
 async def upload(adapter, token, group, mode, path, data, *, client=None):
     """Return native reference only on explicit response and matching owner."""
+    if mode not in {"video", "story"}:
+        raise ValueError("Неподдерживаемый тип загрузки VK")
     is_video = mode == "video"
     digest = file_hash(path, video=is_video)
     if digest != data["media_sha256"]:
@@ -222,7 +224,7 @@ async def upload(adapter, token, group, mode, path, data, *, client=None):
     if is_video:
         if (not isinstance(result, dict) or result.get("video_id") != init["video_id"]
                 or (result.get("owner_id") is not None and result["owner_id"] != -int(group))
-                or not isinstance(result.get("size"), int) or result["size"] <= 0):
+                or type(result.get("size")) is not int or result["size"] <= 0):
             raise ValueError("VK не подтвердил принятие видео")
         return f"vk:video-{group}_{init['video_id']}"
     upload_result = result.get("upload_result") if isinstance(result, dict) else None
