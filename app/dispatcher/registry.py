@@ -225,8 +225,12 @@ class CancelVideoParams(_Params):
     task_id: str | None = Field(default=None, max_length=64)
 
 
+class NewBookingContactParams(_Params):
+    pass
+
+
 class CreateBookingParams(_Params):
-    contact_key: str = Field(pattern=r"^u:[1-9][0-9]{0,17}$")
+    contact_key: str = Field(pattern=r"^[um]:[1-9][0-9]{0,17}$")
     service_id: int = Field(ge=1)
     resource_id: int = Field(ge=1)
     day: date
@@ -253,7 +257,7 @@ class BookingContactParams(_Params):
 
 
 class BookingOptionsParams(_Params):
-    contact_key: str | None = Field(default=None, pattern=r"^u:[1-9][0-9]{0,17}$")
+    contact_key: str | None = Field(default=None, pattern=r"^[um]:[1-9][0-9]{0,17}$")
     service_query: str = Field(default="", max_length=100)
     resource_query: str = Field(default="", max_length=100)
     service_id: int | None = Field(default=None, ge=1)
@@ -480,8 +484,12 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
                "Используй карту разделов platform_guide: для неподключённого действия объясни шаги, "
                "не утверждай, что оно выполнено. target — один из: " + ", ".join(PAGES) + ".",
                ToolOperation.ANALYTICS, Cost.NONE, GoToParams),
+    Capability("open_new_booking_contact", "Открыть приватную форму нового клиента",
+               "Только пустая форма ввода имени и телефона, без передачи контактов модели. "
+               "Не создаёт контакт до отдельного нажатия в форме.",
+               ToolOperation.ANALYTICS, Cost.NONE, NewBookingContactParams),
     Capability("create_booking", "Подготовить подтверждение записи клиента",
-               "Только точные известные contact_key u:..., service_id, resource_id, day, time из выбранных вариантов. "
+               "Только точные известные contact_key u:... или m:..., service_id, resource_id, day, time из выбранных вариантов. "
                "Обычная услуга без предоплаты; подтверждение кнопкой. Не придумывай идентификаторы.",
                ToolOperation.CREATE_BOOKING, Cost.NONE, CreateBookingParams, always_confirm=True),
     Capability("show_booking_result", "Проверить квитанцию записи",
