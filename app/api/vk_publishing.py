@@ -1184,7 +1184,7 @@ async def vk_combined_inbox_page(product_id: UUID, request: Request, group_offse
 async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID | None = None,
                         peer_id: int | None = None, offset: int = 0, result: str = "",
                         db: Session = Depends(get_db), settings=Depends(get_settings)):
-    from app.vk_inbox import conversations, history, reply_ticket, PAGE_SIZE, MAX_OFFSET, MAX_REPLY
+    from app.vk_inbox import conversations, history, history_revision, reply_ticket, PAGE_SIZE, MAX_OFFSET, MAX_REPLY
     from app.vk_callbacks import callback_state
     from app.vk_consultant import excerpt, DRAFT_KIND, MAX_CONTEXT
     product = _owner_product(db, product_id)
@@ -1249,8 +1249,9 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
                 body += f'<a class="btn secondary" href="{here}&amp;offset={offset+PAGE_SIZE}">Далее</a> '
             body += f'<a class="btn ghost" href="{here}&amp;offset={offset}">Обновить</a>'
             login = getattr(request.state, "studio_login", None)
-            if peer_id is not None and login:
-                ticket = reply_ticket(settings, product_id, selected.id, peer_id, login)
+            if peer_id is not None and login and offset == 0 and rows:
+                revision = history_revision(rows)
+                ticket = reply_ticket(settings, product_id, selected.id, peer_id, login, revision=revision)
                 body += (f'<form class="sg-fields" method="post" action="{inbox}/reply">'
                          f'<input type="hidden" name="connection_id" value="{selected.id}">'
                          f'<input type="hidden" name="peer_id" value="{peer_id}">'
@@ -1259,7 +1260,7 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
                          '<button class="btn primary" type="submit">Отправить ответ</button></form>')
                 reviewed = excerpt(rows) if offset == 0 else ""
                 if reviewed and CommentService(db, settings).config(product_id)[0].enabled:
-                    draft_ticket = reply_ticket(settings, product_id, selected.id, peer_id, login, kind=DRAFT_KIND)
+                    draft_ticket = reply_ticket(settings, product_id, selected.id, peer_id, login, kind=DRAFT_KIND, revision=revision)
                     body += (f'<details class="sg-surface"><summary>Подготовить ответ с ИИ</summary>'
                              '<p>ИИ получит факты компании и этот фрагмент переписки. Проверьте и удалите имена, адреса, номера заказов и другие личные данные. Автоматическое скрытие не гарантирует обезличивание.</p>'
                              f'<form class="sg-fields" method="post" action="{inbox}/consult">'
@@ -1292,8 +1293,8 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
 @router.post("/studio/products/{product_id}/vk/inbox/consult", response_class=HTMLResponse)
 async def vk_inbox_consult(product_id: UUID, request: Request,
                            db: Session = Depends(get_db), settings=Depends(get_settings)):
-    from app.vk_consultant import draft_reply
-    from app.vk_inbox import reply_ticket, MAX_REPLY
+    from app.vk_consultant import draft_reply, DRAFT_KIND
+    from app.vk_inbox import reply_ticket, _read_ticket, MAX_REPLY
     product = _owner_product(db, product_id)
     scope = getattr(request.state, "studio_product_ids", None)
     if scope is not None and str(product_id) not in scope:
@@ -1308,6 +1309,10 @@ async def vk_inbox_consult(product_id: UUID, request: Request,
         login = getattr(request.state, "studio_login", None)
         if fields.get("reviewed") != "yes":
             raise ValueError("Контекст не подтверждён")
+        _, _, revision = _read_ticket(settings, fields.get("draft_ticket", ""), product_id,
+                                      connection_id, peer_id, login, kind=DRAFT_KIND)
+        if revision is None:
+            raise ValueError("Откройте актуальный диалог")
         result = await draft_reply(db, settings, product_id, connection_id, peer_id, login,
                                    fields.get("draft_ticket", ""), fields.get("reviewed_context", ""))
     except (ValueError, LookupError, OSError, RuntimeError, TypeError, KeyError):
@@ -1322,13 +1327,15 @@ async def vk_inbox_consult(product_id: UUID, request: Request,
     if result.action == "skip":
         body += '<p>ИИ предлагает не отвечать. Вернитесь к диалогу для ручной проверки.</p>'
     else:
-        ticket = reply_ticket(settings, product_id, connection_id, peer_id, login)
+        ticket = reply_ticket(settings, product_id, connection_id, peer_id, login,
+                              kind="vk_reviewed_reply", revision=revision)
         body += (f'<form class="sg-fields" method="post" action="{inbox}/reply">'
                  f'<input type="hidden" name="connection_id" value="{connection_id}">'
                  f'<input type="hidden" name="peer_id" value="{peer_id}">'
                  f'<input type="hidden" name="reply_ticket" value="{esc(ticket)}">'
                  f'<label class="sg-field">Отредактируйте ответ<textarea name="message" maxlength="{MAX_REPLY}" required>{esc(result.reply)}</textarea></label>'
-                 '<label><input type="checkbox" required> Я проверил ответ и переписку.</label>'
+                 '<input type="hidden" name="reply_kind" value="vk_reviewed_reply">'
+                 '<label><input type="checkbox" name="reviewed" value="yes" required> Я проверил ответ и переписку.</label>'
                  '<button class="btn primary" type="submit">Отправить проверенный ответ</button></form>')
     body += f'<a class="btn secondary" href="{here}">Вернуться к диалогу без отправки</a></section>'
     return HTMLResponse(studio_page_shell(product, active="channels", title="Консультант VK",
@@ -1339,7 +1346,7 @@ async def vk_inbox_consult(product_id: UUID, request: Request,
 @router.post("/studio/products/{product_id}/vk/inbox/reply")
 async def vk_inbox_reply(product_id: UUID, request: Request,
                          db: Session = Depends(get_db), settings=Depends(get_settings)):
-    from app.vk_inbox import send_reply
+    from app.vk_inbox import send_reply, _read_ticket
     _owner_product(db, product_id)
     scope = getattr(request.state, "studio_product_ids", None)
     if scope is not None and str(product_id) not in scope:
@@ -1350,9 +1357,16 @@ async def vk_inbox_reply(product_id: UUID, request: Request,
         connection_id = UUID(fields.get("connection_id", ""))
         peer_id = int(fields.get("peer_id", ""))
         base += f"?connection_id={connection_id}&peer_id={peer_id}"
-        result = await send_reply(db, settings, product_id, connection_id, peer_id,
-                                  getattr(request.state, "studio_login", None),
-                                  fields.get("reply_ticket", ""), fields.get("message", ""))
+        kind = fields.get("reply_kind", "vk_reply")
+        if kind not in {"vk_reply", "vk_reviewed_reply"} or (kind == "vk_reviewed_reply" and fields.get("reviewed") != "yes"):
+            raise ValueError("Ответ не подтверждён")
+        login = getattr(request.state, "studio_login", None)
+        _, _, revision = _read_ticket(settings, fields.get("reply_ticket", ""), product_id,
+                                      connection_id, peer_id, login, kind=kind)
+        if revision is None:
+            raise ValueError("Откройте актуальный диалог")
+        result = await send_reply(db, settings, product_id, connection_id, peer_id, login,
+                                  fields.get("reply_ticket", ""), fields.get("message", ""), kind=kind)
     except (ValueError, LookupError, OSError, RuntimeError, TypeError, KeyError):
         db.rollback()
         result = "rejected"
