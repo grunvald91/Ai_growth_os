@@ -473,3 +473,50 @@ async def test_vk_reviewed_reply_requires_server_confirmation(db, tmp_path, monk
 def test_vk_consultation_no_draft_for_attachment_only_latest_message():
     from app.vk_consultant import excerpt
     assert excerpt([{"out": False, "text": ""}, {"out": False, "text": "old question"}]) == ""
+
+
+@pytest.mark.asyncio
+async def test_vk_reviewed_reply_revalidates_booking_snapshot_before_send(db, tmp_path, monkeypatch):
+    from app import vk_booking_context as bc
+    from app.sso.models import StudioBusinessLink
+    settings = Settings(products_root=tmp_path)
+    product = company(db, "vk-send-slot-stale")
+    channel = connect_community(db, settings, product.id, "123", "key-123")
+    db.add(StudioBusinessLink(product_id=product.id, servgo_business_id=17))
+    db.commit()
+    status = {"status": "verified"}
+    fact = {"id": bc.FACT_ID, "text": '{"services":[{"name":"Test","price":1000}]}'}
+    selection = {"service_id": 21, "day": "2026-12-01", "resource_id": 31}
+    slots = {"id": bc.SLOTS_FACT_ID, "text": '{"times":["11:30"]}'}
+    receipt = bc.booking_receipt(db, product.id, status, fact, selection, slots)
+    async def fake_catalog(*args):
+        return status, fact
+    async def changed_slots(*args, **kwargs):
+        assert kwargs == selection
+        return {"id": bc.SLOTS_FACT_ID, "text": '{"times":[]}'}
+    monkeypatch.setattr(bc, "booking_context", fake_catalog)
+    monkeypatch.setattr(bc, "slot_context", changed_slots)
+    api = API()
+    _, rows, _ = await vk_inbox.history(db, settings, product.id, channel.id, 42, adapter=api)
+    revision = vk_inbox.history_revision(rows)
+    ticket = vk_inbox.reply_ticket(settings, product.id, channel.id, 42, "servgo:7",
+        kind="vk_reviewed_reply", revision=revision, booking_receipt=receipt)
+    assert await vk_inbox.send_reply(db, settings, product.id, channel.id, 42, "servgo:7",
+        ticket, "11:30", adapter=api, kind="vk_reviewed_reply") == "rejected"
+    assert "messages.send" not in api.calls
+
+    async def same_slots(*args, **kwargs):
+        return slots
+    monkeypatch.setattr(bc, "slot_context", same_slots)
+    class SendAPI(API):
+        async def call(self, method, token, **params):
+            if method == "messages.send":
+                self.calls.append(method)
+                return 77
+            return await super().call(method, token, **params)
+    api = SendAPI()
+    ticket = vk_inbox.reply_ticket(settings, product.id, channel.id, 42, "servgo:7",
+        kind="vk_reviewed_reply", revision=revision, booking_receipt=receipt)
+    assert await vk_inbox.send_reply(db, settings, product.id, channel.id, 42, "servgo:7",
+        ticket, "11:30", adapter=api, kind="vk_reviewed_reply") == "sent"
+    assert api.calls.count("messages.send") == 1
