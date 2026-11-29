@@ -257,7 +257,7 @@ async def begin_community_oauth(settings, product_id, reference, *, owner_login=
     query = urlencode({
         "client_id": app_id, "group_ids": account_id,
         "redirect_uri": payload["redirect_uri"], "response_type": "code",
-        "scope": 262144 | 8192, "display": "page", "v": "5.199",
+        "scope": 262144 | 8192 | 4096 | 4, "display": "page", "v": "5.199",
         "state": state,
     })
     return "https://oauth.vk.com/authorize?" + query, cookie
@@ -275,7 +275,7 @@ def begin_photo_oauth(settings, channel, *, owner_login):
                "redirect_uri": community_oauth_redirect(settings),
                "app_fingerprint": hashlib.sha256((app_id + ":" + secret).encode()).hexdigest()}
     query = urlencode({"client_id": app_id, "redirect_uri": payload["redirect_uri"],
-                       "response_type": "code", "scope": "photos,wall,groups",
+                       "response_type": "code", "scope": "photos,video,wall,groups",
                        "display": "page", "v": "5.199", "state": state})
     return "https://oauth.vk.com/authorize?" + query, _seal_discovery(settings, payload)
 
@@ -695,6 +695,65 @@ async def connect_photo_user_key(db, settings, product_id, token, *, adapter=Non
     return row
 
 
+def photo_access_state(db, channel):
+    if channel is None or not channel.is_community_token:
+        return "unverified"
+    row = db.get(Artifact, channel.id)
+    try:
+        data = json.loads(row.content)
+        state = data.get("photo_access")
+        return state if state in {"community", "user", "consent_required", "unverified"} else "unverified"
+    except (ValueError, TypeError, AttributeError):
+        return "unverified"
+
+
+async def assess_photo_access(db, settings, product_id, *, adapter=None):
+    """Prefer existing permissions. Only explicit VK access denial warrants consent."""
+    from app.content.vk_photo_upload import _upload_destination
+    channel = connected(db, product_id)
+    if channel is None:
+        return "unverified"
+    adapter = adapter or VKAdapter(CommentGateway(), "vk")
+    async def probe(token):
+        reply = await adapter.call("photos.getWallUploadServer", token,
+                                   group_id=int(channel.account_id))
+        _upload_destination(reply["upload_url"])
+    state = "unverified"
+    try:
+        token = (VKStore(settings.products_root).load_token(channel.id)
+                 if channel.is_community_token else await active_token(settings, channel))
+        await probe(token)
+        state = "community" if channel.is_community_token else "user"
+    except (ValueError, OSError, RuntimeError, TypeError, KeyError) as exc:
+        if getattr(exc, "vk_code", None) in {7, 15, 27}:
+            state = "consent_required"
+        if channel.is_community_token:
+            # Try previously verified user credentials before asking again.
+            record = photo_upload_connection(db, product_id, channel.account_id)
+            if record is not None:
+                try:
+                    info = json.loads(record.content)
+                    if info.get("expires_at") and datetime.fromisoformat(info["expires_at"]) <= datetime.now(timezone.utc):
+                        raise ValueError("Expired")
+                    user_token = VKStore(settings.products_root).load_token(record.id)
+                    await adapter.manager(channel.account_id, user_token)
+                    await probe(user_token)
+                    state = "user"
+                except (ValueError, OSError, RuntimeError, TypeError, KeyError) as user_exc:
+                    if getattr(user_exc, "vk_code", None) not in {5, 7, 15, 27}:
+                        state = "unverified"
+    if channel.is_community_token:
+        db.scalar(select(Product).where(Product.id == product_id).with_for_update())
+        current = connected(db, product_id)
+        if not current or current.id != channel.id:
+            db.rollback()
+            return "unverified"
+        row = db.scalar(select(Artifact).where(Artifact.id == channel.id).with_for_update())
+        row.content = json.dumps({**json.loads(row.content), "photo_access": state})
+        db.commit()
+    return state
+
+
 async def photo_token_for_connected_group(db, settings, channel, group, adapter, wall_token):
     """Prefer a separately linked classic user token for photo uploads.
 
@@ -704,7 +763,7 @@ async def photo_token_for_connected_group(db, settings, channel, group, adapter,
     verify that the user can administer the group. Never send that user token
     to the upload URL; the final wall.post uses the verified uploader.
     """
-    if not channel.is_community_token:
+    if not channel.is_community_token or photo_access_state(db, channel) == "community":
         return wall_token
     independent = photo_upload_connection(db, channel.product_id, group)
     if independent is not None:
