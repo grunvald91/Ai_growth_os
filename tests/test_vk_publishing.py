@@ -1170,3 +1170,77 @@ def test_vk_admin_picker_escapes_group_name(db):
     assert 'name="selection_ticket"' in html
     assert "opaque-ticket" in html
     assert response.headers["cache-control"] == "private, no-store"
+
+
+@pytest.mark.asyncio
+async def test_vk_callback_setup_reuses_own_server_and_authenticates_confirmation(db, tmp_path):
+    from app import vk_callbacks as cb
+    company, _ = business_and_post(db, slug="vk-callback")
+    settings = Settings(products_root=tmp_path)
+    publisher = connect_community(db, settings, company.id, "123", "community-token")
+    calls = []
+    servers = [{"id": 99, "url": "https://other.example/callback", "status": "ok"}]
+
+    class Adapter:
+        async def prove_group_key_access(self, group, token):
+            assert group == "123" and token == "community-token"
+
+        async def call(self, method, token, **params):
+            assert token == "community-token"
+            calls.append(method)
+            if method == "groups.getTokenPermissions":
+                return {"mask": 262144 | 8192}
+            if method == "groups.getCallbackServers":
+                return {"items": list(servers)}
+            if method == "groups.getCallbackConfirmationCode":
+                return {"code": "confirm-code"}
+            if method == "groups.addCallbackServer":
+                assert params["url"] == cb.callback_url(settings, company.id, publisher.id)
+                assert cb.verified_event(db, settings, company.id, publisher.id, {
+                    "type": "confirmation", "group_id": 123,
+                    "secret": params["secret_key"]}) == "confirm-code"
+                servers.append({"id": 7, "url": params["url"], "status": "ok"})
+                return {"server_id": 7}
+            if method == "groups.setCallbackSettings":
+                assert params["server_id"] == 7 and params["wall_reply_new"] == 1
+                return 1
+            if method == "groups.getCallbackSettings":
+                return {"events": {"wall_reply_new": 1}}
+            raise AssertionError(method)
+
+    assert await cb.setup_callback(db, settings, company.id, adapter=Adapter())
+    assert await cb.setup_callback(db, settings, company.id, adapter=Adapter())
+    assert calls.count("groups.addCallbackServer") == 1
+    state = cb.callback_state(settings, connected(db, company.id))
+    assert state["ready"] and state["server_id"] == 7
+    with pytest.raises(ValueError):
+        cb.verified_event(db, settings, company.id, publisher.id,
+                          {"type": "confirmation", "group_id": 123, "secret": "wrong"})
+    with pytest.raises(ValueError):
+        cb.verified_event(db, settings, company.id, publisher.id,
+                          {"type": "confirmation", "group_id": 124, "secret": state["secret"]})
+    other, _ = business_and_post(db, slug="vk-callback-other")
+    with pytest.raises(LookupError):
+        cb.verified_event(db, settings, other.id, publisher.id,
+                          {"type": "confirmation", "group_id": 123, "secret": state["secret"]})
+    assert cb.verified_event(db, settings, company.id, publisher.id,
+                             {"type": "wall_reply_new", "group_id": 123,
+                              "secret": state["secret"]}) == "ok"
+
+
+@pytest.mark.asyncio
+async def test_vk_callback_denied_manage_preserves_publishing(db, tmp_path):
+    from app import vk_callbacks as cb
+    company, _ = business_and_post(db, slug="vk-no-manage")
+    settings = Settings(products_root=tmp_path)
+    publisher = connect_community(db, settings, company.id, "123", "community-token")
+
+    class Adapter:
+        async def call(self, method, token, **params):
+            assert method == "groups.getTokenPermissions"
+            return {"mask": 8192}
+
+    with pytest.raises(ValueError):
+        await cb.setup_callback(db, settings, company.id, adapter=Adapter())
+    assert connected(db, company.id).id == publisher.id
+    assert VKStore(settings.products_root).load_token(publisher.id) == "community-token"
