@@ -73,8 +73,11 @@ async def list_booking_moves(ctx:Context,params):
             "capability":"list_booking_moves","params":{"booking_id":str(v.booking_id)}} for v in page.bookings]})
     else:
         v=page.bookings[0]
+        if v.status in ("pending","confirmed"):
+            blocks.append({"type":"chips","items":[{"label":"Подготовить отмену записи",
+                "capability":"cancel_booking","params":{"booking_id":str(v.booking_id)}}]})
         blocks.append(links_block(ctx,"schedule"))
-        return Outcome(f"Выбрана запись №{v.booking_id}. Укажите новую дату, время и мастера (или оставьте текущего). Перенос требует отдельного подтверждения.",blocks=blocks)
+        return Outcome(f"Выбрана запись №{v.booking_id}. Для переноса укажите новую дату, время и мастера; для отмены выберите действие. Изменение требует отдельного подтверждения.",blocks=blocks)
     return Outcome("Выберите конкретную запись. Ничего не изменено."+(" Показаны первые 20, уточните дату или клиента." if page.has_more else ""),blocks=blocks)
 
 
