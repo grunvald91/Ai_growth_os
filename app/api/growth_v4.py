@@ -136,8 +136,8 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
             <label class="sg-create-setting"><span>Проверка рисунков</span>
               <select id="sg-create-video-review"><option value="off">Без критика</option><option value="once">Один проход критика</option></select>
             </label>
-            <label class="sg-create-setting"><span>Научная проверка</span>
-              <select id="sg-create-video-science"><option value="auto">Автоматически по теме</option><option value="scientific">Обязательная</option><option value="general">Обычный сюжет</option></select>
+            <label class="sg-create-setting"><span><input type="checkbox" id="sg-create-video-science" value="scientific"> Научное подтверждение</span>
+              <small>По желанию: поиск источников и проверка фактов</small>
             </label>
             <label class="sg-create-setting"><span>Лимит API-вызовов</span>
               <select id="sg-create-video-budget"><option value="auto">Минимальный</option><option value="robust">До 5 дополнительных</option><option value="19">19</option><option value="25">25</option><option value="34">34</option><option value="45">45</option></select>
