@@ -45,9 +45,9 @@ def _queue_locked_if_due(db: Session, product_id, *, now: datetime, interval_day
         # At most one new plan in 24h even when the stock is empty; avoid a
         # perpetual replanning loop when search suggestions yield too few topics.
         interval_days = min(interval_days, 1)
-        # Recover the latest old validation failure once under the corrected
-        # planner, without discarding its real search core or waiting another day.
-        # Keep the ordinary daily interval for all other new planning work.
+        # Recover the latest eligible validation failure once, preserving any
+        # real search core and request. Keep the ordinary daily interval for
+        # all other new planning work.
         if latest_task is not None and _resume_failed_plan(db, product_id, latest_task, now):
             return True
     if latest is not None and _utc(latest) > now - timedelta(days=interval_days):
@@ -79,7 +79,7 @@ def _resume_failed_plan(db, product_id, task, now):
                            "seo_planner_schema_recovery"])
     ).order_by(Artifact.created_at.desc(), Artifact.id.desc())))
     kinds = {row.kind for row in rows}
-    if (not {REPORT_KIND, REQUEST_KIND, CORE_KIND} <= kinds
+    if (not {REPORT_KIND, REQUEST_KIND} <= kinds
             or PLAN_KIND in kinds or "seo_planner_schema_recovery" in kinds):
         return False
     report = next(row for row in rows if row.kind == REPORT_KIND)
@@ -87,9 +87,22 @@ def _resume_failed_plan(db, product_id, task, now):
         details = json.loads(report.content)
     except (TypeError, ValueError):
         return False
-    if (not isinstance(details, dict) or details.get("stage") != "build_plan"
-            or details.get("error_code") != "plan_validation_failed"
-            or details.get("plan_issue") in {"no_fresh_clusters", "empty_company_profile"}):
+    if not isinstance(details, dict):
+        return False
+    plan_failure = (
+        CORE_KIND in kinds and details.get("stage") == "build_plan"
+        and details.get("error_code") == "plan_validation_failed"
+        and details.get("plan_issue") not in {"no_fresh_clusters", "empty_company_profile"}
+    )
+    # PR #478 corrects bounded seed schema failures. Retry that narrow class
+    # once after cooldown; generic configuration errors are not recoverable
+    # evidence and must retain the normal daily interval.
+    seed_failure = (
+        CORE_KIND not in kinds and details.get("stage") == "prepare_queries"
+        and details.get("error_code") == "invalid_data_or_configuration"
+        and details.get("error") in ("ValidationError", "JSONDecodeError")
+    )
+    if not (plan_failure or seed_failure):
         return False
     task.status = TaskStatus.QUEUED
     db.add(Artifact(product_id=product_id, task_id=task.id,

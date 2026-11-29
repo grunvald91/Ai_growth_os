@@ -940,3 +940,37 @@ async def test_factory_passes_reserve_gap_to_planner(env, monkeypatch):
                    if r.metadata["team_role"] == "seo_editor")
     assert payload["target_article_count"] == 8
     assert payload["reserve_missing_days"] == list(missing)
+
+
+@pytest.mark.parametrize("error_type, expected", [
+    ("ValidationError", True), ("JSONDecodeError", True), ("ValueError", False),
+])
+def test_failed_seed_schema_recovery_is_bounded_and_requires_evidence(env, error_type, expected):
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import update
+    from app.seo.autoschedule import enqueue_servgo_if_due
+    from app.seo.factory import REPORT_KIND
+    factory, settings, product_id = env
+    settings = settings.model_copy(update={"seo_servgo_autorun_enabled": True,
+                                           "seo_reserve_enabled": True})
+    now = datetime.now(timezone.utc)
+    with factory() as db:
+        task = queue_factory(db, product_id)
+        task_id = task.id
+        task.status = TaskStatus.FAILED
+        db.add(Artifact(product_id=product_id, task_id=task_id, kind=REPORT_KIND,
+                        title="Seed failure", content=json.dumps({
+                            "stage": "prepare_queries", "error_code": "invalid_data_or_configuration",
+                            "error": error_type})))
+        db.commit()
+        db.execute(update(Task).where(Task.id == task_id).values(updated_at=now-timedelta(hours=2)))
+        db.commit()
+        assert enqueue_servgo_if_due(db, settings, now=now) is expected
+        assert db.get(Task, task_id).status == (TaskStatus.QUEUED if expected else TaskStatus.FAILED)
+        assert len(list(db.scalars(select(Task).where(Task.assigned_agent == "seo_factory")))) == 1
+        task = db.get(Task, task_id)
+        task.status = TaskStatus.FAILED
+        db.commit()
+        db.execute(update(Task).where(Task.id == task_id).values(updated_at=now-timedelta(hours=1)))
+        db.commit()
+        assert not enqueue_servgo_if_due(db, settings, now=now)

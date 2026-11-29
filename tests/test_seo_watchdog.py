@@ -123,3 +123,20 @@ def test_overdue_model_check_is_not_reported_as_provider_outage(env):
         issues = observe(db, product, activation, settings, NOW)
         assert issues["model_wait"] == 1
         assert "model_check_overdue" not in issues
+
+
+def test_watchdog_reports_latest_factory_failure_and_clears_on_resume(env):
+    from app.models.domain import Product
+    factory, defaults, company = env
+    settings = enabled_settings(defaults)
+    with factory() as db:
+        product = db.get(Product, company)
+        activation = db.get(SeoFactoryActivation, company)
+        task = Task(product_id=company, title="SEO plan", assigned_agent="seo_factory",
+                    status=TaskStatus.FAILED)
+        db.add(task)
+        db.commit()
+        assert observe(db, product, activation, settings, NOW)["planning_failed"] == 1
+        task.status = TaskStatus.QUEUED
+        db.commit()
+        assert "planning_failed" not in observe(db, product, activation, settings, NOW)
