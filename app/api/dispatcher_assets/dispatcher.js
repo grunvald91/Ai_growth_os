@@ -541,7 +541,11 @@
       var label = el('label', 'dp-tool-field');
       label.appendChild(el('span', '', field.label));
       var control;
-      if (field.kind === 'select') {
+      if (block.capability === 'whiteboard_video' && field.name === 'science_mode') {
+        control = el('input', '');
+        control.type = 'checkbox';
+        control.checked = field.value === 'scientific';
+      } else if (field.kind === 'select') {
         control = el('select', '');
         (field.options || []).forEach(function (option) {
           var entry = el('option', '', option.label);
@@ -559,7 +563,7 @@
         if (field.kind === 'integer' && !field.required) control.placeholder = 'По умолчанию';
       }
       control.name = field.name;
-      control.required = field.required;
+      control.required = control.type !== 'checkbox' && field.required;
       control.value = field.value;
       label.appendChild(control);
       fields.appendChild(label);
@@ -587,7 +591,9 @@
       if (busy || (preparing && submittedForms[messageId]) || !fields.reportValidity()) return;
       var params = Object.create(null);
       controls.forEach(function (control) {
-        if (control.value !== '') params[control.name] = control.value;
+        if (control.type === 'checkbox' && control.name === 'science_mode') {
+          params[control.name] = control.checked ? 'scientific' : 'general';
+        } else if (control.value !== '') params[control.name] = control.value;
       });
       var signature = JSON.stringify(params);
       if (signature !== previousValues || !submissionKey) submissionKey = newKey();
@@ -1592,7 +1598,7 @@
         profile:videoField('profile','gemini_ru'),
         image_model:videoField('image','gemini-3.1-flash-image'),
         visual_review:videoField('review','off')==='once',
-        science_mode:videoField('science','auto'),
+        science_mode:document.getElementById('sg-create-video-science')?.checked ? 'scientific' : 'general',
         max_api_calls:['auto','robust'].includes(videoField('budget','auto')) ? null : Number(videoField('budget','auto')),
         recovery_budget:videoField('budget','auto')==='robust',
         call_to_action:videoField('cta','') || null,
