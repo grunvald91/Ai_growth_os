@@ -429,6 +429,17 @@ async def _comment_draft_loop(settings):
         await asyncio.sleep(15)
 
 
+async def _vk_booking_status_loop(settings):
+    """Bounded, independent status synchronization for sent VK invitations."""
+    from app.vk_booking_status import run_status_once
+    while True:
+        try:
+            await run_status_once(SessionLocal, settings)
+        except Exception:
+            logging.getLogger(__name__).warning("vk_booking_status_tick_failed")
+        await asyncio.sleep(60)
+
+
 async def _dispatcher_recovery_loop(settings):
     """Separate recovery lane; does not wait for generation or SEO."""
     from app.dispatcher.workflow_recovery import recover_batch
@@ -446,7 +457,8 @@ async def main() -> None:
     settings = get_settings()
     calendar_task = asyncio.create_task(_calendar_loop(settings))
     seo_publication_task = asyncio.create_task(_seo_publication_loop(settings))
-    comment_tasks = [asyncio.create_task(_dispatcher_recovery_loop(settings))]
+    comment_tasks = [asyncio.create_task(_dispatcher_recovery_loop(settings)),
+                     asyncio.create_task(_vk_booking_status_loop(settings))]
     if settings.seo_watchdog_enabled:
         comment_tasks.append(asyncio.create_task(_seo_watchdog_loop(settings)))
         comment_tasks.append(asyncio.create_task(_seo_generation_loop(settings)))
