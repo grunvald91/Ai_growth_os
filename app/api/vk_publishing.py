@@ -30,6 +30,7 @@ from app.social_vk import (
     begin_community_oauth, read_community_oauth_cookie, finish_community_oauth,
     begin_admin_group_discovery, read_admin_group_discovery, list_admin_communities,
     read_admin_group_selection, begin_photo_oauth, read_photo_oauth_cookie, finish_photo_oauth,
+    photo_access_state, assess_photo_access,
 )
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
@@ -269,6 +270,11 @@ def vk_page(product_id: UUID, request: Request, done: str = "", error: str = "",
             f'<a class="btn ghost small" href="/studio/products/{product_id}/vk/settings">'
             '⚙ Настройки ВКонтакте</a>'
         )
+        if photo_access_state(db, channel) == "consent_required":
+            current += (
+                '<p class="sg-footnote">VK запросил дополнительный доступ для публикаций с фото.</p>'
+                f'<a class="btn secondary small" href="/studio/products/{product_id}/vk/settings">Завершить подключение VK</a>'
+            )
         if channel.is_community_token and channel.expires_at:
             current += '<p class="sg-footnote">Доступ VK ограничен по сроку. Для продления подключите сообщество заново до окончания действия ключа.</p>'
         if replies_ready:
@@ -478,6 +484,10 @@ async def vk_group_callback(request: Request, state: str = "", code: str = "",
             if error:
                 raise ValueError("Подключение фотографий отменено")
             await finish_photo_oauth(db, settings, photo, code)
+            try:
+                await assess_photo_access(db, settings, UUID(photo["product_id"]))
+            except (ValueError, LookupError, OSError, TypeError):
+                db.rollback()
             response = RedirectResponse(
                 f"/studio/products/{photo['product_id']}/vk/settings?done=photo_oauth_connected",
                 status_code=303, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
@@ -497,6 +507,10 @@ async def vk_group_callback(request: Request, state: str = "", code: str = "",
             raise ValueError("Подключение отменено во ВКонтакте")
         row = await finish_community_oauth(db, settings, payload, code)
         result = "connected_via_vk"
+        try:
+            await assess_photo_access(db, settings, row.product_id)
+        except (ValueError, LookupError, OSError, TypeError):
+            db.rollback()
         if platform_service_token(settings):
             try:
                 token = VKStore(settings.products_root).load_token(row.id)
@@ -710,12 +724,22 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
         update = (
             'Заменить сохранённый ключ' if record else 'Сохранить доступ к фото'
         )
+        photo_state = photo_access_state(db, channel)
+        if photo_state == "community":
+            state = "VK подтвердил запрос сервера загрузки с существующим ключом"
+            status_hint = "Дополнительное согласие не требуется. Полный цикл подтверждается тестовой публикацией."
+        elif photo_state == "consent_required":
+            state = "VK запросил дополнительное разрешение"
+            status_hint = "Завершите подключение через VK. Рабочие публикации сохраняются."
+        elif not record:
+            state = "Доступ к загрузке фото ещё не подтверждён"
+            status_hint = "Сначала проверьте существующие разрешения. При временной ошибке повторите проверку."
         photo_oauth_form = (
             f'<form method="post" action="/studio/products/{product_id}/vk/photo-oauth">'
-            '<button class="btn primary" type="submit">Подключить фотографии через VK</button></form>'
+            '<button class="btn primary" type="submit">Завершить подключение VK</button></form>'
             '<p class="sg-footnote">Подтвердите права пользователя. ServGo проверит доступ без публикации. '
             'Если VK не выдаст совместимый ключ, сохранённый доступ останется прежним.</p>'
-            if _can_begin_community_oauth(settings, request) else ""
+            if photo_state == "consent_required" and _can_begin_community_oauth(settings, request) else ""
         )
         body = f"""
 <section class="sg-surface">
@@ -735,6 +759,7 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
   отправляет фото и не публикует пост.</p>
 </section>
 <section class="sg-surface">
+  <details><summary>Резервный способ: ручной ключ пользователя</summary>
   <h2>Где получить ключ пользователя</h2>
   <p>Понадобится пользовательский доступ вашего VK-приложения с разрешениями
   <code>photos</code> и <code>wall</code>. Это <strong>не</strong> ключ
@@ -776,6 +801,7 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
       этого сообщества и право получить сервер загрузки фотографий.
       После сохранения значение не показывается на сайте.</p>
     </form>
+  </details>
   </details>
 </section>
 """
@@ -842,6 +868,13 @@ async def vk_photo_oauth_start(product_id: UUID, request: Request,
     if channel is None or not _can_begin_community_oauth(settings, request):
         return RedirectResponse(
             f"/studio/products/{product_id}/vk/settings?error=group_oauth_not_configured", status_code=303)
+    access = await assess_photo_access(db, settings, product_id)
+    if access != "consent_required":
+        result = "done=photo_checked" if access in {"community", "user"} else "error=photo_check_failed"
+        return RedirectResponse(f"/studio/products/{product_id}/vk/settings?{result}", status_code=303)
+    channel = connected(db, product_id)
+    if channel is None:
+        return RedirectResponse(f"/studio/products/{product_id}/vk/settings?error=photo_check_failed", status_code=303)
     try:
         url, cookie = begin_photo_oauth(settings, channel,
                                        owner_login=getattr(request.state, "studio_login", None))
@@ -880,11 +913,11 @@ async def vk_connect_photo_key(product_id: UUID, request: Request,
 @router.post("/studio/products/{product_id}/vk/check-photo")
 async def vk_check_photo(product_id: UUID, db: Session = Depends(get_db),
                          settings=Depends(get_settings)):
-    from app.social_vk import verify_photo_upload_access
     _owner_product(db, product_id)
     try:
-        await verify_photo_upload_access(db, settings, product_id)
-    except ValueError:
+        if await assess_photo_access(db, settings, product_id) not in {"community", "user"}:
+            raise ValueError("VK не подтвердил доступ")
+    except (ValueError, OSError, TypeError):
         db.rollback()
         return RedirectResponse(
             f"/studio/products/{product_id}/vk/settings?error=photo_check_failed", status_code=303,
