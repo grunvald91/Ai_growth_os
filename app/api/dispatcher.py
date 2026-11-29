@@ -359,6 +359,42 @@ async def dispatch_mail_draft_batch_approve(product_id: UUID, request: Request,
     return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
 
 
+@router.get("/studio/products/{product_id}/dispatch/mail-launch")
+async def dispatch_mail_launch_preview(product_id: UUID, campaign_id: str, request: Request,
+                                        db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    from app.dispatcher.mail_drafts import LaunchRequest, launch_preview
+    product = _owner_product(db, product_id)
+    try:
+        params = LaunchRequest(campaign_id=campaign_id)
+    except ValidationError:
+        raise HTTPException(422,"Неверная кампания") from None
+    return JSONResponse(await launch_preview(_context(db, product, settings, request),params),
+                        headers={"Cache-Control":"private, no-store"})
+
+
+@router.post("/studio/products/{product_id}/dispatch/mail-launch")
+async def dispatch_mail_launch(product_id: UUID, request: Request,
+                               db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    from app.dispatcher.mail_drafts import LaunchCommit, launch_campaign
+    product = _owner_product(db, product_id)
+    params = await _json(request, LaunchCommit)
+    return JSONResponse(await launch_campaign(_context(db, product, settings, request),params),
+                        headers={"Cache-Control":"private, no-store"})
+
+
+@router.get("/studio/products/{product_id}/dispatch/mail-launch/result")
+async def dispatch_mail_launch_result(product_id: UUID, campaign_id: str, request_id: str, request: Request,
+                                      db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    from app.dispatcher.mail_drafts import LaunchReceiptRequest, launch_result
+    product = _owner_product(db, product_id)
+    try:
+        params = LaunchReceiptRequest(campaign_id=campaign_id,request_id=request_id)
+    except ValidationError:
+        raise HTTPException(422,"Неверное поручение") from None
+    return JSONResponse(await launch_result(_context(db, product, settings, request),params),
+                        headers={"Cache-Control":"private, no-store"})
+
+
 @router.post("/studio/products/{product_id}/dispatch/messages")
 async def dispatch_message(product_id: UUID, request: Request, db: Session = Depends(get_db),
                            settings: Settings = Depends(get_settings),
