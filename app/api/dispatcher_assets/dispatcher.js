@@ -436,6 +436,7 @@
     var dirty = false;
     var query = '?campaign_id=' + encodeURIComponent(block.campaign_id) + '&request_id=' + encodeURIComponent(block.request_id);
     function refresh(selected) {
+      if (!block.request_id) return;
       if (active || (dirty && !window.confirm('Отменить несохранённые изменения?'))) return;
       active = true;
       load.disabled = true;
@@ -764,7 +765,9 @@
       }).catch(function () { launchNote('Не удалось получить состояние кампании.'); })
         .finally(function () { launchBusy = false; launchOpen.disabled = false; });
     });
-    wrapper.appendChild(heading); wrapper.appendChild(load); wrapper.appendChild(note); wrapper.appendChild(panel);
+    if (block.request_id) {
+      wrapper.appendChild(heading); wrapper.appendChild(load); wrapper.appendChild(note); wrapper.appendChild(panel);
+    }
     wrapper.appendChild(statusOpen); wrapper.appendChild(statusPanel);
     wrapper.appendChild(launchOpen); wrapper.appendChild(launchPanel);
     if (pendingLaunch) recoverLaunch();
@@ -1532,7 +1535,7 @@
         if (!duplicate) bubble.appendChild(el('p', 'dp-text', shortProgress && started ? 'Видео создаётся' : voiceHoldEnabled ?
           String(block.text).replace(/^Запустил рисованное видео\./, 'Запустил простое видео.') : block.text));
       }
-      else if (block.type === 'mail_drafts') bubble.appendChild(renderMailDrafts(block));
+      else if (block.type === 'mail_drafts' || block.type === 'mail_campaign') bubble.appendChild(renderMailDrafts(block));
       else if (block.type === 'tool_form') bubble.appendChild(renderToolForm(block, message.id));
       else if (block.type === 'clarification') bubble.appendChild(renderClarification(block));
       else if (block.type === 'chips') bubble.appendChild(renderChips(block.items, sendChip));
