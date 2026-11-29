@@ -395,6 +395,7 @@ function BookingPageInner() {
   const [moreOpen, setMoreOpen] = useState(false)
   const [personalDataConsent, setPersonalDataConsent] = useState(false)
   const [bookingTermsAccepted, setBookingTermsAccepted] = useState(false)
+  const [vkNotify, setVkNotify] = useState(false)
   const [repeatEnabled, setRepeatEnabled] = useState(false)
   const [repeatWeeks, setRepeatWeeks] = useState(4)
   const [createdDates, setCreatedDates] = useState<string[]>([])
@@ -502,6 +503,7 @@ function BookingPageInner() {
     setSelectedResource(null)
     setAnyResource(false)
     offeredSlotRef.current = null
+    setVkNotify(false)
     setSelectedDate(null)
     setSelectedTime(null)
     setSlots([])
@@ -562,7 +564,7 @@ function BookingPageInner() {
       })
       .catch(() => { if (!cancelled) setLoadError(true) })
     return () => { cancelled = true }
-  }, [businessId, preselectedServiceId, preselectedEmployeeId, offeredDay, offeredTime])
+  }, [businessId, preselectedServiceId, preselectedEmployeeId, offeredDay, offeredTime, searchParams.get('vk_offer')])
 
   // Total duration
   const totalDuration = useMemo(() => {
@@ -698,6 +700,10 @@ function BookingPageInner() {
   const servicesDone = selectedServices.length > 0
   const resourceDone = !hasResources || !!selectedResource || (anyAllowed && anyResource)
   const dateDone = !!selectedDate && !!selectedTime
+  const vkOfferToken = searchParams.get('vk_offer') || ''
+  const matchingVkOffer = selectedServices.length === 1 && selectedServices[0].id === preselectedServiceId &&
+    selectedResource?.id === preselectedEmployeeId && selectedDate === offeredDay && selectedTime === offeredTime &&
+    !repeatEnabled && selectedAddons.size === 0 && !isSoloPricing && /^[A-Za-z0-9_-]{1,512}\.[0-9a-f]{64}$/.test(vkOfferToken)
 
   function nextNeeded(): Screen {
     for (const step of selectionSteps) {
@@ -924,10 +930,8 @@ function BookingPageInner() {
         booking_terms_accepted: business?.legal_documents_enabled ? bookingTermsAccepted : undefined,
         repeat_weeks: repeatEnabled ? repeatWeeks : undefined,
         seo_ref: seoRef,
-        vk_offer: selectedServices.length === 1 && selectedServices[0].id === preselectedServiceId &&
-          selectedResource?.id === preselectedEmployeeId && selectedDate === offeredDay && selectedTime === offeredTime &&
-          !repeatEnabled && selectedAddons.size === 0 && !isSoloPricing && /^[A-Za-z0-9_-]{1,512}\.[0-9a-f]{64}$/.test(searchParams.get('vk_offer') || '')
-          ? searchParams.get('vk_offer') || undefined : undefined,
+        vk_offer: matchingVkOffer ? vkOfferToken : undefined,
+        vk_notify: matchingVkOffer && vkNotify,
       })
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const firstResult: any = Array.isArray(result) && result.length > 0
@@ -1697,6 +1701,14 @@ function BookingPageInner() {
             )}
           </div>
 
+          {matchingVkOffer && (
+            <div className="bf-legal-box" style={{ marginTop: 8 }}>
+              <label className="bf-legal">
+                <input type="checkbox" checked={vkNotify} onChange={e => setVkNotify(e.target.checked)} />
+                <span>Разрешаю отправлять общий статус этой записи в исходную переписку ВКонтакте. Если ссылку переслали вам, не включайте уведомления. Контакты и детали записи в чат не передаются.</span>
+              </label>
+            </div>
+          )}
           {business?.legal_documents_enabled && (
             <div className="bf-legal-box" style={{ marginTop: 8 }}>
               <label className="bf-legal">
