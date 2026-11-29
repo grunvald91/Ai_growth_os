@@ -183,7 +183,7 @@ def approve_job(db, product_id, task_id, *, request_digest, confirmed, decided_b
 # A storyboard cut off at the (now generous) output ceiling is a runaway reply: repeating the
 # same request five times only bills the same failure again, so it is not resumed automatically.
 RESUMABLE_ERRORS = frozenset({'generation_failed', 'interrupted', 'provider_server_error',
-                              'openrouter_unavailable', 'claudehub_unavailable', 'fish_unavailable', 'speechify_unavailable', 'storyboard_empty'})
+                              'openrouter_unavailable', 'claudehub_unavailable', 'fish_unavailable', 'speechify_unavailable', 'science_sources_missing', 'storyboard_empty'})
 RESUME_ACTION = 'whiteboard_resume'
 AUTO_RESUME_ACTION = 'whiteboard_auto_resume'
 # Pause before an automatic continuation, the same every time (it never grows):
@@ -293,7 +293,7 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
     if not attempts:
         return False
     used = int(value.get('auto_resumes', 0))
-    limit = attempts
+    limit = min(attempts, 3) if code == 'science_sources_missing' else attempts
     # Preflight only checks connectivity/catalogues. No paid call has begun on this
     # attempt, so a prolonged outage must not require an operator to click Resume.
     provider_wait = (value.get('failed_stage') == 'preflight'
