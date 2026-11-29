@@ -132,6 +132,16 @@ def latest_planning_failure(db: Session, product_id: UUID) -> dict | None:
             candidate = value.get(key)
             if isinstance(candidate, str):
                 result[key] = candidate if candidate in choices else "unclassified"
+        # The factory already persists the exception class. Expose only a
+        # fixed allowlist, including for historical failures; never raw messages.
+        error_type = value.get("error")
+        if error_type in ("ValidationError", "ValueError", "JSONDecodeError",
+                          "PlanError", "KeyError", "TypeError", "LookupError",
+                          "ProviderEmptyResponseError", "ProviderMalformedResponseError",
+                          "SeoSuggestionsUnavailable", "HTTPStatusError",
+                          "TimeoutError", "ReadTimeout", "ConnectTimeout",
+                          "ConnectError", "PermissionError", "FileNotFoundError"):
+            result["error_type"] = error_type
         for key, low, high in (("attempt", 1, 100), ("http_status", 100, 599)):
             number = value.get(key)
             if type(number) is int and low <= number <= high:
