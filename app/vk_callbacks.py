@@ -16,6 +16,7 @@ from app.models.domain import Artifact, ArtifactStatus, Product
 from app.social_vk import VKStore, connected, group_id, redirect_uri, OAUTH_PATH
 
 EVENT = "wall_reply_new"
+MESSAGE_EVENT = "message_new"
 
 
 def callback_url(settings, product_id, connection_id):
@@ -42,10 +43,10 @@ def _servers(result):
     return result["items"]
 
 
-async def setup_callback(db, settings, product_id, *, adapter=None):
+async def setup_callback(db, settings, product_id, *, adapter=None, connection_id=None):
     """Serialize registration per business; never change third-party servers."""
     db.scalar(select(Product).where(Product.id == product_id).with_for_update())
-    channel = connected(db, product_id)
+    channel = connected(db, product_id, connection_id)
     if not channel or not channel.is_community_token:
         raise ValueError("Необходим ключ сообщества VK")
     group = group_id(channel.account_id)
@@ -54,6 +55,7 @@ async def setup_callback(db, settings, product_id, *, adapter=None):
     perms = await adapter.call("groups.getTokenPermissions", token)
     if not isinstance(perms, dict) or not (int(perms.get("mask") or 0) & 262144):
         raise ValueError("VK не подтвердил разрешение manage")
+    messages = bool(int(perms.get("mask") or 0) & 4096)
     await adapter.prove_group_key_access(group, token)
     url = callback_url(settings, product_id, channel.id)
     current = callback_state(settings, channel)
@@ -87,7 +89,10 @@ async def setup_callback(db, settings, product_id, *, adapter=None):
         raise ValueError("VK не предоставил код подтверждения")
     secret = current.get("secret") or secrets.token_urlsafe(32)
     pending = {"secret": secret, "confirmation": code, "group_id": group,
-               "url": url, "ready": False}
+               "url": url, "ready": False, "messages_ready": False,
+               "message_revision": current.get("message_revision", ""),
+               "last_message_event": current.get("last_message_event", ""),
+               "recent_message_events": current.get("recent_message_events", [])}
     # Confirmation may arrive while addCallbackServer is in flight.
     # The existing publisher row is already committed; no new DB row needed.
     _save(settings, channel, pending)
@@ -110,8 +115,11 @@ async def setup_callback(db, settings, product_id, *, adapter=None):
         raise ValueError("VK не подтвердил идентификатор Callback-сервера")
     pending["server_id"] = server_id
     _save(settings, channel, pending)
+    event_flags = {"wall_reply_new": 1}
+    if messages:
+        event_flags[MESSAGE_EVENT] = 1
     result = await adapter.call("groups.setCallbackSettings", token, group_id=group,
-                                server_id=server_id, api_version="5.199", wall_reply_new=1)
+                                server_id=server_id, api_version="5.199", **event_flags)
     if type(result) is not int or result != 1:
         raise ValueError("VK не подтвердил настройку событий")
     actual = await adapter.call("groups.getCallbackSettings", token,
@@ -125,6 +133,7 @@ async def setup_callback(db, settings, product_id, *, adapter=None):
                and s.get("secret_key") == secret for s in verified):
         raise ValueError("VK не подтвердил доступность Callback-сервера")
     pending["ready"] = True
+    pending["messages_ready"] = messages and events.get(MESSAGE_EVENT) == 1
     _save(settings, channel, pending)
     db.commit()
     return True
@@ -172,13 +181,40 @@ def verified_event(db, settings, product_id, connection_id, payload):
         if not isinstance(code, str) or not code:
             raise ValueError("Missing VK confirmation")
         return code
-    if payload.get("type") != EVENT or not state.get("ready"):
+    event = payload.get("type")
+    if event not in (EVENT, MESSAGE_EVENT):
         return "ok"
     # Lock in the same order as CommentService.sync and Instagram webhook.
     db.scalar(select(Product).where(Product.id == product_id).with_for_update())
     current = connected(db, product_id, connection_id)
     if not current:
         raise LookupError("Unknown VK connection")
+    # Re-read state after obtaining the lock: setup or rotation may have changed it.
+    state = callback_state(settings, current)
+    expected = state.get("secret")
+    if not isinstance(expected, str) or not hmac.compare_digest(secret.encode(), expected.encode()):
+        raise ValueError("Invalid VK secret")
+    if event == MESSAGE_EVENT:
+        if not state.get("messages_ready"):
+            return "ok"
+        # Only a change notification. Never store payload, customer identity or text.
+        # Bounded deduplication avoids extra refreshes on VK callback retries.
+        event_id = payload.get("event_id")
+        recent = state.get("recent_message_events") or []
+        if isinstance(event_id, str) and 0 < len(event_id) <= 128:
+            import hashlib
+            key = hashlib.sha256(event_id.encode()).hexdigest()
+            if key in recent:
+                return "ok"
+            recent = [*recent[-63:], key]
+        state = {**state, "message_revision": secrets.token_hex(16),
+                 "last_message_event": datetime.now(timezone.utc).isoformat(),
+                 "recent_message_events": recent}
+        _save(settings, current, state)
+        db.commit()
+        return "ok"
+    if not state.get("ready"):
+        return "ok"
     service = CommentService(db, settings)
     target = service.channel(product_id, "vk", lock=True)
     config, _ = service.config(product_id)
