@@ -30,13 +30,13 @@ body[data-growth-design="v4"] .sg-daily-handle {
  display:flex;flex-direction:column;
  background:color-mix(in srgb,var(--s-surface,var(--card)) 94%,transparent);color:var(--s-text,var(--text));
  border:0;border-radius:20px;
- box-shadow:0 10px 32px rgba(0,0,0,.12);
+ box-shadow:none;
  transform:translate3d(calc(-100% - 24px),-50%,0);
  visibility:hidden;transition:transform .28s cubic-bezier(.2,.8,.2,1),visibility .28s;
  padding:24px 22px 18px;overflow:hidden;touch-action:pan-y;
 }
 body.sg-daily-open .sg-daily-backdrop{opacity:1;pointer-events:auto}
-body.sg-daily-open .sg-daily-drawer{visibility:visible;transform:translate3d(0,-50%,0)}
+body.sg-daily-open .sg-daily-drawer{visibility:visible;transform:translate3d(0,-50%,0);box-shadow:0 10px 32px rgba(0,0,0,.12)}
 body.sg-daily-open .sg-daily-handle{visibility:hidden;pointer-events:none}
 body.sg-daily-dragging .sg-daily-drawer{
  visibility:visible;transition:none!important;
@@ -65,7 +65,11 @@ body.sg-daily-dragging .sg-daily-handle{visibility:hidden;pointer-events:none}
 .sg-daily-row{display:block;border-top:1px solid var(--s-line,var(--line));color:var(--s-text,var(--text));padding:12px 0;min-height:44px;font-size:12px;line-height:1.55;overflow-wrap:anywhere}
 .sg-daily-row:first-of-type{border:0}
 .sg-daily-row small{display:block;margin-top:4px;color:var(--s-muted,var(--muted));font-size:11px}
-.sg-daily-row:focus-visible,.sg-daily-handle:focus-visible,.sg-daily-close:focus-visible{outline:2px solid var(--s-accent,var(--blue));outline-offset:2px}
+.sg-daily-row:focus-visible,.sg-daily-close:focus-visible{outline:2px solid var(--s-accent,var(--blue));outline-offset:2px}
+/* The edge handle receives programmatic focus after dismissing the drawer.
+   Keep keyboard focus visible inside the tab, not as a glowing screen-edge frame. */
+body[data-growth-design="v4"] .sg-daily-handle:focus-visible{outline:none;box-shadow:none}
+body[data-growth-design="v4"] .sg-daily-handle:focus-visible .sg-daily-tab{box-shadow:inset 0 0 0 2px var(--s-accent,var(--blue))}
 .sg-daily-empty{font-size:12px;line-height:1.5;color:var(--s-muted,var(--muted));margin:6px 0}
 .sg-daily-hint{flex:none;font-size:10px;line-height:1.4;text-align:center;color:var(--s-muted,var(--muted));margin:6px 0 0}
 .sg-daily-drawer[data-first="true"] .sg-daily-hint{animation:sg-hint-in 1.6s ease 2}

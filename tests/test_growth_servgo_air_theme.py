@@ -26,6 +26,13 @@ def test_growth_v4_loads_canonical_css_and_theme_script():
     assert "/studio/assets/servgo-air-tokens.css?v=1" in html
     assert "/studio/assets/growth-servgo-air.css?v=21-system-notices" in html
     assert "/studio/assets/servgo-air-theme.js?v=1" in html
+    assert html.count('/studio/assets/servgo-air-theme.js?v=1') == 1
+    assert html.index('/studio/assets/servgo-air-theme.js?v=1') < html.index('<style>')
+    assert 'body.dark{' in html
+    sync = 'document.body.classList.toggle("dark",document.documentElement.dataset.theme==="dark");'
+    assert html.count(sync) == 1
+    assert html.index(sync) < html.index('<div class="shell">')
+    assert 'html[data-theme]{background:var(--s-bg)}' in html
     assert 'action="/studio/team/apply"' in html
     assert 'name="role"' in html
     assert 'data-growth-design="v4"' in html
@@ -246,3 +253,28 @@ def test_system_notices_keep_block_messages_separate_from_inline_badges():
     assert "var(--s-warning)" in notices and "var(--s-danger)" in notices
     assert "var(--s-text) !important" in notices
     assert ".sg-warning[hidden]" in notices and "display: none !important" in notices
+
+
+def test_v4_legacy_inline_styles_do_not_reappear_after_adapter():
+    legacy = ('<html><head><title>Тест</title></head><body><main>'
+              '<style media="screen">.legacy-first-paint{color:red}</style>'
+              '<p class="legacy-first-paint">Текст</p></main></body></html>')
+    request = Request({
+        "type": "http", "method": "GET", "path": "/studio/team",
+        "headers": [], "scheme": "https", "server": ("servgo.ru", 443),
+        "query_string": b"",
+    })
+    rendered = render_v4(legacy, request, None, "/studio?design=classic")
+    marker = ".legacy-first-paint{color:red}"
+    assert rendered.count(marker) == 1
+    assert rendered.index(marker) < rendered.index("/studio/assets/growth-servgo-air.css")
+    assert '<p class="legacy-first-paint">Текст</p>' in rendered
+
+
+def test_daily_drawer_closed_state_has_no_outer_shadow_and_focus_is_inset():
+    css = (ASSETS / "growth-daily.css").read_text(encoding="utf-8")
+    closed = css.split(".sg-daily-drawer {", 1)[1].split("}", 1)[0]
+    assert "box-shadow:none" in closed
+    assert "visibility:hidden" in closed
+    assert ".sg-daily-handle:focus-visible{outline:none;box-shadow:none}" in css
+    assert ".sg-daily-handle:focus-visible .sg-daily-tab{box-shadow:inset" in css
