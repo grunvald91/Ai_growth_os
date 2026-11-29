@@ -124,6 +124,8 @@ def community_batch(db, product_id, group_offset):
     if group_offset % COMMUNITY_BATCH:
         raise ValueError("Некорректная группа страниц")
     options = [ch for ch in connected_options(db, product_id) if ch.is_community_token]
+    if group_offset and group_offset >= len(options):
+        raise ValueError("Страница сообществ недоступна")
     return options[group_offset:group_offset + COMMUNITY_BATCH], len(options)
 
 
