@@ -30,6 +30,7 @@ _RISK_LEVELS = MappingProxyType({
     ToolOperation.DELEGATE_TASK: RiskLevel.GREEN,
     ToolOperation.PUBLISH: RiskLevel.YELLOW,
     ToolOperation.SEND_EMAIL: RiskLevel.YELLOW,
+    ToolOperation.CREATE_BOOKING: RiskLevel.YELLOW,
     ToolOperation.MODIFY_WEBSITE: RiskLevel.YELLOW,
     ToolOperation.LAUNCH_AD: RiskLevel.YELLOW,
     ToolOperation.INCREASE_BUDGET: RiskLevel.RED,

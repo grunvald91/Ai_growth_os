@@ -80,7 +80,7 @@ def _html_page(*, title: str, description: str, path: str, body: str,
                structured: dict | None = None) -> HTMLResponse:
     canonical = _full_url(path)
     page = (
-        '<!doctype html><html lang="ru"><head><meta charset="utf-8">'
+        '<!doctype html><html lang="ru"><head><link rel="icon" type="image/svg+xml" href="/favicon.svg"><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f'<title>{_text(title)}</title>'
         f'<meta name="description" content="{_text(description)}">'

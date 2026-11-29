@@ -15,6 +15,7 @@ class ToolOperation(StrEnum):
     DELEGATE_TASK = "delegate_task"
     PUBLISH = "publish"
     SEND_EMAIL = "send_email"
+    CREATE_BOOKING = "create_booking"
     MODIFY_WEBSITE = "modify_website"
     LAUNCH_AD = "launch_ad"
     INCREASE_BUDGET = "increase_budget"

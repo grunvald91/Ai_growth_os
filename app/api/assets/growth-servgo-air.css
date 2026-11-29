@@ -1979,3 +1979,32 @@ body[data-growth-design="v4"] .route-content .sg-warning[hidden],
 body[data-growth-design="v4"] .route-content .sg-notice[hidden] {
   display: none !important;
 }
+
+/* SEO reconciliation: readable status notices and recorded timestamps. */
+body[data-growth-design="v4"] .sg-review-page .sg-review-top .sg-seo-review-warning {
+  background: var(--s-surface-2);
+  color: var(--s-text);
+  border: 1px solid var(--s-warning);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+body[data-growth-design="v4"] .sg-review-page .sg-review-footer > .btn.secondary {
+  background: var(--s-accent-soft);
+  color: var(--s-accent);
+  border: 1px solid var(--s-line-2);
+  box-shadow: none;
+}
+body[data-growth-design="v4"] .sg-review-page .sg-review-footer > .btn.secondary:focus-visible {
+  outline: 2px solid var(--s-accent);
+  outline-offset: 2px;
+}
+.sg-seo-review-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 8px 0 12px;
+}
+.sg-seo-review-dates > div { min-width: 0; max-width: 100%; }
+.sg-seo-review-dates dt { font-size: 11px; color: var(--s-muted, #56697e); }
+.sg-seo-review-dates dd { margin: 2px 0 0; font-size: 13px; color: var(--s-text, #21354a); overflow-wrap: anywhere; }

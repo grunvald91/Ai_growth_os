@@ -125,7 +125,9 @@ def test_history_uses_only_decided_events_from_own_product_and_review_types(revi
     db, client, own, other = review_env
     own_row = material(db, own, title='<img src=x onerror="alert(1)">')
     foreign_row = material(db, other, title="FOREIGN SECRET")
-    approval(db, own, own_row, source="operator")
+    event = approval(db, own, own_row, source="operator")
+    event.decided_at = datetime(2026, 11, 29, 22, 15, tzinfo=timezone.utc)
+    db.commit()
     approval(db, other, foreign_row)
     approval(db, own, own_row, action="publish", source="seo_factory", decided=False,
              status="pending")
@@ -139,6 +141,7 @@ def test_history_uses_only_decided_events_from_own_product_and_review_types(revi
     assert "FOREIGN SECRET" not in page.text
     assert '<img src=x onerror="alert(1)">' not in page.text
     assert "&lt;img" in page.text
+    assert '<time datetime="2026-11-30T01:15:00+03:00">30.11.2026 01:15 МСК</time>' in page.text
 
 
 def test_history_paginates_and_shows_only_recorded_seo_release_decisions(review_env):
@@ -228,6 +231,16 @@ def test_seo_progress_must_verify_artifact_and_publication_for_current_company(r
     assert "Статусы SEO-статей" in html.text
     assert "Публикация не подтверждена" in html.text
     assert "Есть запись проверки (не означает допуск)" in html.text
+    assert "Создано задание" in html.text
+    assert "Плановый срок" in html.text
+    assert "Обновлено задание" in html.text
+    assert "Создан материал" in html.text
+    assert "Не зафиксировано" in html.text
+    assert 'class="sg-warning sg-seo-review-warning"' in html.text
+    assert '<time datetime="' in html.text
+    assert "МСК</time>" in html.text
+    assert "+03:00" in html.text
+
 
 
 def test_seo_progress_pagination_is_read_only(review_env):
@@ -248,3 +261,14 @@ def test_seo_progress_pagination_is_read_only(review_env):
     assert "OTHER-SECRET" not in first.text + second.text
     assert len(list(db.scalars(select(Approval)))) == 0
     assert len(list(db.scalars(select(Publication)))) == 0
+
+
+def test_seo_review_time_converts_utc_to_moscow():
+    from app.api.content_studio_ui import _seo_review_time
+
+    assert _seo_review_time(None) == "Не зафиксировано"
+    for value in (datetime(2026, 11, 29, 22, 15, tzinfo=timezone.utc),
+                  datetime(2026, 11, 29, 22, 15)):
+        assert _seo_review_time(value) == (
+            '<time datetime="2026-11-30T01:15:00+03:00">30.11.2026 01:15 МСК</time>'
+        )
