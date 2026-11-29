@@ -79,7 +79,7 @@ async def find_booking_options(ctx: Context, params):
     day=params.day
     if params.relative_day:
         day=today+timedelta(days=int(params.relative_day=="tomorrow"))
-    query=params.model_dump(mode="json",exclude_none=True,exclude={"relative_day","desired_time"})
+    query=params.model_dump(mode="json",exclude_none=True,exclude={"relative_day","desired_time","contact_key"})
     if day:
         query["day"]=day.isoformat()
     code,data=await asyncio.to_thread(_fetch,ctx.settings,int(match.group(1)),ids[0],query)
@@ -101,6 +101,8 @@ async def find_booking_options(ctx: Context, params):
                    for s in data.slots)):
         return Outcome("Не удалось проверить соответствие ответа выбранной организации, услуге и дате.",ok=False)
     base={**query}
+    if params.contact_key:
+        base["contact_key"]=params.contact_key
     if params.desired_time:
         base["desired_time"]=params.desired_time
     blocks=[]
@@ -121,6 +123,7 @@ async def find_booking_options(ctx: Context, params):
         return Outcome("На выбранную дату нет подтверждённых свободных вариантов по этой услуге и мастеру. "
                        "Выберите другую дату или мастера. Запись не создана.",no_data=True)
     rows=[]
+    slot_chips=[]
     for slot in data.slots:
         times=sorted(set(slot.times))
         if not times:
@@ -131,8 +134,17 @@ async def find_booking_options(ctx: Context, params):
         else:
             shown=times[:12]
         rows.append([resources[slot.resource_id],", ".join(shown),str(len(times))])
+        if params.contact_key:
+            for t in shown:
+                if len(slot_chips)>=24:
+                    break
+                slot_chips.append({"label":(resources[slot.resource_id]+" · "+t)[:80],
+                    "capability":"create_booking","params":{"contact_key":params.contact_key,
+                    "service_id":str(params.service_id),"resource_id":str(slot.resource_id),
+                    "day":day.isoformat(),"time":t}})
     blocks.append({"type":"table","columns":["Мастер / ресурс","Варианты начала","Всего окон"],"rows":rows})
-    # This slice only discovers candidates: no misleading booking/confirmation button.
+    if slot_chips:
+        blocks.append({"type":"chips","items":slot_chips})
     blocks.append(links_block(ctx,"schedule"))
     note=" Это просмотр доступности, не резервирование. Цена и предоплата проверяются при создании записи."
     return Outcome(f"{data.services[0].name}, {day.strftime('%d.%m.%Y')} (Москва). "

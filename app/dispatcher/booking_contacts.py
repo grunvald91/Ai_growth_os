@@ -68,7 +68,10 @@ async def find_booking_contacts(ctx: Context,params):
             (" · "+row.phone_hint if row.phone_hint else " · телефон не отображается")+
             ". Запись ещё не создана. Для продолжения потребуется подтверждение записи.",
             blocks=[{"type":"table","columns":["Клиент","Телефон","Ключ CRM"],
-                      "rows":[[row.name,row.phone_hint or "—",row.key]]}])
+                      "rows":[[row.name,row.phone_hint or "—",row.key]]},
+                    *([{"type":"chips","items":[{"label":"Подобрать услугу и время",
+                        "capability":"find_booking_options","params":{"contact_key":row.key}}]}]
+                      if row.key.startswith("u:") else [])])
     rows=[[r.name,r.phone_hint or "—","Да" if r.has_phone else "Нет"] for r in data.contacts]
     chips=[{"label":("Выбрать: "+r.name+(" · "+r.phone_hint if r.phone_hint else ""))[:80],
             "capability":"find_booking_contacts","params":{"contact_key":r.key}} for r in data.contacts]
