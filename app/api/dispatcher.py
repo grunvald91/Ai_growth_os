@@ -31,7 +31,7 @@ from app.voice.dictionary import SLUG
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
 ASSETS = Path(__file__).parent / "dispatcher_assets"
-ASSET_VERSION = "36"
+ASSET_VERSION = "37"
 MAX_BODY_BYTES = 1_000_000  # same guard as the Studio forms
 
 
@@ -56,7 +56,8 @@ def _account(request: Request) -> str:
 
 def _context(db: Session, product: Product, settings: Settings, request: Request) -> Context:
     return Context(db=db, product=product, settings=settings, account=_account(request),
-                   studio_role=getattr(request.state, "studio_sso_role", None))
+                   studio_role=getattr(request.state, "studio_sso_role", None),
+                   servgo_user_id=getattr(request.state, "studio_servgo_user_id", None))
 
 
 class ChipIn(BaseModel):
@@ -125,17 +126,25 @@ async def _json(request: Request, model):
         raise HTTPException(422, "Не удалось разобрать запрос") from None
 
 
-def _hints(db: Session, product: Product, settings: Settings) -> list[dict]:
+def _hints(db: Session, product: Product, settings: Settings, request: Request) -> list[dict]:
     # Schedule chips only when the booking platform can really be asked, like the «Маркетинг» entry in ServGo.
     ready = len(settings.servgo_internal_key or "") >= 32
-    return [chip.model_dump() for chip in compute_hints(db, product, settings.products_root, schedule_ready=ready)]
+    from app.dispatcher.booking_confirm import _scope
+    hints=compute_hints(db, product, settings.products_root, schedule_ready=ready)
+    if ready and _scope(_context(db,product,settings,request)):
+        hints=[Chip(label="Новый клиент",capability="open_new_booking_contact"),
+               Chip(label="Изменить запись",capability="list_booking_moves"),
+               Chip(label="Подобрать услугу и время",capability="find_booking_options"),*hints]
+    return [chip.model_dump() for chip in hints]
 
 
 def _state(db: Session, product: Product, settings: Settings, request: Request) -> dict:
     conversation = service.open_conversation(db, product.id, _account(request))
     ctx = _context(db, product, settings, request)
-    return {"messages": [service.to_dict(m) for m in service.messages(db, conversation)],
-            "hints": _hints(db, product, settings),
+    from app.dispatcher.booking_confirm import _scope
+    return {"booking_ready": bool(len(settings.servgo_internal_key or "")>=32 and _scope(ctx)),
+            "messages": [service.to_dict(m) for m in service.messages(db, conversation)],
+            "hints": _hints(db, product, settings, request),
             "workflows": workflows.recent(ctx)}
 
 
@@ -444,7 +453,7 @@ async def dispatch_message(product_id: UUID, request: Request, db: Session = Dep
         if body.form_submission is None and not (body.client_key or "").startswith("form:"):
             raise
         raise HTTPException(422, "Проверьте параметры формы и совместимость выбранных значений") from None
-    result["hints"] = _hints(db, product, settings)
+    result["hints"] = _hints(db, product, settings, request)
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
@@ -476,7 +485,7 @@ async def dispatch_confirm(product_id: UUID, request: Request, db: Session = Dep
         raise HTTPException(404, "Этот вопрос уже недоступен") from None
     except PermissionError as exc:
         raise HTTPException(409, str(exc)) from None
-    result["hints"] = _hints(db, product, settings)
+    result["hints"] = _hints(db, product, settings, request)
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
@@ -491,7 +500,7 @@ def dispatch_updates(product_id: UUID, request: Request, db: Session = Depends(g
     added = collect_updates(db, ctx, conversation)
     body: dict = {"messages": [service.to_dict(m) for m in added]}
     if added:
-        body["hints"] = _hints(db, product, settings)
+        body["hints"] = _hints(db, product, settings, request)
     return JSONResponse(body, headers={"Cache-Control": "no-store"})
 
 
@@ -582,7 +591,7 @@ def dispatch_new(product_id: UUID, request: Request, db: Session = Depends(get_d
                  settings: Settings = Depends(get_settings)):
     product = _owner_product(db, product_id)
     service.open_conversation(db, product.id, _account(request), fresh=True)
-    return JSONResponse({"messages": [], "hints": _hints(db, product, settings)}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"messages": [], "hints": _hints(db, product, settings, request)}, headers={"Cache-Control": "no-store"})
 
 
 class NewBookingContactIn(BaseModel):
