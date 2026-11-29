@@ -125,7 +125,9 @@ def test_history_uses_only_decided_events_from_own_product_and_review_types(revi
     db, client, own, other = review_env
     own_row = material(db, own, title='<img src=x onerror="alert(1)">')
     foreign_row = material(db, other, title="FOREIGN SECRET")
-    approval(db, own, own_row, source="operator")
+    event = approval(db, own, own_row, source="operator")
+    event.decided_at = datetime(2026, 11, 29, 22, 15, tzinfo=timezone.utc)
+    db.commit()
     approval(db, other, foreign_row)
     approval(db, own, own_row, action="publish", source="seo_factory", decided=False,
              status="pending")
@@ -139,6 +141,7 @@ def test_history_uses_only_decided_events_from_own_product_and_review_types(revi
     assert "FOREIGN SECRET" not in page.text
     assert '<img src=x onerror="alert(1)">' not in page.text
     assert "&lt;img" in page.text
+    assert '<time datetime="2026-11-30T01:15:00+03:00">30.11.2026 01:15 МСК</time>' in page.text
 
 
 def test_history_paginates_and_shows_only_recorded_seo_release_decisions(review_env):
