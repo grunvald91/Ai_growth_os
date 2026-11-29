@@ -1083,13 +1083,14 @@ VK_INBOX_REFRESH_SCRIPT = r"""<script>
   if (!status) return;
   const refresh = document.getElementById("vk-inbox-refresh");
   const draft = document.querySelector('textarea[name="message"]');
+  const context = document.querySelector('textarea[name="reviewed_context"]');
   let busy = false, changed = false, submitting = false;
   const safeToReload = () => !submitting && !document.hidden &&
-      (!draft || !draft.value.trim()) &&
+      (!draft || !draft.value.trim()) && (!context || context.value === context.defaultValue) &&
       !["TEXTAREA", "INPUT", "SELECT", "BUTTON"].includes(document.activeElement?.tagName);
   document.addEventListener("submit", () => { submitting = true; }, true);
   refresh.addEventListener("click", () => {
-    if (!draft || !draft.value.trim() || window.confirm("Черновик ответа будет потерян. Обновить?"))
+    if (((!draft || !draft.value.trim()) && (!context || context.value === context.defaultValue)) || window.confirm("Черновик будет потерян. Обновить?"))
       window.location.reload();
   });
   const check = async () => {
@@ -1185,6 +1186,7 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
                         db: Session = Depends(get_db), settings=Depends(get_settings)):
     from app.vk_inbox import conversations, history, reply_ticket, PAGE_SIZE, MAX_OFFSET, MAX_REPLY
     from app.vk_callbacks import callback_state
+    from app.vk_consultant import excerpt, DRAFT_KIND, MAX_CONTEXT
     product = _owner_product(db, product_id)
     scope = getattr(request.state, "studio_product_ids", None)
     if scope is not None and str(product_id) not in scope:
@@ -1200,7 +1202,8 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
                "unknown": "Результат отправки неизвестен. Проверьте переписку, не отправляйте тот же ответ повторно.",
                "rejected": "Ответ не отправлен: проверьте доступ, текст и актуальность диалога.",
                "events_ready": "VK подтвердил подписку на новые сообщения.",
-               "events_unavailable": "VK пока не подтвердил события сообщений. Проверьте права и доступность Callback API."}
+               "events_unavailable": "VK пока не подтвердил события сообщений. Проверьте права и доступность Callback API.",
+               "consultation_failed": "Не удалось подготовить черновик. Проверьте профиль бизнеса, настройки ИИ и актуальность диалога."}
     if result in notices:
         body += f'<p role="status">{esc(notices[result])}</p>'
     if not selected:
@@ -1254,6 +1257,19 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
                          f'<input type="hidden" name="reply_ticket" value="{esc(ticket)}">'
                          f'<label class="sg-field">Ответ от имени сообщества<textarea name="message" maxlength="{MAX_REPLY}" required></textarea></label>'
                          '<button class="btn primary" type="submit">Отправить ответ</button></form>')
+                reviewed = excerpt(rows) if offset == 0 else ""
+                if reviewed and CommentService(db, settings).config(product_id)[0].enabled:
+                    draft_ticket = reply_ticket(settings, product_id, selected.id, peer_id, login, kind=DRAFT_KIND)
+                    body += (f'<details class="sg-surface"><summary>Подготовить ответ с ИИ</summary>'
+                             '<p>ИИ получит факты компании и этот фрагмент переписки. Проверьте и удалите имена, адреса, номера заказов и другие личные данные. Автоматическое скрытие не гарантирует обезличивание.</p>'
+                             f'<form class="sg-fields" method="post" action="{inbox}/consult">'
+                             f'<input type="hidden" name="connection_id" value="{selected.id}">'
+                             f'<input type="hidden" name="peer_id" value="{peer_id}">'
+                             f'<input type="hidden" name="draft_ticket" value="{esc(draft_ticket)}">'
+                             f'<label class="sg-field">Контекст для ИИ<textarea name="reviewed_context" maxlength="{MAX_CONTEXT}" required>{esc(reviewed)}</textarea></label>'
+                             '<label><input type="checkbox" name="reviewed" value="yes" required> Я проверил контекст и разрешаю передать его настроенному ИИ-провайдеру.</label>'
+                             '<button class="btn secondary" type="submit">Создать черновик</button></form>'
+                             f'<p><a href="/studio/products/{product_id}/comments?tab=agent">Настройки и факты бизнеса</a></p></details>')
         except LookupError:
             raise HTTPException(404, "Диалог не найден") from None
         except (ValueError, OSError, RuntimeError, TypeError, KeyError):
@@ -1270,6 +1286,53 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
     return HTMLResponse(studio_page_shell(product, active="channels", title="Сообщения ВКонтакте",
                         subtitle="Входящие диалоги выбранного сообщества", body=body,
                         actions=f'<a class="btn ghost" href="{base}">← ВКонтакте</a>'),
+                        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
+
+
+@router.post("/studio/products/{product_id}/vk/inbox/consult", response_class=HTMLResponse)
+async def vk_inbox_consult(product_id: UUID, request: Request,
+                           db: Session = Depends(get_db), settings=Depends(get_settings)):
+    from app.vk_consultant import draft_reply
+    from app.vk_inbox import reply_ticket, MAX_REPLY
+    product = _owner_product(db, product_id)
+    scope = getattr(request.state, "studio_product_ids", None)
+    if scope is not None and str(product_id) not in scope:
+        raise HTTPException(404, "Компания не найдена")
+    fields = await _studio_form(request)
+    inbox = f"/studio/products/{product_id}/vk/inbox"
+    here = inbox
+    try:
+        connection_id = UUID(fields.get("connection_id", ""))
+        peer_id = int(fields.get("peer_id", ""))
+        here += f"?connection_id={connection_id}&peer_id={peer_id}"
+        login = getattr(request.state, "studio_login", None)
+        if fields.get("reviewed") != "yes":
+            raise ValueError("Контекст не подтверждён")
+        result = await draft_reply(db, settings, product_id, connection_id, peer_id, login,
+                                   fields.get("draft_ticket", ""), fields.get("reviewed_context", ""))
+    except (ValueError, LookupError, OSError, RuntimeError, TypeError, KeyError):
+        db.rollback()
+        return RedirectResponse(here + ("&" if "?" in here else "?") + "result=consultation_failed",
+                                status_code=303, headers={"Cache-Control": "no-store"})
+    body = '<section class="sg-surface"><h2>Черновик ответа ИИ</h2><p>Ничего не отправлено в VK. Проверьте факты и актуальность переписки.</p>'
+    if result.action == "human_review":
+        body += '<p role="alert">Требуется проверка администратором. Не обещайте клиенту неподтверждённые условия.</p>'
+    if result.missing_information:
+        body += '<p>Недостающие сведения: ' + esc("; ".join(result.missing_information)) + '</p>'
+    if result.action == "skip":
+        body += '<p>ИИ предлагает не отвечать. Вернитесь к диалогу для ручной проверки.</p>'
+    else:
+        ticket = reply_ticket(settings, product_id, connection_id, peer_id, login)
+        body += (f'<form class="sg-fields" method="post" action="{inbox}/reply">'
+                 f'<input type="hidden" name="connection_id" value="{connection_id}">'
+                 f'<input type="hidden" name="peer_id" value="{peer_id}">'
+                 f'<input type="hidden" name="reply_ticket" value="{esc(ticket)}">'
+                 f'<label class="sg-field">Отредактируйте ответ<textarea name="message" maxlength="{MAX_REPLY}" required>{esc(result.reply)}</textarea></label>'
+                 '<label><input type="checkbox" required> Я проверил ответ и переписку.</label>'
+                 '<button class="btn primary" type="submit">Отправить проверенный ответ</button></form>')
+    body += f'<a class="btn secondary" href="{here}">Вернуться к диалогу без отправки</a></section>'
+    return HTMLResponse(studio_page_shell(product, active="channels", title="Консультант VK",
+                        subtitle="Ручная проверка ответа", body=body),
                         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
 
 
