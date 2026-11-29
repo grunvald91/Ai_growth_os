@@ -995,3 +995,6 @@ from app.dispatcher import mail_campaign_chain  # noqa: E402
 DESCRIBERS["create_mail_campaign"] = mail_campaign_chain.describe_create
 CONFIRMERS["create_mail_campaign"] = mail_campaign_chain.confirm_create
 EXECUTORS["show_mail_campaign_import"] = mail_campaign_chain.show_result
+
+EXECUTORS["list_mail_campaigns"] = mail_preparation.list_existing_campaigns
+EXECUTORS["open_mail_campaign"] = mail_preparation.open_campaign
