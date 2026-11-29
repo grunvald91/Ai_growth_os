@@ -182,3 +182,72 @@ async def test_vk_reply_unknown_is_not_retried_and_denied_write_never_sends(db, 
         await vk_inbox.send_reply(db, settings, product.id, channel.id, 42, "owner", ticket,
                                   "answer", adapter=denied)
     assert "messages.send" not in denied.calls
+
+
+@pytest.mark.asyncio
+async def test_vk_message_callback_for_secondary_community_and_duplicate_event(db, tmp_path):
+    from app import vk_callbacks as cb
+    from app.social_vk import connected
+    settings = Settings(products_root=tmp_path)
+    product = company(db, "vk-message-events")
+    primary = connect_community(db, settings, product.id, "123", "key-123")
+    secondary = connect_community(db, settings, product.id, "456", "key-456", additional=True)
+
+    class CallbackAPI:
+        def __init__(self):
+            self.servers = []
+            self.flags = {}
+        async def prove_group_key_access(self, group, token):
+            assert group == "456" and token == "key-456"
+        async def call(self, method, token, **params):
+            assert token == "key-456"
+            if method == "groups.getTokenPermissions":
+                return {"mask": 262144 | 4096}
+            assert params["group_id"] == "456"
+            if method == "groups.getCallbackServers":
+                return {"items": self.servers}
+            if method == "groups.getCallbackConfirmationCode":
+                return {"code": "confirm"}
+            if method == "groups.addCallbackServer":
+                assert params["url"] == cb.callback_url(settings, product.id, secondary.id)
+                assert cb.verified_event(db, settings, product.id, secondary.id, {
+                    "type": "confirmation", "group_id": 456, "secret": params["secret_key"]}) == "confirm"
+                self.servers.append({"id": 2, "url": params["url"], "status": "ok",
+                                     "secret_key": params["secret_key"]})
+                return {"server_id": 2}
+            if method == "groups.setCallbackSettings":
+                self.flags = {"wall_reply_new": params["wall_reply_new"], "message_new": params["message_new"]}
+                return 1
+            if method == "groups.getCallbackSettings":
+                return {"events": self.flags}
+            raise AssertionError(method)
+
+    api = CallbackAPI()
+    assert await cb.setup_callback(db, settings, product.id, connection_id=secondary.id, adapter=api)
+    ch = connected(db, product.id, secondary.id)
+    state = cb.callback_state(settings, ch)
+    assert state["messages_ready"] and not cb.callback_state(settings, connected(db, product.id, primary.id))
+    event = {"type": "message_new", "group_id": 456, "secret": state["secret"],
+             "event_id": "event-1", "object": {"message": {"text": "private-message", "peer_id": 999}}}
+    assert cb.verified_event(db, settings, product.id, secondary.id, event) == "ok"
+    after = cb.callback_state(settings, ch)
+    assert after["message_revision"] and "private-message" not in str(after)
+    assert "peer_id" not in after and "event-1" not in str(after)
+    assert cb.verified_event(db, settings, product.id, secondary.id, event) == "ok"
+    assert cb.callback_state(settings, ch)["message_revision"] == after["message_revision"]
+    with pytest.raises(ValueError):
+        cb.verified_event(db, settings, product.id, secondary.id, {**event, "secret": "wrong"})
+    with pytest.raises(ValueError):
+        cb.verified_event(db, settings, product.id, secondary.id, {**event, "group_id": 123})
+    other = company(db, "vk-message-events-other")
+    with pytest.raises(LookupError):
+        cb.verified_event(db, settings, other.id, secondary.id, event)
+    from app.api.vk_callbacks import inbox_events
+    request = SimpleNamespace(state=SimpleNamespace(studio_product_ids=[str(product.id)]))
+    response = inbox_events(product.id, secondary.id, request, db=db, settings=settings)
+    import json
+    assert json.loads(response.body) == {"ready": True, "revision": after["message_revision"]}
+    assert response.headers["cache-control"] == "private, no-store"
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException):
+        inbox_events(other.id, secondary.id, request, db=db, settings=settings)
