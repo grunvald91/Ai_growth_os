@@ -279,11 +279,18 @@ def vk_page(product_id: UUID, request: Request, done: str = "", error: str = "",
     group_oauth_ready = _can_begin_community_oauth(settings, request)
     pilot_mode = group_oauth_ready and not group_app_verified(settings)
     settings_link = _vk_owner_settings_link(settings, request, product_id)
-    oauth_first = (f"""
+    try:
+        client_id(settings)
+        discovery_ready = group_oauth_ready and bool(getattr(request.state, "studio_login", None))
+    except ValueError:
+        discovery_ready = False
+    discovery_form = (f"""
  <form method="post" action="/studio/products/{product_id}/vk/group-discover" class="sg-fields sg-compact-form">
   <button class="btn primary" type="submit">Выбрать моё сообщество ВКонтакте</button>
   <p class="sg-footnote">Войдите в VK, выберите сообщество, которым управляете, и подтвердите разрешения. Ключи копировать не нужно.</p>
- </form>
+ </form>""" if discovery_ready else "")
+    oauth_first = (f"""
+ {discovery_form}
  <form method="post" action="/studio/products/{product_id}/vk/group-connect" class="sg-fields sg-compact-form">
   <label class="sg-field"><span>Ссылка на сообщество ВКонтакте <a id="sg-vk-oauth-group-link" target="_blank" rel="noopener noreferrer" hidden>Открыть указанное сообщество</a></span>
    <input id="sg-vk-oauth-community-link" type="text" name="community_link" maxlength="255" autocomplete="url"
@@ -466,6 +473,8 @@ async def vk_group_callback(request: Request, state: str = "", code: str = "",
         if scope is not None and payload["product_id"] not in scope:
             raise ValueError("Нет доступа к организации")
         _owner_product(db, UUID(payload["product_id"]))
+        if not _can_begin_community_oauth(settings, request):
+            raise ValueError("Авторизация VK больше недоступна")
         if error:
             raise ValueError("Подключение отменено во ВКонтакте")
         row = await finish_community_oauth(db, settings, payload, code)
