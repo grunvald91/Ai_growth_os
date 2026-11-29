@@ -26,6 +26,8 @@ SCIENCE_TERMS = re.compile(
 
 
 def requires_science_review(request: WhiteboardRequest) -> bool:
+    if request.science_policy_version >= 2:
+        return request.science_mode == 'scientific'
     # The v0 default belongs only to previously approved immutable requests.
     # New v1 requests must check scientific content even if the owner selects
     # the editorial/general label in the UI or API.
