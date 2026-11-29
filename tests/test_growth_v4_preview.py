@@ -49,6 +49,13 @@ def test_growth_v4_preview_uses_real_studio_auth(monkeypatch):
     with TestClient(app) as client:
         url = "/studio/design-preview"
         assert client.get(url).status_code == 401
+        logo = client.get("/studio/assets/servgo.svg", follow_redirects=False)
+        assert logo.status_code == 200
+        assert logo.headers["content-type"].startswith("image/svg+xml")
+        assert logo.headers["x-content-type-options"] == "nosniff"
+        assert "viewBox" in logo.text
+        assert client.head("/studio/assets/servgo.svg").status_code == 200
+        assert client.get("/studio/assets/studio.css", follow_redirects=False).status_code == 401
         browser = client.get(url, headers={"Accept": "text/html"}, follow_redirects=False)
         assert browser.status_code == 303
         assert browser.headers["location"].startswith("/studio/login?")
