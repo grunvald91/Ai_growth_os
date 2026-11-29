@@ -53,3 +53,30 @@ async def test_crm_contact_choice_is_scoped_and_explicit(db,monkeypatch):
     ctx.studio_role="viewer"
     assert not (await service.act(ctx,"find_booking_contacts",{"q":"Анна"}))[0].ok
     assert len(calls)==3
+
+
+@pytest.mark.asyncio
+async def test_new_contact_form_is_private_and_manual_key_continues(db,monkeypatch):
+    from app.dispatcher.registry import CreateBookingParams, BookingOptionsParams
+    p=Product(name="Salon",slug="private-new-contact")
+    db.add(p)
+    db.flush()
+    db.add(StudioBusinessLink(product_id=p.id,servgo_business_id=17))
+    db.commit()
+    ctx=Context(db=db,product=p,account="servgo:7",studio_role="administrator",
+                settings=Settings(_env_file=None,servgo_internal_key="k"*40))
+    result,card,_=await service.act(ctx,"open_new_booking_contact",{})
+    assert result.ok and card is None
+    assert clean_blocks(result.blocks)==[{"type":"new_booking_contact"}]
+    assert CreateBookingParams(contact_key="m:4",service_id=3,resource_id=5,day="2026-12-01",time="12:00").contact_key=="m:4"
+    assert BookingOptionsParams(contact_key="m:4").contact_key=="m:4"
+    def handler(req):
+        assert req.url.params["contact_key"]=="m:4"
+        return httpx.Response(200,json={"business_id":17,"page":1,"has_more":False,
+            "contacts":[{"key":"m:4","name":"Анна","phone_hint":"•••• 1234","has_phone":True,"stage":"new"}]})
+    monkeypatch.setattr(access,"_transport",httpx.MockTransport(handler))
+    selected,_,_=await service.act(ctx,"find_booking_contacts",{"contact_key":"m:4"})
+    assert selected.ok
+    assert selected.blocks[-1]["items"][0]["params"]=={"contact_key":"m:4"}
+    ctx.account="local-owner"
+    assert not (await service.act(ctx,"open_new_booking_contact",{}))[0].ok

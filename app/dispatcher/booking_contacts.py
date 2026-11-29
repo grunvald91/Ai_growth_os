@@ -60,7 +60,8 @@ async def find_booking_contacts(ctx: Context,params):
         return Outcome("Не удалось проверить принадлежность контактов выбранной организации.",ok=False)
     if not data.contacts:
         return Outcome("В CRM этой организации подходящий клиент не найден. "
-                       "Проверьте имя или номер. Создание нового клиента будет отдельным действием.",no_data=True)
+                       "Проверьте имя или номер либо добавьте новый контакт в приватной форме.",
+                       blocks=[{"type":"chips","items":[{"label":"Новый клиент","capability":"open_new_booking_contact","params":{}}]}],no_data=True)
     if params.contact_key:
         row=data.contacts[0]
         # Exact contact reference only. No full contact details in the conversation.
@@ -71,7 +72,7 @@ async def find_booking_contacts(ctx: Context,params):
                       "rows":[[row.name,row.phone_hint or "—",row.key]]},
                     *([{"type":"chips","items":[{"label":"Подобрать услугу и время",
                         "capability":"find_booking_options","params":{"contact_key":row.key}}]}]
-                      if row.key.startswith("u:") else [])])
+                      if row.key.startswith(("u:","m:")) else [])])
     rows=[[r.name,r.phone_hint or "—","Да" if r.has_phone else "Нет"] for r in data.contacts]
     chips=[{"label":("Выбрать: "+r.name+(" · "+r.phone_hint if r.phone_hint else ""))[:80],
             "capability":"find_booking_contacts","params":{"contact_key":r.key}} for r in data.contacts]
@@ -79,3 +80,11 @@ async def find_booking_contacts(ctx: Context,params):
     return Outcome("Выберите клиента из CRM. Запись не создаётся."+note,
                    blocks=[{"type":"table","columns":["Клиент","Телефон","Телефон указан"],"rows":rows},
                            {"type":"chips","items":chips}])
+
+
+async def open_new_booking_contact(ctx: Context,params):
+    from app.dispatcher.booking_confirm import _scope
+    if not _scope(ctx):
+        return Outcome("Для нового клиента нужен доступ администратора ServGo.",ok=False)
+    return Outcome("Введите имя и телефон в приватной форме. Сохранение создаёт контакт в CRM, не запись.",
+                   blocks=[{"type":"new_booking_contact"}])

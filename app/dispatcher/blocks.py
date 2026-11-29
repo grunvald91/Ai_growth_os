@@ -224,6 +224,10 @@ class MaterialBlock(_Block):
             raise ValueError("Link target is not allowed")
 
 
+class NewBookingContactBlock(_Block):
+    type: Literal["new_booking_contact"] = "new_booking_contact"
+
+
 class MailCampaignBlock(_Block):
     """Opaque campaign reference for private status and controls."""
     type: Literal["mail_campaign"] = "mail_campaign"
@@ -309,7 +313,7 @@ class WorkflowBlock(_Block):
 
 
 Block = Annotated[
-    TextBlock | ClarificationBlock | ToolFormBlock | ChipsBlock | LinksBlock | TableBlock | ChartBlock | MetricsSummaryBlock | CalendarBlock | ResourceListBlock | TaskBlock | MaterialBlock | MailDraftsBlock | MailCampaignBlock | ConfirmBlock | WorkflowBlock,
+    TextBlock | ClarificationBlock | ToolFormBlock | ChipsBlock | LinksBlock | TableBlock | ChartBlock | MetricsSummaryBlock | CalendarBlock | ResourceListBlock | TaskBlock | MaterialBlock | NewBookingContactBlock | MailDraftsBlock | MailCampaignBlock | ConfirmBlock | WorkflowBlock,
     Field(discriminator="type"),
 ]
 _adapter: TypeAdapter[Block] = TypeAdapter(Block)
