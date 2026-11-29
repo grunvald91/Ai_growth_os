@@ -112,3 +112,46 @@ async def test_speechify_rejects_mismatched_or_malformed_catalogue():
                                      transport=httpx.MockTransport(lambda r: httpx.Response(200, json=data))) as c:
             with pytest.raises(ReadinessError, match='model_unavailable'):
                 await check_speechify_voice(c, 'test', 'egor_test')
+
+
+def test_provisioning_paginates_and_refuses_ambiguous_egor(monkeypatch):
+    import io
+    from deploy.ops import sync_speechify_env as sync
+    voice = {'id': 'egor_test', 'display_name': 'Egor', 'gender': 'male',
+             'type': 'shared', 'locale': 'ru-RU', 'models': [{'name': 'simba-3.5'}]}
+    def check(pages):
+        requests = []
+        class Opener:
+            def open(self, request, timeout):
+                requests.append(request.full_url)
+                assert request.get_header('Authorization') == 'Bearer fake-key'
+                return io.BytesIO(json.dumps(pages.pop(0)).encode())
+        monkeypatch.setattr(sync, 'build_opener', lambda *args: Opener())
+        return requests
+    requests = check([{'voices': [], 'has_more': True, 'next_cursor': 'next'},
+                      {'voices': [voice], 'has_more': False}])
+    assert sync.resolve_egor('fake-key') == 'egor_test'
+    assert len(requests) == 2 and 'cursor=next' in requests[1]
+    check([{'voices': [voice, {**voice, 'id': 'another'}], 'has_more': False}])
+    with pytest.raises(SystemExit, match='missing or ambiguous'):
+        sync.resolve_egor('fake-key')
+
+
+def test_provisioning_reuses_verified_voice_when_key_unchanged(tmp_path, monkeypatch):
+    import io
+    from deploy.ops import sync_speechify_env as sync
+    env = tmp_path / '.env'
+    config = tmp_path / 'deploy.json'
+    env.write_text('KEEP=1\nSPEECHIFY_API_KEY=fake-key\nSPEECHIFY_VOICE_ID=egor_test\n')
+    config.write_text(json.dumps({'overlay_env': {'KEEP': '1'}}))
+    monkeypatch.setattr(sync, 'ENV', env)
+    monkeypatch.setattr(sync, 'CONFIG', config)
+    monkeypatch.setattr(sync.sys, 'stdin', io.StringIO('fake-key'))
+    monkeypatch.setattr(sync, 'resolve_egor', lambda key: pytest.fail('Unchanged secret must not call catalogue'))
+    sync.main()
+    assert env.read_text().count('SPEECHIFY_API_KEY=') == 1
+    assert 'SPEECHIFY_VOICE_ID=egor_test' in env.read_text()
+    overlay = json.loads(config.read_text())['overlay_env']
+    assert overlay['SPEECHIFY_API_KEY'] == '${SPEECHIFY_API_KEY:-}'
+    assert overlay['SPEECHIFY_VOICE_ID'] == '${SPEECHIFY_VOICE_ID:-}'
+    assert overlay['KEEP'] == '1'
