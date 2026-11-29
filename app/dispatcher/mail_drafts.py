@@ -11,9 +11,18 @@ class DraftRequest(BaseModel):
     request_id: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
-class DraftApproval(DraftRequest):
+class DraftSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     recipient_id: str = Field(min_length=1, max_length=64, pattern=r"^[0-9a-zA-Z_-]+$")
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class DraftApproval(DraftRequest, DraftSelection):
+    pass
+
+
+class DraftBatchApproval(DraftRequest):
+    selections: list[DraftSelection] = Field(min_length=1, max_length=25)
 
 
 class DraftEdit(DraftApproval):
@@ -82,3 +91,17 @@ async def approve_draft(ctx, params: DraftApproval):
     if not isinstance(data, dict) or data.get("approved") is not True or data.get("status") != "approved":
         raise HTTPException(502, "Согласование не подтверждено.")
     return {"approved": True, "status": "approved"}
+
+
+async def approve_drafts(ctx, params: DraftBatchApproval):
+    count = len(params.selections)
+    if len({item.recipient_id for item in params.selections}) != count:
+        raise HTTPException(422, "Повторяющиеся письма.")
+    code, data = await _request(ctx, "preparation-drafts-approve", campaign_id=params.campaign_id,
+                                request_id=params.request_id,
+                                payload=params.model_dump(exclude={"campaign_id", "request_id"}))
+    _check(code)
+    if (not isinstance(data, dict) or type(data.get("approved")) is not int
+            or data["approved"] != count or data.get("status") != "approved"):
+        raise HTTPException(502, "Согласование не подтверждено.")
+    return {"approved": count, "status": "approved"}
