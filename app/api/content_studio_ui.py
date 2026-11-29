@@ -7,7 +7,8 @@ from __future__ import annotations
 import html
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from urllib.parse import quote
 from uuid import UUID
 
@@ -509,7 +510,7 @@ def review_history_html(product_id, result) -> str:
         origin = ("ИИ / политика SEO" if approval.requested_by == "seo_factory"
                   else "Диспетчер" if approval.action_type.startswith("dispatcher:")
                   else "Studio")
-        time = (approval.decided_at.strftime("%d.%m.%Y %H:%M")
+        time = (_seo_review_time(approval.decided_at)
                 if approval.decided_at else "Время решения не записано")
         href = f"{base}/materials/{artifact.id}"
         primary = (
@@ -517,7 +518,7 @@ def review_history_html(product_id, result) -> str:
             f'<div class="sg-review-top"><span class="sg-tag">{esc(label)}</span>'
             f'<span class="sg-channel">{esc(origin)}</span></div>'
             f'<h3>{esc(artifact.title)}</h3>'
-            f'<p>{esc(time)} · {esc(approval.decided_by or "Решение без указанного автора")}</p>'
+            f'<p>{time} · {esc(approval.decided_by or "Решение без указанного автора")}</p>'
             '<div class="sg-review-footer"><span>Запись журнала</span>'
             f'<a class="btn secondary" href="{href}">Открыть материал</a>'
             '</div></div>'
@@ -546,6 +547,16 @@ def review_history_html(product_id, result) -> str:
     )
 
 
+def _seo_review_time(value: datetime | None) -> str:
+    """Display recorded timestamps in Moscow time (UTC+03:00)."""
+    if value is None:
+        return "Не зафиксировано"
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    value = value.astimezone(ZoneInfo("Europe/Moscow"))
+    return f'<time datetime="{esc(value.isoformat())}">{value.strftime("%d.%m.%Y %H:%M")} МСК</time>'
+
+
 def seo_progress_html(product_id, result, *, issues_only=False) -> str:
     """Per-step observations: no invented score or automatic publish claim."""
     from app.api.studio_resource_widgets import resource_widget
@@ -562,7 +573,17 @@ def seo_progress_html(product_id, result, *, issues_only=False) -> str:
     cards = []
     for entry in result.records:
         task, article = entry["task"], entry["article"]
-        title = article.title if article else "SEO-статья — материал пока не готов"
+        title = article.title if article else (
+            task.title.removeprefix("SEO-ARTICLE:").strip() or "SEO-статья — материал пока не готов"
+        )
+        dates = (
+            '<dl class="sg-seo-review-dates">'
+            f'<div><dt>Создано задание</dt><dd>{_seo_review_time(task.created_at)}</dd></div>'
+            f'<div><dt>Плановый срок</dt><dd>{_seo_review_time(task.due_at)}</dd></div>'
+            f'<div><dt>Обновлено задание</dt><dd>{_seo_review_time(task.updated_at)}</dd></div>'
+            + (f'<div><dt>Создан материал</dt><dd>{_seo_review_time(article.created_at)}</dd></div>' if article else '')
+            + '</dl>'
+        )
         task_state = stage_labels.get(getattr(task.status, "value", task.status), "Неизвестно")
         artifact_state = (
             "На согласовании" if article and article.status.value == "awaiting_approval"
@@ -578,12 +599,12 @@ def seo_progress_html(product_id, result, *, issues_only=False) -> str:
         href = (f"{base}/materials/{article.id}" if article
                 else f"{base}/tasks/{task.id}")
         issue = entry.get("issue_message")
-        issue_badge = f'<span class="sg-warning">{esc(issue)}</span>' if issue else ""
+        issue_badge = f'<span class="sg-warning sg-seo-review-warning">{esc(issue)}</span>' if issue else ""
         primary = (
             '<div class="sg-review-item">'
             '<div class="sg-review-top"><span class="sg-tag">SEO-статья</span>'
             f'<span class="sg-channel">{esc(entry["status"])}</span>{issue_badge}</div>'
-            f'<h3>{esc(title)}</h3>'
+            f'<h3>{esc(title)}</h3>{dates}'
             f'<div class="sg-review-footer"><span>{esc(task_state)}</span>'
             f'<a class="btn secondary" href="{href}">Открыть {("статью" if article else "задачу")}</a>'
             '</div></div>'
