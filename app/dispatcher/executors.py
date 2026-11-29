@@ -1007,3 +1007,8 @@ EXECUTORS["find_booking_options"] = find_booking_options
 
 from app.dispatcher.booking_contacts import find_booking_contacts  # noqa: E402
 EXECUTORS["find_booking_contacts"] = find_booking_contacts
+
+from app.dispatcher import booking_confirm  # noqa: E402
+DESCRIBERS["create_booking"] = booking_confirm.describe_booking
+CONFIRMERS["create_booking"] = booking_confirm.confirm_booking
+EXECUTORS["show_booking_result"] = booking_confirm.show_booking_result
