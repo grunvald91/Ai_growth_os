@@ -83,3 +83,21 @@ def test_planning_failure_report_allowlists_metadata(env):
                           "attempt": 2, "retryable": False}
         assert "private" not in json.dumps(result)
         assert not db.new and not db.dirty and not db.deleted
+
+
+def test_historical_planning_error_type_is_safe_and_visible(env):
+    factory, _, company = env
+    with factory() as db:
+        task = Task(product_id=company, title="SEO plan", assigned_agent="seo_factory",
+                    status=TaskStatus.FAILED)
+        db.add(task)
+        db.flush()
+        db.add(Artifact(product_id=company, task_id=task.id, kind="seo_factory_report",
+                        title="Report", content=json.dumps({
+                            "stage": "prepare_queries", "error_code": "invalid_data_or_configuration",
+                            "error": "ValidationError", "attempt": 1, "retryable": False})))
+        db.commit()
+        result = failure_report(db, company)["latest_planning_failure"]
+        assert result["error_type"] == "ValidationError"
+        assert result["stage"] == "prepare_queries"
+        assert not db.new and not db.dirty and not db.deleted

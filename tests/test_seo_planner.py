@@ -378,3 +378,31 @@ async def test_reserve_plan_requests_today_plus_seven_without_inventing_topics(d
     assert payload["target_article_count"] == 8
     assert payload["reserve_missing_days"] == list(missing)
     assert len(SeoContentPlan.model_validate_json(artifact.content).items) == 1
+
+
+@pytest.mark.asyncio
+async def test_seed_repetitions_are_corrected_without_inventing_queries(db, product, tmp_path):
+    provider = Provider({"seeds": ["онлайн запись", "ОНЛАЙН ЗАПИСЬ", " онлайн запись "]},
+                        {"seeds": ["онлайн запись", "запись к мастеру", "crm для салона"]})
+    seeds = await plan_seeds(db, service(provider), PrivacyGateway(), product.id,
+                             products_root=tmp_path / "products", model="fake")
+    assert seeds == ["онлайн запись", "запись к мастеру", "crm для салона"]
+    assert len(provider.requests) == 2
+
+
+@pytest.mark.asyncio
+async def test_seed_schema_error_from_provider_gets_bounded_correction(db, product, tmp_path):
+    from app.seo.contracts import SeedList
+
+    class InvalidFirstProvider(Provider):
+        async def generate(self, request):
+            if not self.requests:
+                self.requests.append(request)
+                SeedList.model_validate({"seeds": []})
+            return await super().generate(request)
+
+    provider = InvalidFirstProvider({"seeds": ["онлайн запись", "запись к мастеру", "crm для салона"]})
+    seeds = await plan_seeds(db, service(provider), PrivacyGateway(), product.id,
+                             products_root=tmp_path / "products", model="fake")
+    assert len(seeds) == 3
+    assert len(provider.requests) == 2

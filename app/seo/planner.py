@@ -254,9 +254,9 @@ async def _ask(llm: LLMService, *, model: str, prompt: str, payload: dict, schem
     # The article has its own required editorial critic. A structured search plan
     # has a deterministic integrity validator instead of another full critic pass.
     is_plan = schema is SeoContentPlan
-    response = await llm.generate(request, validate_revision=check,
-                                  review_enabled=False if is_plan else None)
     try:
+        response = await llm.generate(request, validate_revision=check,
+                                      review_enabled=False if is_plan else None)
         return parse(json.loads(response.content))
     except (ValidationError, PlanError, json.JSONDecodeError) as exc:
         if isinstance(exc, PlanError) and not is_plan:
@@ -362,9 +362,26 @@ async def plan_seeds(db: Session, llm: LLMService, privacy: PrivacyGateway, prod
         if factory_task_id is not None else None
     )
     payload = {"company": company, **({"owner_focus": privacy.sanitize_text(focus)} if focus else {})}
+    # Normalize harmless repetitions before enforcing the existing seed contract.
+    # Never manufacture missing queries or relax the search evidence requirement.
+    def bind_seeds(data):
+        if not isinstance(data, dict) or not isinstance(data.get("seeds"), list):
+            return data
+        unique = []
+        seen = set()
+        for seed in data["seeds"]:
+            if not isinstance(seed, str):
+                unique.append(seed)
+                continue
+            key = seed.strip().casefold()
+            if key not in seen:
+                seen.add(key)
+                unique.append(seed.strip())
+        return {**data, "seeds": unique}
+
     seeds = await _ask(llm, model=model, prompt=SEED_PROMPT, payload=payload, schema=SeedList,
-                       role="semantic_researcher", validate=lambda _: None)
-    return list(dict.fromkeys(seeds.seeds))
+                       role="semantic_researcher", validate=lambda _: None, bind=bind_seeds)
+    return seeds.seeds
 
 
 async def plan_content(db: Session, llm: LLMService, privacy: PrivacyGateway, product_id: UUID, core: SemanticCore, *,
