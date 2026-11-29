@@ -11,9 +11,12 @@ class DraftRequest(BaseModel):
     request_id: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
-class DraftEdit(DraftRequest):
+class DraftApproval(DraftRequest):
     recipient_id: str = Field(min_length=1, max_length=64, pattern=r"^[0-9a-zA-Z_-]+$")
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class DraftEdit(DraftApproval):
     subject: str = Field(min_length=3, max_length=180)
     body: str = Field(min_length=30, max_length=12000)
 
@@ -69,3 +72,13 @@ async def save_draft(ctx, params: DraftEdit):
     if not isinstance(data, dict) or data.get("saved") is not True or data.get("status") != "review":
         raise HTTPException(502, "Сохранение не подтверждено.")
     return {"saved": True, "status": "review"}
+
+
+async def approve_draft(ctx, params: DraftApproval):
+    code, data = await _request(ctx, "preparation-draft-approve", campaign_id=params.campaign_id,
+                                request_id=params.request_id,
+                                payload=params.model_dump(exclude={"campaign_id", "request_id"}))
+    _check(code)
+    if not isinstance(data, dict) or data.get("approved") is not True or data.get("status") != "approved":
+        raise HTTPException(502, "Согласование не подтверждено.")
+    return {"approved": True, "status": "approved"}
