@@ -25,11 +25,11 @@ def recovery_chip(campaign_id, request_id):
         "params": {"campaign_id": campaign_id, "request_id": request_id}}]}
 
 
-async def _request(ctx, route, *, campaign_id=None, request_id=None, payload=None):
+async def _request(ctx, route, *, campaign_id=None, request_id=None, payload=None, extra_query=None):
     user = _user(ctx)
     if user is None:
         return 403, None
-    query = {}
+    query = dict(extra_query or {})
     if campaign_id:
         query["campaign_id"] = campaign_id
     if request_id:
@@ -130,3 +130,78 @@ async def show_progress(ctx: Context, params):
         blocks=[{"type": "table", "columns": ["Показатель", "Количество"], "rows": rows},
                 recovery_chip(params.campaign_id, params.request_id),
                 {"type": "mail_drafts", "campaign_id": params.campaign_id, "request_id": params.request_id}])
+
+
+CAMPAIGN_STATES = {"draft":"Черновик","running":"Запущена","paused":"Приостановлена","finished":"Завершена"}
+
+
+def _campaign_page(data, params, key):
+    return (isinstance(data,dict) and type(data.get("page")) is int
+            and data["page"] == params.page and type(data.get("has_more")) is bool
+            and isinstance(data.get(key),list) and len(data[key]) <= 10)
+
+
+def _page_chip(capability, params, label, page):
+    return {"label":label,"capability":capability,
+            "params":{**params,"page":str(page)}}
+
+
+async def list_existing_campaigns(ctx: Context, params):
+    code,data = await _request(ctx,"campaigns",extra_query={"query":params.query,"page":params.page})
+    if code != 200 or not _campaign_page(data,params,"campaigns"):
+        return _error(code)
+    rows,chips,ids = [],[],set()
+    for item in data["campaigns"]:
+        if (not isinstance(item,dict) or not _id(item.get("id")) or item["id"] in ids
+                or not isinstance(item.get("name"),str) or len(item["name"]) > 160
+                or item.get("status") not in CAMPAIGN_STATES
+                or type(item.get("total")) is not int or type(item.get("approved")) is not int
+                or not 0 <= item["approved"] <= item["total"]):
+            return _error(None)
+        ids.add(item["id"])
+        name = item["name"]
+        rows.append([name,CAMPAIGN_STATES[item["status"]],str(item["total"]),str(item["approved"])])
+        chips.append({"label":("Открыть: "+name)[:80],"capability":"open_mail_campaign",
+                      "params":{"campaign_id":item["id"]}})
+    if params.page > 1:
+        chips.append(_page_chip("list_mail_campaigns",{"query":params.query},"Предыдущая страница",params.page-1))
+    if data["has_more"] and params.page < 10000:
+        chips.append(_page_chip("list_mail_campaigns",{"query":params.query},"Следующая страница",params.page+1))
+    blocks = [{"type":"table","columns":["Кампания","Статус","Адресатов","Согласовано"],"rows":rows}] if rows else []
+    if chips:
+        blocks.append({"type":"chips","items":chips})
+    return Outcome("Существующие кампании ServGo. Выберите нужную; рассылка не запускается.",
+                   blocks=blocks,no_data=not rows)
+
+
+async def open_campaign(ctx: Context, params):
+    code,data = await _request(ctx,"campaign-context",campaign_id=params.campaign_id,extra_query={"page":params.page})
+    if code != 200 or not _campaign_page(data,params,"preparations"):
+        return _error(code)
+    if (data.get("campaign_id") != params.campaign_id or not isinstance(data.get("name"),str)
+            or len(data["name"]) > 160 or data.get("status") not in CAMPAIGN_STATES
+            or type(data.get("pending")) is not int or data["pending"] < 0):
+        return _error(None)
+    chips,ids = [],set()
+    for item in data["preparations"]:
+        if (not isinstance(item,dict) or not _id(item.get("request_id")) or item["request_id"] in ids
+                or type(item.get("queued")) is not int or not 1 <= item["queued"] <= 25
+                or not isinstance(item.get("created_at"),str) or len(item["created_at"]) > 64):
+            return _error(None)
+        ids.add(item["request_id"])
+        chips.append({"label":f"Письма: {item['created_at'][:16]} · {item['queued']} ({item['request_id'][:6]})",
+                      "capability":"show_mail_preparation","params":{"campaign_id":params.campaign_id,
+                      "request_id":item["request_id"]}})
+    if data["status"] in ("draft","paused") and 1 <= data["pending"] <= 25:
+        chips.append({"label":"Подготовить оставшиеся письма","capability":"prepare_mail_drafts",
+                      "params":{"campaign_id":params.campaign_id}})
+    if params.page > 1:
+        chips.append(_page_chip("open_mail_campaign",{"campaign_id":params.campaign_id},"Предыдущие поручения",params.page-1))
+    if data["has_more"] and params.page < 10000:
+        chips.append(_page_chip("open_mail_campaign",{"campaign_id":params.campaign_id},"Следующие поручения",params.page+1))
+    blocks = [{"type":"mail_campaign","campaign_id":params.campaign_id}]
+    if chips:
+        blocks.append({"type":"chips","items":chips})
+    return Outcome(f"Кампания: {data['name']}. Статус: {CAMPAIGN_STATES[data['status']]}. "
+                   "Откройте статистику, управление или сохранённое поручение подготовки. "
+                   "Никакие действия автоматически не выполняются.",blocks=blocks)
