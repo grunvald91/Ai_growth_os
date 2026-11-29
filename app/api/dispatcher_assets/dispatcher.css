@@ -286,3 +286,11 @@
   outline:2px solid var(--dp-accent,#3478d6);outline-offset:2px}
 .dp-plan-change-collapsible ui-collapsible-panel{display:block}
 .dp-plan-change-collapsible ui-collapsible-panel[hidden]{display:none!important}
+
+/* Mail controls must remain usable on narrow phones with long addresses/subjects. */
+.dp-mail-widget{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.dp-mail-widget .dp-tool-form,.dp-mail-widget .dp-tool-field{min-width:0;max-width:100%}
+.dp-mail-widget input:not([type=checkbox]),.dp-mail-widget textarea,.dp-mail-widget select{box-sizing:border-box;max-width:100%;min-width:0;width:100%}
+.dp-mail-widget ul{padding-inline-start:1.3em;margin-block:6px;overflow-wrap:anywhere}
+.dp-mail-widget button{white-space:normal;max-width:100%;overflow-wrap:anywhere}
+.dp-mail-widget input[type=checkbox]{width:20px;height:20px;flex:none;vertical-align:middle;margin-inline-start:8px}
