@@ -134,6 +134,9 @@ async def show_progress(ctx: Context, params):
                 rows.append(["Последнее изменение записи", timestamp.isoformat(timespec="seconds")])
         except ValueError:
             pass
+    blocks = [{"type": "table", "columns": ["Показатель", "Значение"], "rows": rows}, _refresh(job_id)]
+    if status == "done" and 1 <= job["ready"] <= 25:
+        blocks.append({"type": "chips", "items": [{"label": "Создать кампанию из поиска",
+            "capability": "create_mail_campaign", "params": {"job_id": job_id}}]})
     return Outcome("Показатели сохранённого поиска Mail. Наличие email не подтверждает доставку; "
-                   "статус в базе не является проверкой живости исполнителя.",
-        blocks=[{"type": "table", "columns": ["Показатель", "Значение"], "rows": rows}, _refresh(job_id)])
+                   "статус в базе не является проверкой живости исполнителя.", blocks=blocks)

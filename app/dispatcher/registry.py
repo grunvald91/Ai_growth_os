@@ -68,6 +68,17 @@ class NoParams(_Params):
     pass
 
 
+class MailCampaignCreateParams(_Params):
+    job_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    name: str | None = Field(default=None, min_length=3, max_length=160)
+    objective: str = Field(default="Персональное предложение ServGo", min_length=3, max_length=800)
+
+
+class MailCampaignResultParams(_Params):
+    job_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    campaign_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
 class MailPreparationParams(_Params):
     campaign_id: str = Field(pattern=r"^[0-9a-f]{32}$")
 
@@ -479,6 +490,14 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
                "поэтому требует подтверждения. Показывает название, адрес, категории, сайт. "
                "Не ищет email, не добавляет получателей и не отправляет письма.",
                ToolOperation.RESEARCH, Cost.PAID, OrganizationSearchParams, always_confirm=True),
+    Capability("create_mail_campaign", "Создать черновую кампанию из поиска Mail",
+               "Только завершённый поиск ServGo с известным job_id. Выбор 1–25 подходящих неимпортированных "
+               "организаций с email; название и цель кампании можно указать. Подтверждение обязательно. "
+               "Создаёт черновую кампанию и импортирует адресатов, но не готовит и не отправляет письма.",
+               ToolOperation.GENERATE_DRAFT, Cost.NONE, MailCampaignCreateParams, always_confirm=True),
+    Capability("show_mail_campaign_import", "Проверить создание кампании Mail",
+               "Проверить квитанцию создания по точным job_id и campaign_id. Только чтение.",
+               ToolOperation.ANALYTICS, Cost.NONE, MailCampaignResultParams),
     Capability("list_mail_preparation_campaigns", "Выбрать кампанию для подготовки писем",
                "До 20 собственных черновых или приостановленных кампаний ServGo; число адресатов для подготовки.",
                ToolOperation.ANALYTICS, Cost.NONE, NoParams),
