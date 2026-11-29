@@ -1458,7 +1458,7 @@ async def vk_auto_faq_settings(product_id: UUID, connection_id: UUID, request: R
     fields = await _studio_form(request)
     result = "faq_failed"
     try:
-        configure(db, settings, product_id, connection_id,
+        await configure(db, settings, product_id, connection_id,
                   getattr(request.state, "studio_login", None),
                   enabled=fields.get("enabled") == "yes", ai=fields.get("ai") == "yes",
                   raw=fields.get("faq", ""))
