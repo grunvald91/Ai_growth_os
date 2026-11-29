@@ -74,3 +74,26 @@ async def booking_context(db, settings, product_id, login):
     return {"status": "verified", "complete": catalog["complete"],
             "checked_at": catalog["checked_at"]}, {
                 "id": FACT_ID, "text": json.dumps(catalog, ensure_ascii=False)}
+
+
+SLOTS_FACT_ID = "booking.live_slots"
+
+
+async def slot_context(db, settings, product_id, login, service_id, day, resource_id=None):
+    """Explicitly selected service/date; shared checked reader, never reserve."""
+    from datetime import date
+    from app.dispatcher.booking_options import read_booking_options
+    if type(service_id) is not int or service_id <= 0 or (resource_id is not None and
+            (type(resource_id) is not int or resource_id <= 0)):
+        raise ValueError("Выберите услугу и мастера")
+    if not isinstance(day, str) or date.fromisoformat(day).isoformat() != day:
+        raise ValueError("Выберите дату")
+    options = await read_booking_options(db, settings, product_id, login,
+                                         service_id=service_id, day=day, resource_id=resource_id)
+    names = {resource.id: resource.name for resource in options.resources}
+    rows = [{"resource": names[slot.resource_id],
+             "times": sorted(set(slot.times))[:12]}
+            for slot in options.slots if slot.times]
+    payload = {"service": options.services[0].name, "day": day, "timezone": options.timezone,
+               "resources": rows, "reserved": False, "partial": any(len(set(s.times)) > 12 for s in options.slots)}
+    return {"id": SLOTS_FACT_ID, "text": json.dumps(payload, ensure_ascii=False, sort_keys=True)}
