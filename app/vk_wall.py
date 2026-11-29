@@ -29,13 +29,17 @@ def _editable(item):
     # Do not risk removing attachments, reposts, polls, or rich metadata.
     return (item.get("post_type") == "post" and not item.get("attachments")
             and not item.get("copy_history") and not item.get("geo")
-            and not item.get("marked_as_ads") and not item.get("donut")
-            and not item.get("copyright") and not item.get("post_source")
+            and not item.get("marked_as_ads")
+            and not (item.get("donut") or {}).get("is_donut")
+            and not item.get("copyright") and item.get("can_edit") != 0
             and isinstance(item.get("text"), str))
 
 
 def revision(item):
-    return hashlib.sha256(json.dumps(item, sort_keys=True, ensure_ascii=False,
+    fields = ("owner_id", "id", "text", "attachments", "copy_history", "geo",
+              "marked_as_ads", "donut", "copyright", "post_type", "edited")
+    snapshot = {key: item.get(key) for key in fields}
+    return hashlib.sha256(json.dumps(snapshot, sort_keys=True, ensure_ascii=False,
         separators=(",", ":")).encode()).hexdigest()
 
 
@@ -86,7 +90,7 @@ async def list_wall(db, settings, product_id, *, adapter=None, offset=0):
         raise ValueError("VK не подтвердил принадлежность публикаций сообществу")
     rows = [{"id": item["id"], "text": str(item.get("text") or "")[:16000],
              "revision": revision(item), "editable": bool(can_manage and _editable(item)),
-             "deletable": bool(can_manage)} for item in items]
+             "deletable": bool(can_manage and item.get("can_delete") != 0)} for item in items]
     total = result.get("count") if isinstance(result, dict) else None
     return channel, rows, total if type(total) is int and total >= 0 else None
 
@@ -107,6 +111,8 @@ async def change_wall(db, settings, product_id, connection_id, post_id, expected
     if len(items) != 1 or not _owned(items[0], channel.account_id) or items[0]["id"] != post_id:
         raise ValueError("Публикация не принадлежит подключённому сообществу")
     item = items[0]
+    if action == "delete" and item.get("can_delete") == 0:
+        raise ValueError("VK не разрешил удаление публикации")
     if revision(item) != expected_revision:
         raise ValueError("Публикация изменилась, обновите список")
     if action == "edit" and (not _editable(item) or not message.strip() or len(message) > 16000):
