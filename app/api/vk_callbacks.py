@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.db.session import get_db
 from app.vk_callbacks import setup_callback, verified_event, callback_state
 from app.social_vk import connected
+from app.vk_inbox import VKBusy
 
 public_router = APIRouter()
 studio_router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
@@ -29,6 +30,9 @@ async def receive(product_id: UUID, connection_id: UUID, request: Request,
     try:
         payload = json.loads(raw)
         result = verified_event(db, settings, product_id, connection_id, payload)
+    except VKBusy:
+        # VK can retry; do not acknowledge an event that was not processed.
+        raise HTTPException(503, "Connection busy") from None
     except LookupError:
         raise HTTPException(404, "Unknown connection") from None
     except (UnicodeDecodeError, ValueError, TypeError):
