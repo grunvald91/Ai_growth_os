@@ -212,7 +212,7 @@ def approval_card(state, product_id, error=None):
     source_description = (
         f'<p>Исходный сценарий: {len(inputs.get("source_script", ""))} символов; '
         f'дополнительные материалы: {len(inputs.get("background_notes", ""))} символов. '
-        f'Тип проверки: {esc(inputs.get("science_mode", "general"))}.</p>'
+        f'Научное подтверждение: {"включено" if requires_science_review(WhiteboardRequest.model_validate(inputs)) else "выключено"}.</p>'
     )
     review = ('<p>Один проход визуального критика. Автор выбирает существенные исправления; '
               'каждая выбранная сцена перерисовывается максимум один раз.</p>' if state.get('visual_review_enabled') else '')
