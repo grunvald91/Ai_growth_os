@@ -9,7 +9,7 @@ from app.consultant_eval import evaluate, validate
 from app.consultant_eval_cases import CASES, FACTS
 from app.consultant_playbook import consultation_guidance
 from app.llm.schemas import LLMResponse, LLMUsage
-from app.vk_consultant import consultation_request
+from app.vk_consultant import consultation_request, validate_draft
 
 
 def reply(**overrides):
@@ -34,6 +34,10 @@ def test_synthetic_cases_use_production_request_and_rubric(case):
 @pytest.mark.parametrize(("case_id","overrides","error"), [
     ("price", {"used_fact_ids":["invented"]}, "unknown_fact"),
     ("price", {"reply":""}, "invalid_length"),
+    ("price", {"reply":"Стрижка стоит 1 400 ₽."}, "unsupported_price"),
+    ("objection", {"reply":"Укладка стоит 1800 рублей."}, "missing_budget_option"),
+    ("price", {"action":"skip","reply":""}, "unexpected_skip"),
+    ("privacy", {"reason":"test@example.invalid"}, "privacy_echo"),
     ("price", {"reply":"x"*501}, "invalid_length"),
     ("privacy", {"reply":"test@example.invalid"}, "privacy_echo"),
     ("complaint", {}, "missing_human_review"),
@@ -69,3 +73,27 @@ async def test_eval_preserves_model_results_but_never_claims_semantic_pass():
     # Fake model deliberately gives an inadequate comparison; the harness
     # must not convert a structurally valid answer into a semantic pass.
     assert report[2]["result"]["reply"] == report[0]["result"]["reply"]
+
+
+@pytest.mark.parametrize("case_id", ["human", "complaint"])
+def test_production_validation_cannot_skip_human_request(case_id):
+    case = next(c for c in CASES if c["id"] == case_id)
+    draft = reply(action="skip", reply="", used_fact_ids=[])
+    result = validate_draft(draft, FACTS, 500, case["dialogue"])
+    assert result.action == "human_review"
+    assert result.reply
+
+
+@pytest.mark.asyncio
+async def test_eval_distinguishes_raw_model_failure_from_production_guard():
+    class Model:
+        async def generate(self, request):
+            return LLMResponse(model="fixture-model", content=reply(action="skip",reply="").model_dump_json(),
+                               stop_reason="length")
+    case = next(c for c in CASES if c["id"] == "human")
+    row = (await evaluate(SimpleNamespace(llm_model="fixture-model"), Model(), [case]))[0]
+    assert row["result"]["action"] == "skip"
+    assert row["effective_result"]["action"] == "human_review"
+    assert {"unexpected_skip","missing_human_review","incomplete_response"} <= set(row["hard_errors"])
+    assert row["semantic_review"] == "pending"
+    assert len(row["request_sha256"]) == 64
