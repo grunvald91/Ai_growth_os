@@ -225,6 +225,18 @@ class CancelVideoParams(_Params):
     task_id: str | None = Field(default=None, max_length=64)
 
 
+class CreateBookingParams(_Params):
+    contact_key: str = Field(pattern=r"^u:[1-9][0-9]{0,17}$")
+    service_id: int = Field(ge=1)
+    resource_id: int = Field(ge=1)
+    day: date
+    time: str = Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+
+
+class BookingResultParams(_Params):
+    request_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
 class BookingContactParams(_Params):
     q: str = Field(default="", max_length=100)
     contact_key: str | None = Field(default=None, pattern=r"^[um]:[1-9][0-9]{0,17}$")
@@ -241,6 +253,7 @@ class BookingContactParams(_Params):
 
 
 class BookingOptionsParams(_Params):
+    contact_key: str | None = Field(default=None, pattern=r"^u:[1-9][0-9]{0,17}$")
     service_query: str = Field(default="", max_length=100)
     resource_query: str = Field(default="", max_length=100)
     service_id: int | None = Field(default=None, ge=1)
@@ -467,6 +480,13 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
                "Используй карту разделов platform_guide: для неподключённого действия объясни шаги, "
                "не утверждай, что оно выполнено. target — один из: " + ", ".join(PAGES) + ".",
                ToolOperation.ANALYTICS, Cost.NONE, GoToParams),
+    Capability("create_booking", "Подготовить подтверждение записи клиента",
+               "Только точные известные contact_key u:..., service_id, resource_id, day, time из выбранных вариантов. "
+               "Обычная услуга без предоплаты; подтверждение кнопкой. Не придумывай идентификаторы.",
+               ToolOperation.CREATE_BOOKING, Cost.NONE, CreateBookingParams, always_confirm=True),
+    Capability("show_booking_result", "Проверить квитанцию записи",
+               "Только известный request_id из карточки; не создаёт запись повторно.",
+               ToolOperation.ANALYTICS, Cost.NONE, BookingResultParams),
     Capability("find_booking_contacts", "Найти и выбрать клиента в CRM для записи",
                "Поиск q по имени или последним цифрам телефона, page начиная с 1. "
                "Для точного выбора contact_key только из ранее показанной карточки, без q. "
