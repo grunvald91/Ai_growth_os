@@ -195,6 +195,7 @@ class CreateBookingIn(BaseModel):
     repeat_weeks: Optional[int] = Field(default=None, ge=2, le=8)
     # Signed source from a published ServGo article; never used as an authorization token.
     seo_ref: Optional[str] = Field(default=None, max_length=512)
+    vk_offer: Optional[str] = Field(default=None, max_length=577)
 
 
 class BookingOut(BaseModel):
