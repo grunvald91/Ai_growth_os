@@ -1,12 +1,10 @@
 """Limited CRM choices for booking; no contact mutations or booking writes."""
 import asyncio
-import re
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.dispatcher.outcome import Context, Outcome
-from app.schedule.source import linked_business_ids
 from app.sso import access
 
 
@@ -42,12 +40,13 @@ def _fetch(settings,user_id,business_id,params):
 
 
 async def find_booking_contacts(ctx: Context,params):
-    match=re.fullmatch(r"servgo:([1-9][0-9]{0,17})",ctx.account)
-    ids=linked_business_ids(ctx.db,ctx.product.id)
-    if not match or ctx.studio_role not in ("owner","co_owner","administrator") or len(ids)!=1:
+    from app.dispatcher.booking_confirm import _scope
+    scope=_scope(ctx)
+    if not scope:
         return Outcome("Для выбора клиента нужен вход через ServGo и одна связанная организация.",ok=False)
+    ids=[scope[1]]
     query=params.model_dump(mode="json",exclude_none=True)
-    code,data=await asyncio.to_thread(_fetch,ctx.settings,int(match.group(1)),ids[0],query)
+    code,data=await asyncio.to_thread(_fetch,ctx.settings,scope[0],scope[1],query)
     if code==403:
         return Outcome("ServGo не подтвердил право просмотра контактов этой организации.",ok=False)
     if code==404:
