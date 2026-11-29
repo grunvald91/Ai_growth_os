@@ -564,3 +564,79 @@ async def test_vk_booking_status_only_notifies_consented_actual_status_once(db, 
     assert api.calls.count("messages.send") == 1
     assert vs.dialog_statuses(db, settings, product.id, channel.id, 42)[0]["state"] == "prepayment_confirmed"
     assert not vs.dialog_statuses(db, settings, product.id, channel.id, 43)
+
+
+@pytest.mark.asyncio
+async def test_vk_auto_faq_opt_in_duplicate_and_handoff(db, tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from app import vk_auto_faq as af, vk_callbacks as cb
+    from app.sso.models import StudioBusinessLink
+    from app.models.domain import ToolCall
+    from sqlalchemy import select
+    settings = Settings(products_root=tmp_path)
+    product = company(db, "vk-auto-faq")
+    channel = connect_community(db, settings, product.id, "123", "key-123")
+    db.add(StudioBusinessLink(product_id=product.id, servgo_business_id=17))
+    db.commit()
+    cb._save(settings, channel, {"messages_ready": True, "group_id":"123", "secret":"secret"})
+    monkeypatch.setattr(af.access, "servgo_role", lambda *args, **kwargs: "owner")
+    stamp = int(datetime.now(timezone.utc).timestamp())
+    def event(cmid):
+        return {"type":"message_new","group_id":123,"secret":"secret","event_id":str(cmid),
+                "object":{"message":{"peer_id":42,"from_id":42,"out":0,
+                    "conversation_message_id":cmid,"date":stamp,"text":"private callback text"}}}
+    cb.verified_event(db, settings, product.id, channel.id, event(1))
+    assert not list(db.scalars(select(ToolCall).where(ToolCall.operation==af.OP)))
+    await af.configure(db, settings, product.id, channel.id, "servgo:7", enabled=True,
+                       ai=False, raw="Есть парковка? | Да, есть парковка.")
+    cb.verified_event(db, settings, product.id, channel.id, event(2))
+    cb.verified_event(db, settings, product.id, channel.id, event(2))
+    rows = list(db.scalars(select(ToolCall).where(ToolCall.operation==af.OP)))
+    assert len(rows) == 1 and "private callback text" not in str(rows[0].request_data)
+    row = rows[0]
+    class ReplyAPI(API):
+        def __init__(self, cmid, question):
+            super().__init__()
+            self.cmid, self.question = cmid, question
+        async def call(self, method, token, **params):
+            if method == "messages.send":
+                self.calls.append(method)
+                assert params["message"] == "Да, есть парковка."
+                return 81
+            result = await super().call(method, token, **params)
+            if method == "messages.getHistory":
+                result["items"][0].update(text=self.question, attachments=[], conversation_message_id=self.cmid, date=stamp)
+            return result
+    api = ReplyAPI(2, "Есть парковка?")
+    assert await af.process(db, settings, row.id, product.id, adapter=api)
+    assert not await af.process(db, settings, row.id, product.id, adapter=api)
+    assert api.calls.count("messages.send") == 1
+    cb.verified_event(db, settings, product.id, channel.id, event(3))
+    row = db.scalar(select(ToolCall).where(ToolCall.operation==af.OP, ToolCall.status=="queued"))
+    api = ReplyAPI(3, "Сколько стоит запись?")
+    assert not await af.process(db, settings, row.id, product.id, adapter=api)
+    assert row.status == "human_review" and "messages.send" not in api.calls
+    assert af.dialog_review(db, settings, product.id, channel.id, 42) == "human_review"
+    await af.configure(db, settings, product.id, channel.id, "servgo:7", enabled=False, ai=False, raw="")
+    cb.verified_event(db, settings, product.id, channel.id, event(4))
+    assert not list(db.scalars(select(ToolCall).where(ToolCall.operation==af.OP, ToolCall.status=="queued")))
+
+
+@pytest.mark.asyncio
+async def test_vk_auto_faq_model_only_selects_approved_vocabulary():
+    from app.vk_auto_faq import choose_model, parse_faq
+    from app.llm.schemas import LLMResponse
+    import json
+    entries = parse_faq("Есть парковка? | Да, есть парковка.")
+    class Model:
+        async def generate(self, request):
+            data = json.loads(request.messages[0].content)
+            assert data["question"] == "парковка есть"
+            assert "answer" not in data
+            return LLMResponse(model="test", content='{"id":0}')
+    selected, _ = await choose_model(Settings(), "парковка есть", entries, Model())
+    assert selected == 0
+    selected, _ = await choose_model(Settings(), "парковка есть мария", entries, Model())
+    assert selected is None
+    with pytest.raises(ValueError):
+        parse_faq("Сколько стоит услуга? | Стоит 1000 рублей")
