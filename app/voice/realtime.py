@@ -85,8 +85,8 @@ class OpenAIRealtimeSTT:
                                     "audio":base64.b64encode(chunk).decode("ascii")})
                             if size<4800:
                                 raise STTError("Слишком короткая потоковая запись")
-                            await send({"type":"input_audio_buffer.commit"})
                             committed.set()
+                            await send({"type":"input_audio_buffer.commit"})
 
                     sender=asyncio.create_task(upload())
                     item_id=None
