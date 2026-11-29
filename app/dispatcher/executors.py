@@ -1021,3 +1021,8 @@ EXECUTORS["list_booking_moves"] = booking_move.list_booking_moves
 DESCRIBERS["move_booking"] = booking_move.describe_move
 CONFIRMERS["move_booking"] = booking_move.confirm_move
 EXECUTORS["show_booking_move_result"] = booking_move.show_move_result
+
+from app.dispatcher import booking_cancel  # noqa: E402
+DESCRIBERS["cancel_booking"] = booking_cancel.describe_cancel
+CONFIRMERS["cancel_booking"] = booking_cancel.confirm_cancel
+EXECUTORS["show_booking_cancel_result"] = booking_cancel.show_cancel_result
