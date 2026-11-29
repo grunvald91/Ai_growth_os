@@ -108,7 +108,7 @@ async def find_booking_options(ctx: Context, params):
     day=params.day
     if params.relative_day:
         day=today+timedelta(days=int(params.relative_day=="tomorrow"))
-    query=params.model_dump(mode="json",exclude_none=True,exclude={"relative_day","desired_time","contact_key"})
+    query=params.model_dump(mode="json",exclude_none=True,exclude={"relative_day","desired_time","contact_key","replacement_booking_id"})
     if day:
         query["day"]=day.isoformat()
     try:
@@ -126,6 +126,15 @@ async def find_booking_options(ctx: Context, params):
     blocks=[]
     if not data.services:
         return Outcome("Подходящие услуги не найдены. Уточните название услуги.",no_data=True)
+    if params.replacement_booking_id is not None:
+        return Outcome("Выберите новую услугу для записи №"+str(params.replacement_booking_id)+
+            ". Цена, мастер и время будут проверены перед подтверждением.",blocks=[
+                {"type":"table","columns":["Услуга","Длительность","Цена по каталогу"],"rows":[
+                    [s.name,str(s.duration_minutes)+" мин" if s.duration_minutes else "—",
+                    str(s.price_estimate)+" ₽" if s.price_estimate is not None else "—"] for s in data.services]},
+                {"type":"chips","items":[{"label":("Заменить на: "+s.name)[:80],
+                    "capability":"change_booking_service","params":{"booking_id":str(params.replacement_booking_id),
+                    "service_id":str(s.id)}} for s in data.services]}])
     if not params.service_id:
         blocks.append({"type":"table","columns":["Услуга","Длительность","Цена по каталогу"],
             "rows":[[s.name,str(s.duration_minutes) + " мин" if s.duration_minutes else "—",
