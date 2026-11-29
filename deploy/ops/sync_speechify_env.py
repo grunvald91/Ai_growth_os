@@ -13,7 +13,7 @@ import stat
 import sys
 import tempfile
 from urllib.parse import urlencode
-from urllib.request import Request, build_opener, HTTPRedirectHandler
+from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
 from urllib.error import URLError
 from pathlib import Path
 
@@ -50,7 +50,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def resolve_egor(key: str) -> str:
-    opener = build_opener(NoRedirect)
+    opener = build_opener(ProxyHandler({}), NoRedirect)
     query = {'locale': 'ru', 'gender': 'male', 'type': 'shared', 'model': 'simba-3.5', 'limit': 200}
     matches = set()
     seen = set()
@@ -60,21 +60,29 @@ def resolve_egor(key: str) -> str:
                 'Authorization': 'Bearer ' + key, 'Speechify-Version': '2026-09-21'})
             with opener.open(req, timeout=15) as response:
                 page = json.load(response)
+            if not isinstance(page['voices'], list) or not isinstance(page['has_more'], bool):
+                raise ValueError
             for voice in page['voices']:
-                if (voice['display_name'].strip().casefold() in {'egor', 'yegor', 'егор'}
-                        and voice['gender'] == 'male' and voice['locale'].lower().split('-')[0] == 'ru'
-                        and any(m['name'] == 'simba-3.5' for m in voice['models'])):
-                    matches.add(voice['id'])
+                if (isinstance(voice, dict)
+                        and str(voice.get('display_name', '')).strip().casefold() in {'egor', 'yegor', 'егор'}
+                        and voice.get('gender') == 'male' and voice.get('type') == 'shared'
+                        and str(voice.get('locale', '')).lower().split('-')[0] == 'ru'
+                        and isinstance(voice.get('models'), list)
+                        and any(isinstance(m, dict) and m.get('name') == 'simba-3.5' for m in voice['models'])):
+                    candidate = voice.get('id')
+                    if not isinstance(candidate, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}', candidate):
+                        raise ValueError
+                    matches.add(candidate)
             if not page['has_more']:
                 break
             cursor = page['next_cursor']
-            if not cursor or cursor in seen:
+            if not isinstance(cursor, str) or not cursor or cursor in seen:
                 raise ValueError
             seen.add(cursor)
             query['cursor'] = cursor
         else:
             raise ValueError
-    except (URLError, OSError, ValueError, TypeError, KeyError):
+    except (URLError, OSError, ValueError, TypeError, KeyError, AttributeError):
         raise SystemExit('Speechify voice catalogue lookup failed; no changes written') from None
     if len(matches) != 1:
         raise SystemExit('Speechify Egor voice missing or ambiguous; no changes written')
@@ -90,8 +98,21 @@ def main() -> None:
         raise SystemExit("SPEECHIFY_API_KEY is missing or malformed; no changes written")
     if not ENV.is_file() or not CONFIG.is_file():
         raise SystemExit("Growth runtime .env or deploy.json is not configured")
-    voice_id = resolve_egor(key)
+    if ENV.is_symlink() or CONFIG.is_symlink():
+        raise SystemExit('Refusing to read symlinked configuration')
     old = ENV.read_text(encoding="utf-8")
+    # Reuse the previously resolved ID on unrelated releases, without making
+    # deployment availability depend on the remote speech catalogue every time.
+    current = {}
+    for line in old.splitlines():
+        name, sep, value = line.partition('=')
+        if sep and name.strip() in {'SPEECHIFY_API_KEY', 'SPEECHIFY_VOICE_ID'}:
+            current.setdefault(name.strip(), []).append(value)
+    ids = current.get('SPEECHIFY_VOICE_ID', [])
+    if current.get('SPEECHIFY_API_KEY') == [key] and len(ids) == 1 and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}', ids[0]):
+        voice_id = ids[0]
+    else:
+        voice_id = resolve_egor(key)
     # The API credential is a single value, never interpreted as shell commands.
     values = [line for line in old.splitlines()
               if line.partition("=")[0].strip() not in {"SPEECHIFY_API_KEY", "SPEECHIFY_VOICE_ID"}]
