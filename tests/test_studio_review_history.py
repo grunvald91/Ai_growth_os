@@ -228,6 +228,15 @@ def test_seo_progress_must_verify_artifact_and_publication_for_current_company(r
     assert "Статусы SEO-статей" in html.text
     assert "Публикация не подтверждена" in html.text
     assert "Есть запись проверки (не означает допуск)" in html.text
+    assert "Создано задание" in html.text
+    assert "Плановый срок" in html.text
+    assert "Обновлено задание" in html.text
+    assert "Создан материал" in html.text
+    assert "Не зафиксировано" in html.text
+    assert 'class="sg-warning sg-seo-review-warning"' in html.text
+    assert '<time datetime="' in html.text
+    assert "UTC</time>" in html.text
+
 
 
 def test_seo_progress_pagination_is_read_only(review_env):
