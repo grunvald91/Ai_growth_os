@@ -405,3 +405,71 @@ def test_vk_consultant_excerpt_bounds_and_redacts():
     assert result.startswith("Бизнес: ")
     assert "https://" not in result and "@" not in result and "999" not in result
     assert excerpt([{"out": True, "text": "already answered"}]) == ""
+
+
+@pytest.mark.asyncio
+async def test_vk_reply_rejects_changed_history_before_any_send(db, tmp_path):
+    settings = Settings(products_root=tmp_path)
+    product = company(db, "vk-reply-stale")
+    channel = connect_community(db, settings, product.id, "123", "key-123")
+    api = API()
+    _, rows, _ = await vk_inbox.history(db, settings, product.id, channel.id, 42, adapter=api)
+    ticket = vk_inbox.reply_ticket(settings, product.id, channel.id, 42, "owner",
+                                  revision=vk_inbox.history_revision(rows))
+    class ChangedAPI(API):
+        async def call(self, method, token, **params):
+            result = await super().call(method, token, **params)
+            if method == "messages.getHistory":
+                result["items"][0]["text"] = "new customer question"
+            return result
+    changed = ChangedAPI()
+    assert await vk_inbox.send_reply(db, settings, product.id, channel.id, 42, "owner",
+                                     ticket, "old answer", adapter=changed) == "rejected"
+    assert "messages.send" not in changed.calls
+    assert await vk_inbox.send_reply(db, settings, product.id, channel.id, 42, "owner",
+                                     ticket, "old answer", adapter=changed) == "rejected"
+
+
+@pytest.mark.asyncio
+async def test_vk_consultation_rejects_stale_context_before_model(db, tmp_path):
+    from app import vk_consultant as vc
+    settings = Settings(products_root=tmp_path)
+    product = company(db, "vk-stale-consultation")
+    channel = connect_community(db, settings, product.id, "123", "key-123")
+    ticket = vk_inbox.reply_ticket(settings, product.id, channel.id, 42, "owner",
+                                  kind=vc.DRAFT_KIND, revision="0" * 64)
+    class Never:
+        async def generate(self, request):
+            pytest.fail("must not call model for stale history")
+    with pytest.raises(ValueError, match="Переписка изменилась"):
+        await vc.draft_reply(db, settings, product.id, channel.id, 42, "owner",
+                             ticket, "old question", llm=Never(), adapter=API())
+
+
+@pytest.mark.asyncio
+async def test_vk_reviewed_reply_requires_server_confirmation(db, tmp_path, monkeypatch):
+    from app.api import vk_publishing as view
+    settings = Settings(products_root=tmp_path)
+    product = company(db, "vk-review-confirm")
+    channel = connect_community(db, settings, product.id, "123", "key-123")
+    ticket = vk_inbox.reply_ticket(settings, product.id, channel.id, 42, "owner",
+                                  kind="vk_reviewed_reply", revision="0" * 64)
+    fields = {"connection_id": str(channel.id), "peer_id": "42", "reply_ticket": ticket,
+              "reply_kind": "vk_reviewed_reply", "message": "reply"}
+    async def form(request):
+        return fields
+    async def forbidden(*args, **kwargs):
+        pytest.fail("must not send without server-side confirmation")
+    monkeypatch.setattr(view, "_studio_form", form)
+    monkeypatch.setattr(vk_inbox, "send_reply", forbidden)
+    request = SimpleNamespace(state=SimpleNamespace(studio_product_ids=[str(product.id)], studio_login="owner"))
+    response = await view.vk_inbox_reply(product.id, request, db=db, settings=settings)
+    assert "result=rejected" in response.headers["location"]
+    fields["reply_kind"] = "vk_reply"
+    response = await view.vk_inbox_reply(product.id, request, db=db, settings=settings)
+    assert "result=rejected" in response.headers["location"]
+
+
+def test_vk_consultation_no_draft_for_attachment_only_latest_message():
+    from app.vk_consultant import excerpt
+    assert excerpt([{"out": False, "text": ""}, {"out": False, "text": "old question"}]) == ""
