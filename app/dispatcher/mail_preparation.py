@@ -128,4 +128,5 @@ async def show_progress(ctx: Context, params):
         rows.append(["Другие статусы кампании", str(other)])
     return Outcome("Текущие статусы точного поручения Mail. Готовые к проверке черновики не означают отправку.",
         blocks=[{"type": "table", "columns": ["Показатель", "Количество"], "rows": rows},
-                recovery_chip(params.campaign_id, params.request_id)])
+                recovery_chip(params.campaign_id, params.request_id),
+                {"type": "mail_drafts", "campaign_id": params.campaign_id, "request_id": params.request_id}])
