@@ -109,3 +109,59 @@ async def target_for_booking_edit(ctx,capability,existing,edit):
     if revised.model_dump(mode="json")==base:
         raise ValueError("Параметры не изменились")
     return revised
+
+
+# Only bounded, already rendered booking choices. These are hints, not
+# authorization; every write still requires a fresh server preview.
+_CHOICE_FIELDS={
+    "find_booking_contacts":frozenset({"contact_key"}),
+    "find_booking_options":frozenset({"contact_key","service_id","resource_id","day",
+        "relative_day","desired_time","replacement_booking_id"}),
+    "create_booking":frozenset({"contact_key","service_id","resource_id","day","time"}),
+    "list_booking_moves":frozenset({"booking_id"}),
+    "change_booking_service":frozenset({"booking_id","service_id"}),
+    "cancel_booking":frozenset({"booking_id"}),
+}
+_CHOICE_SOURCES=frozenset({"find_booking_contacts","find_booking_options","list_booking_moves"})
+
+
+def recent_booking_choices(history):
+    """Expose exact displayed choices, not arbitrary tool params or full contacts.
+
+    Keep the latest three relevant replies; older lists must be refreshed.
+    Do not pass search queries, confirmation tokens, private form data or receipts.
+    """
+    result=[]
+    for message in reversed(history):
+        if message.role!="assistant" or message.capability not in _CHOICE_SOURCES:
+            continue
+        choices=[]
+        for block in message.blocks or []:
+            if block.get("type")!="chips":
+                continue
+            for chip in block.get("items",[]):
+                capability=chip.get("capability")
+                raw=chip.get("params") or {}
+                if capability not in _CHOICE_FIELDS or not isinstance(raw,dict):
+                    continue
+                # Never infer identifiers from labels. Validate full choice
+                # against its existing registry schema before exporting it.
+                try:
+                    params=CAPABILITIES[capability].params.model_validate(raw)
+                except ValueError:
+                    continue
+                safe={k:v for k,v in params.model_dump(mode="json",exclude_none=True).items()
+                      if k in _CHOICE_FIELDS[capability]}
+                if not safe or not raw.keys()<=_CHOICE_FIELDS[capability]|{"service_query","resource_query"}:
+                    continue
+                choices.append({"action":capability,"label":str(chip.get("label",""))[:80],
+                                "params":safe})
+                if len(choices)>=24:
+                    break
+            if len(choices)>=24:
+                break
+        if choices:
+            result.append({"message_id":str(message.id),"source":message.capability,"choices":choices})
+        if len(result)>=3:
+            break
+    return result
