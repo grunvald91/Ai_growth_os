@@ -233,6 +233,14 @@ def vk_page(product_id: UUID, request: Request, done: str = "", error: str = "",
             continue
     for row in rows:
         buttons = ""
+        intent = db.scalar(select(Artifact).where(
+            Artifact.product_id == product_id, Artifact.kind == "vk_publish_intent",
+            Artifact.title == "VK schedule " + str(row.id)))
+        try:
+            media_mode = json.loads(intent.content).get("media_mode") if intent else None
+        except (ValueError, TypeError, AttributeError):
+            media_mode = None
+        native_label = {"video": "видео", "story": "история"}.get(media_mode, "пост")
         if row.status == "scheduled":
             buttons = (f'<form method="post" action="/studio/products/{product_id}/vk/cancel">'
                        f'<input type="hidden" name="publication_id" value="{row.id}">'
@@ -240,19 +248,20 @@ def vk_page(product_id: UUID, request: Request, done: str = "", error: str = "",
         elif row.status == "delivery_unknown":
             buttons = (f'<form method="post" action="/studio/products/{product_id}/vk/reconcile" class="sg-fields sg-compact-form">'
                        f'<input type="hidden" name="publication_id" value="{row.id}">'
-                       '<label class="sg-field">Результат после проверки стены '
-                       '<select name="outcome"><option value="published">Пост опубликован</option>'
-                       '<option value="not_sent">Поста нет</option></select></label>'
-                       '<label class="sg-field">ID поста (если опубликован) '
+                       f'<label class="sg-field">Результат после проверки VK ({native_label}) '
+                       '<select name="outcome"><option value="published">Материал опубликован</option>'
+                       '<option value="not_sent">Материала нет</option></select></label>'
+                       '<label class="sg-field">ID материала (если опубликован) '
                        '<input name="post_id" type="number" min="1"></label>'
                        '<label><input type="checkbox" name="confirmed" value="yes" required> '
-                       'Я лично проверил стену сообщества</label>'
+                       'Я лично проверил выбранное сообщество и формат материала</label>'
                        '<button class="btn secondary small">Сохранить проверку</button></form>')
         stamp = row.scheduled_at.astimezone(MOSCOW).strftime("%d.%m.%Y %H:%M") if row.scheduled_at else "—"
         reference = (f'<small>{esc(row.external_reference)}</small>' if row.external_reference else "")
         issue = issues.get(str(row.id), "") if row.status == "failed_before_send" else ""
         note = f'<small role="status">{esc(issue)}</small>' if issue else ""
-        history += (f'<li class="sg-publication-row"><div><b>{esc(statuses.get(row.status, row.status))}</b>'
+        row_label = "Видео принято VK (обработка на стороне VK)" if media_mode == "video" and row.status == "published" else statuses.get(row.status, row.status)
+        history += (f'<li class="sg-publication-row"><div><b>{esc(row_label)}</b>'
                     f'<small>{esc(stamp)} МСК</small>{reference}{note}</div>{buttons}</li>')
     alert = f'<p role="status" class="sg-notice">{esc(feedback(done))}</p>' if feedback(done) else ""
     if connection_error(error):
@@ -985,7 +994,7 @@ def vk_publish_source(product_id: UUID, source_id: UUID, request: Request,
                      '<button name="mode" value="now" class="btn primary" type="submit">Опубликовать сейчас</button> '
                      '<button name="mode" value="scheduled" class="btn secondary" type="submit">Запланировать</button></form>'
                      '<p class="sg-footnote">Статус отправки появится в истории VK. Stories и видео зависят от разрешений VK; при отказе не заменяются публикацией текста.</p>')
-        except (ValueError, LookupError, OSError, TypeError, KeyError):
+        except (ValueError, LookupError, OSError, TypeError, KeyError, RuntimeError):
             body += '<p>Не удалось проверить готовый файл или версию материала. Публикация недоступна.</p>'
     body += '</section>'
     return HTMLResponse(studio_page_shell(product, active="channels", title="Публикация ВКонтакте",
@@ -1013,7 +1022,7 @@ async def vk_publish_source_submit(product_id: UUID, source_id: UUID, request: R
         schedule_media(db, settings, product_id, source_id, UUID(fields.get("connection_id", "")),
                        fields.get("media_mode", ""), when, fields.get("message", ""),
                        fields.get("source_digest", ""), fields.get("file_hash", ""))
-    except (ValueError, LookupError, OSError, TypeError, KeyError):
+    except (ValueError, LookupError, OSError, TypeError, KeyError, RuntimeError):
         db.rollback()
         return RedirectResponse(base + "?error=media_publish_failed", status_code=303)
     return RedirectResponse(base + "?done=scheduled", status_code=303)
@@ -1162,7 +1171,9 @@ async def vk_reconcile(product_id: UUID, request: Request, db: Session = Depends
             if not original_group.isdigit() or original_group.startswith("0"):
                 raise ValueError("Нет действительного ID сообщества")
             pub.status = "published"
-            pub.external_reference = f"vk:-{original_group}_{post_id}"
+            media_mode = details.get("media_mode")
+            prefix = {"video": "video", "story": "story"}.get(media_mode, "")
+            pub.external_reference = f"vk:{prefix}-{original_group}_{post_id}"
         elif fields.get("outcome") == "not_sent":
             pub.status = "failed_before_send"
         else:
