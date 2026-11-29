@@ -125,7 +125,7 @@ async def draft_reply(db, settings, product_id, connection_id, peer_id, login, t
             raise ValueError("Неизвестный источник факта")
         if len(result.reply) > config.max_length or (result.action != "skip" and not result.reply.strip()):
             raise ValueError("Некорректная длина черновика")
-        if (re.search(r"(?i)возврат|верните|жалоб|суд|обман|мошенн|refund|complaint|lawsuit",
+        if result.action != "skip" and (re.search(r"(?i)возврат|верните|жалоб|суд|обман|мошенн|refund|complaint|lawsuit",
                       reviewed_context + "\n" + excerpt(rows)) or result.intent == "complaint"
                 or result.missing_information or not result.used_fact_ids):
             result.action = "human_review"
