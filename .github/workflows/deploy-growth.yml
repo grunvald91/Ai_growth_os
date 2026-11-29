@@ -24,10 +24,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: growth-production
-  cancel-in-progress: false
-
 jobs:
   test:
     if: github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner
@@ -108,7 +104,12 @@ jobs:
          needs.test.result == 'success')
       ) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Serialize only real deployments; skipped workflows must not replace a
+    # pending deployment. A newer eligible release may supersede a pending one.
+    concurrency:
+      group: growth-production
+      cancel-in-progress: false
+    timeout-minutes: 60
     environment: production
     steps:
       # The repository is private: the server gets the tested commit's sources over SSH.
@@ -182,6 +183,7 @@ jobs:
           PREPARE: ${{ ((github.event_name == 'workflow_dispatch' && inputs.prepare) || (github.event_name == 'workflow_run' && steps.schema-migration.outputs.prepare == 'true')) && 'true' || 'false' }}
         run: |
           set -euo pipefail
+          source scripts/ci/retry_busy_deploy.sh
           install -m 700 -d ~/.ssh
           if [ "$PREPARE" != "true" ] && [ -n "$DEPLOY_SSH_KEY" ] && [ -n "$DEPLOY_KNOWN_HOSTS" ]; then
             # Always use the restricted forced-command key for the actual
@@ -218,8 +220,11 @@ jobs:
             elif [ -n "$API_YANDEX" ]; then
               echo "::warning::GitHub API_YANDEX is configured but no password-based secret-provisioning channel is available. The restricted deploy key cannot update server .env; Yandex runtime availability is unverified."
             fi
-            git archive --format=tar.gz "$SHA" app alembic/versions pyproject.toml products \
-              | ssh -i ~/.ssh/deploy -o StrictHostKeyChecking=yes -o BatchMode=yes "root@$HOST" "deploy $SHA"
+            deploy_once() {
+              git archive --format=tar.gz "$SHA" app alembic/versions pyproject.toml products \
+                | ssh -i ~/.ssh/deploy -o StrictHostKeyChecking=yes -o BatchMode=yes "root@$HOST" "deploy $SHA"
+            }
+            retry_busy_deploy 31 60 deploy_once
             exit 0
           fi
           [ -n "$SSHPASS" ] || { echo "::error::Set DEPLOY_SSH_KEY + DEPLOY_KNOWN_HOSTS, or SERVER_SSH_PASSWORD"; exit 1; }
@@ -290,8 +295,11 @@ jobs:
               | run 'umask 077; cat > /opt/ai_growth_os/deploy/sync_speechify_env.py'
             printf '%s' "$SPEECHIFY_API_KEY" | run "python3 /opt/ai_growth_os/deploy/sync_speechify_env.py"
           fi
-          git archive --format=tar.gz "$SHA" app alembic/versions pyproject.toml products \
-            | run "python3 /opt/ai_growth_os/deploy/deploy_growth.py deploy $SHA"
+          deploy_once() {
+            git archive --format=tar.gz "$SHA" app alembic/versions pyproject.toml products \
+              | run "python3 /opt/ai_growth_os/deploy/deploy_growth.py deploy $SHA"
+          }
+          retry_busy_deploy 31 60 deploy_once
           if [ -n "$FISH_API_KEY" ]; then
             run "docker exec ai-growth-os-api-1 python3 -c 'import os; assert os.getenv(\"FISH_API_KEY\"); print(\"FISH_API_RUNTIME_PRESENT\")'"
             run "docker exec ai-growth-os-worker-1 python3 -c 'import os; assert os.getenv(\"FISH_API_KEY\"); print(\"FISH_WORKER_RUNTIME_PRESENT\")'"
