@@ -262,14 +262,23 @@ async def send_reply(db, settings, product_id, connection_id, peer_id, login, ti
     if not isinstance(message, str) or not message.strip() or len(message) > MAX_REPLY:
         raise ValueError("Введите текст ответа до 4000 символов")
     call_id, random_id, revision, receipt = _read_ticket(settings, ticket, product_id, connection_id, peer_id, login, kind=kind, with_receipt=True)
-    if kind == "vk_reviewed_reply" and not isinstance(receipt, dict):
+    from app.vk_booking_status import OFFER_KIND, OFFER_OPERATION, seal_route
+    reviewed = kind in {"vk_reviewed_reply", OFFER_KIND}
+    operation = OFFER_OPERATION if kind == OFFER_KIND else "reply"
+    if reviewed and not isinstance(receipt, dict):
         raise ValueError("Сформируйте актуальный черновик заново")
+    routing = None
+    if kind == OFFER_KIND:
+        offer = receipt.get("offer")
+        if not isinstance(offer, dict) or offer.get("url") not in message.split():
+            raise ValueError("Сохраните исходную ссылку предложения отдельной строкой")
+        routing = seal_route(settings, product_id, connection_id, peer_id, login, offer)
     lock_product(db, product_id)
     existing = db.get(ToolCall, call_id)
     if existing:
-        if existing.product_id != product_id or existing.tool_name != "vk_inbox" or existing.operation != "reply":
+        if existing.product_id != product_id or existing.tool_name != "vk_inbox" or existing.operation != operation:
             raise ValueError("Недействительное подтверждение")
-        return {"executed": "sent", "rejected": "rejected"}.get(existing.status, "unknown")
+        return {"executed": "sent", "tracking_done": "sent", "rejected": "rejected"}.get(existing.status, "unknown")
     channel, adapter, token = await _context(db, settings, product_id, connection_id, adapter)
     conversation = await _conversation(channel, adapter, token, peer_id)
     if not isinstance(conversation.get("can_write"), dict) or conversation["can_write"].get("allowed") is not True:
@@ -277,8 +286,8 @@ async def send_reply(db, settings, product_id, connection_id, peer_id, login, ti
     # Reserve before remote mutation. Crash/timeout must not resend this ticket.
     # Store only operational metadata, no text, token or client VK ID.
     row = ToolCall(id=call_id, product_id=product_id, tool_name="vk_inbox",
-                   operation="reply", status="sending",
-                   request_data={"connection_id": str(connection_id)})
+                   operation=operation, status="sending",
+                   request_data={"connection_id": str(connection_id), **({"route": routing} if routing else {})})
     db.add(row)
     db.commit()
     attempted = False
@@ -295,7 +304,7 @@ async def send_reply(db, settings, product_id, connection_id, peer_id, login, ti
             items, _ = _page(response)
             if history_revision([_message(item, peer_id) for item in items]) != revision:
                 raise ValueError("Переписка изменилась; откройте диалог заново")
-        if kind == "vk_reviewed_reply":
+        if reviewed:
             from app.vk_booking_context import verify_booking_receipt
             await verify_booking_receipt(db, settings, product_id, login, receipt)
         attempted = True
