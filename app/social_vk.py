@@ -613,12 +613,12 @@ def photo_upload_connection(db, product_id, group):
         Artifact.product_id == product_id,
         Artifact.kind == "vk_photo_upload_connection",
         Artifact.status == ArtifactStatus.APPROVED,
-    ).order_by(Artifact.created_at.desc()).limit(5)):
+    ).order_by(Artifact.created_at.desc())):
         try:
             data = json.loads(row.content)
             if data.get("group_id") == group:
                 return row
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, AttributeError):
             continue
     return None
 
@@ -682,7 +682,14 @@ async def connect_photo_user_key(db, settings, product_id, token, *, adapter=Non
         Artifact.kind == "vk_photo_upload_connection",
         Artifact.status == ArtifactStatus.APPROVED,
     ).with_for_update()))
-    previous = [old for old in previous if json.loads(old.content).get("group_id") == channel.account_id]
+    matching = []
+    for old in previous:
+        try:
+            if json.loads(old.content).get("group_id") == channel.account_id:
+                matching.append(old)
+        except (ValueError, TypeError, AttributeError):
+            continue
+    previous = matching
     row = Artifact(
         product_id=product_id, kind="vk_photo_upload_connection",
         title="Пользовательский доступ VK к фотографиям",
@@ -740,13 +747,16 @@ async def assess_photo_access(db, settings, product_id, *, adapter=None, connect
                 try:
                     info = json.loads(record.content)
                     if info.get("expires_at") and datetime.fromisoformat(info["expires_at"]) <= datetime.now(timezone.utc):
+                        state = "consent_required"
                         raise ValueError("Expired")
                     user_token = VKStore(settings.products_root).load_token(record.id)
                     await adapter.manager(channel.account_id, user_token)
                     await probe(user_token)
                     state = "user"
                 except (ValueError, OSError, RuntimeError, TypeError, KeyError) as user_exc:
-                    if getattr(user_exc, "vk_code", None) not in {5, 7, 15, 27}:
+                    if getattr(user_exc, "vk_code", None) in {5, 7, 15, 27} or str(user_exc) == "Expired":
+                        state = "consent_required"
+                    else:
                         state = "unverified"
     if channel.is_community_token:
         db.scalar(select(Product).where(Product.id == product_id).with_for_update())
