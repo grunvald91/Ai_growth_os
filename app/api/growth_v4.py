@@ -125,6 +125,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
           <label class="sg-create-setting"><span>Модель озвучки</span>
             <select id="sg-create-video-profile" name="video_profile" form="dp-form">
               <option value="gemini_ru">Автоматический выбор озвучки</option>
+              <option value="speechify">Speechify Simba 3.5 · Егор</option>
               <option value="fish">Fish Audio S2.1 Pro Free</option>
               <option value="grok">Grok Voice TTS · Eve</option>
               <option value="configured">Модель и голос из настроек сервера</option>
