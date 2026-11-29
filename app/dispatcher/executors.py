@@ -1012,3 +1012,6 @@ from app.dispatcher import booking_confirm  # noqa: E402
 DESCRIBERS["create_booking"] = booking_confirm.describe_booking
 CONFIRMERS["create_booking"] = booking_confirm.confirm_booking
 EXECUTORS["show_booking_result"] = booking_confirm.show_booking_result
+
+from app.dispatcher.booking_contacts import open_new_booking_contact  # noqa: E402
+EXECUTORS["open_new_booking_contact"] = open_new_booking_contact
