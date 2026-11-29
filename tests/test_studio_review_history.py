@@ -235,7 +235,8 @@ def test_seo_progress_must_verify_artifact_and_publication_for_current_company(r
     assert "Не зафиксировано" in html.text
     assert 'class="sg-warning sg-seo-review-warning"' in html.text
     assert '<time datetime="' in html.text
-    assert "UTC</time>" in html.text
+    assert "МСК</time>" in html.text
+    assert "+03:00" in html.text
 
 
 
@@ -257,3 +258,14 @@ def test_seo_progress_pagination_is_read_only(review_env):
     assert "OTHER-SECRET" not in first.text + second.text
     assert len(list(db.scalars(select(Approval)))) == 0
     assert len(list(db.scalars(select(Publication)))) == 0
+
+
+def test_seo_review_time_converts_utc_to_moscow():
+    from app.api.content_studio_ui import _seo_review_time
+
+    assert _seo_review_time(None) == "Не зафиксировано"
+    for value in (datetime(2026, 11, 29, 22, 15, tzinfo=timezone.utc),
+                  datetime(2026, 11, 29, 22, 15)):
+        assert _seo_review_time(value) == (
+            '<time datetime="2026-11-30T01:15:00+03:00">30.11.2026 01:15 МСК</time>'
+        )
