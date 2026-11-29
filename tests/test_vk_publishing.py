@@ -1482,3 +1482,38 @@ def test_shared_vk_publish_confirmation_shows_destination_and_digest(db, tmp_pat
     assert 'name="source_digest"' in html
     assert "Опубликовать сейчас" in html
     assert "private-key" not in html
+
+
+@pytest.mark.asyncio
+async def test_vk_publish_chooses_between_two_connected_groups_without_replacing_primary(db, tmp_path):
+    from app.social_vk import connected_options
+    from app.vk_media import schedule_media
+    from app.content.revisions import source_fingerprint
+    from app.api.vk_publishing import vk_publish_source
+    from types import SimpleNamespace
+    product, post = business_and_post(db, slug="vk-multi-destination")
+    settings = Settings(products_root=tmp_path, content_vk_autopost_enabled=True)
+    primary = connect_community(db, settings, product.id, "123456", "primary-key")
+    second = connect_community(db, settings, product.id, "234567", "secondary-key", additional=True)
+    assert connected(db, product.id).id == primary.id
+    assert {x.id for x in connected_options(db, product.id)} == {primary.id, second.id}
+    assert VKStore(settings.products_root).load_token(primary.id) == "primary-key"
+    html = vk_publish_source(product.id, post.id, SimpleNamespace(), db=db, settings=settings).body.decode()
+    assert f'value="{primary.id}"' in html and f'value="{second.id}"' in html
+    when = datetime.now(timezone.utc) + timedelta(seconds=3)
+    args = (db, settings, product.id, post.id)
+    first = schedule_media(*args, primary.id, "post", when, "", source_fingerprint(post), "")
+    other = schedule_media(*args, second.id, "post", when, "", source_fingerprint(post), "")
+    assert first.id != other.id
+    with pytest.raises(ValueError):
+        schedule_media(*args, second.id, "post", when, "", source_fingerprint(post), "")
+    sent = []
+    async def send(group, body, guid):
+        sent.append(group)
+        return 42
+    for _ in range(2):
+        assert await deliver_once(lambda: sessions(db), settings, sender=send,
+                                  now=when + timedelta(seconds=1)) == 1
+    assert sorted(sent) == ["123456", "234567"]
+    assert first.external_reference == "vk:-123456_42"
+    assert other.external_reference == "vk:-234567_42"
