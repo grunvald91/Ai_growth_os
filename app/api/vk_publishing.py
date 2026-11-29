@@ -198,6 +198,7 @@ def connection_error(key):
         "publish_disabled": "Автопубликация ВКонтакте отключена на сервере. Проверьте настройки работника.",
 
         "callback_setup_failed": "VK не подтвердил настройку Callback API. Публикации продолжают работать; проверьте разрешения сообщества и повторите подключение.",
+        "media_publish_failed": "Материал не поставлен в очередь: проверьте его версию, разрешения и выбранное сообщество.",
         "group_oauth_input": "Не удалось начать авторизацию сообщества VK. Проверьте ссылку или воспользуйтесь подключением по ключу.",
         "group_oauth_not_configured": "Авторизация через VK сейчас недоступна. Пока можно подключить ключ сообщества вручную.",
     }.get(key, "")
@@ -926,6 +927,96 @@ async def vk_check_photo(product_id: UUID, db: Session = Depends(get_db),
     return RedirectResponse(
         f"/studio/products/{product_id}/vk/settings?done=photo_checked", status_code=303,
     )
+
+
+@router.get("/studio/products/{product_id}/vk/publish/{source_id}", response_class=HTMLResponse)
+def vk_publish_source(product_id: UUID, source_id: UUID, request: Request,
+                      db: Session = Depends(get_db), settings=Depends(get_settings)):
+    from app.vk_media import modes, media_path, file_hash
+    from app.content.revisions import source_fingerprint
+    from app.content.vk_photo_upload import prepared_image
+    product = _owner_product(db, product_id)
+    source = db.get(Artifact, source_id)
+    if not source or source.product_id != product_id or not modes(source):
+        raise HTTPException(404, "Материал недоступен для публикации")
+    base = f"/studio/products/{product_id}/vk"
+    channel = connected(db, product_id)
+    body = f'<section class="sg-surface"><h2>{esc(source.title)}</h2>'
+    if not channel:
+        body += f'<p>Сначала подключите ВКонтакте.</p><a class="btn primary" href="{base}">Подключить ВКонтакте</a>'
+    elif not settings.content_vk_autopost_enabled:
+        body += '<p>Отправка VK отключена на сервере.</p>'
+    else:
+        choices = modes(source)
+        try:
+            if choices == ("post",):
+                value = json.loads(source.content)
+                if value.get("channel") != "vk" and (value.get("image_artifact_id") or value.get("image_model", "none") != "none" or value.get("attachments")):
+                    raise ValueError("Подготовьте версию VK с вложениями")
+                pair = prepared_image(db, settings.products_root, source) if value.get("channel") == "vk" else None
+                digest = file_hash(pair[1], video=False) if pair else ""
+                body += f'<p>{esc(value.get("body") or "")}</p>'
+                if pair:
+                    body += f'<img style="max-width:100%;max-height:360px" src="/studio/products/{product_id}/tasks/{source.task_id}/images/{pair[0].id}" alt="Изображение публикации">'
+                caption = ""
+            else:
+                path = media_path(db, settings.products_root, source)
+                digest = file_hash(path, video="video" in choices)
+                if "video" in choices:
+                    if source.kind == "whiteboard_video":
+                        preview = f"/studio/products/{product_id}/whiteboard/{source.task_id}/files/video.mp4"
+                    else:
+                        preview = f"/studio/products/{product_id}/renders/{source.id}/video.mp4?preview=1"
+                    body += f'<video controls playsinline preload="metadata" style="max-width:100%;max-height:420px" src="{preview}"></video>'
+                else:
+                    body += f'<img style="max-width:100%;max-height:420px" src="/studio/products/{product_id}/tasks/{source.task_id}/images/{source.id}" alt="Выбранный кадр">'
+                caption = '<label class="sg-field">Подпись (не используется в Stories)<textarea name="message" maxlength="15000"></textarea></label>'
+            labels = {"post": "Пост на стене", "image": "Изображение на стене",
+                      "video": "Видео сообщества", "story": "История ВКонтакте"}
+            options = "".join(f'<option value="{m}">{labels[m]}</option>' for m in choices)
+            body += (f'<form method="post" action="{base}/publish/{source.id}" class="sg-fields">'
+                     f'<label class="sg-field">Сообщество<select name="connection_id" required>'
+                     f'<option value="{channel.id}">{esc(channel.account_name)} · ID {esc(channel.account_id)}</option></select></label>'
+                     f'<label class="sg-field">Формат<select name="media_mode">{options}</select></label>'
+                     f'<input type="hidden" name="source_digest" value="{source_fingerprint(source)}">'
+                     f'<input type="hidden" name="file_hash" value="{digest}">'
+                     + caption + '<label class="sg-field">Дата и время (МСК, для отложенной отправки)<input type="datetime-local" name="when"></label>'
+                     '<label><input type="checkbox" name="confirmed" value="yes" required> Я просмотрел этот материал и разрешаю публикацию в выбранном сообществе</label>'
+                     '<button name="mode" value="now" class="btn primary" type="submit">Опубликовать сейчас</button> '
+                     '<button name="mode" value="scheduled" class="btn secondary" type="submit">Запланировать</button></form>'
+                     '<p class="sg-footnote">Статус отправки появится в истории VK. Stories и видео зависят от разрешений VK; при отказе не заменяются публикацией текста.</p>')
+        except (ValueError, LookupError, OSError, TypeError, KeyError):
+            body += '<p>Не удалось проверить готовый файл или версию материала. Публикация недоступна.</p>'
+    body += '</section>'
+    return HTMLResponse(studio_page_shell(product, active="channels", title="Публикация ВКонтакте",
+        subtitle="Проверьте материал, выберите сообщество и время", body=body,
+        actions=f'<a class="btn ghost" href="{base}">История публикаций VK</a>'),
+        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "same-origin"})
+
+
+@router.post("/studio/products/{product_id}/vk/publish/{source_id}")
+async def vk_publish_source_submit(product_id: UUID, source_id: UUID, request: Request,
+                                    db: Session = Depends(get_db), settings=Depends(get_settings)):
+    from app.vk_media import schedule_media
+    _owner_product(db, product_id)
+    fields = await _studio_form(request)
+    base = f"/studio/products/{product_id}/vk"
+    if fields.get("confirmed") != "yes" or not settings.content_vk_autopost_enabled:
+        return RedirectResponse(base + "?error=publish_not_confirmed", status_code=303)
+    try:
+        if fields.get("mode") == "now":
+            when = datetime.now(timezone.utc) + timedelta(seconds=1)
+        elif fields.get("mode") == "scheduled":
+            when = datetime.fromisoformat(fields.get("when", "")).replace(tzinfo=MOSCOW)
+        else:
+            raise ValueError("Некорректное время")
+        schedule_media(db, settings, product_id, source_id, UUID(fields.get("connection_id", "")),
+                       fields.get("media_mode", ""), when, fields.get("message", ""),
+                       fields.get("source_digest", ""), fields.get("file_hash", ""))
+    except (ValueError, LookupError, OSError, TypeError, KeyError):
+        db.rollback()
+        return RedirectResponse(base + "?error=media_publish_failed", status_code=303)
+    return RedirectResponse(base + "?done=scheduled", status_code=303)
 
 
 @router.get("/studio/products/{product_id}/vk/wall", response_class=HTMLResponse)
