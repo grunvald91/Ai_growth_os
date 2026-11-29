@@ -7,7 +7,7 @@ from __future__ import annotations
 import html
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 from uuid import UUID
 
@@ -547,13 +547,13 @@ def review_history_html(product_id, result) -> str:
 
 
 def _seo_review_time(value: datetime | None) -> str:
-    """Display recorded timestamps with an explicit UTC offset."""
+    """Display recorded timestamps in Moscow time (UTC+03:00)."""
     if value is None:
         return "Не зафиксировано"
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
-    value = value.astimezone(timezone.utc)
-    return f'<time datetime="{esc(value.isoformat())}">{value.strftime("%d.%m.%Y %H:%M")} UTC</time>'
+    value = value.astimezone(timezone(timedelta(hours=3)))
+    return f'<time datetime="{esc(value.isoformat())}">{value.strftime("%d.%m.%Y %H:%M")} МСК</time>'
 
 
 def seo_progress_html(product_id, result, *, issues_only=False) -> str:
