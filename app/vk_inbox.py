@@ -1,12 +1,14 @@
 """On-demand VK inbox. Private message bodies stay in VK, not in Growth artifacts."""
 from datetime import datetime, timezone
 import asyncio
+import hashlib
 import json
 import secrets
 from uuid import UUID, uuid4
 
 from cryptography.fernet import InvalidToken
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 from app.models.domain import Product, ToolCall
 
 from app.comments.gateway import CommentGateway
@@ -17,6 +19,24 @@ PAGE_SIZE = 25
 MAX_OFFSET = 10000
 COMMUNITY_BATCH = 8
 COMMUNITY_TIMEOUT = 12
+
+
+class VKBusy(ValueError):
+    pass
+
+
+def lock_product(db, product_id):
+    """Avoid blocking the async event loop on another in-flight remote request."""
+    try:
+        product = db.scalar(select(Product).where(Product.id == product_id).with_for_update(nowait=True))
+    except OperationalError as exc:
+        if getattr(exc.orig, "sqlstate", None) == "55P03" or getattr(exc.orig, "pgcode", None) == "55P03":
+            db.rollback()
+            raise VKBusy("Компания обрабатывает другой запрос. Повторите позже.") from None
+        raise
+    if product is None:
+        raise LookupError("Компания не найдена")
+    return product
 
 
 def _positive(value):
@@ -51,6 +71,8 @@ def _message(item, peer_id):
         date = ""
     attachments = item.get("attachments")
     return {"text": item.get("text", "")[:16000], "date": date,
+            "message_id": item.get("id"), "conversation_message_id": item.get("conversation_message_id"),
+            "update_time": item.get("update_time"),
             "out": item.get("out") == 1, "has_attachments": bool(attachments),
             "has_forward": bool(item.get("fwd_messages") or item.get("reply_message"))}
 
@@ -194,15 +216,20 @@ async def history(db, settings, product_id, connection_id, peer_id, *, offset=0,
     return channel, [_message(item, peer_id) for item in items], total
 
 
+def history_revision(rows):
+    """Digest of the observed recent history, kept only in encrypted browser tickets."""
+    return hashlib.sha256(json.dumps(rows, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
 REPLY_TTL = 900
 MAX_REPLY = 4000
 
 
-def reply_ticket(settings, product_id, connection_id, peer_id, login, *, kind="vk_reply"):
+def reply_ticket(settings, product_id, connection_id, peer_id, login, *, kind="vk_reply", revision=None):
     if not login or not _positive(peer_id) or peer_id >= 2_000_000_000:
         raise ValueError("Ответ недоступен")
     payload = {"kind": kind, "product": str(product_id), "connection": str(connection_id),
-               "peer": peer_id, "login": login, "id": str(uuid4()),
+               "peer": peer_id, "login": login, "id": str(uuid4()), "revision": revision,
                "random_id": secrets.randbelow(2**31 - 1) + 1}
     store = VKStore(settings.products_root)
     with store.locked():
@@ -221,26 +248,28 @@ def _read_ticket(settings, ticket, product_id, connection_id, peer_id, login, *,
             raise ValueError("Подтверждение относится к другому диалогу")
         if type(value["random_id"]) is not int or not 0 < value["random_id"] < 2**31:
             raise ValueError("Некорректное подтверждение")
-        return UUID(value["id"]), value["random_id"]
+        revision = value.get("revision")
+        if revision is not None and (not isinstance(revision, str) or len(revision) != 64):
+            raise ValueError("Некорректная версия диалога")
+        return UUID(value["id"]), value["random_id"], revision
     except (InvalidToken, ValueError, TypeError, KeyError, AttributeError):
         raise ValueError("Подтверждение ответа недействительно или устарело") from None
 
 
-async def send_reply(db, settings, product_id, connection_id, peer_id, login, ticket, message, *, adapter=None):
+async def send_reply(db, settings, product_id, connection_id, peer_id, login, ticket, message, *, adapter=None, kind="vk_reply"):
     """One explicit owner action, one remote attempt; never save private message text."""
     if not isinstance(message, str) or not message.strip() or len(message) > MAX_REPLY:
         raise ValueError("Введите текст ответа до 4000 символов")
-    call_id, random_id = _read_ticket(settings, ticket, product_id, connection_id, peer_id, login)
-    if db.scalar(select(Product).where(Product.id == product_id).with_for_update()) is None:
-        raise LookupError("Компания не найдена")
+    call_id, random_id, revision = _read_ticket(settings, ticket, product_id, connection_id, peer_id, login, kind=kind)
+    lock_product(db, product_id)
     existing = db.get(ToolCall, call_id)
     if existing:
         if existing.product_id != product_id or existing.tool_name != "vk_inbox" or existing.operation != "reply":
             raise ValueError("Недействительное подтверждение")
-        return "sent" if existing.status == "executed" else "unknown"
+        return {"executed": "sent", "rejected": "rejected"}.get(existing.status, "unknown")
     channel, adapter, token = await _context(db, settings, product_id, connection_id, adapter)
     conversation = await _conversation(channel, adapter, token, peer_id)
-    if (conversation.get("can_write") or {}).get("allowed") is not True:
+    if not isinstance(conversation.get("can_write"), dict) or conversation["can_write"].get("allowed") is not True:
         raise ValueError("VK не подтвердил возможность ответа клиенту")
     # Reserve before remote mutation. Crash/timeout must not resend this ticket.
     # Store only operational metadata, no text, token or client VK ID.
@@ -249,10 +278,21 @@ async def send_reply(db, settings, product_id, connection_id, peer_id, login, ti
                    request_data={"connection_id": str(connection_id)})
     db.add(row)
     db.commit()
+    attempted = False
     try:
         # Recheck under the same company lock used by disconnection and rotation.
-        db.scalar(select(Product).where(Product.id == product_id).with_for_update())
+        lock_product(db, product_id)
         channel, adapter, token = await _context(db, settings, product_id, connection_id, adapter)
+        conversation = await _conversation(channel, adapter, token, peer_id)
+        if not isinstance(conversation.get("can_write"), dict) or conversation["can_write"].get("allowed") is not True:
+            raise ValueError("VK больше не разрешает ответ")
+        if revision is not None:
+            response = await adapter.call("messages.getHistory", token, group_id=int(channel.account_id),
+                                          peer_id=peer_id, count=PAGE_SIZE, offset=0)
+            items, _ = _page(response)
+            if history_revision([_message(item, peer_id) for item in items]) != revision:
+                raise ValueError("Переписка изменилась; откройте диалог заново")
+        attempted = True
         result = await adapter.call("messages.send", token, group_id=int(channel.account_id),
                                     peer_id=peer_id, random_id=random_id, message=message.strip())
         if not _positive(result):
@@ -266,6 +306,6 @@ async def send_reply(db, settings, product_id, connection_id, peer_id, login, ti
         db.rollback()
         row = db.get(ToolCall, call_id)
         if row and row.status != "executed":
-            row.status = "delivery_unknown"
+            row.status = "delivery_unknown" if attempted else "rejected"
             db.commit()
-        return "unknown"
+        return "unknown" if attempted else "rejected"
