@@ -1275,8 +1275,10 @@ async def vk_disconnect(product_id: UUID, request: Request,
         Publication.product_id == product_id, Publication.channel == "vk",
         Publication.status == "scheduled").with_for_update()):
         pub.status = "cancelled"
+    if comment_id:
+        store.forget(comment_id)
     db.commit()
-    for connection_id in [row.id for row in retired] + ([comment_id] if comment_id else []):
+    for connection_id in [row.id for row in retired]:
         try:
             store.forget(connection_id)
         except OSError:
