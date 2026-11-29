@@ -82,15 +82,15 @@ def file_hash(path, *, video):
 
 def schedule_media(db, settings, product_id, source_id, connection_id, mode, when, text,
                    expected_digest, expected_file_hash):
-    from app.social_vk import connected, schedule
+    from app.social_vk import already_scheduled, connected, schedule
     from app.content.vk_photo_upload import prepared_image
     now = datetime.now(timezone.utc)
     if not when.tzinfo or not now - timedelta(seconds=10) <= when <= now + timedelta(days=90):
         raise ValueError("Некорректное время отправки")
     if db.scalar(select(Product).where(Product.id == product_id).with_for_update()) is None:
         raise LookupError("Компания не найдена")
-    channel = connected(db, product_id)
-    if not channel or str(channel.id) != str(connection_id):
+    channel = connected(db, product_id, connection_id)
+    if not channel:
         raise ValueError("Выбранное подключение изменилось")
     source = db.scalar(select(Artifact).where(Artifact.id == source_id,
                        Artifact.product_id == product_id).with_for_update().execution_options(populate_existing=True))
@@ -105,7 +105,8 @@ def schedule_media(db, settings, product_id, source_id, connection_id, mode, whe
             actual = file_hash(pair[1], video=False) if pair else ""
             if actual != expected_file_hash:
                 raise ValueError("Изображение изменилось")
-            return schedule(db, product_id, source.id, when, products_root=settings.products_root)
+            return schedule(db, product_id, source.id, when, products_root=settings.products_root,
+                            connection_id=channel.id)
         # Do not omit existing attachments when reusing a post from another channel.
         if value.get("image_artifact_id") or value.get("image_model", "none") != "none" or value.get("attachments"):
             raise ValueError("Сначала подготовьте версию поста VK с вложениями")
@@ -126,10 +127,7 @@ def schedule_media(db, settings, product_id, source_id, connection_id, mode, whe
         if not deadline.tzinfo or deadline <= when:
             raise ValueError("Срок ключа истечёт до отправки")
     # Same artifact and destination must not be published twice by repeated clicks.
-    existing = db.scalar(select(Publication.id).where(
-        Publication.product_id == product_id, Publication.artifact_id == source.id,
-        Publication.channel == "vk", Publication.status.notin_(["cancelled", "failed_before_send"])).limit(1))
-    if existing:
+    if already_scheduled(db, product_id, source.id, channel.account_id):
         raise ValueError("Материал уже поставлен в очередь или опубликован")
     pub = Publication(product_id=product_id, artifact_id=source.id, channel="vk",
                       status="scheduled", scheduled_at=when.astimezone(timezone.utc))
@@ -185,8 +183,10 @@ async def upload(adapter, token, group, mode, path, data, *, client=None):
     if digest != data["media_sha256"]:
         raise ValueError("Медиафайл изменился")
     # Read the verified snapshot before contacting VK; cap memory per worker.
-    blob = path.read_bytes()
-    if len(blob) > (MAX_VIDEO if is_video else 10 * 1024 * 1024) or hashlib.sha256(blob).hexdigest() != digest:
+    limit = MAX_VIDEO if is_video else 10 * 1024 * 1024
+    with path.open("rb") as reader:
+        blob = reader.read(limit + 1)
+    if len(blob) > limit or hashlib.sha256(blob).hexdigest() != digest:
         raise ValueError("Медиафайл изменился")
     if is_video:
         init = await adapter.call("video.save", token, group_id=int(group),
