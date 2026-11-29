@@ -31,7 +31,7 @@ from app.voice.dictionary import SLUG
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
 ASSETS = Path(__file__).parent / "dispatcher_assets"
-ASSET_VERSION = "34"
+ASSET_VERSION = "35"
 MAX_BODY_BYTES = 1_000_000  # same guard as the Studio forms
 
 
@@ -314,6 +314,29 @@ def dispatch_state(product_id: UUID, request: Request, db: Session = Depends(get
                    settings: Settings = Depends(get_settings)):
     product = _owner_product(db, product_id)
     return JSONResponse(_state(db, product, settings, request), headers={"Cache-Control": "no-store"})
+
+
+@router.get("/studio/products/{product_id}/dispatch/mail-drafts")
+async def dispatch_mail_drafts(product_id: UUID, campaign_id: str, request_id: str, request: Request,
+                               db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    from app.dispatcher.mail_drafts import read_drafts, DraftRequest
+    product = _owner_product(db, product_id)
+    try:
+        params = DraftRequest(campaign_id=campaign_id, request_id=request_id)
+    except ValidationError:
+        raise HTTPException(422, "Неверное поручение") from None
+    result = await read_drafts(_context(db, product, settings, request), params)
+    return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
+
+
+@router.post("/studio/products/{product_id}/dispatch/mail-drafts/edit")
+async def dispatch_mail_draft_edit(product_id: UUID, request: Request,
+                                   db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    from app.dispatcher.mail_drafts import save_draft, DraftEdit
+    product = _owner_product(db, product_id)
+    body = await _json(request, DraftEdit)
+    result = await save_draft(_context(db, product, settings, request), body)
+    return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
 
 
 @router.post("/studio/products/{product_id}/dispatch/messages")
