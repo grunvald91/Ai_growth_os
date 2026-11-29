@@ -183,3 +183,5 @@ try{
 
 // Mail uses the same real dispatcher renderer and existing browser CI job.
 await import("./mail-lifecycle-smoke.mjs");
+
+await import("./booking-lifecycle-smoke.mjs");
