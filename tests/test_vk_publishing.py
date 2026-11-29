@@ -691,7 +691,7 @@ async def test_vk_one_click_numeric_community_oauth_is_state_and_tenant_bound(tm
     assert query["client_id"] == ["1234567"]
     assert query["group_ids"] == ["123456"]
     assert query["response_type"] == ["code"]
-    assert query["scope"] == [str(262144 | 8192 | 4096 | 4)]
+    assert query["scope"] == [str(262144 | 8192 | 4096 | 4 | 64)]
     assert query["redirect_uri"] == [community_oauth_redirect(settings)]
     assert "very-secret-app-key" not in url
     assert product_id not in cookie
