@@ -157,7 +157,7 @@ class VideoSettings(_Params):
     profile: Literal["configured", "gemini_ru", "speechify", "fish", "grok"] = "gemini_ru"
     image_model: Literal["gemini-3.1-flash-image", "gpt-image-2.5-sunburst"] = "gemini-3.1-flash-image"
     visual_review: bool = False
-    science_mode: Literal["general", "auto", "scientific"] = "auto"
+    science_mode: Literal["general", "auto", "scientific"] = Field(default="general", description="Научная проверка только по явной просьбе владельца: scientific; иначе general. auto совместим со старыми клиентами, но не включает проверку.")
     max_api_calls: Literal[19, 25, 34, 45] | None = None
     @field_validator("max_api_calls", mode="before")
     @classmethod
