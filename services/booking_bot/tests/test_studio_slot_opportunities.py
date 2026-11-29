@@ -155,3 +155,32 @@ class StudioSlotOpportunitiesTest(unittest.IsolatedAsyncioTestCase):
             result = self.client.get("/internal/studio/booking-options",
                                      params={**params, **changes}, headers={"X-Studio-Key": SECRET})
             self.assertEqual(result.status_code, expected, result.text)
+
+
+    async def test_vk_offer_status_is_scoped_and_contains_no_customer_data(self):
+        from database.models import Booking, VKBookingAttribution
+        digest = "a" * 64
+        async with self.sessions() as db:
+            client = User(telegram_id=912, full_name="PRIVATE CUSTOMER", phone="+79990001122")
+            db.add(client)
+            await db.flush()
+            booking = Booking(business_id=self.business_id, client_id=client.id,
+                service_id=self.service_id, booking_date=date.today()+timedelta(days=1),
+                booking_time=time(11,30), status="pending_prepayment", notify_token="private-token")
+            db.add(booking)
+            await db.flush()
+            db.add(VKBookingAttribution(offer_digest=digest, business_id=self.business_id,
+                                       booking_id=booking.id, notify_vk=True))
+            await db.commit()
+        params = {"business_id":self.business_id, "user_id":self.owner_id, "offer_digest":digest}
+        response = self.client.get("/internal/studio/vk-booking-status", params=params,
+                                   headers={"X-Studio-Key":SECRET})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {"business_id":self.business_id,
+                                          "state":"pending_prepayment", "notify":True})
+        response = self.client.get("/internal/studio/vk-booking-status",
+            params={**params,"user_id":999999}, headers={"X-Studio-Key":SECRET})
+        self.assertEqual(response.status_code, 403)
+        response = self.client.get("/internal/studio/vk-booking-status",
+            params={**params,"offer_digest":"b"*64}, headers={"X-Studio-Key":SECRET})
+        self.assertEqual(response.json()["state"], "not_redeemed")
