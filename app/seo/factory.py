@@ -63,6 +63,7 @@ def failure_details(exc: Exception) -> dict:
     if isinstance(exc, PlanError):
         message = str(exc)
         plan_issue = (
+            "duplicate_plan_item_id" if message.startswith("Duplicate plan item id") else
             "unknown_cluster" if message.startswith("Unknown cluster") else
             "cluster_stage_intent_mismatch" if message.startswith("Stage or intent") else
             "query_not_in_collected_clusters" if message.startswith("Primary query of") else
@@ -234,15 +235,26 @@ async def _execute(db, settings, task_id, product_id, focus, provider, client, h
         landing_artifact = store_landing_opportunities(
             db, product_id, task_id, core, products_root=settings.products_root)
     landing_count = len(LandingOpportunities.model_validate_json(landing_artifact.content).candidates)
+    prefs = editorial_preferences(
+        db, product_id,
+        default_publications_per_day=settings.seo_publications_per_day,
+        default_articles_per_day=settings.seo_articles_per_day)
     plan = db.scalar(select(Artifact).where(Artifact.task_id == task_id, Artifact.kind == PLAN_KIND))
     if plan is None:
         record_stage(db, product_id, task_id, "build_plan")
+        missing_days = None
+        if settings.seo_reserve_enabled:
+            from app.seo.reserve import coverage
+            missing_days = coverage(db, product_id, timezone_name=prefs.timezone_name,
+                                    daily_limit=prefs.publications_per_day).missing_pipeline_days
         plan = await plan_content(db, llm, privacy, product_id, core, products_root=settings.products_root,
-                                  model=settings.llm_model, factory_task_id=task_id, horizon_days=horizon_days)
+                                  model=settings.llm_model, factory_task_id=task_id, horizon_days=horizon_days,
+                                  reserve_missing_days=missing_days)
     require_enabled(db, product_id)
     # All supported topics of the selected weekly or monthly plan are queued.
     all_items = SeoContentPlan.model_validate_json(plan.content).items
     record_stage(db, product_id, task_id, "queue_articles")
+    # Re-read settings after inference: the owner may have changed them.
     prefs = editorial_preferences(
         db, product_id,
         default_publications_per_day=settings.seo_publications_per_day,

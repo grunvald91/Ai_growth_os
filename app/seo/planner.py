@@ -84,7 +84,10 @@ PLAN_PROMPT = (
     "Plan across the requested 7/30-day horizon from relevant real clusters, "
     "covering awareness, consideration and decision where supported. Prefer at least "
     "one distinct, useful and source-backed article per day when enough relevant "
-    "real search queries exist. The goal is a continuous daily publishing calendar, "
+    "real search queries exist. If reserve_missing_days is supplied, cover those "
+    "uncovered dates too: today's missing publication is separate from the next seven "
+    "full days. Aim for target_article_count distinct topics only when relevant evidence "
+    "supports them. The goal is a continuous daily publishing calendar, "
     "not an article quota: if evidence is insufficient, return fewer articles, "
     "never invent or duplicate topics just to fill a day. "
     "A page has ONE buyer, ONE search intent and a useful distinct "
@@ -163,7 +166,11 @@ def validate_plan(plan: SeoContentPlan, core: SemanticCore, taken: frozenset[str
                   unavailable_offer_families: tuple[str, ...] = ()) -> None:
     clusters = {c.id: c for c in core.clusters}
     seen_queries: set[str] = set(taken)
+    seen_ids: set[str] = set()
     for item in plan.items:
+        if item.id in seen_ids:
+            raise PlanError(f"Duplicate plan item id: {item.id}")
+        seen_ids.add(item.id)
         members: set[str] = set()
         for cluster_id in item.cluster_ids:
             cluster = clusters.get(cluster_id)
@@ -362,7 +369,8 @@ async def plan_seeds(db: Session, llm: LLMService, privacy: PrivacyGateway, prod
 
 async def plan_content(db: Session, llm: LLMService, privacy: PrivacyGateway, product_id: UUID, core: SemanticCore, *,
                        products_root: Path, model: str, factory_task_id: UUID | None = None,
-                       horizon_days: int = 7) -> Artifact:
+                       horizon_days: int = 7,
+                       reserve_missing_days: tuple[str, ...] | None = None) -> Artifact:
     product = db.get(Product, product_id)
     if product is None:
         raise LookupError("Product not found")
@@ -376,6 +384,9 @@ async def plan_content(db: Session, llm: LLMService, privacy: PrivacyGateway, pr
     payload = {
         "company": company,
         "planning_horizon_days": horizon_days,
+        **({"reserve_missing_days": list(reserve_missing_days),
+            "target_article_count": max(horizon_days, len(reserve_missing_days))}
+           if reserve_missing_days is not None else {}),
         "clusters": [{"id": c.id, "intent": c.intent, "stage": c.stage, "engines": c.engines,
                       "queries": c.queries} for c in clusters],
     }

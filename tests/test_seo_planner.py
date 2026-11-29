@@ -360,3 +360,21 @@ def test_cluster_binding_rejects_invented_or_ambiguous_evidence():
     source.clusters[1].queries.append(item()["primary_query"])
     with pytest.raises(PlanError, match="differs from cluster"):
         bind_plan_classification({"items": [item(cluster_ids=["c001", "c002"])]}, source)
+
+
+def test_plan_rejects_duplicate_item_id_even_for_distinct_queries():
+    with pytest.raises(PlanError, match="Duplicate plan item id"):
+        validate_plan(plan(item(), c002_item() | {"id": "a001"}), core())
+
+
+@pytest.mark.asyncio
+async def test_reserve_plan_requests_today_plus_seven_without_inventing_topics(db, product, tmp_path):
+    missing = tuple(f"2026-12-{d:02d}" for d in range(1, 9))
+    provider = Provider({"items": [item()]})
+    artifact = await plan_content(db, service(provider), PrivacyGateway(), product.id, core(),
+                                  products_root=tmp_path / "products", model="fake",
+                                  reserve_missing_days=missing)
+    payload = json.loads(provider.requests[0].messages[0].content)
+    assert payload["target_article_count"] == 8
+    assert payload["reserve_missing_days"] == list(missing)
+    assert len(SeoContentPlan.model_validate_json(artifact.content).items) == 1

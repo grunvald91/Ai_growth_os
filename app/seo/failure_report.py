@@ -116,7 +116,7 @@ def latest_planning_failure(db: Session, product_id: UUID) -> dict | None:
             "invalid_data_or_configuration", "internal_exception",
             "search_upstream_failures", "search_invalid_responses",
             "search_no_suggestions", "no_search_suggestions", "search_no_queries"},
-        "plan_issue": {"unknown_cluster", "cluster_stage_intent_mismatch",
+        "plan_issue": {"duplicate_plan_item_id", "unknown_cluster", "cluster_stage_intent_mismatch",
             "query_not_in_collected_clusters", "duplicate_or_previously_written_query",
             "no_fresh_clusters", "empty_company_profile", "other_plan_validation"},
     }

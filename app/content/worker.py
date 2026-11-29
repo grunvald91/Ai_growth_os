@@ -80,7 +80,12 @@ async def run_content_once(session_factory, settings, *, seo_only: bool | None =
             last_transient_retry.is_(None),
             last_transient_retry <= retry_ready,
         ))
-        task = db.scalar(query.order_by(Task.priority.desc(), Task.created_at, Task.id).limit(1))
+        # In the dedicated SEO lane, prepare the earliest publication first.
+        # Future due dates never prevent early generation; unscheduled legacy
+        # jobs remain immediately eligible. Other content keeps its old order.
+        order = (Task.due_at.asc().nulls_first(), Task.priority.desc(), Task.created_at, Task.id) if seo_only is True else (
+            Task.priority.desc(), Task.created_at, Task.id)
+        task = db.scalar(query.order_by(*order).limit(1))
         if task is None:
             return 0
         task_id, agent, product_id = task.id, task.assigned_agent, task.product_id

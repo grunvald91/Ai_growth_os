@@ -94,3 +94,32 @@ async def test_failure_in_one_phase_does_not_stop_other_seo_work(env, monkeypatc
     monkeypatch.setattr(worker, "run_content_once", articles)
     monkeypatch.setattr(factory_module, "run_factory_once", planning)
     assert await team._seo_generation_once(settings, first=0) == (1, 2)
+
+
+@pytest.mark.asyncio
+async def test_seo_worker_prepares_earliest_publication_before_older_future_job(env, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    factory, settings, product_id = env
+    ran = []
+
+    class Fake:
+        async def run(self, data):
+            ran.append(data.topic)
+            return SimpleNamespace(status="failed", artifact_ids=[])
+
+    monkeypatch.setattr(worker, "build_article_production", lambda *a, **kw: Fake())
+    brief = dict(plan_item_id="a009", primary_query="запись клиентов", stage="awareness",
+                 intent="informational", reader_problem="Мастер теряет клиентов.",
+                 ai_questions=["как вести запись"], next_step="Онлайн-запись")
+    now = datetime.now(timezone.utc)
+    with factory() as db:
+        for topic, due, priority in (("Future", now + timedelta(days=5), 200),
+                                     ("Today", now, 100)):
+            task = seo_task(db, product_id, topic, TaskStatus.QUEUED)
+            task.due_at, task.priority = due, priority
+            db.scalar(select(Artifact).where(Artifact.task_id == task.id)).content = (
+                ArticleProductionInput(product_id=product_id, topic=topic, channel="own_site",
+                                       light=True, seo_brief=brief).model_dump_json())
+        db.commit()
+    assert await worker.run_content_once(factory, settings, seo_only=True) == 1
+    assert ran == ["Today"]
