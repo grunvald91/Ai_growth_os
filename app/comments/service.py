@@ -270,10 +270,10 @@ class CommentService:
             self.db.add(ToolCall(product_id=product_id, tool_name="comment_gateway", operation="disconnect",
                 status="executed", request_data={"platform": platform, "channel_id": str(channel.id)}, executed_at=now()))
             if commit:
-                self.db.commit()
                 self.secrets.delete(channel.id)
+                self.db.commit()
             else:
-                # Caller must delete credentials after its enclosing commit.
+                # Caller must remove the stable channel credential before releasing the company lock.
                 self.db.flush()
             return channel.id
         return None
