@@ -288,7 +288,7 @@ def vk_page(product_id: UUID, request: Request, done: str = "", error: str = "",
   <label class="sg-field"><span>Ссылка на сообщество ВКонтакте <a id="sg-vk-oauth-group-link" target="_blank" rel="noopener noreferrer" hidden>Открыть указанное сообщество</a></span>
    <input id="sg-vk-oauth-community-link" type="text" name="community_link" maxlength="255" autocomplete="url"
      placeholder="https://vk.com/my_community" required></label>
-  <button class="btn primary" type="submit">{"Проверить вход по ссылке" if pilot_mode else "Подключить по ссылке через VK"}</button>
+  <button class="btn primary" type="submit">{"Проверить вход ВКонтакте" if pilot_mode else "Подключить по ссылке через VK"}</button>
   <p class="sg-footnote">Вы перейдёте во ВКонтакте, чтобы подтвердить доступ ServGo.
   Ключи копировать не требуется. Подключение станет активным только после проверки прав.
   {"Пробный режим: совместимость с вашим VK-приложением ещё не подтверждена." if pilot_mode else ""}{settings_link if pilot_mode else ""}</p>
@@ -387,7 +387,7 @@ async def vk_group_discover(product_id: UUID, request: Request,
             f"/studio/products/{product_id}/vk?error=group_oauth_input", status_code=303)
     response = RedirectResponse(url, status_code=303,
         headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
-    response.set_cookie(GROUP_OAUTH_COOKIE, cookie, max_age=600, path=GROUP_OAUTH_PATH,
+    response.set_cookie(OAUTH_COOKIE, cookie, max_age=600, path=OAUTH_PATH,
                         secure=settings.app_env.casefold() in {"prod", "production"},
                         httponly=True, samesite="lax")
     return response
@@ -457,20 +457,8 @@ async def vk_group_callback(request: Request, state: str = "", code: str = "",
                             error: str = "", db: Session = Depends(get_db),
                             settings=Depends(get_settings)):
     try:
-        cookie = request.cookies.get(GROUP_OAUTH_COOKIE)
-        try:
-            discovery = read_admin_group_discovery(settings, cookie, state)
-        except ValueError:
-            discovery = None
-        if discovery is not None:
-            product = _check_discovery_owner(db, settings, request, discovery)
-            if error:
-                raise ValueError("Подключение отменено во ВКонтакте")
-            groups = await list_admin_communities(settings, discovery, code)
-            response = _group_picker_page(product, groups)
-            response.delete_cookie(GROUP_OAUTH_COOKIE, path=GROUP_OAUTH_PATH)
-            return response
-        payload = read_community_oauth_cookie(settings, cookie, state)
+        payload = read_community_oauth_cookie(
+            settings, request.cookies.get(GROUP_OAUTH_COOKIE), state)
         if (payload.get("owner_login") is not None
                 and payload["owner_login"] != getattr(request.state, "studio_login", None)):
             raise ValueError("Войдите в ServGo под тем же аккаунтом, с которого начали подключение")
@@ -610,7 +598,20 @@ async def vk_callback(request: Request, state: str = "", code: str = "", device_
                       settings=Depends(get_settings)):
     # Even an admin's OAuth callback must retain the original business scope.
     try:
-        data = read_oauth_cookie(settings, request.cookies.get(OAUTH_COOKIE), state)
+        cookie = request.cookies.get(OAUTH_COOKIE)
+        try:
+            discovery = read_admin_group_discovery(settings, cookie, state)
+        except ValueError:
+            discovery = None
+        if discovery is not None:
+            product = _check_discovery_owner(db, settings, request, discovery)
+            if error:
+                raise ValueError("Подключение отменено во ВКонтакте")
+            groups = await list_admin_communities(settings, discovery, code, device_id)
+            response = _group_picker_page(product, groups)
+            response.delete_cookie(OAUTH_COOKIE, path=OAUTH_PATH)
+            return response
+        data = read_oauth_cookie(settings, cookie, state)
         if data.get("owner_login") is not None and data["owner_login"] != getattr(request.state, "studio_login", None):
             raise ValueError("Вы вошли под другим аккаунтом ServGo. Начните подключение VK заново")
         scope = getattr(request.state, "studio_product_ids", None)
