@@ -1,5 +1,12 @@
 """On-demand VK inbox. Private message bodies stay in VK, not in Growth artifacts."""
 from datetime import datetime, timezone
+import json
+import secrets
+from uuid import UUID, uuid4
+
+from cryptography.fernet import InvalidToken
+from sqlalchemy import select
+from app.models.domain import Product, ToolCall
 
 from app.comments.gateway import CommentGateway
 from app.comments.vk import VKAdapter
@@ -95,11 +102,9 @@ async def conversations(db, settings, product_id, connection_id, *, offset=0, ad
     return channel, rows, total
 
 
-async def history(db, settings, product_id, connection_id, peer_id, *, offset=0, adapter=None):
-    _offset(offset)
+async def _conversation(channel, adapter, token, peer_id):
     if not _positive(peer_id) or peer_id >= 2_000_000_000:
         raise LookupError("Диалог не найден")
-    channel, adapter, token = await _context(db, settings, product_id, connection_id, adapter)
     # A typed peer ID alone never authorizes a conversation lookup.
     result = await adapter.call("messages.getConversationsById", token,
                                 group_id=int(channel.account_id), peer_ids=str(peer_id))
@@ -109,7 +114,91 @@ async def history(db, settings, product_id, connection_id, peer_id, *, offset=0,
     peer = items[0].get("peer")
     if not isinstance(peer, dict) or peer.get("id") != peer_id or peer.get("type") != "user":
         raise LookupError("Диалог не найден")
+    return items[0]
+
+
+async def history(db, settings, product_id, connection_id, peer_id, *, offset=0, adapter=None):
+    _offset(offset)
+    channel, adapter, token = await _context(db, settings, product_id, connection_id, adapter)
+    await _conversation(channel, adapter, token, peer_id)
     result = await adapter.call("messages.getHistory", token, group_id=int(channel.account_id),
                                 peer_id=peer_id, count=PAGE_SIZE, offset=offset)
     items, total = _page(result)
     return channel, [_message(item, peer_id) for item in items], total
+
+
+REPLY_TTL = 900
+MAX_REPLY = 4000
+
+
+def reply_ticket(settings, product_id, connection_id, peer_id, login):
+    if not login or not _positive(peer_id) or peer_id >= 2_000_000_000:
+        raise ValueError("Ответ недоступен")
+    payload = {"kind": "vk_reply", "product": str(product_id), "connection": str(connection_id),
+               "peer": peer_id, "login": login, "id": str(uuid4()),
+               "random_id": secrets.randbelow(2**31 - 1) + 1}
+    store = VKStore(settings.products_root)
+    with store.locked():
+        return store.cipher().encrypt(json.dumps(payload).encode()).decode()
+
+
+def _read_ticket(settings, ticket, product_id, connection_id, peer_id, login):
+    if not isinstance(ticket, str) or not 0 < len(ticket) <= 4096 or not login:
+        raise ValueError("Подтверждение ответа недействительно")
+    store = VKStore(settings.products_root)
+    try:
+        with store.locked():
+            value = json.loads(store.cipher().decrypt(ticket.encode(), ttl=REPLY_TTL))
+        if (value["kind"], value["product"], value["connection"], value["peer"], value["login"]) != (
+                "vk_reply", str(product_id), str(connection_id), peer_id, login):
+            raise ValueError("Подтверждение относится к другому диалогу")
+        if type(value["random_id"]) is not int or not 0 < value["random_id"] < 2**31:
+            raise ValueError("Некорректное подтверждение")
+        return UUID(value["id"]), value["random_id"]
+    except (InvalidToken, ValueError, TypeError, KeyError, AttributeError):
+        raise ValueError("Подтверждение ответа недействительно или устарело") from None
+
+
+async def send_reply(db, settings, product_id, connection_id, peer_id, login, ticket, message, *, adapter=None):
+    """One explicit owner action, one remote attempt; never save private message text."""
+    if not isinstance(message, str) or not message.strip() or len(message) > MAX_REPLY:
+        raise ValueError("Введите текст ответа до 4000 символов")
+    call_id, random_id = _read_ticket(settings, ticket, product_id, connection_id, peer_id, login)
+    if db.scalar(select(Product).where(Product.id == product_id).with_for_update()) is None:
+        raise LookupError("Компания не найдена")
+    existing = db.get(ToolCall, call_id)
+    if existing:
+        if existing.product_id != product_id or existing.tool_name != "vk_inbox" or existing.operation != "reply":
+            raise ValueError("Недействительное подтверждение")
+        return "sent" if existing.status == "executed" else "unknown"
+    channel, adapter, token = await _context(db, settings, product_id, connection_id, adapter)
+    conversation = await _conversation(channel, adapter, token, peer_id)
+    if (conversation.get("can_write") or {}).get("allowed") is not True:
+        raise ValueError("VK не подтвердил возможность ответа клиенту")
+    # Reserve before remote mutation. Crash/timeout must not resend this ticket.
+    # Store only operational metadata, no text, token or client VK ID.
+    row = ToolCall(id=call_id, product_id=product_id, tool_name="vk_inbox",
+                   operation="reply", status="sending",
+                   request_data={"connection_id": str(connection_id)})
+    db.add(row)
+    db.commit()
+    try:
+        # Recheck under the same company lock used by disconnection and rotation.
+        db.scalar(select(Product).where(Product.id == product_id).with_for_update())
+        channel, adapter, token = await _context(db, settings, product_id, connection_id, adapter)
+        result = await adapter.call("messages.send", token, group_id=int(channel.account_id),
+                                    peer_id=peer_id, random_id=random_id, message=message.strip())
+        if not _positive(result):
+            raise ValueError("VK не подтвердил отправку")
+        row.status = "executed"
+        row.executed_at = datetime.now(timezone.utc)
+        db.commit()
+        return "sent"
+    except Exception:
+        # Only a positive acknowledgement is proof of sending. Do not retry blindly.
+        db.rollback()
+        row = db.get(ToolCall, call_id)
+        if row and row.status != "executed":
+            row.status = "delivery_unknown"
+            db.commit()
+        return "unknown"
