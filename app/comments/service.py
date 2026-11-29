@@ -259,7 +259,7 @@ class CommentService:
             raise ValueError("Instagram-аккаунт уже подключён к другой компании") from None
         return channel
 
-    def disconnect(self, product_id, platform):
+    def disconnect(self, product_id, platform, *, commit=True):
         self.product(product_id, lock=True)
         channel = self.channel(product_id, platform, lock=True)
         if channel:
@@ -267,10 +267,16 @@ class CommentService:
                 raise ValueError("Дождитесь завершения отправки")
             channel.status = "disconnected"
             channel.revision += 1
-            self.secrets.delete(channel.id)
             self.db.add(ToolCall(product_id=product_id, tool_name="comment_gateway", operation="disconnect",
                 status="executed", request_data={"platform": platform, "channel_id": str(channel.id)}, executed_at=now()))
-            self.db.commit()
+            if commit:
+                self.db.commit()
+                self.secrets.delete(channel.id)
+            else:
+                # Caller must delete credentials after its enclosing commit.
+                self.db.flush()
+            return channel.id
+        return None
 
     async def sync(self, product_id, platform, *, background=False):
         """Import a bounded batch. Background mode requires business opt-in and is read-only."""
