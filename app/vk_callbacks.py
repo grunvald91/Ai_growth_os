@@ -202,7 +202,9 @@ def verified_event(db, settings, product_id, connection_id, payload):
     if event == MESSAGE_EVENT:
         if not state.get("messages_ready"):
             return "ok"
-        # Only a change notification. Never store payload, customer identity or text.
+        # Optional FAQ queue stores only encrypted routing metadata, never text.
+        from app.vk_auto_faq import enqueue
+        enqueue(db, settings, product_id, current, payload)
         # Bounded deduplication avoids extra refreshes on VK callback retries.
         event_id = payload.get("event_id")
         recent = state.get("recent_message_events") or []
@@ -210,6 +212,7 @@ def verified_event(db, settings, product_id, connection_id, payload):
             import hashlib
             key = hashlib.sha256(event_id.encode()).hexdigest()
             if key in recent:
+                db.commit()
                 return "ok"
             recent = [*recent[-63:], key]
         state = {**state, "message_revision": secrets.token_hex(16),
