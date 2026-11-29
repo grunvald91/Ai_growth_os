@@ -325,6 +325,9 @@ function BookingPageInner() {
 
   const preselectedServiceId = searchParams.get('service') ? Number(searchParams.get('service')) : null
   const preselectedEmployeeId = searchParams.get('employee') ? Number(searchParams.get('employee')) : null
+  const offeredDay = searchParams.get('date') || ''
+  const offeredTime = searchParams.get('time') || ''
+  const offeredSlotRef = useRef<{ key: string; time: string } | null>(null)
   const seoRefCandidate = searchParams.get('seo_ref')
   const seoRef = seoRefCandidate && /^[A-Za-z0-9_.-]{1,512}$/.test(seoRefCandidate)
     ? seoRefCandidate : undefined
@@ -498,6 +501,7 @@ function BookingPageInner() {
     setSelectedServices([])
     setSelectedResource(null)
     setAnyResource(false)
+    offeredSlotRef.current = null
     setSelectedDate(null)
     setSelectedTime(null)
     setSlots([])
@@ -534,10 +538,31 @@ function BookingPageInner() {
         setSelectedResource(entry.resource)
         setAnyResource(false)
         setScreen(entry.step)
+        // An invitation is only a preference, never a reservation.
+        if (entry.services.length === 1 && entry.services[0].id === preselectedServiceId &&
+            entry.resource && entry.resource.id === preselectedEmployeeId &&
+            /^\d{4}-\d{2}-\d{2}$/.test(offeredDay) &&
+            /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(offeredTime)) {
+          const [year, monthNumber, day] = offeredDay.split('-').map(Number)
+          const parsed = new Date(year, monthNumber - 1, day)
+          const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow',
+            year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+          const max = new Date(today + 'T12:00:00')
+          max.setDate(max.getDate() + 90)
+          if (dateKey(parsed) === offeredDay && offeredDay >= today && offeredDay <= dateKey(max)) {
+            const duration = entry.services[0].duration_minutes ?? 30
+            offeredSlotRef.current = {
+              key: `${offeredDay}|${entry.services[0].id}|${entry.resource.id}|${duration}`, time: offeredTime,
+            }
+            setSelectedDate(offeredDay)
+            setMonth(new Date(year, monthNumber - 1, 1))
+            setScreen('calendar')
+          }
+        }
       })
       .catch(() => { if (!cancelled) setLoadError(true) })
     return () => { cancelled = true }
-  }, [businessId, preselectedServiceId, preselectedEmployeeId])
+  }, [businessId, preselectedServiceId, preselectedEmployeeId, offeredDay, offeredTime])
 
   // Total duration
   const totalDuration = useMemo(() => {
@@ -565,9 +590,16 @@ function BookingPageInner() {
         if (stale) return
         setSlots(list)
         setSlotsKey(key)
-        setSelectedTime((t) => (t && !list.includes(t) ? null : t))
+        const offer = offeredSlotRef.current
+        if (offer && offer.key === key) {
+          offeredSlotRef.current = null
+          setSelectedTime(list.includes(offer.time) ? offer.time : null)
+          if (!list.includes(offer.time)) setToast('Предложенное время уже недоступно. Выберите другое.')
+        } else {
+          setSelectedTime((t) => (t && !list.includes(t) ? null : t))
+        }
       })
-      .catch(() => { if (!stale) { setSlots([]); setSlotsKey(key) } })
+      .catch(() => { if (!stale) { offeredSlotRef.current = null; setSlots([]); setSlotsKey(key); setSelectedTime(null) } })
       .finally(() => { if (!stale) setLoadingSlots(false) })
     return () => { stale = true }
   }, [businessId, selectedDate, selectedServices, selectedResource, totalDuration])
@@ -827,7 +859,7 @@ function BookingPageInner() {
 
   // Submit
   const handleSubmit = async () => {
-    if (!selectedDate || !selectedTime || !businessId) return
+    if (!selectedDate || !selectedTime || !businessId || !slotsReady || !slots.includes(selectedTime)) return
 
     // Валидация контактов: подсветить пустые поля и сфокусировать первое
     const errs: { name?: boolean; phone?: boolean; email?: boolean } = {}
