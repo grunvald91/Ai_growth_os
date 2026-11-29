@@ -1113,3 +1113,60 @@ def test_vk_photo_settings_unconnected_help_has_no_key_form(db, tmp_path):
     assert "Сначала подключите сообщество" in markup
     assert f'/studio/products/{product.id}/vk/photo-key' not in markup
     assert f'/studio/products/{product.id}/vk"' in markup
+
+
+@pytest.mark.asyncio
+async def test_vk_admin_picker_pkce_paginated_and_tenant_bound(tmp_path, monkeypatch):
+    from urllib.parse import urlsplit, parse_qs
+    from app import social_vk as vk
+    settings = Settings(products_root=tmp_path, social_vk_client_id="12345678",
+                        social_vk_community_app_id="87654321",
+                        social_vk_community_app_secret="test-secret-12345")
+    company = "3ecb2135-1077-428e-9a65-ea1d895a8432"
+    url, cookie = vk.begin_admin_group_discovery(settings, company, owner_login="owner")
+    params = parse_qs(urlsplit(url).query)
+    assert url.startswith("https://id.vk.ru/authorize?")
+    assert params["scope"] == ["groups"]
+    assert params["code_challenge_method"] == ["s256"]
+    assert "code_verifier" not in params
+    state = params["state"][0]
+    payload = vk.read_admin_group_discovery(settings, cookie, state)
+    with pytest.raises(ValueError):
+        vk.read_admin_group_discovery(settings, cookie, "wrong-state")
+    async def exchange(settings, *, params, data):
+        assert params["state"] == state
+        assert params["code_verifier"] == payload["verifier"]
+        return {"state": state, "access_token": "transient-token"}
+    monkeypatch.setattr(vk, "token_request", exchange)
+    class Adapter:
+        async def call(self, method, token, **params):
+            assert method == "groups.get" and token == "transient-token"
+            assert params["filter"] == "admin" and params["extended"] == 1
+            items = [{"id": 123, "name": "Моя группа", "admin_level": 3}] if params["offset"] == 0 else [
+                {"id": 456, "name": "Редактор", "admin_level": 2}]
+            return {"count": 2, "items": items}
+    groups = await vk.list_admin_communities(settings, payload, "test-code", "device-id-123", adapter=Adapter())
+    assert len(groups) == 1
+    gid, name, ticket = groups[0]
+    assert (gid, name) == ("123", "Моя группа")
+    assert vk.read_admin_group_selection(settings, ticket, company, "owner") == "123"
+    assert "verifier" not in vk._open_discovery(settings, ticket, "group_selection")
+    assert "transient-token" not in str(vk._open_discovery(settings, ticket, "group_selection"))
+    with pytest.raises(ValueError):
+        vk.read_admin_group_selection(settings, ticket, company, "other")
+    with pytest.raises(ValueError):
+        vk.read_admin_group_selection(settings, ticket, "6ecb2135-1077-428e-9a65-ea1d895a8432", "owner")
+    with pytest.raises(ValueError):
+        vk.read_admin_group_selection(settings, cookie, company, "owner")
+
+
+def test_vk_admin_picker_escapes_group_name(db):
+    from app.api.vk_publishing import _group_picker_page
+    company, _ = business_and_post(db, slug="vk-admin-picker")
+    response = _group_picker_page(company, [("123", '<script>alert(1)</script>', "opaque-ticket")])
+    html = response.body.decode()
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert '<script>alert(1)</script>' not in html
+    assert 'name="selection_ticket"' in html
+    assert "opaque-ticket" in html
+    assert response.headers["cache-control"] == "private, no-store"
