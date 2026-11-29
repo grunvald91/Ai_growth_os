@@ -251,3 +251,75 @@ async def test_vk_message_callback_for_secondary_community_and_duplicate_event(d
     from fastapi import HTTPException
     with pytest.raises(HTTPException):
         inbox_events(other.id, secondary.id, request, db=db, settings=settings)
+
+
+@pytest.mark.asyncio
+async def test_vk_combined_inbox_keeps_communities_separate_and_reports_partial_failure(db, tmp_path):
+    settings = Settings(products_root=tmp_path)
+    product = company(db, "vk-combined")
+    other = company(db, "vk-combined-other")
+    first = connect_community(db, settings, product.id, "123", "key-123", name="First")
+    second = connect_community(db, settings, product.id, "456", "key-456", name="Second", additional=True)
+    broken = connect_community(db, settings, product.id, "789", "key-789", name="Broken", additional=True)
+    connect_community(db, settings, other.id, "999", "key-999")
+    seen = []
+
+    class CombinedAPI(API):
+        async def call(self, method, token, **params):
+            result = await super().call(method, token, **params)
+            if method == "messages.getConversations":
+                assert params["filter"] == "unread"
+                result["items"][0]["last_message"]["date"] += self.group
+            return result
+
+    def factory(channel):
+        seen.append(channel.account_id)
+        return CombinedAPI(group=int(channel.account_id), mask=0 if channel.account_id == "789" else 4096)
+
+    rows, coverage, failures, total = await vk_inbox.combined_inbox(
+        db, settings, product.id, unread_only=True, adapter_factory=factory)
+    assert total == 3 and set(seen) == {"123", "456", "789"}
+    assert [r["connection_id"] for r in rows] == [second.id, first.id]
+    assert [r["peer_id"] for r in rows] == [42, 42]
+    assert len(coverage) == 2 and [ch.id for ch in failures] == [broken.id]
+    with pytest.raises(ValueError):
+        await vk_inbox.combined_inbox(db, settings, product.id, group_offset=8, adapter_factory=factory)
+
+
+@pytest.mark.asyncio
+async def test_vk_combined_page_safe_links_partial_coverage_and_unread_filter(db, tmp_path, monkeypatch):
+    from app.api.vk_publishing import vk_combined_inbox_page
+    from app.api.vk_callbacks import all_inbox_events
+    from app import vk_callbacks as cb
+    from fastapi import HTTPException
+    settings = Settings(products_root=tmp_path)
+    product = company(db, "vk-combined-page")
+    ch = connect_community(db, settings, product.id, "123", "key-123", name="<script>group</script>")
+    bad = connect_community(db, settings, product.id, "456", "key-456", additional=True)
+    cb._save(settings, ch, {"messages_ready": True, "message_revision": "a"})
+    request = SimpleNamespace(state=SimpleNamespace(studio_product_ids=[str(product.id)]))
+    original = vk_inbox.combined_inbox
+    async def fake(*args, **kwargs):
+        assert kwargs["unread_only"]
+        return await original(*args, **kwargs, adapter_factory=lambda c: API(
+            group=int(c.account_id), mask=4096 if c.id == ch.id else 0))
+    monkeypatch.setattr(vk_inbox, "combined_inbox", fake)
+    response = await vk_combined_inbox_page(product.id, request, unread=True, db=db, settings=settings)
+    markup = response.body.decode()
+    assert "&lt;script&gt;group&lt;/script&gt;" in markup
+    assert "&lt;script&gt;private message&lt;/script&gt;" in markup
+    assert f"connection_id={ch.id}&amp;peer_id=42" in markup
+    assert "Лента неполная" in markup
+    assert f"connection_id={bad.id}" in markup
+    assert "key-123" not in markup
+    assert response.headers["cache-control"] == "private, no-store"
+    initial = all_inbox_events(product.id, request, db=db, settings=settings)
+    cb._save(settings, ch, {"messages_ready": True, "message_revision": "b"})
+    updated = all_inbox_events(product.id, request, db=db, settings=settings)
+    import json
+    a, b = json.loads(initial.body), json.loads(updated.body)
+    assert a["ready"] and a["ready_count"] == 1 and a["total"] == 2
+    assert a["revision"] != b["revision"]
+    with pytest.raises(HTTPException):
+        all_inbox_events(product.id, SimpleNamespace(state=SimpleNamespace(studio_product_ids=[])),
+                         db=db, settings=settings)
