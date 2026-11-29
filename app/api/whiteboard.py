@@ -52,7 +52,7 @@ class CreateJob(Contract):
     source_script: str = Field(default='', max_length=12000)
     background_notes: str = Field(default='', max_length=6000)
     reference_materials: str = Field(default='', max_length=6000)
-    science_mode: Literal['general', 'auto', 'scientific'] = 'auto'
+    science_mode: Literal['general', 'auto', 'scientific'] = 'general'
 
     @model_validator(mode='after')
     def call_to_action_not_tiny(self):
@@ -105,8 +105,8 @@ def _queue(db, product, body, settings):
                                 duration_seconds=body.duration_seconds, scenes=SCENES_FOR_SECONDS[body.duration_seconds],
                                 call_to_action=body.call_to_action,
                                 source_script=body.source_script, background_notes=body.background_notes,
-                                reference_materials=body.reference_materials, science_mode=body.science_mode,
-                                science_policy_version=1)
+                                reference_materials=body.reference_materials, science_mode='scientific' if body.science_mode == 'scientific' else 'general',
+                                science_policy_version=2)
     needed = required_calls(request, visual_review=body.visual_review)
     if body.max_api_calls is not None and body.max_api_calls < needed:
         raise HTTPException(422, f'Для этого видео нужно не меньше {needed} вызовов. Выберите лимит {needed} или больше, либо минимальный автоматический лимит.')
@@ -487,17 +487,12 @@ def creation_form(product_id, *, fields=None, error=None, durations=None):
     maximum = str(fields.get('max_api_calls') or 'auto')
     visual_review = fields.get('visual_review', 'once')
     length = str(fields.get('duration_seconds', '30'))
-    science_mode = fields.get('science_mode', 'auto')
+    science_mode = fields.get('science_mode', 'general')
     duration_options = ''.join(
         f'<option value="{value}"' + (' selected' if length == str(value) else '') + f'>{label}</option>'
         for value, label in [(30, '30 с · 3 сцены'), (60, '60 с · 6 сцен')]
     )
-    science_options = ''.join(
-        f'<option value="{value}"' + (' selected' if science_mode == value else '') + f'>{label}</option>'
-        for value, label in [('auto', 'Автоматически по теме'),
-                             ('scientific', 'Научный сюжет — обязательно проверять'),
-                             ('general', 'Обычный сюжет (научные утверждения проверяются)')]
-    )
+    science_checked = ' checked' if science_mode == 'scientific' else ''
     image_options = image_model_options(fields.get('image_model', DEFAULT_IMAGE_MODEL))
     profile_options = ''.join(
         f'<option value="{value}"' + (' selected' if profile == value else '') + f'>{label}</option>'
@@ -574,9 +569,8 @@ def creation_form(product_id, *, fields=None, error=None, durations=None):
         <details class="wb-create-more">
           <summary>Настройки <span>Авто</span></summary>
           <div class="wb-create-fields">
-            <label class="sg-field"><span>Научная проверка</span>
-              <select name="science_mode">{science_options}</select>
-              <small>Неподтверждённые научные утверждения остановят производство до рисунков и озвучки.</small>
+            <label class="sg-field"><span><input type="checkbox" name="science_mode" value="scientific"{science_checked}> Научное подтверждение</span>
+              <small>По желанию: искать источники и проверять факты. Без галочки видео создаётся без научной проверки.</small>
             </label>
             <label class="sg-field"><span>Модель рисунков · ClaudeHub</span>
               <select name="image_model">{image_options}</select>
@@ -750,7 +744,7 @@ async def studio_topic_quote(product_id: UUID, request: Request, db: Session = D
         seconds = int(q.get('duration_seconds', '30'))
         draft = WhiteboardRequest(product_id=product_id, topic=q.get('topic', ''),
             duration_seconds=seconds, scenes=SCENES_FOR_SECONDS[seconds],
-            science_mode=q.get('science_mode', 'auto'), science_policy_version=1,
+            science_mode='scientific' if q.get('science_mode') == 'scientific' else 'general', science_policy_version=2,
             source_script=q.get('source_script', ''))
         needed = required_calls(draft, visual_review=q.get('visual_review', 'once') == 'once')
         raw = q.get('max_api_calls', 'auto')
@@ -797,7 +791,7 @@ async def studio_create(product_id: UUID, request: Request, db: Session = Depend
                          source_script=fields.get('source_script', ''),
                          background_notes=fields.get('background_notes', ''),
                          reference_materials=fields.get('reference_materials', ''),
-                         science_mode=fields.get('science_mode', 'auto'))
+                         science_mode=fields.get('science_mode', 'general'))
     except ValueError:
         return page(product, 'Создать анимацию', creation_form(product_id, fields=fields, durations=task_durations(db),
                     error='Тема: 8–400 символов. Призыв: не короче 6 и не длиннее 200 символов, либо пусто. Выберите длину видео и вариант генерации.'), status=422)
