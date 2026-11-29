@@ -196,6 +196,7 @@ class CreateBookingIn(BaseModel):
     # Signed source from a published ServGo article; never used as an authorization token.
     seo_ref: Optional[str] = Field(default=None, max_length=512)
     vk_offer: Optional[str] = Field(default=None, max_length=577)
+    vk_notify: bool = False
 
 
 class BookingOut(BaseModel):
