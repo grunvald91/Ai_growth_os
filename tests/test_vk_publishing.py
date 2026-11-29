@@ -691,7 +691,7 @@ async def test_vk_one_click_numeric_community_oauth_is_state_and_tenant_bound(tm
     assert query["client_id"] == ["1234567"]
     assert query["group_ids"] == ["123456"]
     assert query["response_type"] == ["code"]
-    assert query["scope"] == [str(262144 | 8192)]
+    assert query["scope"] == [str(262144 | 8192 | 4096 | 4)]
     assert query["redirect_uri"] == [community_oauth_redirect(settings)]
     assert "very-secret-app-key" not in url
     assert product_id not in cookie
@@ -1244,3 +1244,65 @@ async def test_vk_callback_denied_manage_preserves_publishing(db, tmp_path):
         await cb.setup_callback(db, settings, company.id, adapter=Adapter())
     assert connected(db, company.id).id == publisher.id
     assert VKStore(settings.products_root).load_token(publisher.id) == "community-token"
+
+
+@pytest.mark.asyncio
+async def test_vk_photo_consent_only_after_explicit_api_denial(db, tmp_path):
+    from app import social_vk as vk
+    from app.comments.gateway import PlatformError
+    from types import SimpleNamespace
+    from app.api.vk_publishing import vk_photo_settings_page
+
+    product, _ = business_and_post(db, slug="vk-photo-consent")
+    settings = Settings(_env_file=None, products_root=tmp_path,
+                        social_vk_community_app_id="1234567",
+                        social_vk_community_app_secret="platform-owner-secret",
+                        studio_tune_usernames="owner")
+    vk.connect_community(db, settings, product.id, "123456", "group-key")
+    request = SimpleNamespace(state=SimpleNamespace(studio_login="owner", studio_product_ids=None))
+
+    class Probe:
+        def __init__(self, code=None):
+            self.code = code
+        async def call(self, method, token, **params):
+            assert method == "photos.getWallUploadServer"
+            assert token == "group-key"
+            if self.code is not None:
+                error = PlatformError("No access or transient error")
+                if self.code:
+                    error.vk_code = self.code
+                raise error
+            return {"upload_url": "https://pu.vk.com/upload.php"}
+
+    def has_consent_button():
+        html = vk_photo_settings_page(product.id, request, db=db, settings=settings).body.decode()
+        return f"/studio/products/{product.id}/vk/photo-oauth" in html
+
+    assert not has_consent_button()
+    assert await vk.assess_photo_access(db, settings, product.id, adapter=Probe()) == "community"
+    assert not has_consent_button()
+    assert await vk.assess_photo_access(db, settings, product.id, adapter=Probe(0)) == "unverified"
+    assert not has_consent_button()
+    assert await vk.assess_photo_access(db, settings, product.id, adapter=Probe(27)) == "consent_required"
+    assert has_consent_button()
+
+
+def test_vk_extra_media_consent_is_bound_to_existing_group(db, tmp_path):
+    from app import social_vk as vk
+    from urllib.parse import urlsplit, parse_qs
+    product, _ = business_and_post(db, slug="vk-media-consent-state")
+    settings = Settings(_env_file=None, products_root=tmp_path,
+                        social_vk_community_app_id="1234567",
+                        social_vk_community_app_secret="platform-owner-secret")
+    row = vk.connect_community(db, settings, product.id, "123456", "group-key")
+    url, cookie = vk.begin_photo_oauth(settings, vk.connected(db, product.id), owner_login="owner")
+    query = parse_qs(urlsplit(url).query)
+    assert query["scope"] == ["photos,video,wall,groups"]
+    assert "group_ids" not in query
+    assert "client_secret" not in query
+    data = vk.read_photo_oauth_cookie(settings, cookie, query["state"][0])
+    assert data["connection_id"] == str(row.id)
+    assert data["group_id"] == "123456"
+    assert data["owner_login"] == "owner"
+    with pytest.raises(ValueError):
+        vk.read_photo_oauth_cookie(settings, cookie, "wrong")
