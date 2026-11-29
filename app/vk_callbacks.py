@@ -6,12 +6,10 @@ publishes, invokes an LLM or trusts the event text as business data.
 from datetime import datetime, timezone
 import hmac
 import secrets
-from uuid import UUID
 
 from sqlalchemy import select
 
 from app.comments.gateway import CommentGateway
-from app.comments.models import CommentChannel
 from app.comments.service import CommentService
 from app.comments.vk import VKAdapter
 from app.models.domain import Artifact, ArtifactStatus, Product
@@ -59,7 +57,29 @@ async def setup_callback(db, settings, product_id, *, adapter=None):
     await adapter.prove_group_key_access(group, token)
     url = callback_url(settings, product_id, channel.id)
     current = callback_state(settings, channel)
+    if current.get("ready"):
+        _save(settings, channel, {**current, "ready": False})
     servers = _servers(await adapter.call("groups.getCallbackServers", token, group_id=group))
+    # Reauthorization creates a new publisher artifact and endpoint. Delete
+    # only exact URLs of rejected publisher artifacts of this same company
+    # and community, never a server identified merely by the title ServGo.
+    import json
+    stale_urls = set()
+    for old in db.scalars(select(Artifact).where(
+            Artifact.product_id == product_id, Artifact.kind == "vk_publish_connection",
+            Artifact.status == ArtifactStatus.REJECTED)):
+        try:
+            if json.loads(old.content).get("group_id") == group:
+                stale_urls.add(callback_url(settings, product_id, old.id))
+        except (ValueError, TypeError, AttributeError):
+            continue
+    for server in servers:
+        if (isinstance(server, dict) and server.get("url") in stale_urls
+                and type(server.get("id")) is int and server["id"] > 0):
+            removed = await adapter.call("groups.deleteCallbackServer", token,
+                                         group_id=group, server_id=server["id"])
+            if type(removed) is not int or removed != 1:
+                raise ValueError("VK не подтвердил удаление старого сервера ServGo")
     matches = [s for s in servers if isinstance(s, dict) and s.get("url") == url]
     if len(matches) > 1 or (matches and not current.get("secret")):
         raise ValueError("Найдена неоднозначная настройка Callback API")
@@ -75,6 +95,14 @@ async def setup_callback(db, settings, product_id, *, adapter=None):
     _save(settings, channel, pending)
     if matches:
         server_id = matches[0].get("id")
+        if type(server_id) is not int or server_id <= 0:
+            raise ValueError("VK не подтвердил идентификатор Callback-сервера")
+        if matches[0].get("status") != "ok":
+            edited = await adapter.call("groups.editCallbackServer", token,
+                                        group_id=group, server_id=server_id,
+                                        url=url, title="ServGo", secret_key=secret)
+            if type(edited) is not int or edited != 1:
+                raise ValueError("VK не подтвердил повторную настройку сервера")
     else:
         created = await adapter.call("groups.addCallbackServer", token, group_id=group,
                                      url=url, title="ServGo", secret_key=secret)
@@ -99,6 +127,29 @@ async def setup_callback(db, settings, product_id, *, adapter=None):
     pending["ready"] = True
     _save(settings, channel, pending)
     db.commit()
+    return True
+
+
+async def delete_owned_callback(settings, product_id, channel, token, *, adapter=None):
+    """Remote cleanup after local disconnect; require exact endpoint ownership."""
+    if not channel.is_community_token:
+        return True
+    adapter = adapter or VKAdapter(CommentGateway(), "vk")
+    group = group_id(channel.account_id)
+    url = callback_url(settings, product_id, channel.id)
+    await adapter.prove_group_key_access(group, token)
+    servers = _servers(await adapter.call("groups.getCallbackServers", token, group_id=group))
+    matches = [s for s in servers if isinstance(s, dict) and s.get("url") == url]
+    if len(matches) > 1:
+        raise ValueError("Неоднозначный сервер Callback API")
+    if matches:
+        server_id = matches[0].get("id")
+        if type(server_id) is not int or server_id <= 0:
+            raise ValueError("Некорректный ID сервера")
+        result = await adapter.call("groups.deleteCallbackServer", token,
+                                    group_id=group, server_id=server_id)
+        if type(result) is not int or result != 1:
+            raise ValueError("VK не подтвердил удаление сервера")
     return True
 
 
