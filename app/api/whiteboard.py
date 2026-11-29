@@ -286,7 +286,9 @@ def job_html(state, product_id, *, error=None):
                      for name, label in [('video.mp4', 'Скачать MP4'), ('video.srt', 'Субтитры'),
                                          ('video.png', 'Обложка'), ('video.json', 'Тайминг')]
                  ) + '</nav>'
-                 '<details class="wb-result-technical"><summary>Подробности создания</summary>')
+                 + (f'<a class="btn primary" href="/studio/products/{product_id}/vk/publish/{esc(state["artifact_id"])}">Опубликовать в VK</a>'
+                    if state.get("artifact_id") else '')
+                 + '<details class="wb-result-technical"><summary>Подробности создания</summary>')
     body += (f'<p class="wb-stage-line">{esc(stages.get(state.get("stage"), "Подготовка задания"))} · '
              f'API-вызовы: {state["calls"]} из {state.get("call_limit_total", state["max_api_calls"])}</p>')
     attempts_started = state.get('attempts_started')
