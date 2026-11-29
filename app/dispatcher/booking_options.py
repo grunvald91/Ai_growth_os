@@ -20,8 +20,8 @@ class ServiceChoice(BaseModel):
     model_config = ConfigDict(extra="ignore", strict=True)
     id: int = Field(gt=0)
     name: str = Field(min_length=1,max_length=255)
-    duration_minutes: int | None = None
-    price_estimate: int | None = None
+    duration_minutes: int | None = Field(default=None, ge=0, le=1440)
+    price_estimate: int | None = Field(default=None, ge=0)
 
 
 class ResourceChoice(BaseModel):
@@ -84,7 +84,7 @@ async def read_booking_options(db, settings, product_id, account, *, service_id=
             or data.day!=day or data.service_id!=service_id
             or len(service_ids)!=len(data.services) or len(resources)!=len(data.resources)
             or (service_id and service_ids!={service_id})
-            or (resource_id and set(resources)-{resource_id})
+            or (resource_id and set(resources)!={resource_id})
             or (data.slots and (not service_id or not day))
             or len({s.resource_id for s in data.slots})!=len(data.slots)
             or any(s.resource_id not in resources or any(not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]",t) for t in s.times)
