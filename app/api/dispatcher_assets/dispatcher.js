@@ -420,6 +420,96 @@
     return wrapper;
   }
 
+  function renderMailDrafts(block) {
+    var wrapper = el('article', 'sg-resource-widget');
+    var heading = el('p', 'dp-create-note', 'Письма загружаются из Mail по запросу. Сохранение не согласует и не отправляет письмо.');
+    var load = el('button', 'dp-chip', 'Открыть готовые письма');
+    load.type = 'button';
+    var note = el('p', 'dp-create-note');
+    note.setAttribute('role', 'status');
+    var panel = el('div', 'dp-tool-form');
+    var active = false;
+    var dirty = false;
+    var query = '?campaign_id=' + encodeURIComponent(block.campaign_id) + '&request_id=' + encodeURIComponent(block.request_id);
+    function refresh(selected) {
+      if (active || (dirty && !window.confirm('Отменить несохранённые изменения?'))) return;
+      active = true;
+      load.disabled = true;
+      panel.replaceChildren();
+      dirty = false;
+      note.textContent = 'Загрузка…';
+      fetch(api + '/mail-drafts' + query, {credentials:'same-origin', cache:'no-store',
+        headers:{Accept:'application/json'}}).then(function (res) {
+        if (!res.ok) throw new Error('Не удалось загрузить письма. Проверьте доступ и повторите.');
+        return res.json();
+      }).then(function (data) {
+        var drafts = data.drafts || [];
+        note.textContent = drafts.length ? 'Готовых писем: ' + drafts.length : 'Готовых писем пока нет.';
+        if (!drafts.length) return;
+        var selector = el('select', '');
+        drafts.forEach(function (draft, index) {
+          var option = el('option', '', (draft.company || 'Организация') + ' — ' + (draft.status === 'approved' ? 'согласовано' : 'на проверке'));
+          option.value = String(index);
+          selector.appendChild(option);
+          if (draft.id === selected) selector.value = String(index);
+        });
+        var label = el('label', 'dp-tool-field', 'Выберите письмо');
+        label.appendChild(selector);
+        panel.appendChild(label);
+        var editor = el('form', 'dp-tool-form');
+        var subject = el('input', '');
+        subject.type = 'text'; subject.required = true; subject.minLength = 3; subject.maxLength = 180;
+        var body = el('textarea', '');
+        body.required = true; body.minLength = 30; body.maxLength = 12000; body.rows = 12;
+        [['Тема', subject], ['Текст письма', body]].forEach(function (pair) {
+          var field = el('label', 'dp-tool-field', pair[0]);
+          field.appendChild(pair[1]); editor.appendChild(field);
+        });
+        var status = el('p', 'dp-create-note');
+        var save = el('button', 'dp-btn', 'Сохранить черновик');
+        save.type = 'submit';
+        editor.appendChild(status); editor.appendChild(save); panel.appendChild(editor);
+        var current = selector.value;
+        function show() {
+          var draft = drafts[Number(current)];
+          subject.value = draft.subject; body.value = draft.body;
+          subject.readOnly = body.readOnly = !data.editable;
+          save.disabled = !data.editable;
+          status.textContent = data.editable ? 'Ручная правка возвращает письмо на проверку. ИИ-критик повторно не запускается.' : 'Кампания недоступна для редактирования.';
+          dirty = false;
+        }
+        selector.addEventListener('change', function () {
+          if (dirty && !window.confirm('Отменить несохранённые изменения?')) { selector.value = current; return; }
+          current = selector.value; show();
+        });
+        subject.addEventListener('input', function () { dirty = true; });
+        body.addEventListener('input', function () { dirty = true; });
+        editor.addEventListener('submit', function (event) {
+          event.preventDefault();
+          if (active || !data.editable) return;
+          var draft = drafts[Number(current)];
+          active = true; save.disabled = true; load.disabled = true; selector.disabled = true;
+          subject.readOnly = body.readOnly = true;
+          post('/mail-drafts/edit', {campaign_id:block.campaign_id, request_id:block.request_id,
+            recipient_id:draft.id, revision:draft.revision, subject:subject.value, body:body.value})
+            .then(function (result) {
+              if (result.saved !== true || result.status !== 'review') throw new Error('Сохранение не подтверждено.');
+              dirty = false; active = false; refresh(draft.id);
+            }).catch(function (error) {
+              status.textContent = error.message + ' Проверьте актуальную версию перед повторным сохранением.';
+              active = false; save.disabled = false; load.disabled = false; selector.disabled = false;
+              subject.readOnly = body.readOnly = false;
+            });
+        });
+        show();
+      }).catch(function (error) { note.textContent = error.message; })
+        .finally(function () { active = false; load.disabled = false; });
+    }
+    load.addEventListener('click', function () { refresh(); });
+    wrapper.appendChild(heading); wrapper.appendChild(load); wrapper.appendChild(note); wrapper.appendChild(panel);
+    return wrapper;
+  }
+
   function renderToolForm(block, messageId) {
     var wrapper = el('article', 'sg-resource-widget');
     wrapper.setAttribute('data-sg-resource-widget', 'tool_form');
@@ -1175,6 +1265,7 @@
         if (!duplicate) bubble.appendChild(el('p', 'dp-text', shortProgress && started ? 'Видео создаётся' : voiceHoldEnabled ?
           String(block.text).replace(/^Запустил рисованное видео\./, 'Запустил простое видео.') : block.text));
       }
+      else if (block.type === 'mail_drafts') bubble.appendChild(renderMailDrafts(block));
       else if (block.type === 'tool_form') bubble.appendChild(renderToolForm(block, message.id));
       else if (block.type === 'clarification') bubble.appendChild(renderClarification(block));
       else if (block.type === 'chips') bubble.appendChild(renderChips(block.items, sendChip));
