@@ -60,6 +60,8 @@ from app.db.session import get_db
 from app.models.domain import AgentRun, Artifact, ArtifactStatus, Product, Publication, Task, TaskStatus
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
+# Only the constant, non-tenant-specific brand asset is public.
+brand_router = APIRouter()
 
 MATERIAL_KINDS = {
     "article", "channel_text", "video_script", "content_distribution",
@@ -2131,7 +2133,7 @@ def product_selector(products: list[Product], *, can_add: bool = False,
                          unified_user_id=unified_user_id, linked_business_ids=linked_business_ids,
                          platform_product=platform_product, business_product_ids=business_product_ids)
 
-@router.get("/studio/assets/servgo.svg")
+@brand_router.api_route("/studio/assets/servgo.svg", methods=["GET", "HEAD"], include_in_schema=False)
 def studio_official_logo():
     response = Response(SERVGO_FAVICON_SVG, media_type="image/svg+xml")
     response.headers["Cache-Control"] = "public, max-age=86400"
