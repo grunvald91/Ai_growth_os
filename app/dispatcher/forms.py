@@ -48,7 +48,7 @@ OPTION_LABELS = {
     "story": "Stories", "short_video": "Видеосценарий (не MP4)", "static_image": "Изображение",
     "instagram_reels": "Instagram", "youtube_shorts": "YouTube Shorts", "vk_clips": "VK Клипы",
     "30": "30 секунд", "60": "60 секунд", "configured": "Настроенный профиль",
-    "gemini_ru": "Gemini (русская озвучка)", "fish": "Fish Audio", "grok": "Grok",
+    "gemini_ru": "Автоматический выбор озвучки", "speechify": "Speechify Simba 3.5 — Егор", "fish": "Fish Audio", "grok": "Grok",
     "gemini-3.1-flash-image": "Gemini",
     "gpt-image-2.5-sunburst": "GPT Image", "general": "Общий", "scientific": "Научный",
 }
