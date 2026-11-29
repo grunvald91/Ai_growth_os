@@ -323,3 +323,85 @@ async def test_vk_combined_page_safe_links_partial_coverage_and_unread_filter(db
     with pytest.raises(HTTPException):
         all_inbox_events(product.id, SimpleNamespace(state=SimpleNamespace(studio_product_ids=[])),
                          db=db, settings=settings)
+
+
+@pytest.mark.asyncio
+async def test_vk_consultation_uses_reviewed_context_and_never_sends(db, tmp_path, monkeypatch):
+    from app import vk_consultant as vc
+    from app.comments.contracts import AgentSettings, Fact
+    from app.llm.schemas import LLMResponse, LLMUsage
+    from app.models.domain import ToolCall, CostRecord
+    from sqlalchemy import select
+    import json
+    settings = Settings(products_root=tmp_path)
+    product = company(db, "vk-consultation")
+    channel = connect_community(db, settings, product.id, "123", "key-123")
+    config = AgentSettings(facts=[Fact(id="price", text="Стрижка 1000 рублей")])
+    monkeypatch.setattr(vc.CommentService, "knowledge", lambda self, pid: (
+        [f.model_dump() for f in config.facts], "profile-digest", config, None))
+    api = API()
+    class LLM:
+        async def generate(self, request):
+            payload = json.loads(request.messages[0].content)
+            assert payload["facts"][0]["id"] == "price"
+            assert "customer@example.com" not in request.messages[0].content
+            assert "+7 999 123 45 67" not in request.messages[0].content
+            assert "key-123" not in request.messages[0].content
+            assert "private message" not in request.messages[0].content
+            return LLMResponse(model="test", usage=LLMUsage(input_tokens=100, output_tokens=20),
+                content=json.dumps({"intent":"question","action":"draft","reply":"Стрижка стоит 1000 рублей.",
+                                    "reason":"Подтвержденная цена","used_fact_ids":["price"],"missing_information":[]}))
+    ticket = vk_inbox.reply_ticket(settings, product.id, channel.id, 42, "owner", kind=vc.DRAFT_KIND)
+    with pytest.raises(ValueError):
+        await vk_inbox.send_reply(db, settings, product.id, channel.id, 42, "owner", ticket, "test", adapter=api)
+    result = await vc.draft_reply(db, settings, product.id, channel.id, 42, "owner", ticket,
+                                  "Сколько стоит стрижка? customer@example.com +7 999 123 45 67",
+                                  llm=LLM(), adapter=api)
+    assert result.action == "draft"
+    assert "messages.send" not in api.calls
+    call = db.scalar(select(ToolCall).where(ToolCall.product_id == product.id, ToolCall.operation == "consultation"))
+    assert call.status == "executed" and call.response_data is None
+    assert "стрижка" not in str(call.request_data) and "42" not in call.request_data
+    cost = db.scalar(select(CostRecord).where(CostRecord.tool_call_id == call.id))
+    assert cost.input_tokens == 100 and cost.details["cost_known"] is False
+    with pytest.raises(ValueError):
+        await vc.draft_reply(db, settings, product.id, channel.id, 42, "owner", ticket,
+                             "repeat", llm=LLM(), adapter=api)
+
+
+@pytest.mark.asyncio
+async def test_vk_consultation_complaint_requires_review_and_unknown_fact_rejected(db, tmp_path, monkeypatch):
+    from app import vk_consultant as vc
+    from app.comments.contracts import AgentSettings
+    from app.llm.schemas import LLMResponse
+    import json
+    settings = Settings(products_root=tmp_path)
+    product = company(db, "vk-consultation-review")
+    channel = connect_community(db, settings, product.id, "123", "key-123")
+    monkeypatch.setattr(vc.CommentService, "knowledge", lambda self, pid: (
+        [{"id":"rule","text":"Передать жалобу администратору"}], "digest", AgentSettings(), None))
+    class LLM:
+        def __init__(self, fact):
+            self.fact = fact
+        async def generate(self, request):
+            return LLMResponse(model="test", content=json.dumps({
+                "intent":"question","action":"draft","reply":"Передам вопрос администратору.",
+                "reason":"rule","used_fact_ids":[self.fact],"missing_information":[]}))
+    ticket = vk_inbox.reply_ticket(settings, product.id, channel.id, 42, "owner", kind=vc.DRAFT_KIND)
+    result = await vc.draft_reply(db, settings, product.id, channel.id, 42, "owner", ticket,
+                                  "Требую возврат", llm=LLM("rule"), adapter=API())
+    assert result.action == "human_review"
+    ticket = vk_inbox.reply_ticket(settings, product.id, channel.id, 42, "owner", kind=vc.DRAFT_KIND)
+    with pytest.raises(ValueError):
+        await vc.draft_reply(db, settings, product.id, channel.id, 42, "owner", ticket,
+                             "Что делать?", llm=LLM("fabricated"), adapter=API())
+
+
+def test_vk_consultant_excerpt_bounds_and_redacts():
+    from app.vk_consultant import excerpt
+    rows = [{"out": False, "text": "https://example.com/private customer@example.com +7 999 123 45 67"},
+            {"out": True, "text": "Здравствуйте"}]
+    result = excerpt(rows)
+    assert result.startswith("Бизнес: ")
+    assert "https://" not in result and "@" not in result and "999" not in result
+    assert excerpt([{"out": True, "text": "already answered"}]) == ""
