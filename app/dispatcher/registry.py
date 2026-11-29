@@ -235,6 +235,10 @@ class ListBookingMovesParams(_Params):
     contact_key: str | None = Field(default=None,pattern=r"^u:[1-9][0-9]{0,17}$")
 
 
+class CancelBookingParams(_Params):
+    booking_id: int = Field(ge=1)
+
+
 class MoveBookingParams(_Params):
     booking_id: int = Field(ge=1)
     resource_id: int = Field(ge=1)
@@ -501,10 +505,17 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
                "Только пустая форма ввода имени и телефона, без передачи контактов модели. "
                "Не создаёт контакт до отдельного нажатия в форме.",
                ToolOperation.ANALYTICS, Cost.NONE, NewBookingContactParams),
-    Capability("list_booking_moves", "Найти существующую запись для переноса",
+    Capability("list_booking_moves", "Найти существующую запись для переноса или отмены",
                "Точный booking_id из карточки, либо day YYYY-MM-DD или contact_key u:... из CRM. "
                "Без фильтра ближайшие 30 дней. Только просмотр, без изменений.",
                ToolOperation.ANALYTICS, Cost.NONE, ListBookingMovesParams),
+    Capability("cancel_booking", "Подготовить отмену существующей записи",
+               "Только точный booking_id выбранной записи. Отдельное кнопочное подтверждение; "
+               "обычный одиночный визит без предоплаты. Не удаляет запись из истории.",
+               ToolOperation.CHANGE_BOOKING, Cost.NONE, CancelBookingParams, always_confirm=True),
+    Capability("show_booking_cancel_result", "Проверить квитанцию отмены",
+               "Только известный request_id из карточки, не выполняет отмену повторно.",
+               ToolOperation.ANALYTICS, Cost.NONE, BookingResultParams),
     Capability("move_booking", "Подготовить перенос записи",
                "Точные booking_id, resource_id из выбранной записи или каталога, day и time (Москва). "
                "Обязательное кнопочное подтверждение, одиночная обычная запись.",
