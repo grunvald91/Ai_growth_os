@@ -1,6 +1,7 @@
 """Confirmed admin booking through BookingBot, with a read-only recovery receipt."""
 import asyncio
 import re
+import time
 from uuid import uuid4
 
 import httpx
@@ -55,6 +56,7 @@ class Preview(BaseModel):
     price:int=Field(ge=0)
     timezone:str
     fingerprint:str=Field(pattern=r"^[0-9a-f]{64}$")
+    expires_at:int=Field(gt=0)
 
 
 def recovery_chip(request_id):
@@ -81,6 +83,8 @@ async def describe_booking(ctx:Context,params):
         preview=Preview.model_validate(data)
         if code!=200 or preview.business_id!=scope[1] or preview.timezone!="Europe/Moscow":
             raise ValueError
+        if not int(time.time()) < preview.expires_at <= int(time.time())+660:
+            raise ValueError
         if any(getattr(preview,k)!=v for k,v in selection.items()):
             raise ValueError
     except (ValueError,ValidationError,TypeError):
@@ -90,8 +94,8 @@ async def describe_booking(ctx:Context,params):
          "Услуга: "+preview.service_name,"Мастер: "+preview.resource_name,
          "Дата и время (Москва): "+preview.day+" "+preview.time,
          f"Длительность: {preview.duration_minutes} мин",f"Цена по каталогу: {preview.price} ₽",
-         "После подтверждения клиент будет записан; уведомления отправит BookingBot."],
-        {**selection,"fingerprint":preview.fingerprint,"request_id":uuid4().hex,"business_id":scope[1]},
+         "Карточка действует до 10 минут. BookingBot создаст запись и запустит штатные уведомления; доставка отдельно не подтверждается."],
+        {**selection,"fingerprint":preview.fingerprint,"request_id":uuid4().hex,"business_id":scope[1],"expires_at":preview.expires_at},
         paid=False,confirm_label="Записать клиента")
 
 
@@ -111,6 +115,9 @@ async def confirm_booking(ctx:Context,stored,via):
         fields.pop("business_id")
         request_id=fields.pop("request_id")
         fingerprint=fields.pop("fingerprint")
+        expires_at=fields.pop("expires_at")
+        if type(expires_at) is not int or expires_at<=0:
+            raise ValueError
         selection=CreateBookingParams.model_validate(fields).model_dump(mode="json")
         if not recovery_chip(request_id) or not re.fullmatch(r"[0-9a-f]{64}",fingerprint):
             raise ValueError
@@ -118,12 +125,14 @@ async def confirm_booking(ctx:Context,stored,via):
         return Outcome("Некорректная карточка записи.",ok=False)
     recovery=recovery_chip(request_id)
     code,data=await asyncio.to_thread(_call,ctx.settings,scope,"booking-confirm",
-        payload={**selection,"fingerprint":fingerprint,"request_id":request_id})
+        payload={**selection,"fingerprint":fingerprint,"request_id":request_id,"expires_at":expires_at})
     if code==200 and _receipt(data,scope,request_id):
         return Outcome(f"BookingBot подтвердил создание записи №{data['booking_id']}.",
                        blocks=[recovery,links_block(ctx,"schedule")])
     if code==403:
         return Outcome("ServGo отклонил доступ к созданию записи.",ok=False)
+    if code==410:
+        return Outcome("Карточка истекла. Проверьте квитанцию и подберите новое время.",blocks=[recovery],ok=False)
     if code in (404,409,422):
         return Outcome("Запись не подтверждена. Проверьте квитанцию и доступность слота перед новым подтверждением.",
                        blocks=[recovery],ok=False)
