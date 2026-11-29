@@ -12,6 +12,7 @@ from app.social_vk import VKStore, connected
 from app.comments.service import CommentService
 from app.schedule.source import linked_business_ids
 from app.sso import access
+from app.vk_handoff import get_state, mark_waiting
 
 OP = "auto_faq"
 DAILY_LIMIT = 20
@@ -97,16 +98,21 @@ def enqueue(db, settings, product_id, channel, payload):
             or stamp < current.get("enabled_at", 0)
             or not -60 <= datetime.now(timezone.utc).timestamp() - stamp <= MAX_AGE):
         return
+    handoff = get_state(db, settings, product_id, channel.id, peer)
+    if handoff["mode"] != "auto" or cmid <= handoff["floor"]:
+        return
     row_id = uuid5(channel.id, f"vk-faq:{peer}:{cmid}")
     if db.get(ToolCall, row_id):
         return
     if (db.scalar(select(func.count(ToolCall.id)).where(
             ToolCall.product_id == product_id, ToolCall.tool_name == "vk_inbox",
             ToolCall.operation == OP, ToolCall.status == "queued")) or 0) >= 100:
+        mark_waiting(db, settings, product_id, channel.id, peer, cmid, handoff["revision"], "needs_review")
         return
     store = VKStore(settings.products_root)
     route = {"product": str(product_id), "connection": str(channel.id), "peer": peer,
-             "cmid": cmid, "stamp": stamp, "revision": current["revision"]}
+             "cmid": cmid, "stamp": stamp, "revision": current["revision"],
+             "handoff_revision": handoff["revision"]}
     with store.locked():
         sealed = store.cipher().encrypt(json.dumps(route).encode()).decode()
     db.add(ToolCall(id=row_id, product_id=product_id, tool_name="vk_inbox",
@@ -124,11 +130,14 @@ def route_for(settings, row):
     return value
 
 
-def finish(db, row, status, reason):
+def finish(db, row, status, reason, *, settings=None, route=None):
     row.status = status
     previous = row.response_data or {}
     row.response_data = {"reason": reason, **{k: previous[k] for k in ("model_claim", "claim_day") if k in previous}}
     row.executed_at = datetime.now(timezone.utc)
+    if settings is not None and route is not None and status in {"human_review", "delivery_unknown"}:
+        mark_waiting(db, settings, row.product_id, UUID(route["connection"]), route["peer"], route["cmid"],
+                     route.get("handoff_revision", ""), "delivery_unknown" if status == "delivery_unknown" else "needs_review")
     db.commit()
 
 
@@ -138,6 +147,10 @@ async def live_policy(db, settings, product_id, route):
     if not ch or not ch.is_community_token:
         return None
     p = policy(settings, ch)
+    handoff = get_state(db, settings, product_id, ch.id, route["peer"])
+    if (handoff["mode"] != "auto" or handoff["revision"] != route.get("handoff_revision", "")
+            or route["cmid"] <= handoff["floor"]):
+        return None
     if (not p.get("enabled") or p.get("revision") != route["revision"]
             or not callback_state(settings, ch).get("messages_ready")
             or not CommentService(db, settings).config(product_id)[0].enabled
@@ -194,7 +207,7 @@ async def process(db, settings, row_id, product_id, *, adapter=None, llm=None):
     from app.vk_inbox import lock_product, history, history_revision, _context, _conversation, _positive
     lock_product(db, product_id)
     row = db.get(ToolCall, row_id)
-    if not row or row.operation != OP or row.status != "queued":
+    if not row or row.product_id != product_id or row.tool_name != "vk_inbox" or row.operation != OP or row.status != "queued":
         return False
     db.refresh(row)
     if row.status != "queued":
@@ -212,7 +225,10 @@ async def process(db, settings, row_id, product_id, *, adapter=None, llm=None):
     _, rows, _ = await history(db, settings, product_id, connection, route["peer"], adapter=adapter)
     question = question_for(rows, route)
     if question is None:
-        finish(db, row, "human_review", "not_safe_or_not_latest")
+        if rows and not rows[0]["out"] and rows[0].get("conversation_message_id") == route["cmid"]:
+            finish(db, row, "human_review", "not_safe", settings=settings, route=route)
+        else:
+            finish(db, row, "human_review", "not_latest")
         return False
     entries = p["entries"]
     chosen = next((i for i,e in enumerate(entries) if normalize(e["question"]) == question), None)
@@ -227,13 +243,13 @@ async def process(db, settings, row_id, product_id, *, adapter=None, llm=None):
     used = db.scalar(claimed) or 0
     model_used = db.scalar(claimed.where(model_claim)) or 0
     if used >= DAILY_LIMIT or (chosen is None and (not p.get("ai") or model_used >= MODEL_LIMIT)):
-        finish(db, row, "human_review", "quota_or_no_match")
+        finish(db, row, "human_review", "quota_or_no_match", settings=settings, route=route)
         return False
     if chosen is None:
         vocab = set().union(*(set(normalize(e["question"]).split()) for e in entries))
         if (not set(question.split()) <= vocab or set(question.split()) &
                 {"не", "нет", "нельзя", "без", "not", "no", "never", "without"}):
-            finish(db, row, "human_review", "unknown_vocabulary")
+            finish(db, row, "human_review", "unknown_vocabulary", settings=settings, route=route)
             return False
     revision = history_revision(rows)
     row.status = "claimed"
@@ -251,7 +267,7 @@ async def process(db, settings, row_id, product_id, *, adapter=None, llm=None):
         lock_product(db, product_id)
         db.refresh(row)
         if chosen is None or row.status != "claimed" or not await live_policy(db, settings, product_id, route):
-            finish(db, row, "human_review", "no_safe_answer")
+            finish(db, row, "human_review", "no_safe_answer", settings=settings, route=route)
             return False
         if datetime.now(timezone.utc).timestamp() - route["stamp"] > MAX_AGE:
             finish(db, row, "human_review", "expired")
@@ -263,11 +279,11 @@ async def process(db, settings, row_id, product_id, *, adapter=None, llm=None):
         channel, transport, token = await _context(db, settings, product_id, connection, adapter)
         conv = await _conversation(channel, transport, token, route["peer"])
         if not isinstance(conv.get("can_write"), dict) or conv["can_write"].get("allowed") is not True:
-            finish(db, row, "human_review", "cannot_write")
+            finish(db, row, "human_review", "cannot_write", settings=settings, route=route)
             return False
         answer = entries[chosen]["answer"]
         if RISK.search(answer) or not 0 < len(answer) <= 500:
-            finish(db, row, "human_review", "unsafe_answer")
+            finish(db, row, "human_review", "unsafe_answer", settings=settings, route=route)
             return False
         attempted = True
         result = await transport.call("messages.send", token, group_id=int(channel.account_id),
@@ -278,9 +294,13 @@ async def process(db, settings, row_id, product_id, *, adapter=None, llm=None):
         return True
     except Exception:
         db.rollback()
-        row = db.get(ToolCall, row_id)
-        if row and row.status == "claimed":
-            finish(db, row, "delivery_unknown" if attempted else "human_review", "failed")
+        try:
+            lock_product(db, product_id)
+            row = db.get(ToolCall, row_id, populate_existing=True)
+            if row and row.status == "claimed":
+                finish(db, row, "delivery_unknown" if attempted else "human_review", "failed", settings=settings, route=route)
+        except Exception:
+            db.rollback()
         return False
 
 
@@ -302,7 +322,7 @@ async def run_once(session_factory, settings):
                     lock_product(db, product_id)
                     row = db.get(ToolCall, row_id)
                     if row and row.status == "queued":
-                        finish(db, row, "human_review", "provider_unavailable")
+                        finish(db, row, "human_review", "provider_unavailable", settings=settings, route=route_for(settings, row))
                 except Exception:
                     db.rollback()
 
