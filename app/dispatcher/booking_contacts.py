@@ -1,0 +1,78 @@
+"""Limited CRM choices for booking; no contact mutations or booking writes."""
+import asyncio
+import re
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from app.dispatcher.outcome import Context, Outcome
+from app.schedule.source import linked_business_ids
+from app.sso import access
+
+
+class ContactChoice(BaseModel):
+    model_config = ConfigDict(extra="ignore", strict=True)
+    key: str = Field(pattern=r"^[um]:[1-9][0-9]{0,17}$")
+    name: str = Field(min_length=1,max_length=160)
+    phone_hint: str | None = Field(default=None,pattern=r"^•••• [0-9]{4}$")
+    has_phone: bool
+    stage: str
+
+
+class ContactPage(BaseModel):
+    model_config = ConfigDict(extra="ignore",strict=True)
+    business_id: int
+    page: int
+    has_more: bool
+    contacts: list[ContactChoice] = Field(max_length=10)
+
+
+def _fetch(settings,user_id,business_id,params):
+    key=settings.servgo_internal_key or ""
+    if len(key)<32:
+        return None,None
+    try:
+        with access.http_client(15.0) as client:
+            response=client.get(settings.servgo_api_url.rstrip("/")+"/internal/studio/booking-contacts",
+                params={**params,"user_id":user_id,"business_id":business_id},
+                headers={"X-Studio-Key":key})
+        return response.status_code,ContactPage.model_validate(response.json()) if response.status_code==200 else None
+    except (httpx.HTTPError,ValueError,ValidationError):
+        return None,None
+
+
+async def find_booking_contacts(ctx: Context,params):
+    match=re.fullmatch(r"servgo:([1-9][0-9]{0,17})",ctx.account)
+    ids=linked_business_ids(ctx.db,ctx.product.id)
+    if not match or ctx.studio_role not in ("owner","co_owner","administrator") or len(ids)!=1:
+        return Outcome("Для выбора клиента нужен вход через ServGo и одна связанная организация.",ok=False)
+    query=params.model_dump(mode="json",exclude_none=True)
+    code,data=await asyncio.to_thread(_fetch,ctx.settings,int(match.group(1)),ids[0],query)
+    if code==403:
+        return Outcome("ServGo не подтвердил право просмотра контактов этой организации.",ok=False)
+    if code==404:
+        return Outcome("Контакт в этой организации не найден. Повторите поиск.",ok=False)
+    if code!=200 or data is None:
+        return Outcome("Не удалось прочитать CRM. Запись не создана.",ok=False)
+    if (data.business_id!=ids[0] or data.page!=params.page
+            or len({r.key for r in data.contacts})!=len(data.contacts)
+            or (params.contact_key and (data.has_more or [r.key for r in data.contacts]!=[params.contact_key]))):
+        return Outcome("Не удалось проверить принадлежность контактов выбранной организации.",ok=False)
+    if not data.contacts:
+        return Outcome("В CRM этой организации подходящий клиент не найден. "
+                       "Проверьте имя или номер. Создание нового клиента будет отдельным действием.",no_data=True)
+    if params.contact_key:
+        row=data.contacts[0]
+        # Exact contact reference only. No full contact details in the conversation.
+        return Outcome("Выбран клиент: "+row.name+
+            (" · "+row.phone_hint if row.phone_hint else " · телефон не отображается")+
+            ". Запись ещё не создана. Для продолжения потребуется подтверждение записи.",
+            blocks=[{"type":"table","columns":["Клиент","Телефон","Ключ CRM"],
+                      "rows":[[row.name,row.phone_hint or "—",row.key]]}])
+    rows=[[r.name,r.phone_hint or "—","Да" if r.has_phone else "Нет"] for r in data.contacts]
+    chips=[{"label":("Выбрать: "+r.name+(" · "+r.phone_hint if r.phone_hint else ""))[:80],
+            "capability":"find_booking_contacts","params":{"contact_key":r.key}} for r in data.contacts]
+    note=" Найдено больше вариантов: уточните имя или последние цифры телефона." if data.has_more else ""
+    return Outcome("Выберите клиента из CRM. Запись не создаётся."+note,
+                   blocks=[{"type":"table","columns":["Клиент","Телефон","Телефон указан"],"rows":rows},
+                           {"type":"chips","items":chips}])

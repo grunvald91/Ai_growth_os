@@ -225,6 +225,37 @@ class CancelVideoParams(_Params):
     task_id: str | None = Field(default=None, max_length=64)
 
 
+class BookingContactParams(_Params):
+    q: str = Field(default="", max_length=100)
+    contact_key: str | None = Field(default=None, pattern=r"^[um]:[1-9][0-9]{0,17}$")
+    page: int = Field(default=1, ge=1, le=10000)
+
+    @model_validator(mode="after")
+    def one_contact_query(self):
+        if self.contact_key is not None:
+            if self.q or self.page != 1:
+                raise ValueError("Выберите один контакт")
+        elif len(self.q) < 2:
+            raise ValueError("Уточните имя или номер клиента")
+        return self
+
+
+class BookingOptionsParams(_Params):
+    service_query: str = Field(default="", max_length=100)
+    resource_query: str = Field(default="", max_length=100)
+    service_id: int | None = Field(default=None, ge=1)
+    resource_id: int | None = Field(default=None, ge=1)
+    day: date | None = None
+    relative_day: Literal["today", "tomorrow"] | None = None
+    desired_time: str | None = Field(default=None, pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+
+    @model_validator(mode="after")
+    def one_date(self):
+        if self.day is not None and self.relative_day is not None:
+            raise ValueError("Укажите только одну дату")
+        return self
+
+
 class ScheduleParams(_Params):
     # bookings — список записей; free — свободные окна; load — загрузка мастеров; next — кто следующий.
     view: Literal["bookings", "free", "load", "next"] = "bookings"
@@ -436,6 +467,17 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
                "Используй карту разделов platform_guide: для неподключённого действия объясни шаги, "
                "не утверждай, что оно выполнено. target — один из: " + ", ".join(PAGES) + ".",
                ToolOperation.ANALYTICS, Cost.NONE, GoToParams),
+    Capability("find_booking_contacts", "Найти и выбрать клиента в CRM для записи",
+               "Поиск q по имени или последним цифрам телефона, page начиная с 1. "
+               "Для точного выбора contact_key только из ранее показанной карточки, без q. "
+               "Только чтение, маскированные результаты, не создаёт контакт или запись.",
+               ToolOperation.ANALYTICS, Cost.NONE, BookingContactParams),
+    Capability("find_booking_options", "Подобрать услугу, мастера и время записи",
+               "Только просмотр вариантов для связанного бизнеса и авторизованного администратора. "
+               "Поиск по service_query/resource_query; service_id/resource_id только из реальной карточки. "
+               "day (YYYY-MM-DD) или relative_day (today/tomorrow), desired_time HH:MM в Москве. "
+               "Не резервирует время, не создаёт запись и не принимает данные клиента.",
+               ToolOperation.ANALYTICS, Cost.NONE, BookingOptionsParams),
     Capability("show_schedule", "Расписание записей",
                "Записи клиентов онлайн-записи, свободные окна, загрузка мастеров, кто следующий клиент. "
                "view — bookings (список записей), free (свободные окна), load (загрузка), next (кто следующий); "

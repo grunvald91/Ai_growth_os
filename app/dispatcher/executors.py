@@ -1001,3 +1001,9 @@ EXECUTORS["open_mail_campaign"] = mail_preparation.open_campaign
 
 DESCRIBERS["resume_mail_search"] = mail_search.describe_resume
 CONFIRMERS["resume_mail_search"] = mail_search.confirm_resume
+
+from app.dispatcher.booking_options import find_booking_options  # noqa: E402
+EXECUTORS["find_booking_options"] = find_booking_options
+
+from app.dispatcher.booking_contacts import find_booking_contacts  # noqa: E402
+EXECUTORS["find_booking_contacts"] = find_booking_contacts

@@ -180,3 +180,6 @@ try{
  await browser.close();
  await new Promise(resolve=>server.close(resolve));
 }
+
+// Mail uses the same real dispatcher renderer and existing browser CI job.
+await import("./mail-lifecycle-smoke.mjs");

@@ -425,7 +425,7 @@
   }
 
   function renderMailDrafts(block) {
-    var wrapper = el('article', 'sg-resource-widget');
+    var wrapper = el('article', 'sg-resource-widget dp-mail-widget');
     var heading = el('p', 'dp-create-note', 'Письма загружаются из Mail по запросу. Сохранение не согласует и не отправляет письмо.');
     var load = el('button', 'dp-chip', 'Открыть готовые письма');
     load.type = 'button';
@@ -592,6 +592,7 @@
     var launchBusy = false;
     var launchQuery = '?campaign_id=' + encodeURIComponent(block.campaign_id);
     var pendingLaunch = null;
+    var pendingStored = false;
     // Opaque operation identity only, scoped to the Studio product and campaign.
     // A rerender or reload must not lose the receipt after an uncertain POST.
     var launchStorageKey = 'servgo-mail-launch:' + api + ':' + block.campaign_id;
@@ -601,6 +602,11 @@
         if (saved && /^[0-9a-f]{32}$/.test(saved.request_id) &&
             Number.isInteger(saved.approved) && saved.approved >= 1 && saved.approved <= 25) {
           pendingLaunch = saved;
+          pendingStored = true;
+        } else if (pendingStored) {
+          // Another widget for the same campaign may have reconciled the receipt.
+          pendingLaunch = null;
+          pendingStored = false;
         }
       } catch (_) { /* Receipt lookup remains available while this widget is alive. */ }
       return pendingLaunch;
@@ -610,6 +616,7 @@
       try {
         if (value) window.sessionStorage.setItem(launchStorageKey,JSON.stringify(value));
         else window.sessionStorage.removeItem(launchStorageKey);
+        pendingStored = Boolean(value);
       } catch (_) { /* Never store recipient data; server remains authoritative. */ }
     }
     restorePendingLaunch();
@@ -694,7 +701,11 @@
       var recover = el('button','dp-chip','Проверить квитанцию запуска');
       recover.type = 'button';
       recover.addEventListener('click',function () {
-        if (launchBusy || !pendingLaunch) return;
+        if (launchBusy) return;
+        if (!restorePendingLaunch()) {
+          launchNote('Квитанция уже проверена в другой карточке. Обновите статистику кампании.');
+          return;
+        }
         launchBusy = true; recover.disabled = true;
         readLaunch('/mail-launch/result' + launchQuery + '&request_id=' + encodeURIComponent(pendingLaunch.request_id))
           .then(function (result) {
