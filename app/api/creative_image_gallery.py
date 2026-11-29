@@ -47,6 +47,7 @@ def gallery_html(product_id: UUID, task_id: UUID, images: list[Artifact], *,
             f'<b>Кадр {number}</b><small>{html.escape(label)}</small>'
             '</div>'
             f'<a class="btn secondary" href="{uri}?download=true" download="story-{number:02d}.png">Скачать PNG</a>'
+            + f'<a class="btn secondary" href="/studio/products/{product_id}/vk/publish/{record.id}">Опубликовать в VK</a>'
             + edit + '</div></article>'
         )
     failed = []
