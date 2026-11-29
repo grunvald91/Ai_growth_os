@@ -343,7 +343,16 @@ def render_v4(page, request, pid, switch):
     if not main:
         # Some administrative handlers return a body without a main landmark.
         main = original.find(tag='body')
-    content = original.inner(main).replace('class="topbar"','class="v4-module-head"')
+    content = original.inner(main)
+    # Legacy inline styles are hoisted to the head below. Do not leave a
+    # second copy inside main, where a later cascade could undo the Air adapter.
+    if main:
+        for element in sorted((e for e in original.elements if e[0] == 'style'
+                               and main[3] <= e[2] < e[5] <= main[4]),
+                              key=lambda e: e[2], reverse=True):
+            start, end = element[2] - main[3], element[5] - main[3]
+            content = content[:start] + content[end:]
+    content = content.replace('class="topbar"','class="v4-module-head"')
     # Keep special page-level wrappers when transplanting old <main> content:
     # otherwise v4 drops their class, so dark-mode selector styles never apply.
     main_classes = set((main[1].get('class') or '').split())
@@ -541,6 +550,12 @@ def render_v4(page, request, pid, switch):
         pristine = pristine[:e[3]]+value+pristine[e[4]:]
     template = re.sub(r'<title>.*?</title>', lambda _:title_tag, pristine,count=1,flags=re.S)
     template = template.replace('<style>', styles+'<style>',1)
+    # Resolve the theme before the stylesheet cascade and first body paint.
+    template = template.replace('<head>', (
+        '<head><meta name="theme-color" content="#ffffff">'
+        '<script src="/studio/assets/servgo-air-theme.js?v=1"></script>'
+    ), 1)
+    template = template.replace('body.dark{', 'html[data-theme="dark"] body{', 1)
     nav = ''.join(link(r,True) for r in links[:3])
     if pid:
         calendar = next((r for r in links if r[0] == 'calendar'), None)
@@ -624,13 +639,12 @@ def render_v4(page, request, pid, switch):
     # ServGo is one same-origin installed PWA (manifest scope="/"), not a
     # second Growth-specific worker or a cache for private Studio pages.
     template = template.replace('</head>', (
-        '<meta name="theme-color" content="#ffffff">'
         '<meta name="apple-mobile-web-app-capable" content="yes">'
         '<meta name="apple-mobile-web-app-status-bar-style" content="default">'
         '<meta name="apple-mobile-web-app-title" content="ServGo">'
         '<link rel="manifest" href="/manifest.webmanifest">'
         '<link rel="apple-touch-icon" href="/apple-touch-icon.png">'
-        '<link rel="stylesheet" href="/studio/assets/growth-daily.css?v=5">'
+        '<link rel="stylesheet" href="/studio/assets/growth-daily.css?v=6">'
         '</head>'
     ), 1)
     if home:
@@ -656,7 +670,6 @@ def render_v4(page, request, pid, switch):
         '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=31-create-video-controls">'
         '<link rel="stylesheet" href="/studio/assets/servgo-air-tokens.css?v=1">'
         '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=21-system-notices">'
-        '<script src="/studio/assets/servgo-air-theme.js?v=1"></script>'
         '</head>'
     ))
     template = template.replace('</body>', extras+'<script src="/studio/assets/growth-live.js?v=14"></script></body>')
