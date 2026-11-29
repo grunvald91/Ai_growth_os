@@ -511,7 +511,7 @@ async def vk_group_callback(request: Request, state: str = "", code: str = "",
                 raise ValueError("Подключение фотографий отменено")
             await finish_photo_oauth(db, settings, photo, code)
             try:
-                await assess_photo_access(db, settings, UUID(photo["product_id"]))
+                await assess_photo_access(db, settings, UUID(photo["product_id"]), connection_id=photo["connection_id"])
             except (ValueError, LookupError, OSError, TypeError):
                 db.rollback()
             response = RedirectResponse(
@@ -898,15 +898,30 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
 async def vk_photo_oauth_start(product_id: UUID, request: Request,
                                db: Session = Depends(get_db), settings=Depends(get_settings)):
     _owner_product(db, product_id)
-    channel = connected(db, product_id)
+    fields = await _studio_form(request)
+    channel = connected(db, product_id, fields.get("connection_id") or None)
     if channel is None or not _can_begin_community_oauth(settings, request):
         return RedirectResponse(
             f"/studio/products/{product_id}/vk/settings?error=group_oauth_not_configured", status_code=303)
-    access = await assess_photo_access(db, settings, product_id)
+    selected_id = channel.id
+    access = await assess_photo_access(db, settings, product_id, connection_id=selected_id)
+    if fields.get("media_mode") == "video" and channel.is_community_token:
+        record = photo_upload_connection(db, product_id, channel.account_id)
+        # video.save requires a compatible user token. Ask for the combined
+        # media grant only when no verified user credential exists.
+        if record is None:
+            access = "consent_required"
+        else:
+            try:
+                deadline = json.loads(record.content).get("expires_at")
+                if deadline and datetime.fromisoformat(deadline) <= datetime.now(timezone.utc):
+                    access = "consent_required"
+            except (ValueError, TypeError):
+                pass
     if access != "consent_required":
         result = "done=photo_checked" if access in {"community", "user"} else "error=photo_check_failed"
         return RedirectResponse(f"/studio/products/{product_id}/vk/settings?{result}", status_code=303)
-    channel = connected(db, product_id)
+    channel = connected(db, product_id, selected_id)
     if channel is None:
         return RedirectResponse(f"/studio/products/{product_id}/vk/settings?error=photo_check_failed", status_code=303)
     try:
@@ -1016,7 +1031,9 @@ def vk_publish_source(product_id: UUID, source_id: UUID, request: Request,
                      + caption + '<label class="sg-field">Дата и время (МСК, для отложенной отправки)<input type="datetime-local" name="when"></label>'
                      '<label><input type="checkbox" name="confirmed" value="yes" required> Я просмотрел этот материал и разрешаю публикацию в выбранном сообществе</label>'
                      '<button name="mode" value="now" class="btn primary" type="submit">Опубликовать сейчас</button> '
-                     '<button name="mode" value="scheduled" class="btn secondary" type="submit">Запланировать</button></form>'
+                     '<button name="mode" value="scheduled" class="btn secondary" type="submit">Запланировать</button>'
+                     + (f' <button type="submit" class="btn ghost" formaction="{base}/photo-oauth" formnovalidate>Проверить доступ к медиа</button>' if choices != ("post",) and _can_begin_community_oauth(settings, request) else "")
+                     + '</form>'
                      '<p class="sg-footnote">Статус отправки появится в истории VK. Stories и видео зависят от разрешений VK; при отказе не заменяются публикацией текста.</p>')
         except (ValueError, LookupError, OSError, TypeError, KeyError, RuntimeError):
             body += '<p>Не удалось проверить готовый файл или версию материала. Публикация недоступна.</p>'
