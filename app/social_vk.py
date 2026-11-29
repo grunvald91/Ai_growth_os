@@ -258,7 +258,7 @@ async def begin_community_oauth(settings, product_id, reference, *, owner_login=
     query = urlencode({
         "client_id": app_id, "group_ids": account_id,
         "redirect_uri": payload["redirect_uri"], "response_type": "code",
-        "scope": 262144 | 8192 | 4096 | 4, "display": "page", "v": "5.199",
+        "scope": 262144 | 8192 | 4096 | 4 | 64, "display": "page", "v": "5.199",
         "state": state,
     })
     return "https://oauth.vk.com/authorize?" + query, cookie
@@ -292,8 +292,8 @@ async def finish_photo_oauth(db, settings, payload, code):
     if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{5,4000}", code):
         raise ValueError("VK не предоставил код авторизации пользователя")
     product_id = UUID(payload["product_id"])
-    channel = connected(db, product_id)
-    if not channel or str(channel.id) != payload["connection_id"] or channel.account_id != payload["group_id"]:
+    channel = connected(db, product_id, payload["connection_id"])
+    if not channel or channel.account_id != payload["group_id"]:
         raise ValueError("Подключённое сообщество изменилось")
     result = await _legacy_oauth_token(settings, code=code)
     token = result.get("access_token")
@@ -628,8 +628,8 @@ async def connect_photo_user_key(db, settings, product_id, token, *, adapter=Non
     Keep this credential separate from the community wall and comment tokens.
     Accept only verified user credentials; manual or server-side OAuth.
     """
-    channel = connected(db, product_id)
-    if channel is None or (expected_connection_id is not None and channel.id != expected_connection_id):
+    channel = connected(db, product_id, expected_connection_id)
+    if channel is None:
         raise ValueError("Сначала подключите сообщество для публикаций")
     if (not isinstance(token, str) or not token or len(token) > 8000
             or any(ord(ch) < 33 for ch in token) or token.startswith("vk2.a.")):
@@ -668,8 +668,8 @@ async def connect_photo_user_key(db, settings, product_id, token, *, adapter=Non
         Product.id == product_id).with_for_update())
     if product is None:
         raise LookupError("Компания не найдена")
-    current = connected(db, product_id)
-    if current is None or current.id != channel.id or current.account_id != channel.account_id:
+    current = connected(db, product_id, channel.id)
+    if current is None or current.account_id != channel.account_id:
         raise ValueError("Подключённое сообщество изменилось")
     if db.scalar(select(Publication.id).where(
         Publication.product_id == product_id, Publication.channel == "vk",
@@ -680,6 +680,7 @@ async def connect_photo_user_key(db, settings, product_id, token, *, adapter=Non
         Artifact.kind == "vk_photo_upload_connection",
         Artifact.status == ArtifactStatus.APPROVED,
     ).with_for_update()))
+    previous = [old for old in previous if json.loads(old.content).get("group_id") == channel.account_id]
     row = Artifact(
         product_id=product_id, kind="vk_photo_upload_connection",
         title="Пользовательский доступ VK к фотографиям",
@@ -710,10 +711,10 @@ def photo_access_state(db, channel):
         return "unverified"
 
 
-async def assess_photo_access(db, settings, product_id, *, adapter=None):
+async def assess_photo_access(db, settings, product_id, *, adapter=None, connection_id=None):
     """Prefer existing permissions. Only explicit VK access denial warrants consent."""
     from app.content.vk_photo_upload import _upload_destination
-    channel = connected(db, product_id)
+    channel = connected(db, product_id, connection_id)
     if channel is None:
         return "unverified"
     adapter = adapter or VKAdapter(CommentGateway(), "vk")
@@ -747,7 +748,7 @@ async def assess_photo_access(db, settings, product_id, *, adapter=None):
                         state = "unverified"
     if channel.is_community_token:
         db.scalar(select(Product).where(Product.id == product_id).with_for_update())
-        current = connected(db, product_id)
+        current = connected(db, product_id, channel.id)
         if not current or current.id != channel.id:
             db.rollback()
             return "unverified"
