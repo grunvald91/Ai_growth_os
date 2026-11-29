@@ -20,8 +20,8 @@ class ServiceChoice(BaseModel):
     model_config = ConfigDict(extra="ignore", strict=True)
     id: int = Field(gt=0)
     name: str = Field(min_length=1,max_length=255)
-    duration_minutes: int | None = None
-    price_estimate: int | None = None
+    duration_minutes: int | None = Field(default=None, ge=0, le=1440)
+    price_estimate: int | None = Field(default=None, ge=0)
 
 
 class ResourceChoice(BaseModel):
@@ -64,6 +64,35 @@ def _fetch(settings, user_id, business_id, params):
         return None,None
 
 
+async def read_booking_options(db, settings, product_id, account, *, service_id=None, resource_id=None, day=None, service_query="", resource_query=""):
+    """Shared tenant-scoped read for dispatcher and customer consultation."""
+    match = re.fullmatch(r"servgo:([1-9][0-9]{0,17})", account or "")
+    ids = linked_business_ids(db, product_id)
+    if not match or len(ids) != 1:
+        raise ValueError("Для поиска записи нужен вход через ServGo и одна связанная организация")
+    business_id = ids[0]
+    query = {k: v for k, v in {"service_id": service_id, "resource_id": resource_id,
+        "day": day, "service_query": service_query, "resource_query": resource_query}.items() if v is not None}
+    code, data = await asyncio.to_thread(_fetch, settings, int(match.group(1)), business_id, query)
+    if code == 403:
+        raise ValueError("ServGo не подтвердил права администратора")
+    if code != 200 or data is None or linked_business_ids(db, product_id) != [business_id]:
+        raise ValueError("Не удалось получить варианты записи")
+    service_ids={s.id for s in data.services}
+    resources={r.id:r.name for r in data.resources}
+    if (data.business_id!=business_id or data.timezone!="Europe/Moscow"
+            or data.day!=day or data.service_id!=service_id
+            or len(service_ids)!=len(data.services) or len(resources)!=len(data.resources)
+            or (service_id and service_ids!={service_id})
+            or (resource_id and set(resources)!={resource_id})
+            or (data.slots and (not service_id or not day))
+            or len({s.resource_id for s in data.slots})!=len(data.slots)
+            or any(s.resource_id not in resources or any(not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]",t) for t in s.times)
+                   for s in data.slots)):
+        raise ValueError("Не удалось проверить ответ BookingBot")
+    return data
+
+
 def _chip(label, params):
     return {"label":label[:80],"capability":"find_booking_options",
             "params":{k:str(v) for k,v in params.items() if v is not None}}
@@ -82,24 +111,13 @@ async def find_booking_options(ctx: Context, params):
     query=params.model_dump(mode="json",exclude_none=True,exclude={"relative_day","desired_time","contact_key"})
     if day:
         query["day"]=day.isoformat()
-    code,data=await asyncio.to_thread(_fetch,ctx.settings,int(match.group(1)),ids[0],query)
-    if code==403:
-        return Outcome("ServGo не подтвердил права администратора этой организации.",ok=False)
-    if code!=200 or data is None:
-        return Outcome("Не удалось получить варианты записи. Уточните услугу, мастера или дату; запись не создана.",
-                       blocks=[links_block(ctx,"schedule")],ok=False)
-    service_ids={s.id for s in data.services}
+    try:
+        data = await read_booking_options(ctx.db, ctx.settings, ctx.product.id, ctx.account,
+            service_id=params.service_id, resource_id=params.resource_id, day=day.isoformat() if day else None,
+            service_query=params.service_query, resource_query=params.resource_query)
+    except ValueError as exc:
+        return Outcome(str(exc) + ". Запись не создана.", blocks=[links_block(ctx,"schedule")], ok=False)
     resources={r.id:r.name for r in data.resources}
-    if (data.business_id!=ids[0] or data.timezone!="Europe/Moscow"
-            or data.day!=(day.isoformat() if day else None) or data.service_id!=params.service_id
-            or len(service_ids)!=len(data.services) or len(resources)!=len(data.resources)
-            or (params.service_id and service_ids!={params.service_id})
-            or (params.resource_id and set(resources)-{params.resource_id})
-            or (data.slots and (not params.service_id or not day))
-            or len({s.resource_id for s in data.slots})!=len(data.slots)
-            or any(s.resource_id not in resources or any(not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]",t) for t in s.times)
-                   for s in data.slots)):
-        return Outcome("Не удалось проверить соответствие ответа выбранной организации, услуге и дате.",ok=False)
     base={**query}
     if params.contact_key:
         base["contact_key"]=params.contact_key

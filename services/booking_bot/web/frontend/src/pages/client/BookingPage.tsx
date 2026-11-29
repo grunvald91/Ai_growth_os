@@ -325,6 +325,9 @@ function BookingPageInner() {
 
   const preselectedServiceId = searchParams.get('service') ? Number(searchParams.get('service')) : null
   const preselectedEmployeeId = searchParams.get('employee') ? Number(searchParams.get('employee')) : null
+  const offeredDay = searchParams.get('date') || ''
+  const offeredTime = searchParams.get('time') || ''
+  const offeredSlotRef = useRef<{ key: string; time: string } | null>(null)
   const seoRefCandidate = searchParams.get('seo_ref')
   const seoRef = seoRefCandidate && /^[A-Za-z0-9_.-]{1,512}$/.test(seoRefCandidate)
     ? seoRefCandidate : undefined
@@ -392,6 +395,7 @@ function BookingPageInner() {
   const [moreOpen, setMoreOpen] = useState(false)
   const [personalDataConsent, setPersonalDataConsent] = useState(false)
   const [bookingTermsAccepted, setBookingTermsAccepted] = useState(false)
+  const [vkNotify, setVkNotify] = useState(false)
   const [repeatEnabled, setRepeatEnabled] = useState(false)
   const [repeatWeeks, setRepeatWeeks] = useState(4)
   const [createdDates, setCreatedDates] = useState<string[]>([])
@@ -498,6 +502,8 @@ function BookingPageInner() {
     setSelectedServices([])
     setSelectedResource(null)
     setAnyResource(false)
+    offeredSlotRef.current = null
+    setVkNotify(false)
     setSelectedDate(null)
     setSelectedTime(null)
     setSlots([])
@@ -534,10 +540,31 @@ function BookingPageInner() {
         setSelectedResource(entry.resource)
         setAnyResource(false)
         setScreen(entry.step)
+        // An invitation is only a preference, never a reservation.
+        if (entry.services.length === 1 && entry.services[0].id === preselectedServiceId &&
+            entry.resource && entry.resource.id === preselectedEmployeeId &&
+            /^\d{4}-\d{2}-\d{2}$/.test(offeredDay) &&
+            /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(offeredTime)) {
+          const [year, monthNumber, day] = offeredDay.split('-').map(Number)
+          const parsed = new Date(year, monthNumber - 1, day)
+          const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow',
+            year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+          const max = new Date(today + 'T12:00:00')
+          max.setDate(max.getDate() + 90)
+          if (dateKey(parsed) === offeredDay && offeredDay >= today && offeredDay <= dateKey(max)) {
+            const duration = entry.services[0].duration_minutes ?? 30
+            offeredSlotRef.current = {
+              key: `${offeredDay}|${entry.services[0].id}|${entry.resource.id}|${duration}`, time: offeredTime,
+            }
+            setSelectedDate(offeredDay)
+            setMonth(new Date(year, monthNumber - 1, 1))
+            setScreen('calendar')
+          }
+        }
       })
       .catch(() => { if (!cancelled) setLoadError(true) })
     return () => { cancelled = true }
-  }, [businessId, preselectedServiceId, preselectedEmployeeId])
+  }, [businessId, preselectedServiceId, preselectedEmployeeId, offeredDay, offeredTime, searchParams.get('vk_offer')])
 
   // Total duration
   const totalDuration = useMemo(() => {
@@ -565,9 +592,16 @@ function BookingPageInner() {
         if (stale) return
         setSlots(list)
         setSlotsKey(key)
-        setSelectedTime((t) => (t && !list.includes(t) ? null : t))
+        const offer = offeredSlotRef.current
+        if (offer && offer.key === key) {
+          offeredSlotRef.current = null
+          setSelectedTime(list.includes(offer.time) ? offer.time : null)
+          if (!list.includes(offer.time)) setToast('Предложенное время уже недоступно. Выберите другое.')
+        } else {
+          setSelectedTime((t) => (t && !list.includes(t) ? null : t))
+        }
       })
-      .catch(() => { if (!stale) { setSlots([]); setSlotsKey(key) } })
+      .catch(() => { if (!stale) { offeredSlotRef.current = null; setSlots([]); setSlotsKey(key); setSelectedTime(null) } })
       .finally(() => { if (!stale) setLoadingSlots(false) })
     return () => { stale = true }
   }, [businessId, selectedDate, selectedServices, selectedResource, totalDuration])
@@ -666,6 +700,10 @@ function BookingPageInner() {
   const servicesDone = selectedServices.length > 0
   const resourceDone = !hasResources || !!selectedResource || (anyAllowed && anyResource)
   const dateDone = !!selectedDate && !!selectedTime
+  const vkOfferToken = searchParams.get('vk_offer') || ''
+  const matchingVkOffer = selectedServices.length === 1 && selectedServices[0].id === preselectedServiceId &&
+    selectedResource?.id === preselectedEmployeeId && selectedDate === offeredDay && selectedTime === offeredTime &&
+    !repeatEnabled && selectedAddons.size === 0 && !isSoloPricing && /^[A-Za-z0-9_-]{1,512}\.[0-9a-f]{64}$/.test(vkOfferToken)
 
   function nextNeeded(): Screen {
     for (const step of selectionSteps) {
@@ -827,7 +865,7 @@ function BookingPageInner() {
 
   // Submit
   const handleSubmit = async () => {
-    if (!selectedDate || !selectedTime || !businessId) return
+    if (!selectedDate || !selectedTime || !businessId || !slotsReady || !slots.includes(selectedTime)) return
 
     // Валидация контактов: подсветить пустые поля и сфокусировать первое
     const errs: { name?: boolean; phone?: boolean; email?: boolean } = {}
@@ -892,6 +930,8 @@ function BookingPageInner() {
         booking_terms_accepted: business?.legal_documents_enabled ? bookingTermsAccepted : undefined,
         repeat_weeks: repeatEnabled ? repeatWeeks : undefined,
         seo_ref: seoRef,
+        vk_offer: matchingVkOffer ? vkOfferToken : undefined,
+        vk_notify: matchingVkOffer && vkNotify,
       })
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const firstResult: any = Array.isArray(result) && result.length > 0
@@ -1661,6 +1701,14 @@ function BookingPageInner() {
             )}
           </div>
 
+          {matchingVkOffer && (
+            <div className="bf-legal-box" style={{ marginTop: 8 }}>
+              <label className="bf-legal">
+                <input type="checkbox" checked={vkNotify} onChange={e => setVkNotify(e.target.checked)} />
+                <span>Разрешаю отправлять общий статус этой записи в исходную переписку ВКонтакте. Если ссылку переслали вам, не включайте уведомления. Контакты и детали записи в чат не передаются.</span>
+              </label>
+            </div>
+          )}
           {business?.legal_documents_enabled && (
             <div className="bf-legal-box" style={{ marginTop: 8 }}>
               <label className="bf-legal">

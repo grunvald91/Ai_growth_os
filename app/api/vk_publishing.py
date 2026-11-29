@@ -283,6 +283,7 @@ def vk_page(product_id: UUID, request: Request, done: str = "", error: str = "",
             '⚙ Настройки ВКонтакте</a>'
         )
         current += (f'<a class="btn secondary small" href="/studio/products/{product_id}/vk/wall">Стена ВКонтакте</a>')
+        current += f'<a class="btn primary small" href="/studio/products/{product_id}/vk/inbox/all">Сообщения ВКонтакте</a>'
         options_vk = connected_options(db, product_id)
         current += '<p>Подключённые сообщества для публикаций: ' + ", ".join(
             esc(ch.account_name) + " (ID " + esc(ch.account_id) + ")" for ch in options_vk) + '</p>'
@@ -537,8 +538,13 @@ async def vk_group_callback(request: Request, state: str = "", code: str = "",
         result = "connected_via_vk"
         primary = connected(db, row.product_id)
         if primary and primary.id != row.id:
-            # Additional communities are publishing destinations. Preserve the
-            # primary community comment channel and callback configuration.
+            # Additional communities have their own webhook, but keep the
+            # primary comment channel untouched.
+            from app.vk_callbacks import setup_callback
+            try:
+                await setup_callback(db, settings, row.product_id, connection_id=row.id)
+            except (ValueError, LookupError, OSError, TypeError):
+                db.rollback()
             response = RedirectResponse(f"/studio/products/{row.product_id}/vk?done=connected_via_vk",
                 status_code=303, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
             response.delete_cookie(GROUP_OAUTH_COOKIE, path=GROUP_OAUTH_PATH)
@@ -1069,6 +1075,491 @@ async def vk_publish_source_submit(product_id: UUID, source_id: UUID, request: R
         db.rollback()
         return RedirectResponse(base + "?error=media_publish_failed", status_code=303)
     return RedirectResponse(base + "?done=scheduled", status_code=303)
+
+
+VK_INBOX_REFRESH_SCRIPT = r"""<script>
+(() => {
+  const status = document.getElementById("vk-inbox-events");
+  if (!status) return;
+  const refresh = document.getElementById("vk-inbox-refresh");
+  const draft = document.querySelector('textarea[name="message"]');
+  const context = document.querySelector('textarea[name="reviewed_context"]');
+  let busy = false, changed = false, submitting = false;
+  const safeToReload = () => !submitting && !document.hidden &&
+      (!draft || !draft.value.trim()) && (!context || context.value === context.defaultValue) &&
+      !["TEXTAREA", "INPUT", "SELECT", "BUTTON"].includes(document.activeElement?.tagName);
+  document.addEventListener("submit", () => { submitting = true; }, true);
+  refresh.addEventListener("click", () => {
+    if (((!draft || !draft.value.trim()) && (!context || context.value === context.defaultValue)) || window.confirm("Черновик будет потерян. Обновить?"))
+      window.location.reload();
+  });
+  const check = async () => {
+    if (busy || submitting || document.hidden) return;
+    busy = true;
+    try {
+      const response = await fetch(status.dataset.url, {credentials: "same-origin", cache: "no-store"});
+      if (response.ok) {
+        const data = await response.json();
+        if (data.ready && data.revision !== status.dataset.revision) changed = true;
+      }
+      if (changed) {
+        status.hidden = false;
+        if (status.dataset.auto === "1" && safeToReload()) window.location.reload();
+      }
+    } catch (_) { /* Keep manual refresh available on transient failures. */ }
+    finally { busy = false; }
+  };
+  window.setInterval(check, 10000);
+  document.addEventListener("visibilitychange", check);
+})();
+</script>"""
+
+
+@router.get("/studio/products/{product_id}/vk/inbox/all", response_class=HTMLResponse)
+async def vk_combined_inbox_page(product_id: UUID, request: Request, group_offset: int = 0,
+                                 unread: bool = False, db: Session = Depends(get_db),
+                                 settings=Depends(get_settings)):
+    from app.vk_inbox import combined_inbox, COMMUNITY_BATCH, PAGE_SIZE
+    from app.vk_callbacks import combined_message_state
+    product = _owner_product(db, product_id)
+    scope = getattr(request.state, "studio_product_ids", None)
+    if scope is not None and str(product_id) not in scope:
+        raise HTTPException(404, "Компания не найдена")
+    base = f"/studio/products/{product_id}/vk"
+    inbox = base + "/inbox"
+    here = f"{inbox}/all?group_offset={group_offset}&unread={str(unread).lower()}"
+    try:
+        # Snapshot before reading so an arriving event cannot be lost during loading.
+        state = combined_message_state(db, settings, product_id, group_offset)
+        rows, coverage, failures, total_groups = await combined_inbox(
+            db, settings, product_id, group_offset=group_offset, unread_only=unread)
+    except ValueError:
+        raise HTTPException(422, "Некорректная страница") from None
+    body = ('<section class="sg-surface"><h2>Все обращения ВКонтакте</h2>'
+            f'<a class="btn {"primary" if not unread else "secondary"}" href="{inbox}/all?group_offset={group_offset}">Все</a> '
+            f'<a class="btn {"primary" if unread else "secondary"}" href="{inbox}/all?group_offset={group_offset}&amp;unread=true">Непрочитанные</a> '
+            f'<a class="btn ghost" href="{inbox}">Выбрать сообщество</a> '
+            f'<a class="btn ghost" href="{here}">Обновить</a>'
+            f'<p class="sg-footnote">Последние {PAGE_SIZE} диалогов каждого сообщества в этой выборке. Сортировка по времени последнего сообщения. Для полной истории откройте конкретное сообщество.</p>')
+    if total_groups == 0:
+        body += f'<p>Нет подключённых сообществ.</p><a class="btn primary" href="{base}">Подключить VK</a>'
+    else:
+        body += (f'<p>Сообщества в выборке: {min(group_offset + 1, total_groups)}–'
+                 f'{min(group_offset + COMMUNITY_BATCH, total_groups)} из {total_groups}. '
+                 f'Ответили VK API: {len(coverage)}. Подписка на события: {state["ready_count"]} из {state["total"]}.</p>')
+    for channel, total in coverage:
+        body += (f'<p><a href="{inbox}?connection_id={channel.id}">{esc(channel.account_name)}</a>'
+                 f' · диалогов по фильтру VK: {total}</p>')
+    if failures:
+        body += '<p role="alert">Часть сообществ недоступна. Лента неполная:</p>'
+        for channel in failures:
+            body += f'<p><a href="{inbox}?connection_id={channel.id}">{esc(channel.account_name)}</a> — проверить доступ</p>'
+    if not rows:
+        body += '<p>В доступной выборке нет диалогов по этому фильтру.</p>'
+    for row in rows:
+        text = esc(row["text"][:400]).replace("\\n", "<br>") or "Без текста"
+        sender = "Сообщество" if row["out"] else "Клиент"
+        attachment = ' · есть вложения' if row["has_attachments"] else ""
+        body += (f'<article class="sg-surface"><h3>{esc(row["community_name"])} · клиент VK #{row["peer_id"]}</h3>'
+                 f'<small>{esc(row["date"])} · {sender}{attachment}</small><p>{text}</p>'
+                 f'<a class="btn secondary" href="{inbox}?connection_id={row["connection_id"]}&amp;peer_id={row["peer_id"]}">Открыть диалог ({row["unread"]} новых)</a></article>')
+    if group_offset:
+        body += f'<a class="btn secondary" href="{inbox}/all?group_offset={max(0, group_offset-COMMUNITY_BATCH)}&amp;unread={str(unread).lower()}">Предыдущие сообщества</a> '
+    if group_offset + COMMUNITY_BATCH < total_groups:
+        body += f'<a class="btn secondary" href="{inbox}/all?group_offset={group_offset+COMMUNITY_BATCH}&amp;unread={str(unread).lower()}">Следующие сообщества</a>'
+    if state["ready"]:
+        body += (f'<div id="vk-inbox-events" data-url="{inbox}/all/events?group_offset={group_offset}" '
+                 f'data-revision="{esc(state["revision"])}" data-auto="0" hidden>'
+                 '<p role="status">Появились новые сообщения в подключённых сообществах.</p>'
+                 '<button type="button" class="btn secondary" id="vk-inbox-refresh">Обновить ленту</button></div>'
+                 + VK_INBOX_REFRESH_SCRIPT)
+    body += '</section>'
+    return HTMLResponse(studio_page_shell(product, active="channels", title="Все обращения VK",
+                        subtitle="Единая лента личных диалогов подключённых сообществ", body=body,
+                        actions=f'<a class="btn ghost" href="{base}">← ВКонтакте</a>'),
+                        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
+
+
+@router.get("/studio/products/{product_id}/vk/inbox", response_class=HTMLResponse)
+async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID | None = None,
+                        peer_id: int | None = None, offset: int = 0, result: str = "",
+                        booking_service_id: int | None = None, booking_resource_id: int | None = None,
+                        booking_day: str = "", db: Session = Depends(get_db), settings=Depends(get_settings)):
+    from app.vk_inbox import conversations, history, history_revision, reply_ticket, PAGE_SIZE, MAX_OFFSET, MAX_REPLY
+    from app.vk_callbacks import callback_state
+    from app.vk_consultant import excerpt, DRAFT_KIND, MAX_CONTEXT
+    from app.vk_auto_faq import policy, dialog_review
+    product = _owner_product(db, product_id)
+    scope = getattr(request.state, "studio_product_ids", None)
+    if scope is not None and str(product_id) not in scope:
+        raise HTTPException(404, "Компания не найдена")
+    base = f"/studio/products/{product_id}/vk"
+    inbox = base + "/inbox"
+    options = [ch for ch in connected_options(db, product_id) if ch.is_community_token]
+    selected = next((ch for ch in options if ch.id == connection_id), None) if connection_id else (options[0] if options else None)
+    if connection_id and selected is None:
+        raise HTTPException(404, "Сообщество не найдено")
+    body = f'<section class="sg-surface"><h2>Сообщения клиентов</h2><p><a class="btn secondary" href="{inbox}/all">Все сообщества</a></p>'
+    notices = {"sent": "VK подтвердил отправку ответа.",
+               "unknown": "Результат отправки неизвестен. Проверьте переписку, не отправляйте тот же ответ повторно.",
+               "rejected": "Ответ не отправлен: проверьте доступ, актуальность диалога, каталога и свободных окон.",
+               "events_ready": "VK подтвердил подписку на новые сообщения.",
+               "events_unavailable": "VK пока не подтвердил события сообщений. Проверьте права и доступность Callback API.",
+               "consultation_failed": "Не удалось подготовить черновик. Проверьте профиль бизнеса, настройки ИИ и актуальность диалога.",
+               "faq_saved": "Настройки автоответов сохранены.",
+               "faq_failed": "Настройки не сохранены. Проверьте формат FAQ, права владельца и Callback API."}
+    if result in notices:
+        body += f'<p role="status">{esc(notices[result])}</p>'
+    if not selected:
+        body += f'<p>Подключите сообщество через VK OAuth.</p><a class="btn primary" href="{base}">Подключить VK</a>'
+    else:
+        choices = "".join(
+            f'<option value="{ch.id}"{" selected" if ch.id == selected.id else ""}>{esc(ch.account_name)} · ID {esc(ch.account_id)}</option>'
+            for ch in options)
+        body += (f'<form action="{inbox}" method="get"><label class="sg-field">Сообщество'
+                 f'<select name="connection_id">{choices}</select></label>'
+                 '<button type="submit" class="btn secondary">Открыть сообщения</button></form>')
+        here = f"{inbox}?connection_id={selected.id}"
+        event_state = callback_state(settings, selected)
+        events_base = f"{inbox}/{selected.id}"
+        if event_state.get("messages_ready"):
+            body += '<p class="sg-footnote">Новые сообщения: автоматическое обновление включено.</p>'
+        else:
+            body += (f'<form method="post" action="{events_base}/setup">'
+                     '<p>Автоматическое получение событий сообщений пока не подтверждено.</p>'
+                     '<button type="submit" class="btn secondary">Подключить события сообщений</button></form>')
+        faq = policy(settings, selected)
+        body += '<p>Автоответы: ' + ('включены для утверждённых FAQ' if faq.get("enabled") else 'выключены') + '</p>'
+        if getattr(request.state, "studio_sso_role", None) in {"owner", "co_owner"} or scope is None:
+            raw_faq = "\n".join(e["question"] + " | " + e["answer"] for e in faq.get("entries", []))
+            body += (f'<details class="sg-surface"><summary>Настройки автоответов сообщества</summary>'
+                     f'<form method="post" action="{events_base}/auto-faq" class="sg-fields">'
+                     f'<label><input type="checkbox" name="enabled" value="yes"{" checked" if faq.get("enabled") else ""}> Автоматически отвечать утверждёнными FAQ</label>'
+                     f'<label><input type="checkbox" name="ai" value="yes"{" checked" if faq.get("ai") else ""}> Разрешить ИИ-подбор близких формулировок (только словарь публичных FAQ)</label>'
+                     '<p>До 10 пар, по одной на строку: вопрос | утверждённый ответ. Без персональных данных, цен, оплаты, свободных окон и обещаний записи. До 20 попыток автоответа и 10 запросов к ИИ в сутки на компанию (UTC).</p>'
+                     f'<label class="sg-field">Утверждённые FAQ<textarea name="faq" maxlength="8000" rows="6">{esc(raw_faq)}</textarea></label>'
+                     '<button class="btn primary" type="submit">Сохранить</button></form></details>')
+        if peer_id is not None:
+            body += f'<p><a class="btn ghost" href="{here}">← Все диалоги</a></p>'
+            review = dialog_review(db, settings, product_id, selected.id, peer_id)
+            if review in {"human_review", "delivery_unknown", "claimed"}:
+                body += '<p role="status">Автоответ требует проверки администратором. Проверьте последнее сообщение и не повторяйте неизвестную отправку.</p>'
+        body += '<p class="sg-footnote">Чтение непосредственно из VK, без сохранения переписки в ServGo и без отметки о прочтении. Пока только личные диалоги.</p>'
+        try:
+            if peer_id is None:
+                _, rows, total = await conversations(db, settings, product_id, selected.id, offset=offset)
+            else:
+                _, rows, total = await history(db, settings, product_id, selected.id, peer_id, offset=offset)
+                here += f"&peer_id={peer_id}"
+            if not rows:
+                body += '<p>На этой странице нет доступных личных сообщений.</p>'
+            for row in rows:
+                text = esc(row["text"]).replace("\\n", "<br>") or "Без текста"
+                heading = ("Сообщество" if row["out"] else "Клиент") if peer_id is not None else f'Клиент VK #{row["peer_id"]}'
+                attachment = '<p>Есть вложения — откройте их в VK.</p>' if row["has_attachments"] else ""
+                forward = '<p>Есть пересланное сообщение или ответ на другое сообщение.</p>' if row["has_forward"] else ""
+                link = "" if peer_id is not None else f'<p><a class="btn secondary" href="{here}&amp;peer_id={row["peer_id"]}">Открыть диалог ({row["unread"]} новых)</a></p>'
+                body += (f'<article class="sg-surface"><h3>{esc(heading)}</h3>'
+                         f'<small>{esc(row["date"])}</small><p>{text}</p>{attachment}{forward}{link}</article>')
+            if offset:
+                body += f'<a class="btn secondary" href="{here}&amp;offset={max(0, offset-PAGE_SIZE)}">Назад</a> '
+            if offset + PAGE_SIZE < total and offset + PAGE_SIZE <= MAX_OFFSET:
+                body += f'<a class="btn secondary" href="{here}&amp;offset={offset+PAGE_SIZE}">Далее</a> '
+            body += f'<a class="btn ghost" href="{here}&amp;offset={offset}">Обновить</a>'
+            login = getattr(request.state, "studio_login", None)
+            if peer_id is not None and login and offset == 0 and rows:
+                revision = history_revision(rows)
+                ticket = reply_ticket(settings, product_id, selected.id, peer_id, login, revision=revision)
+                body += (f'<form class="sg-fields" method="post" action="{inbox}/reply">'
+                         f'<input type="hidden" name="connection_id" value="{selected.id}">'
+                         f'<input type="hidden" name="peer_id" value="{peer_id}">'
+                         f'<input type="hidden" name="reply_ticket" value="{esc(ticket)}">'
+                         f'<label class="sg-field">Ответ от имени сообщества<textarea name="message" maxlength="{MAX_REPLY}" required></textarea></label>'
+                         '<button class="btn primary" type="submit">Отправить ответ</button></form>')
+                from app.vk_booking_status import dialog_statuses, STATUS_TEXT
+                offers = dialog_statuses(db, settings, product_id, selected.id, peer_id)
+                if offers:
+                    body += '<section class="sg-surface"><h3>Статусы предложений записи</h3>'
+                    for offer in offers:
+                        label = STATUS_TEXT.get(offer.get("state"), "Статус ещё не подтверждён")
+                        if offer.get("state") == "not_redeemed":
+                            label = "По предложению ещё нет записи"
+                        if offer.get("tracking") == "unavailable":
+                            label += " · обновление временно недоступно"
+                        if offer.get("tracking") == "expired":
+                            label += " · срок отслеживания завершён"
+                        delivery = {"sent": "VK подтвердил отправку уведомления", "unknown": "Результат уведомления неизвестен"}.get(offer.get("delivery"), "")
+                        body += f'<p>{esc(offer["day"])} · {esc(label)} {esc(delivery)}</p>'
+                    body += '</section>'
+                reviewed = excerpt(rows) if offset == 0 else ""
+                if reviewed and CommentService(db, settings).config(product_id)[0].enabled:
+                    draft_ticket = reply_ticket(settings, product_id, selected.id, peer_id, login, kind=DRAFT_KIND, revision=revision)
+                    selection_fields = ""
+                    if booking_service_id and booking_day:
+                        selection_fields = (f'<p>Подобранные окна на {esc(booking_day)} будут проверены заново перед генерацией.</p>'
+                            f'<input type="hidden" name="booking_service_id" value="{booking_service_id}">'
+                            f'<input type="hidden" name="booking_day" value="{esc(booking_day)}">'
+                            f'<input type="hidden" name="booking_resource_id" value="{booking_resource_id or ""}">')
+                    body += (f'<details class="sg-surface"{" open" if selection_fields else ""}><summary>Подготовить ответ с ИИ</summary>'
+                             f'<p><a class="btn secondary" href="{inbox}/booking-options?connection_id={selected.id}&amp;peer_id={peer_id}">Подобрать услугу, мастера и время</a></p>'
+                             '<p>ИИ получит факты компании и этот фрагмент переписки. Проверьте и удалите имена, адреса, номера заказов и другие личные данные. Автоматическое скрытие не гарантирует обезличивание.</p>'
+                             f'<form class="sg-fields" method="post" action="{inbox}/consult">'
+                             f'<input type="hidden" name="connection_id" value="{selected.id}">'
+                             f'<input type="hidden" name="peer_id" value="{peer_id}">'
+                             f'<input type="hidden" name="draft_ticket" value="{esc(draft_ticket)}">'
+                             f'{selection_fields}'
+                             f'<label class="sg-field">Контекст для ИИ<textarea name="reviewed_context" maxlength="{MAX_CONTEXT}" required>{esc(reviewed)}</textarea></label>'
+                             '<label><input type="checkbox" name="reviewed" value="yes" required> Я проверил контекст и разрешаю передать его настроенному ИИ-провайдеру.</label>'
+                             '<button class="btn secondary" type="submit">Создать черновик</button></form>'
+                             f'<p><a href="/studio/products/{product_id}/comments?tab=agent">Настройки и факты бизнеса</a></p></details>')
+        except LookupError:
+            raise HTTPException(404, "Диалог не найден") from None
+        except (ValueError, OSError, RuntimeError, TypeError, KeyError):
+            body += '<p role="alert">VK не подтвердил чтение сообщений. Проверьте доступ к сообщениям сообщества и повторите запрос.</p>'
+        if event_state.get("messages_ready"):
+            body += (f'<div id="vk-inbox-events" data-url="{events_base}/events" '
+                     f'data-revision="{esc(event_state.get("message_revision", ""))}" '
+                     f'data-auto="{1 if offset == 0 and result != "unknown" else 0}" hidden>'
+                     '<p role="status">Поступили новые сообщения. Обновите переписку, когда закончите ввод ответа.</p>'
+                     '<button type="button" class="btn secondary" id="vk-inbox-refresh">Обновить</button></div>'
+                     + VK_INBOX_REFRESH_SCRIPT)
+        body += '<p>Автоответы ограничены утверждёнными FAQ; остальные вопросы обрабатывает администратор.</p>'
+    body += '</section>'
+    return HTMLResponse(studio_page_shell(product, active="channels", title="Сообщения ВКонтакте",
+                        subtitle="Входящие диалоги выбранного сообщества", body=body,
+                        actions=f'<a class="btn ghost" href="{base}">← ВКонтакте</a>'),
+                        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
+
+
+@router.get("/studio/products/{product_id}/vk/inbox/booking-options", response_class=HTMLResponse)
+async def vk_inbox_booking_options(product_id: UUID, request: Request, connection_id: UUID,
+                                   peer_id: int, service_id: int | None = None,
+                                   resource_id: str = "", day: str = "",
+                                   service_query: str = "", resource_query: str = "", offer_time: str = "",
+                                   db: Session = Depends(get_db), settings=Depends(get_settings)):
+    from datetime import date
+    from app.dispatcher.booking_options import read_booking_options
+    product = _owner_product(db, product_id)
+    scope = getattr(request.state, "studio_product_ids", None)
+    if scope is not None and str(product_id) not in scope:
+        raise HTTPException(404, "Компания не найдена")
+    channel = connected(db, product_id, connection_id)
+    if not channel or not channel.is_community_token or not 0 < peer_id < 2_000_000_000:
+        raise HTTPException(404, "Диалог не найден")
+    inbox = f"/studio/products/{product_id}/vk/inbox"
+    here = f"{inbox}?connection_id={connection_id}&amp;peer_id={peer_id}"
+    url = inbox + "/booking-options"
+    login = getattr(request.state, "studio_login", None)
+    body = '<section class="sg-surface"><h2>Подбор записи в BookingBot</h2><p>Поиск не создаёт и не резервирует запись. Все даты и время — Москва.</p>'
+    data = None
+    selected_resource = None
+    try:
+        selected_resource = int(resource_id) if resource_id else None
+        if (len(service_query) > 100 or len(resource_query) > 100
+                or (day and date.fromisoformat(day).isoformat() != day)
+                or (service_id is not None and service_id <= 0)
+                or (selected_resource is not None and selected_resource <= 0)):
+            raise ValueError("Проверьте параметры поиска")
+        data = await read_booking_options(db, settings, product_id, login,
+            service_id=service_id, resource_id=selected_resource, day=day or None,
+            service_query=service_query, resource_query=resource_query)
+    except (ValueError, LookupError, OSError, RuntimeError, TypeError):
+        body += '<p role="alert">BookingBot не подтвердил варианты. Проверьте вход через ServGo, связь компании или сузьте поиск.</p>'
+    hidden = (f'<input type="hidden" name="connection_id" value="{connection_id}">'
+              f'<input type="hidden" name="peer_id" value="{peer_id}">')
+    body += (f'<form class="sg-fields" method="get" action="{url}">{hidden}'
+             f'<label class="sg-field">Найти услугу<input name="service_query" maxlength="100" value="{esc(service_query)}"></label>'
+             f'<label class="sg-field">Найти мастера<input name="resource_query" maxlength="100" value="{esc(resource_query)}"></label>'
+             '<button class="btn secondary" type="submit">Найти в каталоге</button></form>')
+    if data:
+        services = '<option value="">Выберите услугу</option>' + "".join(
+            f'<option value="{s.id}"{" selected" if s.id == service_id else ""}>{esc(s.name)}</option>' for s in data.services)
+        resources = '<option value="">Любой подходящий мастер</option>' + "".join(
+            f'<option value="{r.id}"{" selected" if r.id == selected_resource else ""}>{esc(r.name)}</option>' for r in data.resources)
+        body += (f'<form class="sg-fields" method="get" action="{url}">{hidden}'
+                 f'<label class="sg-field">Услуга<select name="service_id" required>{services}</select></label>'
+                 f'<label class="sg-field">Мастер или ресурс<select name="resource_id">{resources}</select></label>'
+                 f'<label class="sg-field">Дата<input type="date" name="day" min="{esc(data.today)}" value="{esc(day)}" required></label>'
+                 '<button class="btn primary" type="submit">Проверить окна</button></form>')
+        if service_id and day:
+            names = {r.id: r.name for r in data.resources}
+            rows = []
+            for slot in data.slots:
+                times = sorted(set(slot.times))[:12]
+                if not times:
+                    continue
+                choices = " ".join(
+                    f'<a class="btn secondary" href="{url}?connection_id={connection_id}&amp;peer_id={peer_id}'
+                    f'&amp;service_id={service_id}&amp;resource_id={slot.resource_id}&amp;day={esc(day)}&amp;offer_time={esc(t)}">{esc(t)}</a>'
+                    for t in times)
+                rows.append(f'<li>{esc(names[slot.resource_id])}: {choices}</li>')
+            body += '<ul>' + "".join(rows) + '</ul>' if rows else '<p>Подтверждённых свободных окон по выбранным параметрам нет.</p>'
+            body += '<p>Показано до 12 окон на мастера.</p>'
+            resource_arg = f"&amp;booking_resource_id={selected_resource}" if selected_resource else ""
+            body += (f'<a class="btn primary" href="{here}&amp;booking_service_id={service_id}&amp;booking_day={esc(day)}{resource_arg}">'
+                     'Использовать в черновике ответа</a>')
+            if offer_time:
+                from app.vk_inbox import history, history_revision, reply_ticket, MAX_REPLY
+                from app.vk_booking_context import booking_context, booking_receipt, verify_booking_receipt, slot_context
+                from app.schedule.source import linked_business_ids
+                from app.vk_booking_status import make_offer, OFFER_KIND
+                try:
+                    if not login or not selected_resource or not any(
+                            s.resource_id == selected_resource and offer_time in s.times for s in data.slots):
+                        raise ValueError("Окно недоступно")
+                    ids = linked_business_ids(db, product_id)
+                    if ids != [data.business_id]:
+                        raise ValueError("Связь изменилась")
+                    selection = {"service_id": service_id, "day": day, "resource_id": selected_resource}
+                    status, catalog = await booking_context(db, settings, product_id, login)
+                    slots = await slot_context(db, settings, product_id, login, **selection)
+                    import json
+                    if not any(offer_time in row["times"] for row in json.loads(slots["text"])["resources"]):
+                        raise ValueError("Окно изменилось")
+                    receipt = booking_receipt(db, product_id, status, catalog, selection, slots)
+                    if receipt["business_ids"] != ids:
+                        raise ValueError("Связь изменилась")
+                    _, messages, _ = await history(db, settings, product_id, connection_id, peer_id)
+                    if not messages:
+                        raise ValueError("Нет переписки")
+                    await verify_booking_receipt(db, settings, product_id, login, receipt)
+                    offer = make_offer(settings, data.business_id, service_id, selected_resource, day, offer_time)
+                    receipt["offer"] = offer
+                    link = offer["url"]
+                    message = (f"Можем предложить: {data.services[0].name}, {names[selected_resource]}, "
+                               f"{day} в {offer_time} (Москва). Окно пока не забронировано. "
+                               "Проверьте актуальную стоимость, условия и подтвердите запись на странице ServGo: " + link)
+                    ticket = reply_ticket(settings, product_id, connection_id, peer_id, login,
+                        kind=OFFER_KIND, revision=history_revision(messages), booking_receipt=receipt)
+                    body += (f'<section class="sg-surface"><h3>Предложение клиенту</h3><p>Клиент сам проверит стоимость, введёт контакты и подтвердит запись. До этого окно не зарезервировано.</p>'
+                             f'<form method="post" action="{inbox}/reply" class="sg-fields">{hidden}'
+                             f'<input type="hidden" name="reply_ticket" value="{esc(ticket)}">'
+                             f'<input type="hidden" name="reply_kind" value="{OFFER_KIND}">'
+                             f'<label class="sg-field">Сообщение<textarea name="message" required maxlength="{MAX_REPLY}">{esc(message)}</textarea></label>'
+                             '<label><input type="checkbox" name="reviewed" value="yes" required> Проверил предложение и переписку.</label>'
+                             '<button class="btn primary" type="submit">Отправить предложение клиенту</button></form></section>')
+                except (ValueError, LookupError, OSError, RuntimeError, TypeError, KeyError):
+                    body += '<p role="alert">Не удалось подтвердить предложение. Выберите актуальное окно заново.</p>'
+    body += f'<p><a class="btn ghost" href="{here}">Вернуться к диалогу</a></p></section>'
+    return HTMLResponse(studio_page_shell(product, active="channels", title="Подбор записи",
+                        subtitle="Актуальные данные BookingBot", body=body),
+                        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
+
+
+@router.post("/studio/products/{product_id}/vk/inbox/{connection_id}/auto-faq")
+async def vk_auto_faq_settings(product_id: UUID, connection_id: UUID, request: Request,
+                               db: Session = Depends(get_db), settings=Depends(get_settings)):
+    from app.vk_auto_faq import configure
+    _owner_product(db, product_id)
+    scope = getattr(request.state, "studio_product_ids", None)
+    if scope is not None and (str(product_id) not in scope or
+            getattr(request.state, "studio_sso_role", None) not in {"owner", "co_owner"}):
+        raise HTTPException(403, "Настройки доступны владельцу компании")
+    fields = await _studio_form(request)
+    result = "faq_failed"
+    try:
+        await configure(db, settings, product_id, connection_id,
+                  getattr(request.state, "studio_login", None),
+                  enabled=fields.get("enabled") == "yes", ai=fields.get("ai") == "yes",
+                  raw=fields.get("faq", ""))
+        result = "faq_saved"
+    except (ValueError, LookupError, OSError, RuntimeError, TypeError):
+        db.rollback()
+    return RedirectResponse(f"/studio/products/{product_id}/vk/inbox?connection_id={connection_id}&result={result}",
+                            status_code=303, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/studio/products/{product_id}/vk/inbox/consult", response_class=HTMLResponse)
+async def vk_inbox_consult(product_id: UUID, request: Request,
+                           db: Session = Depends(get_db), settings=Depends(get_settings)):
+    from app.vk_consultant import draft_reply, DRAFT_KIND
+    from app.vk_inbox import reply_ticket, _read_ticket, MAX_REPLY
+    product = _owner_product(db, product_id)
+    scope = getattr(request.state, "studio_product_ids", None)
+    if scope is not None and str(product_id) not in scope:
+        raise HTTPException(404, "Компания не найдена")
+    fields = await _studio_form(request)
+    inbox = f"/studio/products/{product_id}/vk/inbox"
+    here = inbox
+    try:
+        connection_id = UUID(fields.get("connection_id", ""))
+        peer_id = int(fields.get("peer_id", ""))
+        here += f"?connection_id={connection_id}&peer_id={peer_id}"
+        login = getattr(request.state, "studio_login", None)
+        if fields.get("reviewed") != "yes":
+            raise ValueError("Контекст не подтверждён")
+        _, _, revision = _read_ticket(settings, fields.get("draft_ticket", ""), product_id,
+                                      connection_id, peer_id, login, kind=DRAFT_KIND)
+        if revision is None:
+            raise ValueError("Откройте актуальный диалог")
+        booking_selection = None
+        if any(fields.get(key) for key in ("booking_service_id", "booking_day", "booking_resource_id")):
+            booking_selection = {"service_id": int(fields.get("booking_service_id", "")),
+                                 "day": fields.get("booking_day", ""),
+                                 "resource_id": int(fields["booking_resource_id"]) if fields.get("booking_resource_id") else None}
+        result, receipt = await draft_reply(db, settings, product_id, connection_id, peer_id, login,
+                                   fields.get("draft_ticket", ""), fields.get("reviewed_context", ""),
+                                   booking_selection=booking_selection, return_receipt=True)
+    except (ValueError, LookupError, OSError, RuntimeError, TypeError, KeyError):
+        db.rollback()
+        return RedirectResponse(here + ("&" if "?" in here else "?") + "result=consultation_failed",
+                                status_code=303, headers={"Cache-Control": "no-store"})
+    body = '<section class="sg-surface"><h2>Черновик ответа ИИ</h2><p>Ничего не отправлено в VK. Проверьте факты и актуальность переписки.</p>'
+    if result.action == "human_review":
+        body += '<p role="alert">Требуется проверка администратором. Не обещайте клиенту неподтверждённые условия.</p>'
+    if booking_selection is not None:
+        body += '<p role="status">Окна не зарезервированы. Перед отправкой ServGo повторно проверит выбранные варианты и каталог.</p>'
+    if result.missing_information:
+        body += '<p>Недостающие сведения: ' + esc("; ".join(result.missing_information)) + '</p>'
+    if result.action == "skip":
+        body += '<p>ИИ предлагает не отвечать. Вернитесь к диалогу для ручной проверки.</p>'
+    else:
+        ticket = reply_ticket(settings, product_id, connection_id, peer_id, login,
+                              kind="vk_reviewed_reply", revision=revision, booking_receipt=receipt)
+        body += (f'<form class="sg-fields" method="post" action="{inbox}/reply">'
+                 f'<input type="hidden" name="connection_id" value="{connection_id}">'
+                 f'<input type="hidden" name="peer_id" value="{peer_id}">'
+                 f'<input type="hidden" name="reply_ticket" value="{esc(ticket)}">'
+                 f'<label class="sg-field">Отредактируйте ответ<textarea name="message" maxlength="{MAX_REPLY}" required>{esc(result.reply)}</textarea></label>'
+                 '<input type="hidden" name="reply_kind" value="vk_reviewed_reply">'
+                 '<label><input type="checkbox" name="reviewed" value="yes" required> Я проверил ответ и переписку.</label>'
+                 '<button class="btn primary" type="submit">Отправить проверенный ответ</button></form>')
+    body += f'<a class="btn secondary" href="{here}">Вернуться к диалогу без отправки</a></section>'
+    return HTMLResponse(studio_page_shell(product, active="channels", title="Консультант VK",
+                        subtitle="Ручная проверка ответа", body=body),
+                        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
+
+
+@router.post("/studio/products/{product_id}/vk/inbox/reply")
+async def vk_inbox_reply(product_id: UUID, request: Request,
+                         db: Session = Depends(get_db), settings=Depends(get_settings)):
+    from app.vk_inbox import send_reply, _read_ticket
+    _owner_product(db, product_id)
+    scope = getattr(request.state, "studio_product_ids", None)
+    if scope is not None and str(product_id) not in scope:
+        raise HTTPException(404, "Компания не найдена")
+    fields = await _studio_form(request)
+    base = f"/studio/products/{product_id}/vk/inbox"
+    try:
+        connection_id = UUID(fields.get("connection_id", ""))
+        peer_id = int(fields.get("peer_id", ""))
+        base += f"?connection_id={connection_id}&peer_id={peer_id}"
+        kind = fields.get("reply_kind", "vk_reply")
+        from app.vk_booking_status import OFFER_KIND
+        if kind not in {"vk_reply", "vk_reviewed_reply", OFFER_KIND} or (kind != "vk_reply" and fields.get("reviewed") != "yes"):
+            raise ValueError("Ответ не подтверждён")
+        login = getattr(request.state, "studio_login", None)
+        _, _, revision = _read_ticket(settings, fields.get("reply_ticket", ""), product_id,
+                                      connection_id, peer_id, login, kind=kind)
+        if revision is None:
+            raise ValueError("Откройте актуальный диалог")
+        result = await send_reply(db, settings, product_id, connection_id, peer_id, login,
+                                  fields.get("reply_ticket", ""), fields.get("message", ""), kind=kind)
+    except (ValueError, LookupError, OSError, RuntimeError, TypeError, KeyError):
+        db.rollback()
+        result = "rejected"
+    return RedirectResponse(base + ("&" if "?" in base else "?") + "result=" + result,
+                            status_code=303, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
 @router.get("/studio/products/{product_id}/vk/wall", response_class=HTMLResponse)

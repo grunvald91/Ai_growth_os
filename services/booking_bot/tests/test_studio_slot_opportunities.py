@@ -42,6 +42,7 @@ class StudioSlotOpportunitiesTest(unittest.IsolatedAsyncioTestCase):
                 Employee(business_id=business.id, name="Админ", role="administrator", is_active=True),
             ])
             await db.commit()
+            self.owner_id = owner.id
             self.business_id = business.id
             self.service_id = (await db.scalars(
                 __import__("sqlalchemy").select(Service.id).where(
@@ -127,3 +128,84 @@ class StudioSlotOpportunitiesTest(unittest.IsolatedAsyncioTestCase):
                 headers={"X-Studio-Key": SECRET})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["free_slots"], [])
+
+
+    async def test_booking_options_uses_same_slot_engine_and_excludes_private_rows(self):
+        from web.api.schemas import SlotOut
+        params = {"business_id": self.business_id, "user_id": self.owner_id,
+                  "service_id": self.service_id,
+                  "day": (date.today() + timedelta(days=2)).isoformat()}
+        with patch("web.api.routes.client.get_slots",
+                   new=AsyncMock(return_value=[SlotOut(time="11:30", available=True),
+                                               SlotOut(time="12:00", available=False)])) as engine:
+            result = self.client.get("/internal/studio/booking-options", params=params,
+                                     headers={"X-Studio-Key": SECRET})
+            self.assertEqual(result.status_code, 200, result.text)
+            data = result.json()
+            self.assertEqual(data["business_id"], self.business_id)
+            self.assertEqual(data["services"][0]["id"], self.service_id)
+            self.assertEqual(len(data["resources"]), 1)
+            self.assertEqual(data["slots"][0]["times"], ["11:30"])
+            self.assertNotIn("bookings", data)
+            self.assertNotIn("paused_client_ids", data)
+            self.assertEqual(engine.call_args.kwargs["service_id"], self.service_id)
+            self.assertIsNone(engine.call_args.kwargs["duration_minutes"])
+        for changes, expected in [({"user_id": 999999}, 403),
+                                  ({"service_id": self.other_service_id}, 404)]:
+            result = self.client.get("/internal/studio/booking-options",
+                                     params={**params, **changes}, headers={"X-Studio-Key": SECRET})
+            self.assertEqual(result.status_code, expected, result.text)
+
+
+    async def test_vk_offer_status_is_scoped_and_contains_no_customer_data(self):
+        from database.models import Booking, VKBookingAttribution
+        digest = "a" * 64
+        async with self.sessions() as db:
+            client = User(telegram_id=912, full_name="PRIVATE CUSTOMER", phone="+79990001122")
+            db.add(client)
+            await db.flush()
+            booking = Booking(business_id=self.business_id, client_id=client.id,
+                service_id=self.service_id, booking_date=date.today()+timedelta(days=1),
+                booking_time=time(11,30), status="pending_prepayment", notify_token="private-token")
+            db.add(booking)
+            await db.flush()
+            db.add(VKBookingAttribution(offer_digest=digest, business_id=self.business_id,
+                                       booking_id=booking.id, notify_vk=True))
+            await db.commit()
+        params = {"business_id":self.business_id, "user_id":self.owner_id, "offer_digest":digest}
+        response = self.client.get("/internal/studio/vk-booking-status", params=params,
+                                   headers={"X-Studio-Key":SECRET})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {"business_id":self.business_id,
+                                          "state":"pending_prepayment", "notify":True})
+        response = self.client.get("/internal/studio/vk-booking-status",
+            params={**params,"user_id":999999}, headers={"X-Studio-Key":SECRET})
+        self.assertEqual(response.status_code, 403)
+        response = self.client.get("/internal/studio/vk-booking-status",
+            params={**params,"offer_digest":"b"*64}, headers={"X-Studio-Key":SECRET})
+        self.assertEqual(response.json()["state"], "not_redeemed")
+
+
+    async def test_vk_invitation_signature_and_exact_booking_binding(self):
+        import base64
+        import hashlib
+        import hmac
+        import json
+        from web.api.vk_offers import read_offer, matches_booking
+        from web.api.schemas import CreateBookingIn
+        day = date.today() + timedelta(days=1)
+        payload = {"business":self.business_id,"service":self.service_id,"resource":31,
+                   "day":day.isoformat(),"time":"11:30","issued":100000,"nonce":"a"*32}
+        encoded = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+        sig = hmac.new(SECRET.encode(), b"servgo-vk-offer-v1:"+encoded.encode(),
+                       hashlib.sha256).hexdigest()
+        token = encoded+"."+sig
+        self.assertEqual(read_offer(token, SECRET.encode(), self.business_id, redeem=True, now=100001), payload)
+        self.assertIsNone(read_offer(token, SECRET.encode(), self.business_id+1, now=100001))
+        self.assertIsNone(read_offer(token, SECRET.encode(), self.business_id, redeem=True, now=100000+172801))
+        self.assertIsNone(read_offer(token+"0", SECRET.encode(), self.business_id, now=100001))
+        body = CreateBookingIn(business_id=self.business_id, service_id=self.service_id,
+                               employee_id=31, date=day, time="11:30")
+        self.assertTrue(matches_booking(payload, body, [self.service_id]))
+        self.assertFalse(matches_booking(payload, body.model_copy(update={"time":"12:30"}), [self.service_id]))
+        self.assertFalse(matches_booking(payload, body.model_copy(update={"repeat_weeks":2}), [self.service_id]))
