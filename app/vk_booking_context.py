@@ -1,5 +1,6 @@
 """Read public booking catalog through the existing authorized ServGo bridge."""
 import asyncio
+import hashlib
 import json
 import re
 from datetime import datetime, timezone
@@ -97,3 +98,33 @@ async def slot_context(db, settings, product_id, login, service_id, day, resourc
     payload = {"service": options.services[0].name, "day": day, "timezone": options.timezone,
                "resources": rows, "reserved": False, "partial": any(len(set(s.times)) > 12 for s in options.slots)}
     return {"id": SLOTS_FACT_ID, "text": json.dumps(payload, ensure_ascii=False, sort_keys=True)}
+
+
+def catalog_revision(status, fact):
+    """Stable digest excludes observation time, includes exact local business link."""
+    catalog = json.loads(fact["text"]) if fact else None
+    if catalog is not None:
+        catalog.pop("checked_at", None)
+    return hashlib.sha256(json.dumps({"status": status["status"], "catalog": catalog},
+                                     sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def booking_receipt(db, product_id, status, fact, selection, slots):
+    return {"business_ids": linked_business_ids(db, product_id),
+            "catalog": catalog_revision(status, fact), "selection": selection,
+            "slots": hashlib.sha256(slots["text"].encode()).hexdigest() if slots else None}
+
+
+async def verify_booking_receipt(db, settings, product_id, login, receipt):
+    if not isinstance(receipt, dict) or linked_business_ids(db, product_id) != receipt.get("business_ids"):
+        raise ValueError("Связь с BookingBot изменилась")
+    status, fact = await booking_context(db, settings, product_id, login)
+    if catalog_revision(status, fact) != receipt.get("catalog"):
+        raise ValueError("Каталог BookingBot изменился")
+    selection = receipt.get("selection")
+    if selection is not None:
+        slots = await slot_context(db, settings, product_id, login, **selection)
+        if hashlib.sha256(slots["text"].encode()).hexdigest() != receipt.get("slots"):
+            raise ValueError("Свободные окна изменились")
+    if linked_business_ids(db, product_id) != receipt.get("business_ids"):
+        raise ValueError("Связь с BookingBot изменилась")
