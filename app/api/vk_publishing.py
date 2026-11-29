@@ -1303,7 +1303,7 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
 async def vk_inbox_booking_options(product_id: UUID, request: Request, connection_id: UUID,
                                    peer_id: int, service_id: int | None = None,
                                    resource_id: str = "", day: str = "",
-                                   service_query: str = "", resource_query: str = "",
+                                   service_query: str = "", resource_query: str = "", offer_time: str = "",
                                    db: Session = Depends(get_db), settings=Depends(get_settings)):
     from datetime import date
     from app.dispatcher.booking_options import read_booking_options
@@ -1351,13 +1351,62 @@ async def vk_inbox_booking_options(product_id: UUID, request: Request, connectio
                  '<button class="btn primary" type="submit">Проверить окна</button></form>')
         if service_id and day:
             names = {r.id: r.name for r in data.resources}
-            rows = [f'<li>{esc(names[s.resource_id])}: {esc(", ".join(sorted(set(s.times))[:12]))}</li>'
-                    for s in data.slots if s.times]
+            rows = []
+            for slot in data.slots:
+                times = sorted(set(slot.times))[:12]
+                if not times:
+                    continue
+                choices = " ".join(
+                    f'<a class="btn secondary" href="{url}?connection_id={connection_id}&amp;peer_id={peer_id}'
+                    f'&amp;service_id={service_id}&amp;resource_id={slot.resource_id}&amp;day={esc(day)}&amp;offer_time={esc(t)}">{esc(t)}</a>'
+                    for t in times)
+                rows.append(f'<li>{esc(names[slot.resource_id])}: {choices}</li>')
             body += '<ul>' + "".join(rows) + '</ul>' if rows else '<p>Подтверждённых свободных окон по выбранным параметрам нет.</p>'
             body += '<p>Показано до 12 окон на мастера.</p>'
             resource_arg = f"&amp;booking_resource_id={selected_resource}" if selected_resource else ""
             body += (f'<a class="btn primary" href="{here}&amp;booking_service_id={service_id}&amp;booking_day={esc(day)}{resource_arg}">'
                      'Использовать в черновике ответа</a>')
+            if offer_time:
+                from app.vk_inbox import history, history_revision, reply_ticket, MAX_REPLY
+                from app.vk_booking_context import booking_context, booking_receipt, verify_booking_receipt, slot_context
+                from app.schedule.source import linked_business_ids
+                from urllib.parse import urlencode
+                try:
+                    if not login or not selected_resource or not any(
+                            s.resource_id == selected_resource and offer_time in s.times for s in data.slots):
+                        raise ValueError("Окно недоступно")
+                    ids = linked_business_ids(db, product_id)
+                    if ids != [data.business_id]:
+                        raise ValueError("Связь изменилась")
+                    selection = {"service_id": service_id, "day": day, "resource_id": selected_resource}
+                    status, catalog = await booking_context(db, settings, product_id, login)
+                    slots = await slot_context(db, settings, product_id, login, **selection)
+                    import json
+                    if not any(offer_time in row["times"] for row in json.loads(slots["text"])["resources"]):
+                        raise ValueError("Окно изменилось")
+                    receipt = booking_receipt(db, product_id, status, catalog, selection, slots)
+                    if receipt["business_ids"] != ids:
+                        raise ValueError("Связь изменилась")
+                    _, messages, _ = await history(db, settings, product_id, connection_id, peer_id)
+                    if not messages:
+                        raise ValueError("Нет переписки")
+                    await verify_booking_receipt(db, settings, product_id, login, receipt)
+                    link = "https://servgo.ru/book/" + str(data.business_id) + "?" + urlencode({
+                        "service": service_id, "employee": selected_resource, "date": day, "time": offer_time})
+                    message = (f"Можем предложить: {data.services[0].name}, {names[selected_resource]}, "
+                               f"{day} в {offer_time} (Москва). Окно пока не забронировано. "
+                               "Проверьте актуальную стоимость, условия и подтвердите запись на странице ServGo: " + link)
+                    ticket = reply_ticket(settings, product_id, connection_id, peer_id, login,
+                        kind="vk_reviewed_reply", revision=history_revision(messages), booking_receipt=receipt)
+                    body += (f'<section class="sg-surface"><h3>Предложение клиенту</h3><p>Клиент сам проверит стоимость, введёт контакты и подтвердит запись. До этого окно не зарезервировано.</p>'
+                             f'<form method="post" action="{inbox}/reply" class="sg-fields">{hidden}'
+                             f'<input type="hidden" name="reply_ticket" value="{esc(ticket)}">'
+                             '<input type="hidden" name="reply_kind" value="vk_reviewed_reply">'
+                             f'<label class="sg-field">Сообщение<textarea name="message" required maxlength="{MAX_REPLY}">{esc(message)}</textarea></label>'
+                             '<label><input type="checkbox" name="reviewed" value="yes" required> Проверил предложение и переписку.</label>'
+                             '<button class="btn primary" type="submit">Отправить предложение клиенту</button></form></section>')
+                except (ValueError, LookupError, OSError, RuntimeError, TypeError, KeyError):
+                    body += '<p role="alert">Не удалось подтвердить предложение. Выберите актуальное окно заново.</p>'
     body += f'<p><a class="btn ghost" href="{here}">Вернуться к диалогу</a></p></section>'
     return HTMLResponse(studio_page_shell(product, active="channels", title="Подбор записи",
                         subtitle="Актуальные данные BookingBot", body=body),
