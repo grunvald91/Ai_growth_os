@@ -206,3 +206,20 @@ def test_video_form_projects_current_speech_profiles(profile):
     field = next(field for field in block["fields"] if field["name"] == "profile")
     assert field["value"] == profile
     assert {option["value"] for option in field["options"]} == {"configured", "gemini_ru", "speechify", "fish", "grok"}
+
+
+@pytest.mark.parametrize("instruction", [
+    "Сделай минутное видео на тему: Почему нагревается аккумулятор, с научным подтверждением",
+    "Сделай объясняющее видео про аккумуляторы с проверкой фактов",
+    "Минутное видео на тему: Нагрев батареи, без научной проверки",
+])
+def test_video_fast_route_preserves_explicit_science_instructions(instruction):
+    from app.dispatcher.fast_routes import quick_video_request
+    assert quick_video_request(instruction) is None
+
+
+def test_video_form_defaults_to_science_off():
+    from app.dispatcher.forms import form_for
+    for params, expected in [({}, "general"), ({"science_mode": "scientific"}, "scientific")]:
+        block = form_for("whiteboard_video", {"topic": "Почему нагревается аккумулятор", **params})
+        assert next(f for f in block["fields"] if f["name"] == "science_mode")["value"] == expected
