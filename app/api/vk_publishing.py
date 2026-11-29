@@ -28,6 +28,8 @@ from app.social_vk import (
     community_reference, resolve_community, resolve_publisher_community, verify_community_key, VKKeyVerificationError, client_id, redirect_uri,
     GROUP_OAUTH_COOKIE, GROUP_OAUTH_PATH, community_oauth_config,
     begin_community_oauth, read_community_oauth_cookie, finish_community_oauth,
+    begin_admin_group_discovery, read_admin_group_discovery, list_admin_communities,
+    read_admin_group_selection,
 )
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
@@ -278,11 +280,15 @@ def vk_page(product_id: UUID, request: Request, done: str = "", error: str = "",
     pilot_mode = group_oauth_ready and not group_app_verified(settings)
     settings_link = _vk_owner_settings_link(settings, request, product_id)
     oauth_first = (f"""
+ <form method="post" action="/studio/products/{product_id}/vk/group-discover" class="sg-fields sg-compact-form">
+  <button class="btn primary" type="submit">Выбрать моё сообщество ВКонтакте</button>
+  <p class="sg-footnote">Войдите в VK, выберите сообщество, которым управляете, и подтвердите разрешения. Ключи копировать не нужно.</p>
+ </form>
  <form method="post" action="/studio/products/{product_id}/vk/group-connect" class="sg-fields sg-compact-form">
   <label class="sg-field"><span>Ссылка на сообщество ВКонтакте <a id="sg-vk-oauth-group-link" target="_blank" rel="noopener noreferrer" hidden>Открыть указанное сообщество</a></span>
    <input id="sg-vk-oauth-community-link" type="text" name="community_link" maxlength="255" autocomplete="url"
      placeholder="https://vk.com/my_community" required></label>
-  <button class="btn primary" type="submit">{"Проверить вход ВКонтакте" if pilot_mode else "Подключить ВКонтакте"}</button>
+  <button class="btn primary" type="submit">{"Проверить вход по ссылке" if pilot_mode else "Подключить по ссылке через VK"}</button>
   <p class="sg-footnote">Вы перейдёте во ВКонтакте, чтобы подтвердить доступ ServGo.
   Ключи копировать не требуется. Подключение станет активным только после проверки прав.
   {"Пробный режим: совместимость с вашим VK-приложением ещё не подтверждена." if pilot_mode else ""}{settings_link if pilot_mode else ""}</p>
@@ -366,6 +372,56 @@ def vk_page(product_id: UUID, request: Request, done: str = "", error: str = "",
         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "same-origin"})
 
 
+@router.post("/studio/products/{product_id}/vk/group-discover")
+async def vk_group_discover(product_id: UUID, request: Request,
+                            db: Session = Depends(get_db), settings=Depends(get_settings)):
+    _owner_product(db, product_id)
+    login = getattr(request.state, "studio_login", None)
+    if not login or not _can_begin_community_oauth(settings, request):
+        return RedirectResponse(
+            f"/studio/products/{product_id}/vk?error=group_oauth_not_configured", status_code=303)
+    try:
+        url, cookie = begin_admin_group_discovery(settings, product_id, owner_login=login)
+    except ValueError:
+        return RedirectResponse(
+            f"/studio/products/{product_id}/vk?error=group_oauth_input", status_code=303)
+    response = RedirectResponse(url, status_code=303,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    response.set_cookie(GROUP_OAUTH_COOKIE, cookie, max_age=600, path=GROUP_OAUTH_PATH,
+                        secure=settings.app_env.casefold() in {"prod", "production"},
+                        httponly=True, samesite="lax")
+    return response
+
+
+def _check_discovery_owner(db, settings, request, payload):
+    login = getattr(request.state, "studio_login", None)
+    if not login or payload.get("owner_login") != login:
+        raise ValueError("Войдите в ServGo под тем же аккаунтом")
+    scope = getattr(request.state, "studio_product_ids", None)
+    if scope is not None and payload["product_id"] not in scope:
+        raise ValueError("Нет доступа к организации")
+    if not _can_begin_community_oauth(settings, request):
+        raise ValueError("Авторизация VK недоступна")
+    return _owner_product(db, UUID(payload["product_id"]))
+
+
+def _group_picker_page(product, groups):
+    product_id = product.id
+    options = "".join(
+        f'<option value="{esc(ticket)}">{esc(name)} · ID {esc(gid)}</option>'
+        for gid, name, ticket in groups)
+    form = (f'<form method="post" action="/studio/products/{product_id}/vk/group-connect" '
+            f'class="sg-fields sg-compact-form"><label class="sg-field">Сообщество '
+            f'<select name="selection_ticket" required>{options}</select></label>'
+            '<button class="btn primary" type="submit">Подтвердить доступ сообщества</button></form>'
+            if options else '<p>VK не вернул сообществ, где вы администратор.</p>')
+    body = (f'<section class="sg-surface"><h2>Выберите сообщество ВКонтакте</h2>{form}'
+            f'<p><a href="/studio/products/{product_id}/vk">Вернуться к настройкам VK</a></p></section>')
+    return HTMLResponse(studio_page_shell(product, active="channels", title="ВКонтакте",
+        subtitle="Выбор администрируемого сообщества", body=body),
+        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "same-origin"})
+
+
 @router.post("/studio/products/{product_id}/vk/group-connect")
 async def vk_group_connect(product_id: UUID, request: Request,
                            db: Session = Depends(get_db), settings=Depends(get_settings)):
@@ -375,9 +431,15 @@ async def vk_group_connect(product_id: UUID, request: Request,
             f"/studio/products/{product_id}/vk?error=group_oauth_not_configured", status_code=303)
     fields = await _studio_form(request)
     try:
+        login = getattr(request.state, "studio_login", None)
+        reference = fields.get("community_link", "")
+        if fields.get("selection_ticket"):
+            if not login:
+                raise ValueError("Необходим вход в ServGo")
+            reference = read_admin_group_selection(settings, fields["selection_ticket"],
+                                                   product_id, login)
         url, cookie = await begin_community_oauth(
-            settings, product_id, fields.get("community_link", ""),
-            owner_login=getattr(request.state, "studio_login", None))
+            settings, product_id, reference, owner_login=login)
     except ValueError:
         return RedirectResponse(
             f"/studio/products/{product_id}/vk?error=group_oauth_input", status_code=303)
@@ -395,8 +457,20 @@ async def vk_group_callback(request: Request, state: str = "", code: str = "",
                             error: str = "", db: Session = Depends(get_db),
                             settings=Depends(get_settings)):
     try:
-        payload = read_community_oauth_cookie(
-            settings, request.cookies.get(GROUP_OAUTH_COOKIE), state)
+        cookie = request.cookies.get(GROUP_OAUTH_COOKIE)
+        try:
+            discovery = read_admin_group_discovery(settings, cookie, state)
+        except ValueError:
+            discovery = None
+        if discovery is not None:
+            product = _check_discovery_owner(db, settings, request, discovery)
+            if error:
+                raise ValueError("Подключение отменено во ВКонтакте")
+            groups = await list_admin_communities(settings, discovery, code)
+            response = _group_picker_page(product, groups)
+            response.delete_cookie(GROUP_OAUTH_COOKIE, path=GROUP_OAUTH_PATH)
+            return response
+        payload = read_community_oauth_cookie(settings, cookie, state)
         if (payload.get("owner_login") is not None
                 and payload["owner_login"] != getattr(request.state, "studio_login", None)):
             raise ValueError("Войдите в ServGo под тем же аккаунтом, с которого начали подключение")
