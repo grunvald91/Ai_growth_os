@@ -1074,9 +1074,9 @@ async def vk_publish_source_submit(product_id: UUID, source_id: UUID, request: R
 
 @router.get("/studio/products/{product_id}/vk/inbox", response_class=HTMLResponse)
 async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID | None = None,
-                        peer_id: int | None = None, offset: int = 0,
+                        peer_id: int | None = None, offset: int = 0, result: str = "",
                         db: Session = Depends(get_db), settings=Depends(get_settings)):
-    from app.vk_inbox import conversations, history, PAGE_SIZE, MAX_OFFSET
+    from app.vk_inbox import conversations, history, reply_ticket, PAGE_SIZE, MAX_OFFSET, MAX_REPLY
     product = _owner_product(db, product_id)
     scope = getattr(request.state, "studio_product_ids", None)
     if scope is not None and str(product_id) not in scope:
@@ -1088,6 +1088,11 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
     if connection_id and selected is None:
         raise HTTPException(404, "Сообщество не найдено")
     body = '<section class="sg-surface"><h2>Сообщения клиентов</h2>'
+    notices = {"sent": "VK подтвердил отправку ответа.",
+               "unknown": "Результат отправки неизвестен. Проверьте переписку, не отправляйте тот же ответ повторно.",
+               "rejected": "Ответ не отправлен: проверьте доступ, текст и актуальность диалога."}
+    if result in notices:
+        body += f'<p role="status">{esc(notices[result])}</p>'
     if not selected:
         body += f'<p>Подключите сообщество через VK OAuth.</p><a class="btn primary" href="{base}">Подключить VK</a>'
     else:
@@ -1122,16 +1127,49 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
             if offset + PAGE_SIZE < total and offset + PAGE_SIZE <= MAX_OFFSET:
                 body += f'<a class="btn secondary" href="{here}&amp;offset={offset+PAGE_SIZE}">Далее</a> '
             body += f'<a class="btn ghost" href="{here}&amp;offset={offset}">Обновить</a>'
+            login = getattr(request.state, "studio_login", None)
+            if peer_id is not None and login:
+                ticket = reply_ticket(settings, product_id, selected.id, peer_id, login)
+                body += (f'<form class="sg-fields" method="post" action="{inbox}/reply">'
+                         f'<input type="hidden" name="connection_id" value="{selected.id}">'
+                         f'<input type="hidden" name="peer_id" value="{peer_id}">'
+                         f'<input type="hidden" name="reply_ticket" value="{esc(ticket)}">'
+                         f'<label class="sg-field">Ответ от имени сообщества<textarea name="message" maxlength="{MAX_REPLY}" required></textarea></label>'
+                         '<button class="btn primary" type="submit">Отправить ответ</button></form>')
         except LookupError:
             raise HTTPException(404, "Диалог не найден") from None
         except (ValueError, OSError, RuntimeError, TypeError, KeyError):
             body += '<p role="alert">VK не подтвердил чтение сообщений. Проверьте доступ к сообщениям сообщества и повторите запрос.</p>'
-        body += '<p>Отправка ответов и автоматический консультант будут подключены следующим этапом.</p>'
+        body += '<p>Автоматические ответы пока не включены.</p>'
     body += '</section>'
     return HTMLResponse(studio_page_shell(product, active="channels", title="Сообщения ВКонтакте",
                         subtitle="Входящие диалоги выбранного сообщества", body=body,
                         actions=f'<a class="btn ghost" href="{base}">← ВКонтакте</a>'),
                         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
+
+
+@router.post("/studio/products/{product_id}/vk/inbox/reply")
+async def vk_inbox_reply(product_id: UUID, request: Request,
+                         db: Session = Depends(get_db), settings=Depends(get_settings)):
+    from app.vk_inbox import send_reply
+    _owner_product(db, product_id)
+    scope = getattr(request.state, "studio_product_ids", None)
+    if scope is not None and str(product_id) not in scope:
+        raise HTTPException(404, "Компания не найдена")
+    fields = await _studio_form(request)
+    base = f"/studio/products/{product_id}/vk/inbox"
+    try:
+        connection_id = UUID(fields.get("connection_id", ""))
+        peer_id = int(fields.get("peer_id", ""))
+        base += f"?connection_id={connection_id}&peer_id={peer_id}"
+        result = await send_reply(db, settings, product_id, connection_id, peer_id,
+                                  getattr(request.state, "studio_login", None),
+                                  fields.get("reply_ticket", ""), fields.get("message", ""))
+    except (ValueError, LookupError, OSError, RuntimeError, TypeError, KeyError):
+        db.rollback()
+        result = "rejected"
+    return RedirectResponse(base + ("&" if "?" in base else "?") + "result=" + result,
+                            status_code=303, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
 @router.get("/studio/products/{product_id}/vk/wall", response_class=HTMLResponse)
