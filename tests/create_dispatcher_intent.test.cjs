@@ -36,7 +36,7 @@ function setup(format, options = {}) {
       getAttribute: name => name === "data-create-format" ? format : null
     },
     document: {
-      getElementById: id => id in fieldValues ? {value: fieldValues[id]} : null
+      getElementById: id => id in fieldValues ? {value: fieldValues[id], checked: id === 'sg-create-video-science' && fieldValues[id] === 'scientific'} : null
     }
   };
   vm.createContext(sandbox);
@@ -268,4 +268,11 @@ test("simple video sends its own explicit settings, never the other format's fie
   assert.equal(video.source_script,"Мой сценарий");
   assert.equal(video.reference_materials,"Источник");
   assert.equal(setup("post",fields).creationRequest("Как работает CRM").creation.video,undefined);
+});
+
+
+test("scientific confirmation is unchecked unless explicitly enabled", () => {
+  for (const options of [{}, {"sg-create-video-science":"general"}, {"sg-create-video-science":"auto"}]) {
+    assert.equal(setup("whiteboard", options).creationRequest("Почему нагревается аккумулятор?").creation.video.science_mode, "general");
+  }
 });
