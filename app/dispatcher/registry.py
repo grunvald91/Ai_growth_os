@@ -229,6 +229,19 @@ class NewBookingContactParams(_Params):
     pass
 
 
+class ListBookingMovesParams(_Params):
+    booking_id: int | None = Field(default=None,ge=1)
+    day: date | None = None
+    contact_key: str | None = Field(default=None,pattern=r"^u:[1-9][0-9]{0,17}$")
+
+
+class MoveBookingParams(_Params):
+    booking_id: int = Field(ge=1)
+    resource_id: int = Field(ge=1)
+    day: date
+    time: str = Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+
+
 class CreateBookingParams(_Params):
     contact_key: str = Field(pattern=r"^[um]:[1-9][0-9]{0,17}$")
     service_id: int = Field(ge=1)
@@ -488,6 +501,17 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
                "Только пустая форма ввода имени и телефона, без передачи контактов модели. "
                "Не создаёт контакт до отдельного нажатия в форме.",
                ToolOperation.ANALYTICS, Cost.NONE, NewBookingContactParams),
+    Capability("list_booking_moves", "Найти существующую запись для переноса",
+               "Точный booking_id из карточки, либо day YYYY-MM-DD или contact_key u:... из CRM. "
+               "Без фильтра ближайшие 30 дней. Только просмотр, без изменений.",
+               ToolOperation.ANALYTICS, Cost.NONE, ListBookingMovesParams),
+    Capability("move_booking", "Подготовить перенос записи",
+               "Точные booking_id, resource_id из выбранной записи или каталога, day и time (Москва). "
+               "Обязательное кнопочное подтверждение, одиночная обычная запись.",
+               ToolOperation.CHANGE_BOOKING, Cost.NONE, MoveBookingParams, always_confirm=True),
+    Capability("show_booking_move_result", "Проверить квитанцию переноса записи",
+               "Только известный request_id из карточки, не повторяет перенос.",
+               ToolOperation.ANALYTICS, Cost.NONE, BookingResultParams),
     Capability("create_booking", "Подготовить подтверждение записи клиента",
                "Только точные известные contact_key u:... или m:..., service_id, resource_id, day, time из выбранных вариантов. "
                "Обычная услуга без предоплаты; подтверждение кнопкой. Не придумывай идентификаторы.",
