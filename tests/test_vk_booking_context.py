@@ -9,7 +9,7 @@ from app.core.config import Settings
 from app.models.domain import Product
 from app.sso import access
 from app.sso.models import StudioBusinessLink
-from app.vk_booking_context import booking_context, public_catalog
+from app.vk_booking_context import booking_context, public_catalog, slot_context
 
 
 def test_catalog_allowlist_and_bounds():
@@ -54,3 +54,41 @@ async def test_booking_catalog_requires_exact_link_and_central_account(db, tmp_p
     db.commit()
     status, fact = await booking_context(db, settings, product.id, "servgo:7")
     assert status["status"] == "unavailable" and fact is None and len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_vk_slots_use_shared_checked_reader(db, tmp_path, monkeypatch):
+    settings = Settings(products_root=tmp_path, servgo_internal_key="k"*40,
+                        servgo_api_url="https://servgo.test/api")
+    product = Product(name="Salon", slug="vk-slots")
+    db.add(product)
+    db.flush()
+    db.add(StudioBusinessLink(product_id=product.id, servgo_business_id=17))
+    db.commit()
+    calls = []
+    def handler(req):
+        calls.append(req)
+        assert req.method == "GET"
+        assert req.url.path.endswith("/internal/studio/booking-options")
+        assert req.url.params["business_id"] == "17"
+        assert req.url.params["user_id"] == "7"
+        assert req.url.params["service_id"] == "21"
+        assert req.url.params["resource_id"] == "31"
+        assert req.url.params["day"] == "2026-12-01"
+        return httpx.Response(200, json={
+            "business_id":17, "today":"2026-11-29", "day":"2026-12-01",
+            "timezone":"Europe/Moscow", "service_id":21,
+            "services":[{"id":21,"name":"Стрижка","duration_minutes":45}],
+            "resources":[{"id":31,"name":"Мастер"}],
+            "slots":[{"resource_id":31,"times":["12:30","11:30","11:30"]}],
+            "prepayment_enabled":False, "business_type":"salon",
+            "bookings":[{"phone":"private"}]})
+    monkeypatch.setattr(access, "_transport", httpx.MockTransport(handler))
+    result = await slot_context(db, settings, product.id, "servgo:7", 21, "2026-12-01", 31)
+    assert result["id"] == "booking.live_slots"
+    data = json.loads(result["text"])
+    assert data["resources"] == [{"resource":"Мастер","times":["11:30","12:30"]}]
+    assert data["reserved"] is False and "private" not in result["text"]
+    with pytest.raises(ValueError):
+        await slot_context(db, settings, product.id, "legacy-owner", 21, "2026-12-01", 31)
+    assert len(calls) == 1
