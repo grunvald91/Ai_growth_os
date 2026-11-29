@@ -320,3 +320,32 @@ async def studio_booking_options(
         resources=[ResourceOut(id=r.id, name=r.name) for r in resources],
         slots=slots, prepayment_enabled=bool(business.prepayment_enabled),
         business_type=business.business_type or "")
+
+
+@router.get("/internal/studio/vk-booking-status")
+async def studio_vk_booking_status(
+    business_id: int = Query(ge=1),
+    user_id: int = Query(ge=1),
+    offer_digest: str = Query(pattern=r"^[0-9a-f]{64}$"),
+    x_studio_key: str = Header(default=""),
+    db: AsyncSession = Depends(get_db),
+):
+    """Only generic status of a redeemed invitation; no client or management token."""
+    from database.models import VKBookingAttribution
+    if not hmac.compare_digest(x_studio_key.encode(), _secret("STUDIO_INTERNAL_KEY")):
+        raise HTTPException(403, "Forbidden")
+    if await studio_role(db, user_id, business_id) not in {"owner", "co_owner", "administrator"}:
+        raise HTTPException(403, "Forbidden")
+    business = await db.get(Business, business_id)
+    if not business or not business.is_active:
+        raise HTTPException(404, "Business not found")
+    attribution = await db.get(VKBookingAttribution, offer_digest)
+    if not attribution or attribution.business_id != business_id:
+        return {"business_id": business_id, "state": "not_redeemed", "notify": False}
+    booking = await db.get(Booking, attribution.booking_id) if attribution.booking_id else None
+    if booking is None or booking.business_id != business_id:
+        return {"business_id": business_id, "state": "removed", "notify": False}
+    states = {"pending", "confirmed", "pending_prepayment", "prepayment_sent",
+              "prepayment_confirmed", "cancelled", "completed"}
+    state = booking.status if booking.status in states else "other"
+    return {"business_id": business_id, "state": state, "notify": attribution.notify_vk is True}
