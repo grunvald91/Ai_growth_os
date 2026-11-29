@@ -512,6 +512,15 @@ class Booking(Base):
 
 
 
+class VKBookingAttribution(Base):
+    """One used invitation, retained even when its booking is removed."""
+    __tablename__ = "vk_booking_attributions"
+    offer_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    booking_id: Mapped[Optional[int]] = mapped_column(ForeignKey("bookings.id", ondelete="SET NULL"), unique=True, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+
+
 class SeoBookingAttribution(Base):
     """One verified article referral per booking visit, never per service row.
 
