@@ -229,3 +229,20 @@ def verified_event(db, settings, product_id, connection_id, payload):
         target.cursor = cursor
         db.commit()
     return "ok"
+
+
+def combined_message_state(db, settings, product_id, group_offset=0):
+    """Only connection-scoped readiness and opaque revision, no customer data."""
+    import hashlib
+    import json
+    from app.vk_inbox import community_batch
+    channels, _ = community_batch(db, product_id, group_offset)
+    snapshot = []
+    ready = 0
+    for channel in channels:
+        state = callback_state(settings, channel)
+        active = bool(state.get("messages_ready"))
+        ready += int(active)
+        snapshot.append((str(channel.id), active, state.get("message_revision", "")))
+    revision = hashlib.sha256(json.dumps(snapshot, separators=(",", ":")).encode()).hexdigest()
+    return {"ready": bool(ready), "revision": revision, "ready_count": ready, "total": len(channels)}
