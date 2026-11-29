@@ -6,7 +6,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid5
 
-from sqlalchemy import select, func
+from sqlalchemy import select, func, or_
 from app.models.domain import ToolCall, CostRecord
 from app.social_vk import VKStore, connected
 from app.comments.service import CommentService
@@ -56,18 +56,18 @@ def policy(settings, channel):
     return value if isinstance(value, dict) else {}
 
 
-def configure(db, settings, product_id, connection_id, login, *, enabled, ai, raw):
+async def configure(db, settings, product_id, connection_id, login, *, enabled, ai, raw):
     from app.vk_inbox import lock_product
     from app.vk_callbacks import callback_state
     lock_product(db, product_id)
     channel = connected(db, product_id, connection_id)
     if not channel or not channel.is_community_token:
         raise LookupError("Сообщество не найдено")
-    entries = parse_faq(raw) if enabled else []
+    entries = parse_faq(raw) if enabled else policy(settings, channel).get("entries", [])
     ids = linked_business_ids(db, product_id)
     match = re.fullmatch(r"servgo:([1-9][0-9]{0,17})", login or "")
     if enabled and (not entries or not match or len(ids) != 1
-            or access.servgo_role(settings, int(match.group(1)), ids[0], fresh=True) not in {"owner", "co_owner"}
+            or await asyncio.to_thread(access.servgo_role, settings, int(match.group(1)), ids[0], fresh=True) not in {"owner", "co_owner"}
             or not callback_state(settings, channel).get("messages_ready")
             or not CommentService(db, settings).config(product_id)[0].enabled):
         raise ValueError("Нужны активный агент, Callback API и полномочия владельца связанной компании")
@@ -209,12 +209,11 @@ async def process(db, settings, row_id, product_id, *, adapter=None, llm=None):
     chosen = next((i for i,e in enumerate(entries) if normalize(e["question"]) == question), None)
     # Company-wide quota includes in-flight/unknown attempts, not only successes.
     since = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    claimed = list(db.scalars(select(ToolCall).where(ToolCall.product_id == product_id,
-        ToolCall.tool_name == "vk_inbox", ToolCall.operation == OP, ToolCall.created_at >= since,
-        ToolCall.status.in_(["claimed","sending","executed","delivery_unknown","human_review"]))))
-    used = sum(1 for r in claimed if r.status in {"claimed","sending","executed","delivery_unknown"} or
-               (r.response_data or {}).get("model_claim"))
-    model_used = sum(1 for r in claimed if (r.response_data or {}).get("model_claim"))
+    claimed = select(func.count(ToolCall.id)).where(ToolCall.product_id == product_id,
+        ToolCall.tool_name == "vk_inbox", ToolCall.operation == OP, ToolCall.created_at >= since)
+    model_claim = ToolCall.response_data["model_claim"].as_boolean().is_(True)
+    used = db.scalar(claimed.where(or_(ToolCall.status.in_(["claimed","sending","executed","delivery_unknown"]), model_claim))) or 0
+    model_used = db.scalar(claimed.where(model_claim)) or 0
     if used >= DAILY_LIMIT or (chosen is None and (not p.get("ai") or model_used >= MODEL_LIMIT)):
         finish(db, row, "human_review", "quota_or_no_match")
         return False
@@ -281,8 +280,18 @@ async def run_once(session_factory, settings):
         with session_factory() as db:
             try:
                 await process(db, settings, row_id, product_id)
-            except Exception:
+            except Exception as exc:
                 db.rollback()
+                from app.vk_inbox import VKBusy, lock_product
+                if isinstance(exc, VKBusy):
+                    continue
+                try:
+                    lock_product(db, product_id)
+                    row = db.get(ToolCall, row_id)
+                    if row and row.status == "queued":
+                        finish(db, row, "human_review", "provider_unavailable")
+                except Exception:
+                    db.rollback()
 
 
 def dialog_review(db, settings, product_id, connection_id, peer):
