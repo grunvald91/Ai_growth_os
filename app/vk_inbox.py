@@ -1,5 +1,6 @@
 """On-demand VK inbox. Private message bodies stay in VK, not in Growth artifacts."""
 from datetime import datetime, timezone
+import asyncio
 import json
 import secrets
 from uuid import UUID, uuid4
@@ -10,10 +11,12 @@ from app.models.domain import Product, ToolCall
 
 from app.comments.gateway import CommentGateway
 from app.comments.vk import VKAdapter
-from app.social_vk import VKStore, connected
+from app.social_vk import VKStore, connected, connected_options
 
 PAGE_SIZE = 25
 MAX_OFFSET = 10000
+COMMUNITY_BATCH = 8
+COMMUNITY_TIMEOUT = 12
 
 
 def _positive(value):
@@ -52,7 +55,7 @@ def _message(item, peer_id):
             "has_forward": bool(item.get("fwd_messages") or item.get("reply_message"))}
 
 
-async def _context(db, settings, product_id, connection_id, adapter):
+def _local_context(db, settings, product_id, connection_id, adapter):
     channel = connected(db, product_id, connection_id)
     if not channel or not channel.is_community_token:
         raise LookupError("Подключённое сообщество не найдено")
@@ -62,6 +65,10 @@ async def _context(db, settings, product_id, connection_id, adapter):
         end = datetime.fromisoformat(channel.expires_at)
         if end.tzinfo is None or end <= datetime.now(timezone.utc):
             raise ValueError("Срок доступа VK истёк")
+    return channel, adapter, token
+
+
+async def _prove_context(channel, adapter, token):
     permissions = await adapter.call("groups.getTokenPermissions", token)
     if not isinstance(permissions, dict) or not (int(permissions.get("mask") or 0) & 4096):
         raise ValueError("VK не подтвердил разрешение messages")
@@ -70,12 +77,21 @@ async def _context(db, settings, product_id, connection_id, adapter):
     return channel, adapter, token
 
 
-async def conversations(db, settings, product_id, connection_id, *, offset=0, adapter=None):
+async def _context(db, settings, product_id, connection_id, adapter):
+    return await _prove_context(*_local_context(db, settings, product_id, connection_id, adapter))
+
+
+async def conversations(db, settings, product_id, connection_id, *, offset=0, adapter=None,
+                        unread_only=False):
     _offset(offset)
     channel, adapter, token = await _context(db, settings, product_id, connection_id, adapter)
+    return await _conversations(channel, adapter, token, offset=offset, unread_only=unread_only)
+
+
+async def _conversations(channel, adapter, token, *, offset=0, unread_only=False):
     response = await adapter.call("messages.getConversations", token,
                                   group_id=int(channel.account_id), count=PAGE_SIZE,
-                                  offset=offset, filter="all")
+                                  offset=offset, filter="unread" if unread_only else "all")
     items, total = _page(response)
     rows = []
     for item in items:
@@ -98,8 +114,57 @@ async def conversations(db, settings, product_id, connection_id, *, offset=0, ad
         row["peer_id"] = peer_id
         unread = conversation.get("unread_count", 0)
         row["unread"] = unread if type(unread) is int and unread >= 0 else 0
-        rows.append(row)
+        if not unread_only or row["unread"]:
+            rows.append(row)
     return channel, rows, total
+
+
+def community_batch(db, product_id, group_offset):
+    _offset(group_offset)
+    if group_offset % COMMUNITY_BATCH:
+        raise ValueError("Некорректная группа страниц")
+    options = [ch for ch in connected_options(db, product_id) if ch.is_community_token]
+    return options[group_offset:group_offset + COMMUNITY_BATCH], len(options)
+
+
+async def combined_inbox(db, settings, product_id, *, group_offset=0, unread_only=False,
+                         adapter_factory=None):
+    """Bounded overview, not a claim of exhaustive globally paginated history.
+
+    Resolve every tenant connection locally before concurrent provider calls.
+    No shared SQLAlchemy session is used by concurrent tasks.
+    """
+    channels, total_groups = community_batch(db, product_id, group_offset)
+    prepared = []
+    failures = []
+    for channel in channels:
+        try:
+            adapter = adapter_factory(channel) if adapter_factory else None
+            prepared.append(_local_context(db, settings, product_id, channel.id, adapter))
+        except (ValueError, LookupError, OSError, RuntimeError, TypeError, KeyError):
+            failures.append(channel)
+    async def read(context):
+        channel, adapter, token = context
+        try:
+            async def load():
+                await _prove_context(channel, adapter, token)
+                return await _conversations(channel, adapter, token, unread_only=unread_only)
+            return channel, await asyncio.wait_for(load(), timeout=COMMUNITY_TIMEOUT)
+        except (ValueError, LookupError, OSError, RuntimeError, TypeError, KeyError, TimeoutError):
+            return channel, None
+    results = await asyncio.gather(*(read(context) for context in prepared))
+    rows, coverage = [], []
+    for channel, result in results:
+        if result is None:
+            failures.append(channel)
+            continue
+        _, items, total = result
+        coverage.append((channel, total))
+        rows.extend({**item, "connection_id": channel.id, "group_id": channel.account_id,
+                     "community_name": channel.account_name} for item in items)
+    # Do not merge equal peer IDs from different communities.
+    rows.sort(key=lambda row: (row["date"], str(row["connection_id"]), row["peer_id"]), reverse=True)
+    return rows, coverage, failures, total_groups
 
 
 async def _conversation(channel, adapter, token, peer_id):
