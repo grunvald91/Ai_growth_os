@@ -48,6 +48,27 @@ jobs:
         run: python -m pytest -q tests/test_rental_logic.py tests/test_create_deploy_archive.py test_booking_utils.py test_schedule_business_guard.py tests/test_socks5_telegram_health.py
       - name: Check frontend SEO source regressions
         run: python -m pytest -q tests/test_frontend_seo.py
+  consultation:
+    name: BookingBot consultation scenarios (isolated SQLite)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: services/booking_bot
+    env:
+      PYTHONPATH: ${{ github.workspace }}/services/booking_bot
+      BOT_TOKEN: test-token
+      DATABASE_URL: sqlite+aiosqlite:///:memory:
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install BookingBot API and test dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt -r web/api/requirements.txt pytest aiosqlite
+      - name: Test real booking tools with simulated model
+        run: python -m pytest -q tests/test_sales_venue_rules.py
+
   frontend:
     name: Frontend install and production build
     runs-on: ubuntu-latest
