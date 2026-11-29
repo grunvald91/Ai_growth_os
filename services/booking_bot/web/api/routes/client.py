@@ -24,7 +24,8 @@ from sqlalchemy.orm import selectinload
 
 from ..photo_transport import create_photo_client
 from ..database import get_db, Business, Service, Employee, EmployeeService, Booking, User, VenueTimePricing
-from database.models import SeoBookingAttribution
+from database.models import SeoBookingAttribution, VKBookingAttribution
+from ..vk_offers import read_offer, matches_booking, offer_digest
 from ..seo_referrals import article_booking_link, read_reference
 from ..deps import get_current_user, get_current_user_optional
 from database.crud import get_or_create_guest_user
@@ -792,6 +793,15 @@ async def create_booking_visit(
     if missing_services:
         raise HTTPException(status_code=404, detail=f"Service {missing_services[0]} not found")
     main_services = [service_map[service_id] for service_id in svc_ids]
+    vk_digest = None
+    if body.vk_offer:
+        from .studio_sso import _secret
+        offer = read_offer(body.vk_offer, _secret("STUDIO_INTERNAL_KEY"), body.business_id, redeem=True)
+        if not offer or not matches_booking(offer, body, svc_ids):
+            raise HTTPException(422, "Предложение устарело или изменилось. Откройте обычную форму записи.")
+        vk_digest = offer_digest(body.vk_offer)
+        if await db.get(VKBookingAttribution, vk_digest) is not None:
+            raise HTTPException(409, "По этому предложению запись уже оформлялась. Проверьте свои записи.")
     if any(service.is_additional for service in main_services):
         raise HTTPException(status_code=400, detail="Additional service cannot be a main booking service")
 
@@ -928,6 +938,11 @@ async def create_booking_visit(
             current_time += timedelta(minutes=resource_duration)
 
     try:
+        if vk_digest and created_bookings:
+            await db.flush()
+            db.add(VKBookingAttribution(offer_digest=vk_digest, business_id=body.business_id,
+                                       booking_id=created_bookings[0].id))
+            await db.flush()
         if seo_article_slug and created_bookings:
             # One reference per visit. A failure in optional marketing storage
             # must not roll back the customer's real booking transaction.
@@ -949,6 +964,8 @@ async def create_booking_visit(
     except IntegrityError as exc:
         await db.rollback()
         message = str(exc).lower()
+        if "vk_booking_attributions" in message:
+            raise HTTPException(409, "По этому предложению запись уже оформлялась.") from exc
         if "bookings_no_active_resource_overlap" in message or "exclusion" in message:
             raise HTTPException(
                 status_code=409,
