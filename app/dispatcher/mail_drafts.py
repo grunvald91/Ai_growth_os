@@ -1,4 +1,6 @@
 """Transient, authenticated Mail draft editor. No draft body enters chat/model storage."""
+from typing import Literal
+
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -105,3 +107,78 @@ async def approve_drafts(ctx, params: DraftBatchApproval):
             or data["approved"] != count or data.get("status") != "approved"):
         raise HTTPException(502, "Согласование не подтверждено.")
     return {"approved": count, "status": "approved"}
+
+
+class LaunchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    campaign_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class LaunchReceiptRequest(LaunchRequest):
+    request_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class LaunchCommit(LaunchReceiptRequest):
+    fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+    legal_basis_confirmed: Literal[True]
+
+
+class LaunchRecipient(BaseModel):
+    company: str = Field(max_length=160)
+    email: str = Field(min_length=1,max_length=320)
+    subject: str = Field(min_length=1,max_length=180)
+
+
+class LaunchPreview(LaunchRequest):
+    model_config = ConfigDict(extra="ignore", strict=True)
+    name: str = Field(max_length=160)
+    status: str = Field(pattern=r"^(draft|paused|running|finished)$")
+    approved: int = Field(ge=0)
+    eligible: bool
+    sender: str = Field(max_length=320)
+    automation_enabled: bool
+    worker_alive: bool
+    fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+    recipients: list[LaunchRecipient] = Field(max_length=25)
+
+
+async def launch_preview(ctx, params: LaunchRequest):
+    code, data = await _request(ctx,"launch-preview",campaign_id=params.campaign_id)
+    _check(code)
+    try:
+        parsed = LaunchPreview.model_validate(data)
+    except ValidationError:
+        raise HTTPException(502,"Некорректный ответ Mail.") from None
+    if (parsed.campaign_id != params.campaign_id or len(parsed.recipients) != min(25,parsed.approved)
+            or (parsed.eligible and (parsed.status != "draft" or not 1 <= parsed.approved <= 25
+                                    or not parsed.sender or not parsed.automation_enabled))):
+        raise HTTPException(502,"Состав запуска не подтверждён.")
+    return parsed.model_dump()
+
+
+def _launch_receipt(data, params):
+    if (not isinstance(data,dict) or data.get("campaign_id") != params.campaign_id
+            or data.get("request_id") != params.request_id or data.get("launched") is not True
+            or type(data.get("approved")) is not int or not 1 <= data["approved"] <= 25):
+        raise HTTPException(502,"Запуск не подтверждён.")
+    return {"campaign_id":params.campaign_id,"request_id":params.request_id,
+            "approved":data["approved"],"launched":True}
+
+
+async def launch_campaign(ctx, params: LaunchCommit):
+    code,data = await _request(ctx,"launch",campaign_id=params.campaign_id,
+                              payload=params.model_dump(exclude={"campaign_id"}))
+    _check(code)
+    return _launch_receipt(data,params)
+
+
+async def launch_result(ctx, params: LaunchReceiptRequest):
+    code,data = await _request(ctx,"launch-result",campaign_id=params.campaign_id,
+                              request_id=params.request_id)
+    _check(code)
+    if (isinstance(data,dict) and data.get("found") is False
+            and data.get("campaign_id") == params.campaign_id and data.get("request_id") == params.request_id):
+        return {"found":False}
+    if not isinstance(data,dict) or data.get("found") is not True:
+        raise HTTPException(502,"Квитанция не подтверждена.")
+    return {"found":True,**_launch_receipt(data,params)}

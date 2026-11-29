@@ -94,3 +94,38 @@ async def test_batch_approval_checks_exact_result(db, monkeypatch):
     with pytest.raises(HTTPException) as denied:
         await mail_drafts.approve_drafts(ctx,params)
     assert denied.value.status_code == 403 and len(calls) == 4
+
+
+@pytest.mark.asyncio
+async def test_launch_preview_and_receipt_are_private_and_bound(db, monkeypatch):
+    p = Product(name="ServGo",slug="servgo")
+    db.add(p)
+    db.commit()
+    ctx = Context(db=db,product=p,account="servgo:7",settings=Settings(_env_file=None,servgo_internal_key="k"*40))
+    cid,rid = "a"*32,"b"*32
+    receipt = {"campaign_id":cid,"request_id":rid,"approved":1,"launched":True}
+    calls = []
+    def handler(req):
+        calls.append(req)
+        assert req.url.params["user_id"] == "7"
+        assert req.url.params["campaign_id"] == cid
+        if req.url.path.endswith("launch-preview"):
+            return httpx.Response(200,json={"campaign_id":cid,"name":"Test","status":"draft","approved":1,
+                "eligible":True,"sender":"sender@example.org","automation_enabled":True,"worker_alive":False,
+                "fingerprint":"c"*64,"recipients":[{"company":"Test","email":"client@example.org","subject":"Subject","body":"PRIVATE"}]})
+        if req.url.path.endswith("launch-result"):
+            assert req.url.params["request_id"] == rid
+            return httpx.Response(200,json={"found":True,**receipt})
+        assert json.loads(req.content) == {"request_id":rid,"fingerprint":"c"*64,"legal_basis_confirmed":True}
+        return httpx.Response(200,json=receipt)
+    monkeypatch.setattr(access,"_transport",httpx.MockTransport(handler))
+    preview = await mail_drafts.launch_preview(ctx,mail_drafts.LaunchRequest(campaign_id=cid))
+    assert preview["eligible"] and "PRIVATE" not in str(preview)
+    params = mail_drafts.LaunchCommit(campaign_id=cid,request_id=rid,fingerprint="c"*64,legal_basis_confirmed=True)
+    assert await mail_drafts.launch_campaign(ctx,params) == receipt
+    result = await mail_drafts.launch_result(ctx,mail_drafts.LaunchReceiptRequest(campaign_id=cid,request_id=rid))
+    assert result == {"found":True,**receipt}
+    ctx.account = "local-owner"
+    with pytest.raises(HTTPException) as denied:
+        await mail_drafts.launch_campaign(ctx,params)
+    assert denied.value.status_code == 403 and len(calls) == 3
