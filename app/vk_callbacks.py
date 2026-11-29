@@ -12,7 +12,7 @@ from sqlalchemy import select
 from app.comments.gateway import CommentGateway
 from app.comments.service import CommentService
 from app.comments.vk import VKAdapter
-from app.models.domain import Artifact, ArtifactStatus, Product
+from app.models.domain import Artifact, ArtifactStatus
 from app.social_vk import VKStore, connected, group_id, redirect_uri, OAUTH_PATH
 
 EVENT = "wall_reply_new"
@@ -45,7 +45,8 @@ def _servers(result):
 
 async def setup_callback(db, settings, product_id, *, adapter=None, connection_id=None):
     """Serialize registration per business; never change third-party servers."""
-    db.scalar(select(Product).where(Product.id == product_id).with_for_update())
+    from app.vk_inbox import lock_product
+    lock_product(db, product_id)
     channel = connected(db, product_id, connection_id)
     if not channel or not channel.is_community_token:
         raise ValueError("Необходим ключ сообщества VK")
@@ -134,6 +135,9 @@ async def setup_callback(db, settings, product_id, *, adapter=None, connection_i
         raise ValueError("VK не подтвердил доступность Callback-сервера")
     pending["ready"] = True
     pending["messages_ready"] = messages and events.get(MESSAGE_EVENT) == 1
+    if pending["messages_ready"]:
+        # Refresh after registration: events received while pending may not have been recorded.
+        pending["message_revision"] = secrets.token_hex(16)
     _save(settings, channel, pending)
     db.commit()
     return True
@@ -185,7 +189,8 @@ def verified_event(db, settings, product_id, connection_id, payload):
     if event not in (EVENT, MESSAGE_EVENT):
         return "ok"
     # Lock in the same order as CommentService.sync and Instagram webhook.
-    db.scalar(select(Product).where(Product.id == product_id).with_for_update())
+    from app.vk_inbox import lock_product
+    lock_product(db, product_id)
     current = connected(db, product_id, connection_id)
     if not current:
         raise LookupError("Unknown VK connection")
