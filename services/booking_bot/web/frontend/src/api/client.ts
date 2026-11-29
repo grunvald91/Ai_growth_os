@@ -389,6 +389,7 @@ export interface CreateBookingData {
   repeat_weeks?: number;
   seo_ref?: string;
   vk_offer?: string;
+  vk_notify?: boolean;
 }
 
 export interface CRMContact {
