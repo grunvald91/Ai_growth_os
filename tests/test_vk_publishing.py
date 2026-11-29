@@ -1573,3 +1573,39 @@ def test_vk_review_same_image_can_publish_to_wall_and_story(db, tmp_path, monkey
     for mode in ("story", "image"):
         with pytest.raises(ValueError):
             vk_media.schedule_media(*args, mode, *tail)
+
+
+@pytest.mark.asyncio
+async def test_vk_review_video_upload_is_processing_not_published(db, tmp_path, monkeypatch):
+    from app import vk_media, vk_wall
+    from app.content.revisions import source_fingerprint
+    product, _ = business_and_post(db, slug="vk-review-video-state")
+    settings = Settings(products_root=tmp_path, content_vk_autopost_enabled=True)
+    ch = connect_community(db, settings, product.id, "123", "group-key")
+    source = Artifact(product_id=product.id, kind="video_render", title="Video",
+                      status="awaiting_approval", content="{}")
+    db.add(source)
+    db.commit()
+    path = tmp_path / "video.mp4"
+    path.write_bytes(b"\x00\x00\x00\x18ftypisom" + b"mock-media")
+    monkeypatch.setattr(vk_media, "media_path", lambda *a: path)
+    when = datetime.now(timezone.utc) + timedelta(seconds=2)
+    pub = vk_media.schedule_media(db, settings, product.id, source.id, ch.id, "video",
+                                  when, "", source_fingerprint(source),
+                                  vk_media.file_hash(path, video=True))
+    calls = []
+    async def user_token(*args):
+        return "user-key"
+    async def upload(adapter, token, group, mode, media_file, data):
+        assert token == "user-key" and group == "123" and mode == "video"
+        calls.append(group)
+        return "vk:video-123_42"
+    monkeypatch.setattr(vk_wall, "user_wall_token", user_token)
+    monkeypatch.setattr(vk_media, "upload", upload)
+    assert await deliver_once(lambda: sessions(db), settings, now=when + timedelta(seconds=1)) == 1
+    db.refresh(pub)
+    assert pub.status == "processing"
+    assert pub.published_at is None
+    assert pub.external_reference == "vk:video-123_42"
+    assert await deliver_once(lambda: sessions(db), settings, now=when + timedelta(seconds=2)) == 0
+    assert calls == ["123"]
