@@ -108,6 +108,7 @@ class ReadinessError(RuntimeError):
 MESSAGES = {
     'speechify_unavailable': 'Speechify временно недоступен. Готовые этапы сохранены.',
     'speechify_key_invalid': 'Speechify отклонил API-ключ или доступ.',
+    'speechify_outcome_unknown': 'Speechify не вернул пригодное аудио. Стоимость вызова неизвестна; продолжение только после подтверждения владельца.',
     'speechify_quota': 'Speechify: исчерпан лимит или требуется оплата. Генерация остановлена.',
     'speechify_request_rejected': 'Speechify отклонил запрос или голос. Замены диктора нет.',
     'fish_unavailable': 'Fish Audio временно недоступен. Завершённые этапы сохранены.',
