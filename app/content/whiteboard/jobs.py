@@ -201,7 +201,7 @@ PROVIDER_EXCEPTIONS = frozenset({'ConnectError', 'ConnectTimeout', 'ReadTimeout'
 def resume_delay(code, value) -> int:
     """How long to wait before the next automatic attempt, by who caused the stop."""
     diagnostic = value.get('diagnostic') or {}
-    provider = (code in ('provider_server_error', 'openrouter_unavailable', 'claudehub_unavailable', 'fish_unavailable', 'speechify_unavailable')
+    provider = (code in ('provider_server_error', 'openrouter_unavailable', 'claudehub_unavailable', 'fish_unavailable', 'speechify_unavailable', 'science_sources_missing')
                 or diagnostic.get('exception_type') in PROVIDER_EXCEPTIONS
                 or diagnostic.get('http_status') in TRANSIENT_STATUSES)
     return PROVIDER_RESUME_DELAY if provider else OTHER_RESUME_DELAY
