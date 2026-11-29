@@ -1306,3 +1306,86 @@ def test_vk_extra_media_consent_is_bound_to_existing_group(db, tmp_path):
     assert data["owner_login"] == "owner"
     with pytest.raises(ValueError):
         vk.read_photo_oauth_cookie(settings, cookie, "wrong")
+
+
+@pytest.mark.asyncio
+async def test_vk_wall_native_list_and_mutations_are_tenant_scoped(db, tmp_path, monkeypatch):
+    from app import vk_wall as wall
+    from app import social_vk as vk
+    product, _ = business_and_post(db, slug="vk-wall-management")
+    settings = Settings(_env_file=None, products_root=tmp_path)
+    publisher = vk.connect_community(db, settings, product.id, "123456", "group-key")
+    item = {"owner_id": -123456, "id": 17, "post_type": "post", "text": "Old",
+            "attachments": [], "can_edit": 1, "can_delete": 1}
+    calls = []
+
+    class API:
+        async def call(self, method, token, **kwargs):
+            calls.append((method, token, kwargs))
+            if method == "wall.get":
+                assert kwargs["domain"] == "club123456"
+                return {"items": [dict(item)], "count": 1}
+            if method == "wall.getById":
+                assert kwargs["posts"] == "-123456_17"
+                return {"items": [dict(item)]}
+            if method in {"wall.edit", "wall.delete"}:
+                assert token == "user-key"
+                assert kwargs["owner_id"] == -123456
+                assert kwargs["post_id"] == 17
+                return 1
+            raise AssertionError(method)
+
+    async def user_key(db, settings, channel, adapter):
+        assert channel.product_id == product.id
+        return "user-key"
+
+    monkeypatch.setattr(wall, "user_wall_token", user_key)
+    api = API()
+    channel, rows, count = await wall.list_wall(db, settings, product.id, adapter=api)
+    assert channel.id == publisher.id and count == 1
+    assert rows[0]["editable"] and rows[0]["deletable"]
+    rev = rows[0]["revision"]
+    item["likes"] = {"count": 20}
+    assert wall.revision(item) == rev
+    assert await wall.change_wall(db, settings, product.id, publisher.id, 17, rev,
+                                  "edit", "New", adapter=api) == "confirmed"
+    assert calls[-1][0] == "wall.edit"
+    assert calls[-1][2]["message"] == "New"
+    with pytest.raises(ValueError):
+        await wall.change_wall(db, settings, product.id, publisher.id, 17, "stale",
+                               "delete", adapter=api)
+    assert calls[-1][0] == "wall.getById"
+    item["attachments"] = [{"type": "photo"}]
+    with pytest.raises(ValueError):
+        await wall.change_wall(db, settings, product.id, publisher.id, 17,
+                               wall.revision(item), "edit", "New", adapter=api)
+    assert calls[-1][0] == "wall.getById"
+    item["owner_id"] = -654321
+    with pytest.raises(ValueError):
+        await wall.list_wall(db, settings, product.id, adapter=api)
+    with pytest.raises(ValueError):
+        await wall.change_wall(db, settings, product.id, publisher.id, 17,
+                               wall.revision(item), "delete", adapter=api)
+    assert calls[-1][0] == "wall.getById"
+
+
+@pytest.mark.asyncio
+async def test_vk_wall_service_key_is_read_only(db, tmp_path, monkeypatch):
+    from app import vk_wall as wall
+    from app import social_vk as vk
+    product, _ = business_and_post(db, slug="vk-wall-read-only")
+    settings = Settings(_env_file=None, products_root=tmp_path)
+    publisher = vk.connect_community(db, settings, product.id, "123456", "group-key")
+    monkeypatch.setattr(wall, "platform_service_token", lambda settings: "read-key")
+
+    class API:
+        async def call(self, method, token, **kwargs):
+            assert method == "wall.get" and token == "read-key"
+            return {"items": [{"owner_id": -123456, "id": 17,
+                               "post_type": "post", "text": "Read only"}], "count": 1}
+
+    channel, rows, _ = await wall.list_wall(db, settings, product.id, adapter=API())
+    assert not rows[0]["editable"] and not rows[0]["deletable"]
+    with pytest.raises(ValueError):
+        await wall.change_wall(db, settings, product.id, publisher.id, 17,
+                               rows[0]["revision"], "delete", adapter=API())
