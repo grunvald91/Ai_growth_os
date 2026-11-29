@@ -7,7 +7,8 @@ from __future__ import annotations
 import html
 import json
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from urllib.parse import quote
 from uuid import UUID
 
@@ -509,7 +510,7 @@ def review_history_html(product_id, result) -> str:
         origin = ("ИИ / политика SEO" if approval.requested_by == "seo_factory"
                   else "Диспетчер" if approval.action_type.startswith("dispatcher:")
                   else "Studio")
-        time = (approval.decided_at.strftime("%d.%m.%Y %H:%M")
+        time = (_seo_review_time(approval.decided_at)
                 if approval.decided_at else "Время решения не записано")
         href = f"{base}/materials/{artifact.id}"
         primary = (
@@ -517,7 +518,7 @@ def review_history_html(product_id, result) -> str:
             f'<div class="sg-review-top"><span class="sg-tag">{esc(label)}</span>'
             f'<span class="sg-channel">{esc(origin)}</span></div>'
             f'<h3>{esc(artifact.title)}</h3>'
-            f'<p>{esc(time)} · {esc(approval.decided_by or "Решение без указанного автора")}</p>'
+            f'<p>{time} · {esc(approval.decided_by or "Решение без указанного автора")}</p>'
             '<div class="sg-review-footer"><span>Запись журнала</span>'
             f'<a class="btn secondary" href="{href}">Открыть материал</a>'
             '</div></div>'
@@ -552,7 +553,7 @@ def _seo_review_time(value: datetime | None) -> str:
         return "Не зафиксировано"
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
-    value = value.astimezone(timezone(timedelta(hours=3)))
+    value = value.astimezone(ZoneInfo("Europe/Moscow"))
     return f'<time datetime="{esc(value.isoformat())}">{value.strftime("%d.%m.%Y %H:%M")} МСК</time>'
 
 
