@@ -302,13 +302,21 @@ async def run_once(session_factory, settings):
 
 
 def dialog_review(db, settings, product_id, connection_id, peer):
+    # created_at can have second precision and callbacks can arrive out of order.
+    # The authoritative order within a VK conversation is its message ID.
     rows = db.scalars(select(ToolCall).where(ToolCall.product_id == product_id,
-        ToolCall.tool_name == "vk_inbox", ToolCall.operation == OP).order_by(ToolCall.created_at.desc()).limit(100))
+        ToolCall.tool_name == "vk_inbox", ToolCall.operation == OP,
+        ToolCall.request_data["connection_id"].as_string() == str(connection_id))
+        .order_by(ToolCall.created_at.desc(), ToolCall.id.desc()).limit(100))
+    latest_id = -1
+    status = None
     for row in rows:
         try:
             route = route_for(settings, row)
-            if route["connection"] == str(connection_id) and route["peer"] == peer:
-                return row.status
+            if (route["connection"] == str(connection_id) and route["peer"] == peer
+                    and type(route["cmid"]) is int and route["cmid"] > latest_id):
+                latest_id = route["cmid"]
+                status = row.status
         except Exception:
             continue
-    return None
+    return status
