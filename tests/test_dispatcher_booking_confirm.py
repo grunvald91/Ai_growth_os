@@ -1,3 +1,4 @@
+import time
 import httpx
 import pytest
 
@@ -31,11 +32,12 @@ async def test_booking_confirmation_and_recovery(db,monkeypatch):
             return httpx.Response(200,json={**selection,"business_id":17,"business_name":"Salon",
                 "client_name":"Анна","phone_hint":"•••• 1234","service_name":"Стрижка",
                 "resource_name":"Мария","duration_minutes":60,"price":1500,
-                "timezone":"Europe/Moscow","fingerprint":"a"*64,"phone":"PRIVATE"})
+                "timezone":"Europe/Moscow","fingerprint":"a"*64,"expires_at":int(time.time())+600,"phone":"PRIVATE"})
         if req.url.path.endswith("/booking-confirm"):
             import json
             data=json.loads(req.content)
             assert data["fingerprint"]=="a"*64
+            assert data["expires_at"]>int(time.time())
             receipt.update(business_id=17,request_id=data["request_id"],booking_id=8,created=True)
             raise httpx.ReadTimeout("lost response",request=req)
         assert req.method=="GET" and q["request_id"]==receipt["request_id"]
