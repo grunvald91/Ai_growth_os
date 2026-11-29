@@ -31,6 +31,7 @@ MESSAGES = {
     "pipeline_shortage": "В плане есть дни без материалов",
     "publication_mismatch": "Расходятся статусы статьи и публикации",
     "generation_failed": "Сохраняются ошибки генерации",
+    "planning_failed": "Последнее задание SEO-планирования завершилось ошибкой",
     "running_long": "Обнаружены длительные или прерванные задания",
     "missing_article": "Завершённые задания без статьи",
     "public_blog_unavailable": "Не подтверждена привязка публичного блога",
@@ -75,6 +76,13 @@ def observe(db, product, activation, settings, now):
     for code in ("publication_mismatch", "generation_failed", "running_long", "missing_article"):
         if audit.counts.get(code):
             issues[code] = audit.counts[code]
+    # Article diagnostics do not include the upstream factory. Report its
+    # latest failed task separately, and clear as soon as it is resumed.
+    latest_factory = db.scalar(select(Task.status).where(
+        Task.product_id == product.id, Task.assigned_agent == "seo_factory",
+    ).order_by(Task.created_at.desc(), Task.id.desc()).limit(1))
+    if latest_factory == TaskStatus.FAILED:
+        issues["planning_failed"] = 1
     # Consider only the latest scheduled check for each queued task. Old
     # markers are audit history. A missed check is a worker issue, not proof
     # that the provider is still unavailable.
