@@ -61,3 +61,34 @@ async def test_move_exact_confirmation_and_recovery(db,monkeypatch):
     ctx.studio_role="viewer"
     assert not (await booking_move.confirm_move(ctx,card.params,"button")).ok
     assert len(calls)==4
+
+
+@pytest.mark.asyncio
+async def test_booking_move_review_rejects_mismatched_filters_and_malformed_preview(db,monkeypatch):
+    from pydantic import ValidationError
+    from app.dispatcher.registry import ListBookingMovesParams
+    with pytest.raises(ValidationError):
+        ListBookingMovesParams(booking_id=8,day="2026-12-01")
+    p=Product(name="Salon",slug="salon-move-review")
+    db.add(p)
+    db.flush()
+    db.add(StudioBusinessLink(product_id=p.id,servgo_business_id=17))
+    db.commit()
+    ctx=Context(db=db,product=p,account="servgo:7",studio_role="administrator",
+                settings=Settings(_env_file=None,servgo_internal_key="k"*40))
+    old={"booking_id":8,"client_name":"Анна","service_id":4,"service_name":"Стрижка",
+         "resource_id":5,"resource_name":"Мария","day":"2026-12-01","time":"10:00",
+         "duration_minutes":60,"status":"confirmed","version":1}
+    def handler(req):
+        if req.url.path.endswith("/booking-move-list"):
+            return httpx.Response(200,json={"business_id":17,"bookings":[old],"has_more":False})
+        return httpx.Response(200,json={"business_id":17,"old":old,"new":[],
+            "timezone":"Europe/Moscow","fingerprint":"a"*64,"expires_at":int(time.time())+600})
+    monkeypatch.setattr(access,"_transport",httpx.MockTransport(handler))
+    selected,_,_=await service.act(ctx,"list_booking_moves",{"booking_id":8})
+    assert selected.ok and "ID 5" in selected.text
+    result,card,_=await service.act(ctx,"list_booking_moves",{"day":"2026-12-02"})
+    assert not result.ok and card is None
+    result,card,_=await service.act(ctx,"move_booking",
+        {"booking_id":8,"resource_id":5,"day":"2026-12-02","time":"13:00"})
+    assert not result.ok and card is None
