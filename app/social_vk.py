@@ -1083,7 +1083,7 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
                     raise ValueError("Согласованное изображение было заменено")
                 if (json.loads(image_pair[0].content)["sha256"] if image_pair else None) != data.get("image_sha256"):
                     raise ValueError("Изображение было изменено после согласования")
-        except (ValueError, TypeError, KeyError, OSError, LookupError):
+        except (ValueError, TypeError, KeyError, OSError, LookupError, RuntimeError):
             pub.status = "failed_before_send"
             db.commit()
             return 1
