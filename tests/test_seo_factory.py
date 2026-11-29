@@ -921,3 +921,22 @@ def test_failed_planner_schema_recovery_reuses_saved_core_once(env):
         db.commit()
         assert not enqueue_servgo_if_due(db, settings, now=now)
         assert db.get(Task, task_id).status == TaskStatus.FAILED
+
+
+@pytest.mark.asyncio
+async def test_factory_passes_reserve_gap_to_planner(env, monkeypatch):
+    from app.seo.reserve import Coverage
+    import app.seo.reserve as reserve
+    factory, settings, product_id = env
+    settings = settings.model_copy(update={"seo_reserve_enabled": True})
+    missing = tuple(f"2026-12-{d:02d}" for d in range(1, 9))
+    monkeypatch.setattr(reserve, "coverage", lambda *a, **kw: Coverage(0, 0, (), (), missing, missing))
+    with factory() as db:
+        queue_factory(db, product_id)
+    provider = Provider()
+    async with suggest_client() as client:
+        assert await run_factory_once(factory, settings, provider=provider, client=client) == 1
+    payload = next(json.loads(r.messages[0].content) for r in provider.requests
+                   if r.metadata["team_role"] == "seo_editor")
+    assert payload["target_article_count"] == 8
+    assert payload["reserve_missing_days"] == list(missing)
