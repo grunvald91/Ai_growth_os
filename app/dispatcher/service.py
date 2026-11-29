@@ -23,6 +23,7 @@ from app.dispatcher import executors
 from app.dispatcher.blocks import Chip, clean_blocks
 from app.dispatcher.decision import (CONFIDENCE_TO_ACT, SYSTEM_PROMPT, DispatcherDecision, PlannedStep, build_user_message)
 from app.dispatcher.executors import Confirmation, Context, Outcome
+from app.dispatcher.booking_edit import BOOKING_ACTIONS, EDIT_FIELDS, EditBooking, pending_booking_cards, booking_edit_request, target_for_booking_edit
 from app.dispatcher.fast_routes import quick_capability, quick_video_request, requested_story_count
 from app.dispatcher.models import DispatcherConversation, DispatcherMessage
 from app.dispatcher.policy import Cost, Verdict, verdict
@@ -311,6 +312,7 @@ async def ask_model(db: Session, llm: LLMService, settings, ctx: Context, histor
                 "Не повторяй отказ автоматически. Не выдумывай возможностей и не обходи подтверждения." if recovery else ""),
             messages=[*turns, LLMMessage(role="user", content=build_user_message({**snapshot(ctx.db, ctx.product),
                     "pending_creation_cards": pending_creation_cards(history),
+                    "pending_booking_cards": pending_booking_cards(history),
                     "pending_video_forms": pending_video_forms(history),
                     "pending_read_forms": pending_read_forms(history),
                     "pending_prepare_forms": pending_prepare_forms(history),
@@ -445,7 +447,7 @@ def _record_tool_call(db: Session, ctx: Context, capability_id: str, params: dic
 def _confirm_block(confirmation: Confirmation, confirmation_id: str, capability_id: str | None = None) -> dict:
     from app.dispatcher.editable import draft_view
     return {"type": "confirm", "confirmation_id": confirmation_id, "title": confirmation.title,
-            "details": confirmation.details, "confirm_label": confirmation.confirm_label,
+            "details": [*confirmation.details, *(["Чтобы изменить параметры до подтверждения, скажите или напишите, что изменить."] if capability_id in EDIT_FIELDS else [])], "confirm_label": confirmation.confirm_label,
             "cancel_label": "Отмена", "paid": confirmation.paid, "state": "pending",
             "revision": 0, "editable": draft_view(capability_id, confirmation.params),
             "change_preview": confirmation.change_preview}
@@ -728,6 +730,7 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
                                  *([to_dict(reply)] if reply else [])], "replayed": True}
     history = messages(db, conversation)
     edit_snapshot = pending_creation_cards(history)
+    booking_snapshot = pending_booking_cards(history)
     form_snapshot = pending_video_forms(history) + pending_read_forms(history) + pending_prepare_forms(history)
     label = (chip or {}).get("label") or text
     write_message = _add if preparing else _add_committed
@@ -784,7 +787,7 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
     else:
         # Explicit references to an existing form/card must reach the semantic
         # editor, not a shortcut matching words such as "готовые видео".
-        refers_to_card = bool((form_snapshot or edit_snapshot) and re.search(
+        refers_to_card = bool((form_snapshot or edit_snapshot or booking_snapshot) and re.search(
             r"(?iu)\b(?:форм(?:а|у|е|ы|ой|ах)|карточк(?:а|у|е|и|ой|ах)|фильтр\w*)\b", text))
         if not refers_to_card and (video_params := quick_video_request(text)) is not None:
             # Exact topic and duration from the user's explicit request. Existing
@@ -908,7 +911,10 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
                 reply_text = spoken = "Уточните, какой параметр открытой карточки изменить."
             else:
                 try:
-                    edit = card_edit_request(decision, edit_snapshot)
+                    if any(c["confirmation_id"]==decision.params.get("confirmation_id") for c in booking_snapshot):
+                        edit = booking_edit_request(decision, booking_snapshot)
+                    else:
+                        edit = card_edit_request(decision, edit_snapshot)
                     updated = await edit_confirmation(db, ctx, edit, commit=False)
                     edited = updated["messages"][0]
                     # Same transaction for the revised card and acknowledgement.
@@ -1086,7 +1092,8 @@ async def edit_confirmation(db: Session, ctx: Context, edit, *, commit: bool = T
     if card.confirmation_state != "pending":
         raise PermissionError("Задание уже подтверждено или отменено")
     old_capability = (card.params or {}).get("_capability", card.capability)
-    if old_capability not in EDITABLE_CAPABILITIES:
+    booking_edit = isinstance(edit, EditBooking)
+    if (booking_edit and old_capability not in EDIT_FIELDS) or (not booking_edit and old_capability not in EDITABLE_CAPABILITIES):
         raise PermissionError("Это подтверждение нельзя редактировать")
     blocks = list(card.blocks or [])
     current = next((b for b in blocks if b.get("type") == "confirm"
@@ -1096,14 +1103,20 @@ async def edit_confirmation(db: Session, ctx: Context, edit, *, commit: bool = T
     revision = int(current.get("revision", 0))
     if edit.revision != revision:
         raise PermissionError("Карточка была изменена. Откройте обновлённую версию")
-    capability_id, params = target_for_edit(edit, card.params)
+    if booking_edit:
+        capability_id = old_capability
+        params = await target_for_booking_edit(ctx, capability_id, card.params, edit)
+    else:
+        capability_id, params = target_for_edit(edit, card.params)
     described = await executors.DESCRIBERS[capability_id](ctx, params)
     if not isinstance(described, Confirmation):
         raise ValueError("Не удалось подготовить подтверждение")
     replacement = _confirm_block(described, edit.confirmation_id, capability_id)
     replacement["revision"] = revision + 1
+    edit_text = ("Параметры записи обновлены. Проверьте новую карточку и подтвердите кнопкой."
+                 if booking_edit else "Параметры обновлены. Проверьте и подтвердите создание.")
     card.blocks = clean_blocks([
-        *[{"type": "text", "text": "Параметры обновлены. Проверьте и подтвердите создание."}],
+        *[{"type": "text", "text": edit_text}],
         *[replacement if b.get("type") == "confirm" else b
           for b in blocks if b.get("type") != "text"],
     ])
@@ -1111,7 +1124,7 @@ async def edit_confirmation(db: Session, ctx: Context, edit, *, commit: bool = T
     card.params = {**described.params, "_capability": capability_id,
                    **({"_reply_to": reply_to} if reply_to else {})}
     card.capability = capability_id
-    card.text = "Параметры обновлены. Проверьте и подтвердите создание."
+    card.text = edit_text
     card.spoken = card.text
     if commit:
         db.commit()
@@ -1134,7 +1147,8 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
         return {"messages": [to_dict(card)], "replayed": True}
     current_block = next((b for b in (card.blocks or [])
                           if b.get("type") == "confirm" and b.get("confirmation_id") == confirmation_id), None)
-    if current_block and current_block.get("editable"):
+    current_capability = (card.params or {}).get("_capability", card.capability)
+    if current_block and (current_block.get("editable") or current_capability in BOOKING_ACTIONS):
         saved_revision = int(current_block.get("revision", 0))
         # Legacy clients can approve unedited cards, but a modified card
         # must carry its current revision. A stale phone/tab cannot approve
