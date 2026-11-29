@@ -57,8 +57,6 @@ async def setup_callback(db, settings, product_id, *, adapter=None):
     await adapter.prove_group_key_access(group, token)
     url = callback_url(settings, product_id, channel.id)
     current = callback_state(settings, channel)
-    if current.get("ready"):
-        _save(settings, channel, {**current, "ready": False})
     servers = _servers(await adapter.call("groups.getCallbackServers", token, group_id=group))
     # Reauthorization creates a new publisher artifact and endpoint. Delete
     # only exact URLs of rejected publisher artifacts of this same company
@@ -97,7 +95,8 @@ async def setup_callback(db, settings, product_id, *, adapter=None):
         server_id = matches[0].get("id")
         if type(server_id) is not int or server_id <= 0:
             raise ValueError("VK не подтвердил идентификатор Callback-сервера")
-        if matches[0].get("status") != "ok":
+        if (matches[0].get("status") != "ok"
+                or matches[0].get("secret_key") != secret):
             edited = await adapter.call("groups.editCallbackServer", token,
                                         group_id=group, server_id=server_id,
                                         url=url, title="ServGo", secret_key=secret)
@@ -122,7 +121,8 @@ async def setup_callback(db, settings, product_id, *, adapter=None):
         raise ValueError("VK не подтвердил подписку на новые комментарии")
     verified = _servers(await adapter.call("groups.getCallbackServers", token, group_id=group))
     if not any(isinstance(s, dict) and s.get("id") == server_id
-               and s.get("url") == url and s.get("status") == "ok" for s in verified):
+               and s.get("url") == url and s.get("status") == "ok"
+               and s.get("secret_key") == secret for s in verified):
         raise ValueError("VK не подтвердил доступность Callback-сервера")
     pending["ready"] = True
     _save(settings, channel, pending)
@@ -155,8 +155,8 @@ async def delete_owned_callback(settings, product_id, channel, token, *, adapter
 
 def verified_event(db, settings, product_id, connection_id, payload):
     """Return the exact confirmation or 'ok'; unknown/foreign events fail closed."""
-    channel = connected(db, product_id)
-    if not channel or channel.id != connection_id or not channel.is_community_token:
+    channel = connected(db, product_id, connection_id)
+    if not channel or not channel.is_community_token:
         raise LookupError("Unknown VK connection")
     state = callback_state(settings, channel)
     if (not isinstance(payload, dict) or str(payload.get("group_id")) != channel.account_id
@@ -176,8 +176,8 @@ def verified_event(db, settings, product_id, connection_id, payload):
         return "ok"
     # Lock in the same order as CommentService.sync and Instagram webhook.
     db.scalar(select(Product).where(Product.id == product_id).with_for_update())
-    current = connected(db, product_id)
-    if not current or current.id != connection_id:
+    current = connected(db, product_id, connection_id)
+    if not current:
         raise LookupError("Unknown VK connection")
     service = CommentService(db, settings)
     target = service.channel(product_id, "vk", lock=True)
