@@ -23,7 +23,7 @@ from app.dispatcher import executors
 from app.dispatcher.blocks import Chip, clean_blocks
 from app.dispatcher.decision import (CONFIDENCE_TO_ACT, SYSTEM_PROMPT, DispatcherDecision, PlannedStep, build_user_message)
 from app.dispatcher.executors import Confirmation, Context, Outcome
-from app.dispatcher.booking_edit import BOOKING_ACTIONS, EDIT_FIELDS, EditBooking, pending_booking_cards, booking_edit_request, target_for_booking_edit
+from app.dispatcher.booking_edit import BOOKING_ACTIONS, EDIT_FIELDS, EditBooking, pending_booking_cards, booking_edit_request, target_for_booking_edit, recent_booking_choices
 from app.dispatcher.fast_routes import quick_capability, quick_video_request, requested_story_count
 from app.dispatcher.models import DispatcherConversation, DispatcherMessage
 from app.dispatcher.policy import Cost, Verdict, verdict
@@ -313,6 +313,7 @@ async def ask_model(db: Session, llm: LLMService, settings, ctx: Context, histor
             messages=[*turns, LLMMessage(role="user", content=build_user_message({**snapshot(ctx.db, ctx.product),
                     "pending_creation_cards": pending_creation_cards(history),
                     "pending_booking_cards": pending_booking_cards(history),
+                    "recent_booking_choices": recent_booking_choices(history),
                     "pending_video_forms": pending_video_forms(history),
                     "pending_read_forms": pending_read_forms(history),
                     "pending_prepare_forms": pending_prepare_forms(history),
