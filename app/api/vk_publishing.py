@@ -1201,7 +1201,7 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
     body = f'<section class="sg-surface"><h2>Сообщения клиентов</h2><p><a class="btn secondary" href="{inbox}/all">Все сообщества</a></p>'
     notices = {"sent": "VK подтвердил отправку ответа.",
                "unknown": "Результат отправки неизвестен. Проверьте переписку, не отправляйте тот же ответ повторно.",
-               "rejected": "Ответ не отправлен: проверьте доступ, текст и актуальность диалога.",
+               "rejected": "Ответ не отправлен: проверьте доступ, актуальность диалога, каталога и свободных окон.",
                "events_ready": "VK подтвердил подписку на новые сообщения.",
                "events_unavailable": "VK пока не подтвердил события сообщений. Проверьте права и доступность Callback API.",
                "consultation_failed": "Не удалось подготовить черновик. Проверьте профиль бизнеса, настройки ИИ и актуальность диалога."}
@@ -1392,9 +1392,9 @@ async def vk_inbox_consult(product_id: UUID, request: Request,
             booking_selection = {"service_id": int(fields.get("booking_service_id", "")),
                                  "day": fields.get("booking_day", ""),
                                  "resource_id": int(fields["booking_resource_id"]) if fields.get("booking_resource_id") else None}
-        result = await draft_reply(db, settings, product_id, connection_id, peer_id, login,
+        result, receipt = await draft_reply(db, settings, product_id, connection_id, peer_id, login,
                                    fields.get("draft_ticket", ""), fields.get("reviewed_context", ""),
-                                   booking_selection=booking_selection)
+                                   booking_selection=booking_selection, return_receipt=True)
     except (ValueError, LookupError, OSError, RuntimeError, TypeError, KeyError):
         db.rollback()
         return RedirectResponse(here + ("&" if "?" in here else "?") + "result=consultation_failed",
@@ -1403,14 +1403,14 @@ async def vk_inbox_consult(product_id: UUID, request: Request,
     if result.action == "human_review":
         body += '<p role="alert">Требуется проверка администратором. Не обещайте клиенту неподтверждённые условия.</p>'
     if booking_selection is not None:
-        body += '<p role="status">Окна проверены при генерации, но не зарезервированы. Перед отправкой убедитесь, что они ещё доступны.</p>'
+        body += '<p role="status">Окна не зарезервированы. Перед отправкой ServGo повторно проверит выбранные варианты и каталог.</p>'
     if result.missing_information:
         body += '<p>Недостающие сведения: ' + esc("; ".join(result.missing_information)) + '</p>'
     if result.action == "skip":
         body += '<p>ИИ предлагает не отвечать. Вернитесь к диалогу для ручной проверки.</p>'
     else:
         ticket = reply_ticket(settings, product_id, connection_id, peer_id, login,
-                              kind="vk_reviewed_reply", revision=revision)
+                              kind="vk_reviewed_reply", revision=revision, booking_receipt=receipt)
         body += (f'<form class="sg-fields" method="post" action="{inbox}/reply">'
                  f'<input type="hidden" name="connection_id" value="{connection_id}">'
                  f'<input type="hidden" name="peer_id" value="{peer_id}">'
