@@ -134,6 +134,7 @@ def feedback(key):
             "checked": "Результат ручной проверки сохранён.",
             "disconnected": "VK отключён, будущие публикации отменены.",
             "connected_key": "Подключены текстовые публикации и чтение комментариев. Отправку тестового поста и ответа нужно проверить отдельно.",
+            "callback_connected": "Callback API настроен: VK подтвердил сервер и подписку на новые комментарии.",
             "connected_via_vk": "Разрешение ВКонтакте сохранено. Реальная отправка ещё не подтверждена: опубликуйте один утверждённый тестовый пост.",
             "connected_post_only": "Ключ сообщества сохранён для текстовых публикаций. Чтение комментариев пока недоступно: сервисный ключ не настроен или проверка чтения не прошла.",
             }.get(key, "")
@@ -193,6 +194,7 @@ def connection_error(key):
         "publish_bad_time": "Укажите корректное время публикации в будущем.",
         "publish_disabled": "Автопубликация ВКонтакте отключена на сервере. Проверьте настройки работника.",
 
+        "callback_setup_failed": "VK не подтвердил настройку Callback API. Публикации продолжают работать; проверьте разрешения сообщества и повторите подключение.",
         "group_oauth_input": "Не удалось начать авторизацию сообщества VK. Проверьте ссылку или воспользуйтесь подключением по ключу.",
         "group_oauth_not_configured": "Авторизация через VK сейчас недоступна. Пока можно подключить ключ сообщества вручную.",
     }.get(key, "")
@@ -488,6 +490,13 @@ async def vk_group_callback(request: Request, state: str = "", code: str = "",
                 result = "connected_key"
             except (ValueError, LookupError):
                 db.rollback()  # publication key is already committed
+        # Registration is additive. A rejected Callback API must never undo
+        # a successful OAuth connection or existing publishing credentials.
+        from app.vk_callbacks import setup_callback
+        try:
+            await setup_callback(db, settings, UUID(payload["product_id"]))
+        except (ValueError, LookupError, OSError, TypeError):
+            db.rollback()
         response = RedirectResponse(
             f"/studio/products/{payload['product_id']}/vk?done={result}", status_code=303)
     except (ValueError, LookupError) as exc:
@@ -763,6 +772,19 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
             + ('подключено.' if replies_ready else 'недоступно в текущем подключении.')
             + '</p>'
         )
+        if channel.is_community_token:
+            from app.vk_callbacks import callback_state
+            callback_ready = bool(callback_state(settings, channel).get("ready"))
+            body += (
+                '<section class="sg-surface"><h2>События сообщества (Callback API)</h2>'
+                '<p>' + ('VK подтвердил подписку при последней настройке.' if callback_ready
+                          else 'Подписка на новые комментарии пока не подтверждена.') + '</p>'
+                '<p class="sg-footnote">События ускоряют существующий импорт комментариев. '
+                'Требуются подключённое чтение, включённый автоматический импорт и фоновый worker.</p>'
+                f'<form method="post" action="/studio/products/{product_id}/vk/setup-callback">'
+                '<button type="submit" class="btn secondary">Проверить и настроить события VK</button>'
+                '</form></section>'
+            )
         body += (
             '<section class="sg-surface">'
             '<details><summary>Другие настройки сообщества</summary>'
