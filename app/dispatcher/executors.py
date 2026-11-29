@@ -981,3 +981,10 @@ from app.dispatcher import mail_search  # noqa: E402
 DESCRIBERS["start_mail_search"] = mail_search.describe_start
 CONFIRMERS["start_mail_search"] = mail_search.confirm_start
 EXECUTORS["show_mail_search"] = mail_search.show_progress
+
+from app.dispatcher import mail_preparation  # noqa: E402
+
+EXECUTORS["list_mail_preparation_campaigns"] = mail_preparation.list_campaigns
+DESCRIBERS["prepare_mail_drafts"] = mail_preparation.describe_prepare
+CONFIRMERS["prepare_mail_drafts"] = mail_preparation.confirm_prepare
+EXECUTORS["show_mail_preparation"] = mail_preparation.show_progress

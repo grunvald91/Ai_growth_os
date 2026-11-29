@@ -23,16 +23,16 @@ def _user(ctx):
     return int(match.group(1)) if match and ctx.product.slug == "servgo" else None
 
 
-def _call(settings, user, route, *, payload=None, job_id=None):
+def _call(settings, user, route, *, payload=None, job_id=None, prefix=PATH, extra_query=None):
     key = settings.servgo_internal_key or ""
     if len(key) < 32:
         return None, None
-    query = {"user_id": user}
+    query = {**(extra_query or {}), "user_id": user}
     if job_id:
         query["job_id"] = job_id
     try:
         with http_client(15.0) as client:
-            url = settings.servgo_api_url.rstrip("/") + PATH + route
+            url = settings.servgo_api_url.rstrip("/") + prefix + route
             headers = {"X-Studio-Key": key}
             if payload is None:
                 response = client.get(url, params=query, headers=headers)
