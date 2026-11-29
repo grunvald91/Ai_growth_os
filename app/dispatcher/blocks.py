@@ -224,6 +224,12 @@ class MaterialBlock(_Block):
             raise ValueError("Link target is not allowed")
 
 
+class MailCampaignBlock(_Block):
+    """Opaque campaign reference for private status and controls."""
+    type: Literal["mail_campaign"] = "mail_campaign"
+    campaign_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
 class MailDraftsBlock(_Block):
     """Opaque cohort reference. Private drafts are loaded on demand, not stored in chat."""
     type: Literal["mail_drafts"] = "mail_drafts"
@@ -303,7 +309,7 @@ class WorkflowBlock(_Block):
 
 
 Block = Annotated[
-    TextBlock | ClarificationBlock | ToolFormBlock | ChipsBlock | LinksBlock | TableBlock | ChartBlock | MetricsSummaryBlock | CalendarBlock | ResourceListBlock | TaskBlock | MaterialBlock | MailDraftsBlock | ConfirmBlock | WorkflowBlock,
+    TextBlock | ClarificationBlock | ToolFormBlock | ChipsBlock | LinksBlock | TableBlock | ChartBlock | MetricsSummaryBlock | CalendarBlock | ResourceListBlock | TaskBlock | MaterialBlock | MailDraftsBlock | MailCampaignBlock | ConfirmBlock | WorkflowBlock,
     Field(discriminator="type"),
 ]
 _adapter: TypeAdapter[Block] = TypeAdapter(Block)
