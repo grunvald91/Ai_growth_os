@@ -20,8 +20,9 @@ jobs:
       - name: Test reviewed route classification
         run: python scripts/ci/pwa_route_registry.py --self-test
       - name: Build PWA route registry
-        run: python scripts/ci/pwa_route_registry.py
+        run: python scripts/ci/pwa_route_registry.py --strict
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: servgo-pwa-route-inventory
           path: |
