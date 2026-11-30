@@ -1,0 +1,26 @@
+name: Mail dispatcher auto-plan
+on:
+  pull_request:
+    paths:
+      - 'app/dispatcher/**'
+      - 'tests/test_dispatcher_mail_search.py'
+      - '.github/workflows/mail-dispatcher-auto-plan.yml'
+      - 'pyproject.toml'
+permissions:
+  contents: read
+jobs:
+  mail-dispatcher:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install backend
+        run: python -m pip install -e '.[test]'
+      - name: Check Mail search and dispatcher regressions
+        run: python -m pytest -q tests/test_dispatcher_mail_search.py tests/test_dispatcher.py

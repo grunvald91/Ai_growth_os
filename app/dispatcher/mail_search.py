@@ -8,7 +8,7 @@ import httpx
 
 from app.dispatcher.mail_status import _fetch as mail_permission
 from app.dispatcher.outcome import Confirmation, Context, Outcome
-from app.dispatcher.registry import MailSearchParams
+from app.dispatcher.registry import MailSearchParams, MailSearchLaunchParams
 from app.sso.access import http_client
 
 PATH = "/owner-mail/api/company-search/internal/studio/"
@@ -31,7 +31,10 @@ def _call(settings, user, route, *, payload=None, job_id=None, prefix=PATH, extr
     if job_id:
         query["job_id"] = job_id
     try:
-        with http_client(15.0) as client:
+        # Planning reads the company profile and calls the model; start reads the
+        # profile and provider capabilities. Progress still has a short deadline.
+        timeout = {"auto-plan": 120.0, "start": 70.0}.get(route, 15.0) if prefix == PATH else 15.0
+        with http_client(timeout) as client:
             url = settings.servgo_api_url.rstrip("/") + prefix + route
             headers = {"X-Studio-Key": key}
             if payload is None:
@@ -60,11 +63,56 @@ async def describe_start(ctx: Context, params: MailSearchParams):
     permission = await asyncio.to_thread(mail_permission, ctx.settings, user)
     if not permission or permission.get("allowed") is not True:
         return Outcome("Не удалось подтвердить право на поиск Mail.", ok=False)
-    return Confirmation("Начать поиск организаций для Mail?",
-        [f"Источник: {PROVIDERS[params.provider]}", f"Ниша: {params.niche}",
-         f"Город: {params.city}", f"Цель: {params.want} подходящих организаций",
-         "Поиск расходует квоту и может использовать ИИ. Письма не отправляются."],
-        {**params.model_dump(mode="json"), "request_id": uuid4().hex},
+    values = params.model_dump(mode="json", exclude_none=True)
+    if len(values) == 4:
+        return _search_confirmation(MailSearchLaunchParams.model_validate(values))
+    code, data = await asyncio.to_thread(_call, ctx.settings, user, "auto-plan", payload=values)
+    if code != 200 or not isinstance(data, dict):
+        return Outcome("Не удалось получить автоматический план Mail. Поиск не запущен.", ok=False)
+    if data.get("status") == "needs_input":
+        needs = data.get("needs")
+        if not isinstance(needs, list) or not needs:
+            return Outcome("В профиле недостаточно сведений для поиска. Поиск не запущен.", ok=False)
+        labels = {"city": "город или регион поиска", "niche": "тип потенциальных клиентов"}
+        missing = [label for key, label in labels.items() if key in needs]
+        if not missing:
+            return Outcome("Не удалось определить параметры поиска. Поиск не запущен.", ok=False)
+        return Outcome("Уточните только: " + ", ".join(missing) + ". Поиск не запущен.", ok=False)
+    if data.get("status") == "model_unavailable":
+        return Outcome("ИИ не смог подготовить план. Поиск не запущен; можно повторить планирование или указать нишу и город.", ok=False)
+    if data.get("status") == "provider_unavailable":
+        return Outcome("Для этого плана нет доступного источника поиска. Поиск не запущен.", ok=False)
+    raw_steps = data.get("steps")
+    if (data.get("status") != "ready" or data.get("starts_search") is not False
+            or not isinstance(raw_steps, list) or not 1 <= len(raw_steps) <= 3):
+        return Outcome("Mail вернул некорректный план. Поиск не запущен.", ok=False)
+    try:
+        steps = [MailSearchLaunchParams.model_validate({k: v for k, v in row.items() if k != "why"})
+                 for row in raw_steps if isinstance(row, dict) and type(row.get("want")) is int]
+        total = data.get("want")
+        if (len(steps) != len(raw_steps) or type(total) is not int or not 1 <= total <= 25
+                or sum(step.want for step in steps) != total
+                or len({step.city.casefold() for step in steps}) != 1
+                or len({(step.niche.casefold(), step.city.casefold(), step.provider) for step in steps}) != len(steps)
+                or ("want" in values and total != values["want"])
+                or any(getattr(step, key) != values[key] for step in steps
+                       for key in ("niche", "city", "provider") if key in values)):
+            raise ValueError("invalid plan")
+    except (ValueError, TypeError):
+        return Outcome("Mail вернул некорректный план. Поиск не запущен.", ok=False)
+    return _search_confirmation(steps[0], remaining=steps[1:])
+
+
+def _search_confirmation(params: MailSearchLaunchParams, *, remaining=None):
+    details = [f"Источник: {PROVIDERS[params.provider]}", f"Ниша: {params.niche}",
+               f"Город: {params.city}", f"Цель: {params.want} подходящих организаций"]
+    if remaining:
+        details.append("Другие направления плана (пока не запускаются автоматически):")
+        details.extend(f"{step.niche} — {PROVIDERS[step.provider]}, {step.city}, до {step.want}"
+                       for step in remaining)
+    details.append("Поиск расходует квоту и может использовать ИИ. Письма не отправляются.")
+    return Confirmation("Начать первый шаг поиска для Mail?" if remaining else "Начать поиск организаций для Mail?",
+        details, {**params.model_dump(mode="json"), "request_id": uuid4().hex},
         paid=True, confirm_label="Начать поиск")
 
 
@@ -77,7 +125,7 @@ async def confirm_start(ctx: Context, stored: dict, via: str):
         job_id = values.pop("request_id")
         if not isinstance(job_id, str) or not re.fullmatch(r"[0-9a-f]{32}", job_id):
             raise ValueError("invalid id")
-        params = MailSearchParams.model_validate(values)
+        params = MailSearchLaunchParams.model_validate(values)
     except (ValueError, TypeError, KeyError):
         return Outcome("Некорректное сохранённое поручение.", ok=False)
     code, data = await asyncio.to_thread(_call, ctx.settings, user, "start",
