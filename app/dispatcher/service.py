@@ -31,6 +31,7 @@ from app.dispatcher.policy import Cost, Verdict, verdict
 from app.dispatcher.readers import snapshot
 from app.dispatcher.seo_articles import SEO_CONFIRM_ACTIONS, recent_seo_choices, seo_recovery_chip
 from app.dispatcher.registry import CAPABILITIES
+from app.dispatcher.admin_surface import BOOKING_CAPABILITIES, booking_model_context, booking_user_message, restrict_decision, scoped_blocks
 from app.llm.costing import usage_cost_details
 from app.llm.lenient import relax
 from app.llm.schemas import LLMMessage, LLMRequest
@@ -309,12 +310,14 @@ async def ask_model(db: Session, llm: LLMService, settings, ctx: Context, histor
         while turns and turns[0].role != "user":
             turns.pop(0)  # Start the shortened thread with the owner's message, as models expect.
         from app.ai_chat.specialists import specialist_catalog
+        surface_prompt, surface_context = (booking_model_context(ctx, history)
+            if ctx.admin_schedule is not None else (SYSTEM_PROMPT, None))
         request = LLMRequest(
-            system_prompt=SYSTEM_PROMPT + ("\nПовторная проверка: первый ответ отсутствовал, был некорректным или не нашёл доступное действие. "
-                "Заново сопоставь исходную цель со всем каталогом. Выбери точное действие с реальными параметрами, "
+            system_prompt=surface_prompt + ("\nПовторная проверка: первый ответ отсутствовал, был некорректным или не нашёл доступное действие. "
+                "Заново сопоставь исходную цель с разрешённым каталогом. Выбери точное действие с реальными параметрами, "
                 "либо предложи ближайшее доступное действие с пояснением, либо задай один предметный вопрос. "
                 "Не повторяй отказ автоматически. Не выдумывай возможностей и не обходи подтверждения." if recovery else ""),
-            messages=[*turns, LLMMessage(role="user", content=build_user_message({**snapshot(ctx.db, ctx.product),
+            messages=[*turns, LLMMessage(role="user", content=(booking_user_message(surface_context, text) if surface_context is not None else build_user_message({**snapshot(ctx.db, ctx.product),
                     "pending_creation_cards": pending_creation_cards(history),
                     "pending_booking_cards": pending_booking_cards(history),
                     "recent_booking_choices": recent_booking_choices(history),
@@ -322,7 +325,7 @@ async def ask_model(db: Session, llm: LLMService, settings, ctx: Context, histor
                     "pending_video_forms": pending_video_forms(history),
                     "pending_read_forms": pending_read_forms(history),
                     "pending_prepare_forms": pending_prepare_forms(history),
-                    "specialist_catalog": specialist_catalog()}, text))],
+                    "specialist_catalog": specialist_catalog()}, text)))],
             model=(settings.dispatcher_llm_model if settings.llm_provider == "xai" else settings.llm_model),
             max_tokens=900,
             response_schema=deepcopy(_DECISION_SCHEMA),
@@ -461,6 +464,8 @@ def _confirm_block(confirmation: Confirmation, confirmation_id: str, capability_
 
 async def act(ctx: Context, capability_id: str, raw_params: dict) -> tuple[Outcome, Confirmation | None, str]:
     """Run or prepare an ability under the policy. Returns (outcome, confirmation, parsed capability id)."""
+    if ctx.admin_schedule is not None and capability_id not in BOOKING_CAPABILITIES:
+        return Outcome("Это действие недоступно из расписания.", ok=False), None, capability_id
     capability = CAPABILITIES[capability_id]
     try:
         params = capability.params.model_validate(raw_params)
@@ -668,6 +673,8 @@ def _visual_preferences(text: str) -> tuple[str | None, str | None]:
 async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, text: str, client_key: str | None,
                          mode: str = "text", chip: dict | None = None, creation=None, form_submission=None) -> dict:
     """Process one owner message and return the user and assistant messages."""
+    if ctx.admin_schedule is not None and (creation is not None or form_submission is not None):
+        raise PermissionError("Из расписания доступны только операции записи.")
     turn_deadline = time.monotonic() + DECISION_TIMEOUT_SECONDS
     conversation = open_conversation(db, ctx.product.id, ctx.account)
     # One message at a time per conversation; a retry with the same key returns the first answer.
@@ -796,12 +803,12 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
         # editor, not a shortcut matching words such as "готовые видео".
         refers_to_card = bool((form_snapshot or edit_snapshot or booking_snapshot) and re.search(
             r"(?iu)\b(?:форм(?:а|у|е|ы|ой|ах)|карточк(?:а|у|е|и|ой|ах)|фильтр\w*)\b", text))
-        if not refers_to_card and (video_params := quick_video_request(text)) is not None:
+        if ctx.admin_schedule is None and not refers_to_card and (video_params := quick_video_request(text)) is not None:
             # Exact topic and duration from the user's explicit request. Existing
             # whiteboard executor still requires paid approval before rendering.
             decision = DispatcherDecision(intent="execute", capability="whiteboard_video",
                                           params=video_params, confidence=1.0)
-        elif not refers_to_card and (quick := quick_capability(text)) is not None:
+        elif ctx.admin_schedule is None and not refers_to_card and (quick := quick_capability(text)) is not None:
             decision = DispatcherDecision(intent="execute", capability=quick, params={}, confidence=1.0)
         elif llm is not None:
             async def decide_within_budget(*, recovery=False):
@@ -824,6 +831,8 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
                     decision, model_name = recovered, recovered_model or model_name
 
 
+    if ctx.admin_schedule is not None:
+        decision = restrict_decision(decision, booking_snapshot)
     if decision is not None:
         # A request for an illustrated post must produce an image AND ready
         # caption, never silently degrade into text-only create_post.
@@ -1060,6 +1069,8 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
         blocks.append(_confirm_block(confirmation, confirmation_id, capability_id))
     elif chips:
         blocks.append({"type": "chips", "items": chips})
+    if ctx.admin_schedule is not None:
+        blocks = scoped_blocks(blocks)
     params = {**confirmation.params, "_capability": capability_id} if confirmation is not None else \
         (decision.params if decision else {})
     params = {**params, "_reply_to": str(user.id)}
@@ -1100,6 +1111,8 @@ async def edit_confirmation(db: Session, ctx: Context, edit, *, commit: bool = T
         raise PermissionError("Задание уже подтверждено или отменено")
     old_capability = (card.params or {}).get("_capability", card.capability)
     booking_edit = isinstance(edit, EditBooking)
+    if ctx.admin_schedule is not None and (not booking_edit or old_capability not in BOOKING_ACTIONS):
+        raise PermissionError("Из расписания редактируются только карточки записи")
     if (booking_edit and old_capability not in EDIT_FIELDS) or (not booking_edit and old_capability not in EDITABLE_CAPABILITIES):
         raise PermissionError("Это подтверждение нельзя редактировать")
     blocks = list(card.blocks or [])
@@ -1155,6 +1168,8 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
     current_block = next((b for b in (card.blocks or [])
                           if b.get("type") == "confirm" and b.get("confirmation_id") == confirmation_id), None)
     current_capability = (card.params or {}).get("_capability", card.capability)
+    if ctx.admin_schedule is not None and current_capability not in BOOKING_ACTIONS:
+        raise PermissionError("Из расписания подтверждаются только записи")
     if current_capability in BOOKING_ACTIONS and (current_block is None or current_block.get("state")!="pending"):
         raise PermissionError("Карточка записи недоступна")
     if current_capability in SEO_CONFIRM_ACTIONS:
