@@ -1,5 +1,6 @@
 """Owner-scoped SEO diagnostics, using existing read-only watchdog evidence."""
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from app.dispatcher.outcome import Context, Outcome, links_block
 from app.dispatcher.specialist_evidence import packet
@@ -46,7 +47,7 @@ async def show_seo_status(ctx: Context, params) -> Outcome:
         status = "ok"
     return Outcome(detail + " " + note, detail,
         [{"type": "table", "columns": ["Показатель", "Значение"], "rows": rows},
-         {"type": "text", "text": "Проверено (UTC): " + scope},
+         {"type": "text", "text": "Проверено (МСК): " + now.astimezone(ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y %H:%M:%S")},
          {"type": "chips", "items": [
              {"label": "Очередь SEO", "capability": "show_seo_runs", "params": {}},
              {"label": "Опубликованные и скрытые статьи", "capability": "list_seo_visibility", "params": {}},
