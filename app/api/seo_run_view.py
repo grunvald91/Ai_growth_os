@@ -205,7 +205,8 @@ def seo_runs(db: Session, product_id: UUID, *, limit: int = 20,
 def seo_article_detail(db: Session, product_id: UUID, task_id: UUID) -> dict | None:
     """Exact lookup independent of the run list and its artifact/row limits."""
     task = db.scalar(select(Task).where(Task.id == task_id, Task.product_id == product_id,
-        Task.assigned_agent == "content_factory", Task.title.like("SEO-ARTICLE:%")))
+        Task.assigned_agent == "content_factory", Task.title.like("SEO-ARTICLE:%"))
+        .execution_options(populate_existing=True))
     if task is None:
         return None
     parts = task.title.split(":", 2)
