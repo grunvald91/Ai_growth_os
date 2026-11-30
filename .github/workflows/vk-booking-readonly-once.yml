@@ -1,0 +1,120 @@
+name: VK booking production read-only readiness (one-time)
+on:
+  push:
+    branches: [diagnostic/vk-booking-readonly-20261130]
+    paths: ['.github/workflows/vk-booking-readonly-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: vk-booking-readonly-once
+  cancel-in-progress: false
+jobs:
+  inspect:
+    if: github.repository == 'grunvald91/Ai_growth_os' && github.actor == github.repository_owner && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: production
+    env:
+      SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+      HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+      HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+    steps:
+      - name: Validate pinned remote identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS" || { echo "::error::SERVER_SSH_PASSWORD is not configured"; exit 1; }
+          sudo apt-get install -y -qq sshpass >/dev/null
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > /tmp/seo-audit-host-keys
+          while IFS= read -r line; do
+            printf '%s\n' "$line" > /tmp/seo-audit-key
+            if ssh-keygen -lf /tmp/seo-audit-key 2>/dev/null | grep -q "SHA256:$HOST_FP "; then
+              printf '%s\n' "$line" >> ~/.ssh/known_hosts
+            fi
+          done < /tmp/seo-audit-host-keys
+          test -s ~/.ssh/known_hosts || { echo "::error::Server key does not match pinned fingerprint"; exit 1; }
+      - name: Check ServGo only, no messages, booking writes or paid model calls
+        shell: bash
+        run: |
+          set -euo pipefail
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' <<'PY'
+          import asyncio
+          import json
+          import logging
+          from sqlalchemy import select, text
+          from app.core.config import get_settings
+          from app.db.session import SessionLocal
+          from app.models.domain import Product
+          from app.social_vk import connected_options
+          from app.vk_inbox import _context
+          from app.vk_callbacks import callback_state, callback_url
+          from app.schedule.source import linked_business_ids
+          from app.sso.models import StudioAccountProduct, StudioSsoTicket
+          from app.vk_booking_context import booking_context
+          from app.dispatcher.booking_options import read_booking_options
+
+          logging.disable(logging.CRITICAL)
+          settings = get_settings()
+          def emit(**fields):
+              print("VK_READINESS " + json.dumps(fields, ensure_ascii=True), flush=True)
+
+          async def main():
+              with SessionLocal() as db:
+                  db.execute(text("SET TRANSACTION READ ONLY"))
+                  product = db.scalar(select(Product).where(Product.slug == "servgo"))
+                  emit(release=getattr(settings, "release_sha", None), servgo_found=product is not None)
+                  if product is None:
+                      return
+                  channels = [ch for ch in connected_options(db, product.id) if ch.is_community_token]
+                  emit(community_connections=len(channels))
+                  for index, ch in enumerate(channels[:5], 1):
+                      result = {"connection_index": index, "permissions_verified": False}
+                      try:
+                          _, adapter, token = await asyncio.wait_for(_context(db, settings, product.id, ch.id, None), 25)
+                          result["permissions_verified"] = True
+                          local = callback_state(settings, ch)
+                          result["local_message_callback_ready"] = local.get("messages_ready") is True
+                          result["prior_message_callback_observed"] = bool(local.get("last_message_event"))
+                          servers = await asyncio.wait_for(adapter.call("groups.getCallbackServers", token, group_id=ch.account_id), 12)
+                          matching = [s for s in servers.get("items", []) if s.get("url") == callback_url(settings, product.id, ch.id)]
+                          result["remote_callback_verified"] = len(matching) == 1 and matching[0].get("status") == "ok" and bool(local.get("secret")) and matching[0].get("secret_key") == local.get("secret")
+                          if result["remote_callback_verified"]:
+                              events = await asyncio.wait_for(adapter.call("groups.getCallbackSettings", token, group_id=ch.account_id, server_id=matching[0]["id"]), 12)
+                              result["remote_message_event_enabled"] = events.get("events", {}).get("message_new") == 1
+                      except Exception as exc:
+                          result["error_type"] = type(exc).__name__
+                      emit(**result)
+                  ids = linked_business_ids(db, product.id)
+                  emit(linked_business_count=len(ids), bridge_configured=len(settings.servgo_internal_key or "") >= 32)
+                  if len(ids) != 1:
+                      return
+                  owners = list(db.scalars(select(StudioAccountProduct.servgo_user_id).where(
+                      StudioAccountProduct.product_id == product.id).limit(3)))
+                  owners += list(db.scalars(select(StudioSsoTicket.servgo_user_id).where(
+                      StudioSsoTicket.product_id == product.id,
+                      StudioSsoTicket.servgo_business_id == ids[0]).order_by(StudioSsoTicket.used_at.desc()).limit(5)))
+                  verified = False
+                  for owner in list(dict.fromkeys(owners))[:3]:
+                      login = f"servgo:{owner}"
+                      status, fact = await asyncio.wait_for(booking_context(db, settings, product.id, login), 15)
+                      if status.get("status") != "verified":
+                          continue
+                      verified = True
+                      catalogue = json.loads(fact["text"])
+                      emit(catalogue_verified=True, service_count=len(catalogue["services"]), resource_count=len(catalogue["resources"]))
+                      try:
+                          options = await asyncio.wait_for(read_booking_options(db, settings, product.id, login), 20)
+                          emit(booking_options_verified=True, service_count=len(options.services))
+                      except Exception as exc:
+                          emit(booking_options_verified=False, error_type=type(exc).__name__)
+                      break
+                  if not verified:
+                      emit(catalogue_verified=False, existing_owner_candidate_available=bool(owners))
+                  db.rollback()
+          try:
+              asyncio.run(asyncio.wait_for(main(), 280))
+          except Exception as exc:
+              emit(blocked=True, error_type=type(exc).__name__)
+              raise SystemExit(1) from None
+          PY
