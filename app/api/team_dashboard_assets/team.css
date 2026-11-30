@@ -105,3 +105,31 @@ input:focus,select:focus{border-color:#2994fd;box-shadow:0 0 0 3px #1e98ff16}
 .toggle-line{position:relative}.toggle-line input{width:1px;height:1px;padding:0;min-height:0}
 
 #error a{color:inherit;text-decoration:underline;font-weight:700}
+
+/* Standalone team workspace uses the same semantic palette as ServGo,
+   without the global V4 shell selectors or inline CSS. */
+:root{color:var(--s-text);background:var(--s-bg);font-family:var(--ds-font)}
+body{background:var(--s-bg);color:var(--s-text)}
+.sidebar,.stat,.card,.model-row,.expense-totals>div,.expense-row,.auth-card,.light{background:var(--s-surface);border-color:var(--s-line-2);color:var(--s-text)}
+.sidebar-note,.tip,.chip,.nav.active,.tab.selected,.m-back{background:var(--s-accent-soft);color:var(--s-accent);border-color:var(--s-line-2)}
+h1,.card-title h3,.auth-card h2{color:var(--s-text)}
+.subtitle,.brand small,.nav-label,.nav,.sidebar-note p,.sidebar-bottom,.stat>span,.stat small,.section-head p,.explain,.department-title,.department-count,.card-title small,.card-grid label,.card-summary,.model-meta,.model-row label,.catalog-result,.expense-totals span,.expense-row span,.empty,.footnote,.footer,.auth-card p,.auth-card small,.tab{color:var(--s-text-2)}
+.card-summary strong,.reserve summary,.eyebrow,.sparkle{color:var(--s-accent)}
+.search-label input,select,input{background:var(--s-surface-2);color:var(--s-text);border-color:var(--s-line-2)}
+input::placeholder{color:var(--s-muted)}
+.tabs,.reserve{border-color:var(--s-line-2)}
+.badge.economy{background:var(--st-completed-bg);color:var(--st-completed)}
+.badge.balanced{background:var(--st-confirmed-bg);color:var(--st-confirmed)}
+.badge.premium{background:var(--st-prepay-bg);color:var(--st-prepay)}
+.chip.other{background:var(--s-surface-2);color:var(--s-muted);border-color:var(--s-line-2)}
+.card.unavailable{border-color:var(--s-danger)}
+.card .bad-note,.dirty{color:var(--s-danger)}
+.alert.error{background:var(--s-surface-2);border-color:var(--s-danger);color:var(--s-danger)}
+.alert.success{background:var(--s-surface-2);border-color:var(--s-success);color:var(--s-success)}
+.auth-overlay{background:color-mix(in srgb,var(--s-bg) 85%,transparent)}
+.auth-error{color:var(--s-danger)!important}
+.budget input{background:#ffffff15;color:#fff;border-color:#7899bf}
+.budget input::placeholder{color:#d1e4fa}
+.primary{background:#0869e4;color:#fff}
+@media(min-width:1141px){.main{margin:0 auto}.top-settings{grid-template-columns:minmax(0,1fr) auto minmax(0,315px)}}
+@media(max-width:700px){.top-actions{background:var(--s-surface);border-color:var(--s-line-2)}.card-grid{grid-template-columns:minmax(0,1fr)}.stat strong{overflow-wrap:anywhere}.top-actions .button{white-space:normal}}
