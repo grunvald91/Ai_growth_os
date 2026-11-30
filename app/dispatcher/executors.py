@@ -1034,3 +1034,8 @@ EXECUTORS["show_booking_service_result"] = booking_service.show_service_result
 
 from app.dispatcher.seo_runs import show_seo_runs, show_seo_run  # noqa: E402
 EXECUTORS.update({"show_seo_runs": show_seo_runs, "show_seo_run": show_seo_run})
+
+from app.dispatcher import seo_queue_controls  # noqa: E402
+
+DESCRIBERS.update(seo_queue_controls.DESCRIBERS)
+CONFIRMERS.update(seo_queue_controls.CONFIRMERS)
