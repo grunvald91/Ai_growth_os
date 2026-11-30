@@ -75,6 +75,9 @@ async def show_seo_run(ctx: Context, params) -> Outcome:
         blocks.append({"type":"table","columns":["Статья","Статус задачи","Критик","Публикация"],
             "rows":[[str(a["title"])[:200],SEO_STATUS_NAMES.get(a["task_status"],"Неизвестно"),
                      str(a["critic_status"])[:50],publication(a)] for a in articles[:20]]})
+    if articles:
+        blocks.append({"type": "chips", "items": [{"label": (str(a["title"])[:65] + " · статья")[:80],
+            "capability": "show_seo_article", "params": {"task_id": a["task_id"]}} for a in articles[:20]]})
     if ctx.studio_role in (None, "owner", "co_owner"):
         action = {"queued": ("Подготовить отмену", "cancel_seo_run"),
                   "failed": ("Подготовить повтор", "retry_seo_run"),
