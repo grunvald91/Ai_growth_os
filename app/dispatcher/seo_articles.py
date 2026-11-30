@@ -29,10 +29,21 @@ def recent_seo_choices(history):
     """Only exact, displayed choices from this conversation; never confirmation params."""
     result = []
     for message in reversed(history):
-        if message.role != "assistant" or message.capability not in _SEO_SOURCES:
+        if message.role != "assistant":
             continue
+        blocks = list(message.blocks or []) if message.capability in _SEO_SOURCES else []
+        # Read-only plans and investigations may show the same server-built
+        # chips nested in their result steps. Do not extract approval data.
+        if message.intent in ("plan", "investigate"):
+            for block in message.blocks or []:
+                if block.get("type") == "workflow":
+                    for step in block.get("steps", []):
+                        if step.get("status") == "completed":
+                            blocks.extend(step.get("blocks", []))
+            if message.intent == "investigate":
+                blocks.extend(b for b in message.blocks or [] if b.get("type") == "chips")
         choices = []
-        for block in message.blocks or []:
+        for block in blocks:
             if block.get("type") != "chips":
                 continue
             for chip in block.get("items", []):
