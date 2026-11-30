@@ -18,9 +18,26 @@ function alertMessage(message,error){
  asText($(error?'error':'notice'),message);
 }
 $('notice').addEventListener('click',function(){this.hidden=true;});
-$('error').addEventListener('click',function(){this.hidden=true;});
+$('error').addEventListener('click',function(ev){if(!ev.target.closest('a'))this.hidden=true;});
+function accessDenied(error){
+ return error&&(error.status===401||error.code==='platform_operator_required');
+}
 function errorMessage(error){
- if(error&&error.status===401){token='';$('authOverlay').hidden=false;}
+ var canonical=window.location.hostname==='servgo.ru';
+ if(accessDenied(error)){
+  token='';state=null;preview=null;clearTimeout(previewTimer);setReady(false);
+  $('roleGroups').replaceChildren();
+  if(canonical){
+   $('authOverlay').hidden=true;
+   var message=error.status===401?'Сессия ServGo завершилась. Войдите в аккаунт повторно.':'Для управления моделями нужен связанный профиль администратора платформы.';
+   alertMessage(message,true);
+   var link=element('a','',error.status===401?' Войти в ServGo':' Связать профиль');
+   link.href=error.status===401?'/studio/login?next=%2Fstudio%2Fteam':'/studio/identity';
+   $('error').appendChild(link);
+   return;
+  }
+  if(error.status===401)$('authOverlay').hidden=false;
+ }
  alertMessage(error.message||'Ошибка запроса',true);
 }
 async function api(path,method,body){
@@ -28,13 +45,13 @@ async function api(path,method,body){
  if(token)headers.Authorization='Bearer '+token;
  if(body!==undefined)headers['Content-Type']='application/json';
  var response=await fetch(path,{method:method||'GET',headers:headers,
-   body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});
+   body:body===undefined?undefined:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});
  var data={};try{data=await response.json();}catch(e){}
  if(!response.ok){
   var detail=data.detail, message=typeof detail==='string'?detail:
     (detail&&detail.message)||'Ошибка: '+response.status;
   if(detail&&Array.isArray(detail.issues))message+=': '+detail.issues.slice(0,3).join('; ');
-  var err=new Error(message);err.status=response.status;throw err;
+  var err=new Error(message);err.status=response.status;err.code=detail&&detail.code;throw err;
  }
  return data;
 }
@@ -251,16 +268,20 @@ function renderCatalogAdd(){
  box.appendChild(list);
 }
 async function loadCatalog(manual){
+ var current=state;if(!current)return;
  $('catalogButton').disabled=true;
  try{
-  applyCatalog(await api(API+'/catalog'));
+  var result=await api(API+'/catalog');
+  if(state!==current)return;
+  applyCatalog(result);
   renderModels();renderRoles();
   $('catalogResult').textContent='Живой поиск не проверен, платная генерация не запускалась.';
   if(manual)alertMessage('Каталог ClaudeHub обновлён: '+catalog.listed_count+' моделей.',false);
  }catch(error){
-  if(manual)errorMessage(error);
+  if(state!==current)return;
+  if(manual||accessDenied(error))errorMessage(error);
   else $('catalogResult').textContent='Каталог ClaudeHub сейчас недоступен: в списках только модели каталога команды.';
- }finally{$('catalogButton').disabled=false;}
+ }finally{if(state===current)$('catalogButton').disabled=false;}
 }
 var previewTimer=null;
 function schedulePreview(){
@@ -287,6 +308,7 @@ function renderAll(){
 }
 function setReady(ready){
  CONTROLS.forEach(function(id){$(id).disabled=!ready;});
+ ['teamPanel','modelsPanel','expensesPanel'].forEach(function(id){$(id).inert=!ready;});
  $('retryButton').hidden=ready;
 }
 async function load(){
@@ -298,16 +320,16 @@ async function load(){
 }
 function loadFailed(error){
  state=null;setReady(false);errorMessage(error);
- if(!$('authOverlay').hidden)return;
+ if(!$('authOverlay').hidden||(accessDenied(error)&&window.location.hostname==='servgo.ru'))return;
  alertMessage('Не удалось загрузить настройки: '+(error.message||'ошибка запроса')+'. Нажмите «Повторить».',true);
 }
-function reload(){setReady(false);load().catch(loadFailed);}
+function reload(){state=null;preview=null;clearTimeout(previewTimer);setReady(false);load().catch(loadFailed);}
 $('authForm').addEventListener('submit',async function(ev){
  ev.preventDefault();token=$('ownerToken').value;
  try{await load();$('ownerToken').value='';$('authError').textContent='';}
  catch(error){token='';$('authError').textContent=error.message||'Не удалось войти';}
 });
-$('roleSearch').addEventListener('input',renderRoles);
+$('roleSearch').addEventListener('input',function(){if(state)renderRoles();});
 $('enableRouter').addEventListener('change',function(){state.config.enabled=this.checked;markDirty();});
 $('budget').addEventListener('change',function(){state.config.max_call_usd=this.value.trim()||null;markDirty();});
 document.querySelectorAll('.tab').forEach(function(button){
@@ -332,19 +354,22 @@ $('addModel').addEventListener('click',function(){
  alertMessage('Модель добавлена выключенной; включите её и проверьте тариф.',false);
 });
 async function previewChanges(silent){
+ var current=state;if(!current)return null;
  try{
-  var result=await api(API+'/preview','POST',state.config);
+  var result=await api(API+'/preview','POST',current.config);
+  if(state!==current)return null;
   preview=result;renderRoles();renderOverview();
   if(!silent||!result.ready){
    alertMessage(result.ready?'Основные маршруты настроены. Это не проверка генерации.':
     'Не готовы маршруты: '+result.issues.length+'. Детали показаны в карточках.',!result.ready);
   }
   return result;
- }catch(error){errorMessage(error);return null;}
+ }catch(error){if(state===current)errorMessage(error);return null;}
 }
 $('previewButton').addEventListener('click',function(){previewChanges(false);});
 $('saveButton').addEventListener('click',async function(){
- var result=await previewChanges(false);if(!result)return;
+ var current=state;if(!current)return;
+ var result=await previewChanges(false);if(!result||state!==current)return;
  if(state.config.enabled&&!result.ready){
   alertMessage('Нельзя включить роутер с незавершёнными маршрутами.',true);return;
  }
@@ -352,6 +377,7 @@ $('saveButton').addEventListener('click',async function(){
   var saved=await api(API,'PUT',{
    expected_revision:state.revision,config:state.config
   });
+  if(state!==current)return;
   state.revision=saved.revision;state.config=saved.config;preview=saved.preview;
   dirty=false;renderAll();
   alertMessage('Сохранено: будущие вызовы получат новую конфигурацию.',false);
