@@ -202,11 +202,31 @@ def preview_configuration(config: RouterConfig) -> dict:
 STUDIO_API = "/studio/team/api"
 
 
-async def _team_credentials(request: Request, settings: Settings = Depends(get_settings)):
+def _canonical_team(request: Request, settings: Settings) -> bool:
     from app.api.studio_sso import _canonical_pwa
-    if (request.url.path == STUDIO_API or request.url.path.startswith(STUDIO_API + "/")) and _canonical_pwa(request, settings):
+    return (request.url.path == "/studio/team" or request.url.path.startswith("/studio/team/")) and _canonical_pwa(request, settings)
+
+
+async def _team_credentials(request: Request, settings: Settings = Depends(get_settings)):
+    if _canonical_team(request, settings):
         return None
     return await _basic(request)
+
+
+def require_team_page_session(
+    request: Request,
+    credentials: HTTPBasicCredentials | None = Depends(_team_credentials),
+    settings: Settings = Depends(get_settings),
+    db=Depends(get_db),
+):
+    try:
+        require_studio_auth(request, credentials, settings, db)
+    except HTTPException as error:
+        # Keep the normal navigation redirect, but never challenge subresources
+        # on the canonical host with the obsolete Basic password.
+        if _canonical_team(request, settings) and error.status_code == 401:
+            raise HTTPException(401, "Войдите в ServGo повторно") from None
+        raise
 
 
 def require_owner(
@@ -218,10 +238,8 @@ def require_owner(
 ) -> None:
     from app.core.studio_sessions import COOKIE
     from app.sso.tickets import COOKIE as SSO_COOKIE
-    from app.api.studio_sso import _canonical_pwa
-
     studio_api = request.url.path == STUDIO_API or request.url.path.startswith(STUDIO_API + "/")
-    canonical = studio_api and _canonical_pwa(request, settings)
+    canonical = studio_api and _canonical_team(request, settings)
     # The canonical Studio must use the active ServGo SSO session, not a
     # cached legacy password or a manually supplied owner token.
     if canonical or credentials is not None or request.cookies.get(COOKIE) or (
@@ -234,7 +252,10 @@ def require_owner(
                 raise HTTPException(401, "Войдите в ServGo повторно") from None
             raise
         if getattr(request.state, "studio_product_ids", None) is not None:
-            raise HTTPException(403, "Требуется связанный профиль администратора платформы")
+            if canonical:
+                raise HTTPException(403, {"code": "platform_operator_required",
+                    "message": "Требуется связанный профиль администратора платформы"})
+            raise HTTPException(403, "Administrator account required")
         require_studio_csrf(request, settings)
         return
     if studio_api and not authorization:
@@ -261,19 +282,19 @@ def _secure_response(content: str, media_type: str) -> Response:
     return response
 
 
-@router.get("/studio/team", dependencies=[Depends(require_studio_auth)])
+@router.get("/studio/team", dependencies=[Depends(require_team_page_session)])
 def team_page():
     page = Path(__file__).parent / "team_dashboard_assets" / "index.html"
     return _secure_response(page.read_text(encoding="utf-8"), "text/html")
 
 
-@router.get("/studio/team/assets/team.css", dependencies=[Depends(require_studio_auth)])
+@router.get("/studio/team/assets/team.css", dependencies=[Depends(require_team_page_session)])
 def team_css():
     css = Path(__file__).parent / "team_dashboard_assets" / "team.css"
     return _secure_response(css.read_text(encoding="utf-8"), "text/css")
 
 
-@router.get("/studio/team/assets/team.js", dependencies=[Depends(require_studio_auth)])
+@router.get("/studio/team/assets/team.js", dependencies=[Depends(require_team_page_session)])
 def team_js():
     script = Path(__file__).parent / "team_dashboard_assets" / "team.js"
     return _secure_response(script.read_text(encoding="utf-8"), "application/javascript")
