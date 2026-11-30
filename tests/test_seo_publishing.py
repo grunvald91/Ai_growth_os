@@ -716,3 +716,43 @@ async def test_second_owner_approval_cannot_override_another_rejected_vote(env, 
     db.commit()
     assert publish_owner_approved(db) == 0
     assert not list(db.scalars(select(Publication)))
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_visibility_confirmations(env, tmp_path):
+    from app.dispatcher import service
+    from app.dispatcher.outcome import Context
+    from app.seo.visibility import change_article_visibility, VisibilityError
+    db, product = env
+    article_id = await make_article(db, product, tmp_path)
+    pub = auto_publish(db, product, tmp_path, article_id)
+    original_url = pub.external_reference
+    ctx = Context(db=db, product=product, settings=Settings(products_root=tmp_path), account="owner", studio_role="owner")
+    params = {"article_id": str(article_id)}
+    listing, _, _ = await service.act(ctx, "list_seo_visibility", {})
+    assert listing.ok and any(i["params"] == params for b in listing.blocks if b["type"] == "chips" for i in b["items"])
+    response = await service.handle_message(db, ctx, None, text="Скрыть", client_key="hide-seo", mode="chip",
+        chip={"label": "Скрыть", "capability": "hide_seo_article", "params": params})
+    block = next(b for b in response["messages"][-1]["blocks"] if b["type"] == "confirm")
+    with pytest.raises(PermissionError):
+        await service.confirm(db, ctx, block["confirmation_id"], accept=True, via="voice")
+    assert pub.status == "published"
+    result = await service.confirm(db, ctx, block["confirmation_id"], accept=True)
+    assert not result["replayed"] and pub.status == "unpublished"
+    assert (await service.confirm(db, ctx, block["confirmation_id"], accept=True))["replayed"]
+    _, restore, _ = await service.act(ctx, "restore_seo_article", params)
+    assert restore is not None
+    from app.dispatcher.seo_visibility import confirm_restore
+    ctx.studio_role = "administrator"
+    assert not (await confirm_restore(ctx, restore.params, "button")).ok
+    ctx.studio_role = "owner"
+    assert (await confirm_restore(ctx, restore.params, "button")).ok
+    assert pub.status == "published" and pub.external_reference == original_url
+    assert not (await confirm_restore(ctx, restore.params, "button")).ok
+    assert change_article_visibility(db, product_id=product.id, article_id=article_id, action="hide", actor="owner")
+    second = await make_article(db, product, tmp_path)
+    assert publish_if_clear(db, second).published
+    with pytest.raises(VisibilityError):
+        change_article_visibility(db, product_id=product.id, article_id=article_id, action="restore", actor="owner")
+    db.rollback()
+    assert pub.status == "unpublished" and pub.external_reference == original_url
