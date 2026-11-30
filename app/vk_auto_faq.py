@@ -213,13 +213,15 @@ async def process(db, settings, row_id, product_id, *, adapter=None, llm=None):
     if row.status != "queued":
         return False
     route = route_for(settings, row)
-    now = datetime.now(timezone.utc)
-    if not -60 <= now.timestamp() - route["stamp"] <= MAX_AGE:
-        finish(db, row, "human_review", "expired")
-        return False
     p = await live_policy(db, settings, product_id, route)
     if not p:
         finish(db, row, "human_review", "paused_or_access")
+        return False
+    now = datetime.now(timezone.utc)
+    if not -60 <= now.timestamp() - route["stamp"] <= MAX_AGE:
+        # Escalate only a still-authorized automation generation. Do not
+        # silently discard an unanswered message or reactivate a paused job.
+        finish(db, row, "human_review", "expired", settings=settings, route=route)
         return False
     connection = UUID(route["connection"])
     _, rows, _ = await history(db, settings, product_id, connection, route["peer"], adapter=adapter)
@@ -273,7 +275,7 @@ async def process(db, settings, row_id, product_id, *, adapter=None, llm=None):
             finish(db, row, "human_review", "no_safe_answer", settings=settings, route=route)
             return False
         if datetime.now(timezone.utc).timestamp() - route["stamp"] > MAX_AGE:
-            finish(db, row, "human_review", "expired")
+            finish(db, row, "human_review", "expired", settings=settings, route=route)
             return False
         _, latest, _ = await history(db, settings, product_id, connection, route["peer"], adapter=adapter)
         if history_revision(latest) != revision:
