@@ -100,6 +100,7 @@ class MailPreparationProgressParams(MailPreparationParams):
 
 
 class MailSearchParams(_Params):
+    plan_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     niche: str | None = Field(default=None, min_length=2, max_length=100)
     city: str | None = Field(default=None, min_length=2, max_length=60)
     want: int | None = Field(default=None, ge=1, le=25)
@@ -702,7 +703,7 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
     Capability("start_mail_search", "Начать поиск для Mail",
                "Найти потенциальные организации для ServGo через выбранный Exa, 2ГИС или Яндекс. "
                "Для «найди новых клиентов» передай только явно заданные параметры; остальные предложит Mail по профилю. "
-                "Автоплан показывает направления и пока запускает только первый шаг после подтверждения. "
+                "Автоплан сохраняется в очереди; для проверки ранее сохранённого плана передавай только его известный plan_id. Первый шаг поиска требует отдельного подтверждения. "
                "Расходует квоту и может использовать ИИ; отдельное подтверждение обязательно. "
                "Не добавляет адресатов в кампанию, не генерирует и не отправляет письма.",
                ToolOperation.RESEARCH, Cost.PAID, MailSearchParams, always_confirm=True),

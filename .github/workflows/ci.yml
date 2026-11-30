@@ -17,7 +17,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-22.04  # temporary compatibility pin while Ubuntu 24.04 apt mirrors are degraded; never use ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,18 +47,13 @@ jobs:
             fi
           done
           if [ "${#missing[@]}" -gt 0 ]; then
-            # CI uses a fixed Ubuntu 22.04 runner. Do not use a mismatched suite.
+            # Keep Ubuntu suite, architecture and signature verification fixed.
             . /etc/os-release
-            test "$ID" = ubuntu && test "$VERSION_CODENAME" = jammy
-            arch=$(dpkg --print-architecture)
-            test "$arch" = amd64
+            test "$ID" = ubuntu
+            test "$VERSION_CODENAME" = jammy
+            test "$(dpkg --print-architecture)" = amd64
             sources=$(mktemp --suffix=.list)
             trap 'rm -f "$sources"' EXIT
-            cat > "$sources" <<'APT_SOURCES'
-          deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu jammy main universe
-          deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu jammy-updates main universe
-          deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu jammy-security main universe
-          APT_SOURCES
             chmod 644 "$sources"
             apt_options=(
               -o "Dir::Etc::sourcelist=$sources"
@@ -66,14 +61,45 @@ jobs:
               -o Acquire::Languages=none
               -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false
               -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
-              -o Acquire::Retries=2
-              -o Acquire::http::Timeout=30
-              -o Acquire::https::Timeout=30
+              -o Acquire::Retries=1
+              -o Acquire::http::Timeout=15
+              -o Acquire::https::Timeout=15
+              -o Acquire::ForceIPv4=true
+              -o Acquire::AllowInsecureRepositories=false
+              -o Acquire::AllowDowngradeToInsecureRepositories=false
+              -o Acquire::Check-Valid-Until=true
+              -o APT::Get::AllowUnauthenticated=false
               -o APT::Update::Error-Mode=any
             )
-            # Do not retry installation against stale indexes after update fails.
-            sudo timeout --kill-after=10s 360 apt-get "${apt_options[@]}" update
-            sudo timeout --kill-after=10s 240 apt-get "${apt_options[@]}" install -y --no-install-recommends "${missing[@]}"
+            fetch_packages() {
+              local archive="$1" security="$2"
+              local signed='[arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg]'
+              printf 'deb %s %s jammy main universe\n' "$signed" "$archive" > "$sources"
+              printf 'deb %s %s jammy-updates main universe\n' "$signed" "$archive" >> "$sources"
+              printf 'deb %s %s jammy-security main universe\n' "$signed" "$security" >> "$sources"
+              echo "Refreshing signed Ubuntu indexes: $archive"
+              if ! sudo timeout --kill-after=10s 150 apt-get "${apt_options[@]}" update; then
+                echo "::warning::Ubuntu index refresh failed for $archive"
+                return 1
+              fi
+              # Download all dependencies first; a broken mirror must not leave
+              # the runner halfway through dpkg configuration.
+              if ! sudo timeout --kill-after=10s 180 apt-get "${apt_options[@]}" install -y --download-only --no-install-recommends "${missing[@]}"; then
+                echo "::warning::Ubuntu package download failed for $archive"
+                return 1
+              fi
+              return 0
+            }
+            # Alternate official Ubuntu endpoints and transports. Even the HTTP
+            # fallback requires signed Release metadata and package hash checks.
+            if fetch_packages https://azure.archive.ubuntu.com/ubuntu https://azure.archive.ubuntu.com/ubuntu ||
+               fetch_packages https://archive.ubuntu.com/ubuntu https://security.ubuntu.com/ubuntu ||
+               fetch_packages http://archive.ubuntu.com/ubuntu http://security.ubuntu.com/ubuntu; then
+              sudo apt-get "${apt_options[@]}" install -y --no-download --no-install-recommends "${missing[@]}"
+            else
+              echo "::error::All signed Ubuntu mirror attempts failed"
+              exit 1
+            fi
           fi
           # Verify the actual tools and both required OCR language packs.
           for package in "${required[@]}"; do

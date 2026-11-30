@@ -135,7 +135,7 @@ async def test_intent_only_search_uses_backend_plan_then_confirms_exact_first_st
             return httpx.Response(200, json={"allowed": True, "inbox_ready": True, "smtp_ready": True, "ai_ready": True})
         if request.url.path.endswith("/auto-plan"):
             assert json.loads(request.content) == {}
-            return httpx.Response(200, json={"status":"ready","starts_search":False,"want":15,"steps":[
+            return httpx.Response(200, json={"plan_id":request.url.params["request_id"],"request_id":request.url.params["request_id"],"request":{"company_id":"","want":15},"status":"ready","starts_search":False,"want":15,"steps":[
                 {"niche":"салоны","city":"Сочи","want":8,"provider":"yandex","why":"услуги"},
                 {"niche":"барбершопы","city":"Сочи","want":7,"provider":"exa","why":"услуги"}]})
         assert request.url.path.endswith("/start")
@@ -179,7 +179,7 @@ async def test_auto_plan_rejects_missing_or_inconsistent_data_without_launch(db,
         if request.url.path.endswith("/status"):
             return httpx.Response(200, json={"allowed":True,"inbox_ready":True,"smtp_ready":True,"ai_ready":True})
         assert request.url.path.endswith("/auto-plan")
-        return httpx.Response(200, json=plan)
+        return httpx.Response(200, json={**plan,"plan_id":request.url.params["request_id"],"request_id":request.url.params["request_id"],"request":{"company_id":"","city":"Сочи","want":15},"starts_search":False})
     monkeypatch.setattr(access, "_transport", httpx.MockTransport(handler))
     outcome, card, _ = await service.act(ctx, "start_mail_search", {"city":"Сочи"})
     assert not outcome.ok and card is None and len(calls)==2
@@ -188,3 +188,76 @@ async def test_auto_plan_rejects_missing_or_inconsistent_data_without_launch(db,
     ctx.account = "local-owner"
     outcome, card, _ = await service.act(ctx, "start_mail_search", {})
     assert not outcome.ok and card is None and len(calls)==2
+
+
+@pytest.mark.asyncio
+async def test_durable_plan_refresh_without_new_paid_request(db, monkeypatch):
+    import json
+    p = Product(name="ServGo", slug="servgo")
+    db.add(p)
+    db.commit()
+    ctx = Context(db=db, product=p, account="servgo:7",
+                  settings=Settings(_env_file=None, servgo_internal_key="k"*40))
+    calls = []
+    plan = {}
+    ready = False
+
+    def handler(req):
+        calls.append(req)
+        if req.url.path.endswith("/status"):
+            return httpx.Response(200, json={"allowed":True,"inbox_ready":True,"smtp_ready":True,"ai_ready":True})
+        if req.url.path.endswith("/auto-plan"):
+            if req.method == "POST":
+                plan["id"] = req.url.params["request_id"]
+                assert json.loads(req.content) == {"city":"Сочи"}
+            else:
+                assert req.url.params["plan_id"] == plan["id"]
+            body = {"plan_id":plan["id"],"request_id":req.url.params.get("request_id") or req.url.params["plan_id"],"starts_search":False,"request":{"city":"Сочи","company_id":"","want":15},
+                    "status":"ready" if ready else "waiting_model"}
+            if ready:
+                body.update(want=15,steps=[{"city":"Сочи","niche":"салоны","provider":"exa","want":15}])
+            return httpx.Response(200,json=body)
+        assert req.url.path.endswith("/start")
+        assert json.loads(req.content)["request_id"] == plan["id"]
+        return httpx.Response(200,json={"id":plan["id"]})
+
+    monkeypatch.setattr(access,"_transport",httpx.MockTransport(handler))
+    outcome, card, _ = await service.act(ctx,"start_mail_search",{"city":"Сочи"})
+    assert outcome.ok and card is None
+    chip = outcome.blocks[0]["items"][0]
+    assert chip["params"] == {"plan_id":plan["id"]}
+    outcome, card, _ = await service.act(ctx,chip["capability"],chip["params"])
+    assert outcome.ok and card is None
+    ready = True
+    _, card, _ = await service.act(ctx,chip["capability"],chip["params"])
+    assert card and card.paid and card.params["request_id"] == plan["id"]
+    _, second, _ = await service.act(ctx,chip["capability"],chip["params"])
+    assert second.params["request_id"] == card.params["request_id"]
+    assert sum(req.method=="POST" for req in calls) == 1
+    assert (await mail_search.confirm_start(ctx,card.params,"button")).ok
+    assert sum(req.method=="POST" for req in calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_plan_alias_recovers_existing_search_without_new_confirmation(db, monkeypatch):
+    p = Product(name="ServGo", slug="servgo")
+    db.add(p)
+    db.commit()
+    ctx = Context(db=db, product=p, account="servgo:7",
+                  settings=Settings(_env_file=None, servgo_internal_key="k"*40))
+    canonical = "c"*32
+    alias = "b"*32
+    calls = []
+    def handler(req):
+        calls.append(req)
+        if req.url.path.endswith("/status"):
+            return httpx.Response(200,json={"allowed":True,"inbox_ready":True,"smtp_ready":True,"ai_ready":True})
+        assert req.method == "GET" and req.url.params["plan_id"] == alias
+        return httpx.Response(200,json={"plan_id":canonical,"request_id":alias,
+            "request":{"company_id":"","want":15},"starts_search":False,
+            "status":"ready","search_job_id":canonical})
+    monkeypatch.setattr(access,"_transport",httpx.MockTransport(handler))
+    outcome, card, _ = await service.act(ctx,"start_mail_search",{"plan_id":alias})
+    assert outcome.ok and card is None
+    assert outcome.blocks[0]["items"][0]["params"] == {"job_id":canonical}
+    assert len(calls)==2

@@ -31,9 +31,8 @@ def _call(settings, user, route, *, payload=None, job_id=None, prefix=PATH, extr
     if job_id:
         query["job_id"] = job_id
     try:
-        # Planning reads the company profile and calls the model; start reads the
-        # profile and provider capabilities. Progress still has a short deadline.
-        timeout = {"auto-plan": 120.0, "start": 70.0}.get(route, 15.0) if prefix == PATH else 15.0
+        # Planning is now a durable enqueue/read operation, not a model call.
+        timeout = 70.0 if prefix == PATH and route == "start" else 15.0
         with http_client(timeout) as client:
             url = settings.servgo_api_url.rstrip("/") + prefix + route
             headers = {"X-Studio-Key": key}
@@ -56,6 +55,11 @@ def recovery_chip(job_id):
 _refresh = recovery_chip
 
 
+def _plan_chip(plan_id):
+    return {"type": "chips", "items": [{"label": "Проверить план поиска",
+             "capability": "start_mail_search", "params": {"plan_id": plan_id}}]}
+
+
 async def describe_start(ctx: Context, params: MailSearchParams):
     user = _user(ctx)
     if user is None:
@@ -64,11 +68,48 @@ async def describe_start(ctx: Context, params: MailSearchParams):
     if not permission or permission.get("allowed") is not True:
         return Outcome("Не удалось подтвердить право на поиск Mail.", ok=False)
     values = params.model_dump(mode="json", exclude_none=True)
-    if len(values) == 4:
+    plan_id = values.pop("plan_id", None)
+    if plan_id and values:
+        return Outcome("Для изменения параметров создайте новый план.", ok=False)
+    if plan_id is None and len(values) == 4:
         return _search_confirmation(MailSearchLaunchParams.model_validate(values))
-    code, data = await asyncio.to_thread(_call, ctx.settings, user, "auto-plan", payload=values)
+    if plan_id:
+        code, data = await asyncio.to_thread(_call, ctx.settings, user, "auto-plan",
+                                              extra_query={"plan_id": plan_id})
+    else:
+        plan_id = uuid4().hex
+        code, data = await asyncio.to_thread(_call, ctx.settings, user, "auto-plan", payload=values,
+                                              extra_query={"request_id": plan_id})
     if code != 200 or not isinstance(data, dict):
-        return Outcome("Не удалось получить автоматический план Mail. Поиск не запущен.", ok=False)
+        return Outcome("Не удалось подтвердить состояние плана Mail. Проверьте этот же план; поиск не запущен.",
+                       blocks=[_plan_chip(plan_id)], ok=False)
+    canonical_id = data.get("plan_id")
+    if (not _hex(canonical_id, 32) or data.get("request_id") != plan_id
+            or data.get("starts_search") is not False):
+        return Outcome("Mail не подтвердил идентификатор сохранённого плана. Поиск не запущен.", ok=False)
+    plan_id = canonical_id
+    request = data.get("request")
+    try:
+        if not isinstance(request, dict) or request.get("company_id", "") != "" or "plan_id" in request:
+            raise ValueError("invalid scope")
+        stored = MailSearchParams.model_validate({k:v for k,v in request.items() if k != "company_id"})
+        original = stored.model_dump(mode="json", exclude_none=True)
+        if any(original.get(k) != v for k,v in values.items()):
+            raise ValueError("changed request")
+        values = original
+    except (ValueError, TypeError):
+        return Outcome("Mail вернул несогласованные параметры плана. Поиск не запущен.", ok=False)
+    if "search_job_id" in data:
+        if data["search_job_id"] != plan_id or data.get("status") != "ready":
+            return Outcome("Mail вернул несогласованное состояние поиска.", ok=False)
+        return Outcome("По этому плану поиск уже создан. Новый поиск не запускаю.", blocks=[_refresh(plan_id)])
+    if data.get("status") in ("queued", "running", "waiting_model"):
+        status = data["status"]
+        message = {"queued": "План поиска сохранён в очереди.", "running": "ИИ подготавливает сохранённый план.",
+                   "waiting_model": "План сохранён и ожидает доступности модели. Повторная попытка будет автоматической."}[status]
+        return Outcome(message + " Поиск ещё не запущен.", blocks=[_plan_chip(plan_id)])
+    if data.get("status") == "access_revoked":
+        return Outcome("Право на выполнение сохранённого плана отозвано.", ok=False)
     if data.get("status") == "needs_input":
         needs = data.get("needs")
         if not isinstance(needs, list) or not needs:
@@ -100,10 +141,10 @@ async def describe_start(ctx: Context, params: MailSearchParams):
             raise ValueError("invalid plan")
     except (ValueError, TypeError):
         return Outcome("Mail вернул некорректный план. Поиск не запущен.", ok=False)
-    return _search_confirmation(steps[0], remaining=steps[1:])
+    return _search_confirmation(steps[0], remaining=steps[1:], request_id=plan_id)
 
 
-def _search_confirmation(params: MailSearchLaunchParams, *, remaining=None):
+def _search_confirmation(params: MailSearchLaunchParams, *, remaining=None, request_id=None):
     details = [f"Источник: {PROVIDERS[params.provider]}", f"Ниша: {params.niche}",
                f"Город: {params.city}", f"Цель: {params.want} подходящих организаций"]
     if remaining:
@@ -112,7 +153,7 @@ def _search_confirmation(params: MailSearchLaunchParams, *, remaining=None):
                        for step in remaining)
     details.append("Поиск расходует квоту и может использовать ИИ. Письма не отправляются.")
     return Confirmation("Начать первый шаг поиска для Mail?" if remaining else "Начать поиск организаций для Mail?",
-        details, {**params.model_dump(mode="json"), "request_id": uuid4().hex},
+        details, {**params.model_dump(mode="json"), "request_id": request_id or uuid4().hex},
         paid=True, confirm_label="Начать поиск")
 
 
