@@ -118,3 +118,73 @@ async def test_resume_mail_search_exact_job_confirmation_and_recovery(db,monkeyp
     ctx.account = "local-owner"
     assert not (await service.act(ctx,"resume_mail_search",{"job_id":jid}))[0].ok
     assert len(calls)==3
+
+
+@pytest.mark.asyncio
+async def test_intent_only_search_uses_backend_plan_then_confirms_exact_first_step(db, monkeypatch):
+    import json
+    p = Product(name="ServGo", slug="servgo")
+    db.add(p)
+    db.commit()
+    ctx = Context(db=db, product=p, account="servgo:7",
+                  settings=Settings(_env_file=None, servgo_internal_key="k"*40))
+    calls = []
+    def handler(request):
+        calls.append(request)
+        if request.url.path.endswith("/status"):
+            return httpx.Response(200, json={"allowed": True, "inbox_ready": True, "smtp_ready": True, "ai_ready": True})
+        if request.url.path.endswith("/auto-plan"):
+            assert json.loads(request.content) == {}
+            return httpx.Response(200, json={"status":"ready","starts_search":False,"want":15,"steps":[
+                {"niche":"салоны","city":"Сочи","want":8,"provider":"yandex","why":"услуги"},
+                {"niche":"барбершопы","city":"Сочи","want":7,"provider":"exa","why":"услуги"}]})
+        assert request.url.path.endswith("/start")
+        payload = json.loads(request.content)
+        assert {k:v for k,v in payload.items() if k!="request_id"} == {
+            "niche":"салоны","city":"Сочи","want":8,"provider":"yandex"}
+        return httpx.Response(200, json={"id":payload["request_id"]})
+    monkeypatch.setattr(access, "_transport", httpx.MockTransport(handler))
+    _, card, _ = await service.act(ctx, "start_mail_search", {})
+    assert card and card.paid and len(calls)==2
+    assert "барбершопы" in str(card.details) and "пока не запускаются" in str(card.details)
+    assert (await mail_search.confirm_start(ctx, card.params, "button")).ok
+    assert len(calls)==3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("plan", [
+    {"status":"needs_input","needs":["city"],"steps":[]},
+    {"status":"provider_unavailable","steps":[]},
+    {"status":"model_unavailable","steps":[]},
+    {"status":"ready","starts_search":False,"want":15,"steps":[
+        {"niche":"салоны","city":"Сочи","want":True,"provider":"exa"},
+        {"niche":"барбершопы","city":"Сочи","want":14,"provider":"exa"}]},
+    {"status":"ready","starts_search":False,"want":15,"steps":[
+        {"niche":"салоны","city":"Сочи","want":7,"provider":"exa"},
+        {"niche":"САЛОНЫ","city":"Сочи","want":8,"provider":"exa"}]},
+    {"status":"ready","starts_search":False,"want":15,"steps":[
+        {"niche":"салоны","city":"Москва","want":15,"provider":"exa"}]},
+    {"status":"ready","starts_search":False,"want":15,"steps":[
+        {"niche":"салоны","city":"Сочи","want":25,"provider":"exa"}]},
+])
+async def test_auto_plan_rejects_missing_or_inconsistent_data_without_launch(db, monkeypatch, plan):
+    p = Product(name="ServGo", slug="servgo")
+    db.add(p)
+    db.commit()
+    ctx = Context(db=db, product=p, account="servgo:7",
+                  settings=Settings(_env_file=None, servgo_internal_key="k"*40))
+    calls = []
+    def handler(request):
+        calls.append(request)
+        if request.url.path.endswith("/status"):
+            return httpx.Response(200, json={"allowed":True,"inbox_ready":True,"smtp_ready":True,"ai_ready":True})
+        assert request.url.path.endswith("/auto-plan")
+        return httpx.Response(200, json=plan)
+    monkeypatch.setattr(access, "_transport", httpx.MockTransport(handler))
+    outcome, card, _ = await service.act(ctx, "start_mail_search", {"city":"Сочи"})
+    assert not outcome.ok and card is None and len(calls)==2
+    assert not (await mail_search.confirm_start(ctx, {"request_id":"a"*32}, "button")).ok
+    assert len(calls)==2
+    ctx.account = "local-owner"
+    outcome, card, _ = await service.act(ctx, "start_mail_search", {})
+    assert not outcome.ok and card is None and len(calls)==2
