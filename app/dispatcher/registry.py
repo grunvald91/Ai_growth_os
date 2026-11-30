@@ -412,6 +412,15 @@ class SeoRunParams(_Params):
     task_id: UUID
 
 
+class SeoVisibilityListParams(_Params):
+    status: Literal["all", "published", "unpublished"] = "all"
+    page: int = Field(default=1, ge=1, le=1000)
+
+
+class SeoVisibilityParams(_Params):
+    article_id: UUID
+
+
 class SeoMetricsParams(_Params):
     days: int = Field(default=28, ge=1, le=90)
 
@@ -741,6 +750,18 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
                "Точный task_id неудачной SEO-статьи. Сохраняет исходный план, дату и лимиты. "
                "Возможны платные вызовы, обязательно подтверждение.",
                ToolOperation.GENERATE_DRAFT, Cost.PAID, SeoRunParams, always_confirm=True),
+    Capability("list_seo_visibility", "Опубликованные и скрытые SEO-статьи",
+               "Выбор ранее опубликованных статей компании по состоянию, с постраничным просмотром.",
+               ToolOperation.ANALYTICS, Cost.NONE, SeoVisibilityListParams),
+    Capability("show_seo_visibility", "Проверить видимость SEO-статьи",
+               "Точный article_id ранее опубликованной статьи, состояние по БД.",
+               ToolOperation.ANALYTICS, Cost.NONE, SeoVisibilityParams),
+    Capability("hide_seo_article", "Подготовить скрытие SEO-статьи",
+               "Только точный article_id ранее опубликованной статьи. Не удаляет статью. Подтверждение.",
+               ToolOperation.PUBLISH, Cost.NONE, SeoVisibilityParams, always_confirm=True),
+    Capability("restore_seo_article", "Подготовить возвращение SEO-статьи",
+               "Только точный article_id скрытой статьи. Исходный URL, без генерации; подтверждение.",
+               ToolOperation.PUBLISH, Cost.NONE, SeoVisibilityParams, always_confirm=True),
     Capability("show_seo_preferences", "Настройки SEO-завода",
                "Прочитать действующие настройки расписания и дневных лимитов компании, не меняя их.",
                ToolOperation.ANALYTICS, Cost.NONE, NoParams),
