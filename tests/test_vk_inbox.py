@@ -577,19 +577,24 @@ async def test_vk_booking_status_only_notifies_consented_actual_status_once(db, 
 
 
 @pytest.mark.asyncio
-async def test_vk_auto_faq_opt_in_duplicate_and_handoff(db, tmp_path, monkeypatch):
+@pytest.mark.parametrize("linked", [True, False], ids=["bookingbot", "studio-only"])
+async def test_vk_auto_faq_opt_in_duplicate_and_handoff(db, tmp_path, monkeypatch, linked):
     from datetime import datetime, timezone
     from app import vk_auto_faq as af, vk_callbacks as cb
-    from app.sso.models import StudioBusinessLink
+    from app.sso.models import StudioBusinessLink, StudioAccountProduct
     from app.models.domain import ToolCall
     from sqlalchemy import select
     settings = Settings(products_root=tmp_path)
     product = company(db, "vk-auto-faq")
     channel = connect_community(db, settings, product.id, "123", "key-123")
-    db.add(StudioBusinessLink(product_id=product.id, servgo_business_id=17))
+    if linked:
+        db.add(StudioBusinessLink(product_id=product.id, servgo_business_id=17))
+    else:
+        db.add(StudioAccountProduct(servgo_user_id=7, product_id=product.id))
     db.commit()
     cb._save(settings, channel, {"messages_ready": True, "group_id":"123", "secret":"secret"})
-    monkeypatch.setattr(af.access, "servgo_role", lambda *args, **kwargs: "owner")
+    monkeypatch.setattr(af.access, "servgo_role", lambda *args, **kwargs: "owner" if linked else None)
+    monkeypatch.setattr(af.access, "servgo_account_active", lambda settings, uid: not linked and uid == 7)
     stamp = int(datetime.now(timezone.utc).timestamp())
     def event(cmid):
         return {"type":"message_new","group_id":123,"secret":"secret","event_id":str(cmid),
@@ -942,6 +947,7 @@ async def test_vk_booking_journey_from_inbox_to_consented_status(db, tmp_path, m
 
 @pytest.mark.asyncio
 async def test_vk_standalone_studio_faq_owner_and_revocation(db, tmp_path, monkeypatch):
+    from sqlalchemy import select
     from app import vk_auto_faq as af, vk_callbacks as cb
     from app.sso.models import StudioAccountProduct, StudioBusinessLink
     settings = Settings(products_root=tmp_path)
@@ -974,7 +980,7 @@ async def test_vk_standalone_studio_faq_owner_and_revocation(db, tmp_path, monke
     db.add(StudioBusinessLink(product_id=product.id, servgo_business_id=17))
     db.commit()
     assert await af.live_policy(db, settings, product.id, route) is None
-    link = db.scalar(__import__("sqlalchemy").select(StudioBusinessLink).where(
+    link = db.scalar(select(StudioBusinessLink).where(
         StudioBusinessLink.product_id == product.id))
     db.delete(link)
     db.delete(db.get(StudioAccountProduct, (7, product.id)))
