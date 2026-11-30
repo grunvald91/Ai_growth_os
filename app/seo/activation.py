@@ -109,7 +109,9 @@ def editorial_preferences(db: Session, product_id: UUID, *,
 def set_editorial_preferences(db: Session, product_id: UUID, *,
                              timezone_name: str, autorun_interval_days: int,
                              autorun_horizon_days: int, publications_per_day: int,
-                             articles_per_day: int, actor: str) -> SeoEditorialPreferences:
+                             articles_per_day: int, actor: str,
+                             expected_revision: str | None = None,
+                             changed_fields: frozenset[str] | None = None) -> SeoEditorialPreferences:
     """Owner-only settings mutation; never activates SEO implicitly.
 
     All producer paths serialize on the same product row to avoid races with
@@ -132,17 +134,31 @@ def set_editorial_preferences(db: Session, product_id: UUID, *,
     locked = db.scalar(select(Product.id).where(Product.id == product_id).with_for_update())
     if locked is None:
         raise LookupError("Компания не найдена")
-    row = db.get(SeoFactoryActivation, product_id)
+    values = {"timezone_name": timezone_name, "autorun_interval_days": autorun_interval_days,
+              "autorun_horizon_days": autorun_horizon_days, "publications_per_day": publications_per_day,
+              "articles_per_day": articles_per_day}
+    fields = frozenset(values) if changed_fields is None else changed_fields
+    if not fields or not fields <= values.keys():
+        raise ValueError("Неизвестные настройки SEO")
+    row = db.scalar(select(SeoFactoryActivation).where(SeoFactoryActivation.product_id == product_id)
+                    .execution_options(populate_existing=True))
+    if expected_revision is not None and editorial_revision(row) != expected_revision:
+        raise ValueError("Настройки изменились. Откройте их заново.")
     if row is None:
         row = SeoFactoryActivation(product_id=product_id, enabled=False,
                                    changed_at=datetime.now(timezone.utc), changed_by=actor[:200])
         db.add(row)
-    row.timezone_name = timezone_name
-    row.autorun_interval_days = autorun_interval_days
-    row.autorun_horizon_days = autorun_horizon_days
-    row.publications_per_day = publications_per_day
-    row.articles_per_day = articles_per_day
+    for field in fields:
+        setattr(row, field, values[field])
     row.changed_at = datetime.now(timezone.utc)
     row.changed_by = actor[:200]
     db.commit()
     return editorial_preferences(db, product_id)
+
+
+def editorial_revision(row: SeoFactoryActivation | None) -> str:
+    """Revision of the existing company settings, including opt-in changes."""
+    if row is None:
+        return "absent"
+    stamp = row.changed_at
+    return (stamp.replace(tzinfo=timezone.utc) if stamp.tzinfo is None else stamp.astimezone(timezone.utc)).isoformat()
