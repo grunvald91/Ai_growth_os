@@ -1252,3 +1252,49 @@ def test_account_ticket_cannot_open_legacy_host_or_fake_company(env):
         tickets.verify_ticket(settings, make_ticket(biz=0, role="account"))
     ticket = make_ticket(biz=0, role="account", origin=tickets.CANONICAL_ORIGIN)
     assert browser().get("/studio/sso", params={"t": ticket}).status_code == 403
+
+
+def test_canonical_team_api_uses_linked_operator_sso_not_basic_or_token(env):
+    from app.api.content_studio_auth import credential_fingerprint
+    from app.core.studio_operator_links import bind_operator
+    _, settings, _, _, servgo = env
+    settings.studio_servgo_gateway_enabled = True
+    settings.model_router_admin_token = "test-owner-token-" + "x"*32
+    origin = {"Origin": "https://servgo.ru"}
+    path = "/studio/team/api"
+    with TestClient(app, base_url="https://servgo.ru", follow_redirects=False) as client:
+        for headers in ({}, {"Authorization": "Bearer " + settings.model_router_admin_token},
+                        {"Authorization": "Basic invalid"}):
+            denied = client.get(path, headers=headers)
+            assert denied.status_code == 401
+            assert "www-authenticate" not in denied.headers
+        for asset in ("/studio/team/assets/team.js", "/studio/team/assets/team.css"):
+            denied = client.get(asset, headers={"Authorization": "Basic invalid"})
+            assert denied.status_code == 401 and "www-authenticate" not in denied.headers
+        client.cookies.set("sg_identity", _browser_identity(7))
+        login = client.get("/studio/sso", params={
+            "t": make_ticket(origin="https://servgo.ru", jti="team-operator-0001")
+        })
+        assert login.status_code == 303
+        denied = client.get(path)
+        assert denied.status_code == 403
+        assert denied.json()["detail"]["code"] == "platform_operator_required"
+        assert client.get(path, headers={"Authorization": "Bearer " + settings.model_router_admin_token}).status_code == 403
+        fingerprint = credential_fingerprint(settings, {}, "owner")
+        assert fingerprint is not None
+        bind_operator(settings, 7, "owner", fingerprint[0])
+        loaded = client.get(path)
+        assert loaded.status_code == 200, loaded.text
+        data = loaded.json()
+        assert client.post(path+"/preview", json=data["config"], headers=origin).status_code == 200
+        cross_origin = client.put(path, json={"expected_revision":data["revision"],"config":data["config"]},
+                                  headers={"Origin":"https://evil.example"})
+        assert cross_origin.status_code == 403
+        assert "platform_operator_required" not in cross_origin.text
+        assert client.get("/studio/team/assets/team.js", headers={"Authorization":"Basic invalid"}).status_code == 200
+        saved = client.put(path, json={"expected_revision":data["revision"],"config":data["config"]}, headers=origin)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["revision"] == data["revision"]+1
+        client.cookies.set("sg_identity", _browser_identity(8))
+        denied = client.get(path)
+        assert denied.status_code == 401 and "www-authenticate" not in denied.headers
