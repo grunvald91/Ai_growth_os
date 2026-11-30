@@ -1,5 +1,5 @@
 # ServGo Unified PWA — P0 route inventory (phase 1)
- 
+
 Canonical app origin: https://servgo.ru, proposed one installed app; no runtime
 changes in this phase. BookingBot is the canonical booking source; Growth
 also contains a BookingBot mirror under services/booking_bot. Keep source
@@ -37,3 +37,6 @@ directives and counts. No production secrets, network or server startup.
    registry. This inventory workflow is an extraction check, not that gate.
 
 No deployment, feature flags, routing or PWA policy implementation in this PR.
+
+## Production smoke (P0)
+Canonical BookingBot workflow `servgo-pwa-production-smoke.yml` tests anonymous GET responses only: root shell, manifest, worker, icons, health, Studio login and protected routes, Mail gateway. It does not follow redirects, initiate OAuth, use credentials or send mutations. A red result is a production finding, separate from code CI. Authenticated device flows and actual gateway configuration remain unverified until separately exercised.
