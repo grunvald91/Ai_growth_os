@@ -16,9 +16,11 @@ from app.dispatcher.policy import Cost, Verdict, verdict
 from app.dispatcher.registry import CAPABILITIES
 from app.tools import ToolOperation
 
-# Individually audited owner views: no CRM rows, material bodies, preferences,
-# navigation, paid tools, or writes. Never infer read-only from a model label.
-READS = frozenset({"list_tasks", "show_task", "show_work", "show_recent_videos", "list_publications", "show_seo_status"})
+# Individually audited owner views: no CRM rows, material bodies, navigation,
+# external metrics requests, paid tools or writes. SEO preferences expose only
+# effective scheduling values, not secrets. Never infer safety from a model label.
+READS = frozenset({"list_tasks", "show_task", "show_work", "show_recent_videos", "list_publications",
+                   "show_seo_status", "show_seo_runs", "show_seo_run", "show_seo_article", "show_seo_preferences"})
 MAX_READS = 3
 
 

@@ -134,7 +134,10 @@ def test_retry_reuses_original_article_only_when_failed_and_enabled():
         assert task.status == TaskStatus.FAILED
         retried = retry_failed_article(db, product_id=product.id, task_id=task.id, actor="owner")
         assert retried.id == task.id and retried.status == TaskStatus.QUEUED
-        assert retried.due_at == datetime(2026, 11, 3, 9, 0, tzinfo=timezone.utc)
+        # SQLite returns naive UTC after a forced refresh; compare the instant.
+        due = retried.due_at
+        assert due is not None
+        assert (due.replace(tzinfo=timezone.utc) if due.tzinfo is None else due.astimezone(timezone.utc)) == datetime(2026, 11, 3, 9, 0, tzinfo=timezone.utc)
         assert db.scalar(select(Artifact).where(Artifact.task_id == task.id,
             Artifact.kind == "seo_article_manual_retry")) is not None
         with pytest.raises(ValueError):

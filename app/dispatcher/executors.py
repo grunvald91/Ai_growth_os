@@ -1039,3 +1039,16 @@ from app.dispatcher import seo_queue_controls  # noqa: E402
 
 DESCRIBERS.update(seo_queue_controls.DESCRIBERS)
 CONFIRMERS.update(seo_queue_controls.CONFIRMERS)
+
+from app.dispatcher import seo_articles  # noqa: E402
+
+EXECUTORS["show_seo_article"] = seo_articles.show_article
+DESCRIBERS["retry_seo_article"] = seo_articles.describe_retry
+CONFIRMERS["retry_seo_article"] = seo_articles.confirm_retry
+
+from app.dispatcher import seo_preferences  # noqa: E402
+
+EXECUTORS.update({"show_seo_preferences": seo_preferences.show_preferences,
+                  "show_seo_metrics": seo_preferences.show_metrics})
+DESCRIBERS["change_seo_preferences"] = seo_preferences.describe_change
+CONFIRMERS["change_seo_preferences"] = seo_preferences.confirm_change

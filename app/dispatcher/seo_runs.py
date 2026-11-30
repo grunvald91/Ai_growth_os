@@ -46,7 +46,9 @@ async def show_seo_runs(ctx: Context, params) -> Outcome:
                  "rows":table},
                 {"type":"chips","items":[{"label":(_stamp(r["created_at"])+" · "+r["status_label"])[:80],
                     "capability":"show_seo_run","params":{"task_id":r["id"]}} for r in rows[:20]]},
-                links_block(ctx,"seo","seo_queue")])
+                links_block(ctx,"seo","seo_queue")],
+        diagnostic_tasks=[{"task_id": r["id"], "kind": "seo_run",
+                           "status": r["status"]} for r in rows[:20]])
 
 
 async def show_seo_run(ctx: Context, params) -> Outcome:
@@ -75,6 +77,9 @@ async def show_seo_run(ctx: Context, params) -> Outcome:
         blocks.append({"type":"table","columns":["Статья","Статус задачи","Критик","Публикация"],
             "rows":[[str(a["title"])[:200],SEO_STATUS_NAMES.get(a["task_status"],"Неизвестно"),
                      str(a["critic_status"])[:50],publication(a)] for a in articles[:20]]})
+    if articles:
+        blocks.append({"type": "chips", "items": [{"label": (str(a["title"])[:65] + " · статья")[:80],
+            "capability": "show_seo_article", "params": {"task_id": a["task_id"]}} for a in articles[:20]]})
     if ctx.studio_role in (None, "owner", "co_owner"):
         action = {"queued": ("Подготовить отмену", "cancel_seo_run"),
                   "failed": ("Подготовить повтор", "retry_seo_run"),
@@ -86,4 +91,5 @@ async def show_seo_run(ctx: Context, params) -> Outcome:
     return Outcome("Запуск SEO №"+r["id"]+". Состояние по сохранённым данным, не проверка живости worker, "
         "HTTP или индексации. "+("Связанные статьи: первые 20 из выборки." if articles else
         "Связанные статьи в выборке не найдены.")+" Сводка ограничена существующими лимитами чтения артефактов.",
-        blocks=blocks)
+        blocks=blocks, diagnostic_tasks=[{"task_id": a["task_id"], "kind": "seo_article",
+            "title": str(a["title"])[:140], "status": a["task_status"]} for a in articles[:20]])

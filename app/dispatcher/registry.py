@@ -100,6 +100,13 @@ class MailPreparationProgressParams(MailPreparationParams):
 
 
 class MailSearchParams(_Params):
+    niche: str | None = Field(default=None, min_length=2, max_length=100)
+    city: str | None = Field(default=None, min_length=2, max_length=60)
+    want: int | None = Field(default=None, ge=1, le=25)
+    provider: Literal["exa", "2gis", "yandex"] | None = None
+
+
+class MailSearchLaunchParams(_Params):
     niche: str = Field(min_length=2, max_length=100)
     city: str = Field(min_length=2, max_length=60)
     want: int = Field(ge=1, le=25)
@@ -407,6 +414,29 @@ class SeoRunParams(_Params):
     task_id: UUID
 
 
+class SeoMetricsParams(_Params):
+    days: int = Field(default=28, ge=1, le=90)
+
+
+class SeoPreferencesParams(_Params):
+    timezone_name: str | None = Field(default=None, min_length=1, max_length=64)
+    autorun_interval_days: int | None = Field(default=None, ge=1, le=90)
+    autorun_horizon_days: Literal[7, 30] | None = None
+    publications_per_day: int | None = Field(default=None, ge=1, le=30)
+    articles_per_day: int | None = Field(default=None, ge=1, le=300)
+
+    @field_validator("autorun_horizon_days", mode="before")
+    @classmethod
+    def parse_horizon(cls, value):
+        return int(value) if isinstance(value, str) and value in ("7", "30") else value
+
+    @model_validator(mode="after")
+    def has_changes(self):
+        if not self.model_dump(exclude_none=True):
+            raise ValueError("Укажите изменяемые настройки SEO")
+        return self
+
+
 class SeoFactoryParams(_Params):
     horizon_days: Literal[7, 30] = Field(
         default=7, description="Период SEO-контент-плана: 7 дней, или 30 дней, если владелец сказал «на месяц».")
@@ -671,7 +701,8 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
                ToolOperation.ANALYTICS, Cost.NONE, MailPreparationProgressParams),
     Capability("start_mail_search", "Начать поиск для Mail",
                "Найти потенциальные организации для ServGo через выбранный Exa, 2ГИС или Яндекс. "
-               "Нужны ниша, город, источник и число подходящих организаций от 1 до 25. "
+               "Для «найди новых клиентов» передай только явно заданные параметры; остальные предложит Mail по профилю. "
+                "Автоплан показывает направления и пока запускает только первый шаг после подтверждения. "
                "Расходует квоту и может использовать ИИ; отдельное подтверждение обязательно. "
                "Не добавляет адресатов в кампанию, не генерирует и не отправляет письма.",
                ToolOperation.RESEARCH, Cost.PAID, MailSearchParams, always_confirm=True),
@@ -704,6 +735,26 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
                "Только конкретный failed/cancelled запуск SEO по точному task_id. "
                "Повторная очередь может вызвать платные обращения; требуется подтверждение.",
                ToolOperation.GENERATE_DRAFT, Cost.PAID, SeoRunParams, always_confirm=True),
+    Capability("show_seo_article", "Посмотреть конкретную SEO-статью",
+               "Точный task_id задания SEO-статьи из списка связанных статей; только чтение статуса, критика, "
+               "плановой даты и записи публикации, не проверка сайта или индексации.",
+               ToolOperation.ANALYTICS, Cost.NONE, SeoRunParams),
+    Capability("retry_seo_article", "Подготовить повтор SEO-статьи",
+               "Точный task_id неудачной SEO-статьи. Сохраняет исходный план, дату и лимиты. "
+               "Возможны платные вызовы, обязательно подтверждение.",
+               ToolOperation.GENERATE_DRAFT, Cost.PAID, SeoRunParams, always_confirm=True),
+    Capability("show_seo_preferences", "Настройки SEO-завода",
+               "Прочитать действующие настройки расписания и дневных лимитов компании, не меняя их.",
+               ToolOperation.ANALYTICS, Cost.NONE, NoParams),
+    Capability("change_seo_preferences", "Подготовить изменение настроек SEO",
+               "Только явно запрошенные поля: часовой пояс IANA, интервал, горизонт 7/30, дневные лимиты "
+               "генерации и публикации. Не включать и не отключать SEO, не менять глобальные настройки. "
+               "Изменение лимитов может влиять на будущие расходы; подтверждение кнопкой.",
+               ToolOperation.GENERATE_DRAFT, Cost.NONE, SeoPreferencesParams, always_confirm=True),
+    Capability("show_seo_metrics", "Поисковые показатели SEO",
+               "Только чтение: Google Search Console и Яндекс Вебмастер, за 1–90 дней, по доступным строкам "
+               "собственных опубликованных URL. Не выдумывай отсутствующие клики, показы, индекс или цитирование.",
+               ToolOperation.ANALYTICS, Cost.NONE, SeoMetricsParams),
     Capability("show_seo_status", "Проверить состояние SEO-завода",
                "Только чтение: подключение, автоматический режим, ошибки SEO-генерации, "
                "расхождения публикаций, пропущенные сроки, готовый запас и ожидание модели "
