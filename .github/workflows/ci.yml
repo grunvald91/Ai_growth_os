@@ -17,7 +17,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-22.04  # temporary compatibility pin while Ubuntu 24.04 apt mirrors are degraded; never use ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,66 +34,58 @@ jobs:
           cache: pip
       - name: Install media tools
         if: steps.scope.outputs.growth_changed == 'true'
-        # Prefer installed packages. Attempt apt for missing optional language
-        # packs, but still run the full test suite if required tools exist;
-        # missing actual media executables fail closed.
+        # Use only signed Ubuntu repositories required for these packages.
+        # The hosted runner's cached indexes may refer to superseded packages.
         shell: bash
         run: |
           set -euo pipefail
+          required=(ffmpeg fonts-dejavu-core poppler-utils tesseract-ocr tesseract-ocr-rus tesseract-ocr-eng)
           missing=()
-          for package in ffmpeg fonts-dejavu-core poppler-utils tesseract-ocr tesseract-ocr-rus tesseract-ocr-eng; do
+          for package in "${required[@]}"; do
             if ! dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -qx 'install ok installed'; then
               missing+=("$package")
             fi
           done
-          if [ "${#missing[@]}" -eq 0 ]; then
-            echo "Required media packages already installed"
-            exit 0
+          if [ "${#missing[@]}" -gt 0 ]; then
+            # CI uses a fixed Ubuntu 22.04 runner. Do not use a mismatched suite.
+            . /etc/os-release
+            test "$ID" = ubuntu && test "$VERSION_CODENAME" = jammy
+            arch=$(dpkg --print-architecture)
+            test "$arch" = amd64
+            sources=$(mktemp --suffix=.list)
+            trap 'rm -f "$sources"' EXIT
+            cat > "$sources" <<'APT_SOURCES'
+          deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu jammy main universe
+          deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu jammy-updates main universe
+          deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu jammy-security main universe
+          APT_SOURCES
+            chmod 644 "$sources"
+            apt_options=(
+              -o "Dir::Etc::sourcelist=$sources"
+              -o Dir::Etc::sourceparts=-
+              -o Acquire::Languages=none
+              -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false
+              -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
+              -o Acquire::Retries=2
+              -o Acquire::http::Timeout=30
+              -o Acquire::https::Timeout=30
+              -o APT::Update::Error-Mode=any
+            )
+            # Do not retry installation against stale indexes after update fails.
+            sudo timeout --kill-after=10s 360 apt-get "${apt_options[@]}" update
+            sudo timeout --kill-after=10s 240 apt-get "${apt_options[@]}" install -y --no-install-recommends "${missing[@]}"
           fi
-          # GitHub-hosted Ubuntu's Azure apt mirror can stall indefinitely.
-          # Prefer the other official Ubuntu mirrors in this ephemeral runner.
-          if [ -f /etc/apt/apt-mirrors.txt ]; then
-            sudo sed -i 's#azure\.archive\.ubuntu\.com#archive.ubuntu.com#g' /etc/apt/apt-mirrors.txt
-          fi
-          # Ubuntu 22.04 hosted runners may use sources.list rather than
-          # apt-mirrors.txt; replace the stalled Azure host there as well.
-          for source in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
-            [ -f "$source" ] || continue
-            if grep -q 'azure\.archive\.ubuntu\.com' "$source"; then
-              sudo sed -i 's#azure\.archive\.ubuntu\.com#archive.ubuntu.com#g' "$source"
-            fi
+          # Verify the actual tools and both required OCR language packs.
+          for package in "${required[@]}"; do
+            dpkg-query -W -f='${Status}' "$package" | grep -qx 'install ok installed'
           done
-          # First use the runner's existing package indexes; refresh only if
-          # installation fails. Keep output and exit codes for diagnosis.
-          apt_options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
-          install_media() {
-            sudo timeout --kill-after=10s "$1" apt-get "${apt_options[@]}" install -y -q --no-install-recommends "${missing[@]}"
-          }
-          if install_media 120; then
-            echo "Media installation completed from existing indexes."
-          else
-            status=$?
-            echo "::warning::Initial media installation exited with $status; refreshing apt indexes."
-            if sudo timeout --kill-after=10s 90 apt-get "${apt_options[@]}" update -q; then
-              if install_media 210; then
-                echo "Media installation completed after refreshing indexes."
-              else
-                status=$?
-                echo "::warning::Media installation retry exited with $status."
-              fi
-            else
-              status=$?
-              echo "::warning::Apt index refresh exited with $status."
-            fi
-          fi
-          for binary in ffmpeg pdftoppm tesseract; do
-            command -v "$binary" >/dev/null 2>&1 || {
-              echo "::error::Required media executable unavailable: $binary"
-              exit 1
-            }
-          done
-          echo "Required media executables are present. Full test suite will verify behavior."
-          tesseract --list-langs 2>/dev/null | grep -qx rus || echo "::warning::Russian OCR language pack missing on runner."
+          ffmpeg -version
+          ffprobe -version
+          pdftoppm -v
+          tesseract --version
+          languages=$(tesseract --list-langs)
+          grep -qx rus <<< "$languages"
+          grep -qx eng <<< "$languages"
       - name: Install
         if: steps.scope.outputs.growth_changed == 'true'
         run: python -m pip install -e '.[test]'
