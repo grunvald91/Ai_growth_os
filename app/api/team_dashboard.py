@@ -1,7 +1,7 @@
 """Owner-only AI team dashboard, not a tenant-facing public API.
 
-All state reads and writes require a separate bearer secret; the HTML shell is
-static. Gateway keys stay in backend settings. No paid requests on page load.
+Browser requests use Studio owner authorization; the separate administrative API
+also supports an owner bearer secret. Gateway keys remain on the server.
 """
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi.security import HTTPBasicCredentials
 from app.api.content_studio_auth import _basic, require_studio_auth, require_studio_csrf
 from fastapi.responses import Response
 from pydantic import BaseModel
@@ -202,8 +202,16 @@ def preview_configuration(config: RouterConfig) -> dict:
 STUDIO_API = "/studio/team/api"
 
 
-async def require_owner(
+async def _team_credentials(request: Request, settings: Settings = Depends(get_settings)):
+    from app.api.studio_sso import _canonical_pwa
+    if (request.url.path == STUDIO_API or request.url.path.startswith(STUDIO_API + "/")) and _canonical_pwa(request, settings):
+        return None
+    return await _basic(request)
+
+
+def require_owner(
     request: Request,
+    credentials: HTTPBasicCredentials | None = Depends(_team_credentials),
     authorization: str = Header(default=""),
     settings: Settings = Depends(get_settings),
     db=Depends(get_db),
@@ -216,7 +224,6 @@ async def require_owner(
     canonical = studio_api and _canonical_pwa(request, settings)
     # The canonical Studio must use the active ServGo SSO session, not a
     # cached legacy password or a manually supplied owner token.
-    credentials = None if canonical else await _basic(request)
     if canonical or credentials is not None or request.cookies.get(COOKIE) or (
             studio_api and request.cookies.get(SSO_COOKIE)):
         try:
