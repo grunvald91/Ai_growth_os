@@ -94,6 +94,7 @@ async def show_article(ctx: Context, params):
     if a is None:
         return Outcome("SEO-статья в выбранной компании не найдена.", no_data=True)
     publication = ("Расхождение записей" if a["publication_mismatch"] else
+                   "Скрыта (по БД)" if a["publication_hidden"] else
                    "Подтверждена в БД" if a["published_confirmed"] else "Не подтверждена")
     rows = [["Статья", str(a["title"])[:200]],
             ["Состояние задачи", SEO_STATUS_NAMES.get(a["task_status"], "Неизвестно")],
@@ -107,7 +108,7 @@ async def show_article(ctx: Context, params):
     if _allowed(ctx) and a["task_status"] == "failed" and a["article_id"] is None:
         blocks.append({"type": "chips", "items": [{"label": "Подготовить повтор статьи",
             "capability": "retry_seo_article", "params": {"task_id": str(params.task_id)}}]})
-    if a["article_id"] is not None:
+    if a["article_id"] is not None and (a["published_confirmed"] or a["publication_hidden"]):
         blocks.append({"type": "chips", "items": [{"label": "Проверить видимость статьи",
             "capability": "show_seo_visibility", "params": {"article_id": a["article_id"]}}]})
     blocks.append(links_block(ctx, "seo", "seo_queue"))
