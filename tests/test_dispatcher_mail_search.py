@@ -132,7 +132,7 @@ async def test_intent_only_search_uses_backend_plan_then_confirms_exact_first_st
     def handler(request):
         calls.append(request)
         if request.url.path.endswith("/status"):
-            return httpx.Response(200, json={"allowed": True})
+            return httpx.Response(200, json={"allowed": True, "inbox_ready": True, "smtp_ready": True, "ai_ready": True})
         if request.url.path.endswith("/auto-plan"):
             assert json.loads(request.content) == {}
             return httpx.Response(200, json={"status":"ready","starts_search":False,"want":15,"steps":[
@@ -170,7 +170,7 @@ async def test_auto_plan_rejects_missing_or_inconsistent_data_without_launch(db,
     def handler(request):
         calls.append(request)
         if request.url.path.endswith("/status"):
-            return httpx.Response(200, json={"allowed":True})
+            return httpx.Response(200, json={"allowed":True,"inbox_ready":True,"smtp_ready":True,"ai_ready":True})
         assert request.url.path.endswith("/auto-plan")
         return httpx.Response(200, json=plan)
     monkeypatch.setattr(access, "_transport", httpx.MockTransport(handler))
