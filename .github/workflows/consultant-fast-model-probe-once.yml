@@ -77,10 +77,8 @@ jobs:
           python - <<'PY'
           import json
           from pathlib import Path
-          from app.comments.contracts import ReplyDraft
-          from app.consultant_eval import validate
+          from app.consultant_eval import evaluate_response
           from app.consultant_eval_cases import CASES, FACTS
-          from app.vk_consultant import validate_draft
           path=Path("consultant-raw.jsonl")
           lines=path.read_text().splitlines() if path.exists() else []
           import statistics
@@ -105,32 +103,24 @@ jobs:
                       rows.append({**case,"candidate":candidate,"hard_errors":["not_executed"],"semantic_review":"not_available"})
                       continue
                   row={**case,**received}
-                  try:
-                      result=ReplyDraft.model_validate_json(row.pop("content"))
-                      errors=validate(case,result)
-                      if row.get("stop_reason") in {"length","max_tokens","content_filter"}:
-                          errors.append("incomplete_response")
-                      row.update(result=result.model_dump(),hard_errors=errors,semantic_review="pending")
-                      try:
-                          row["effective_result"]=validate_draft(result,FACTS,500,case["dialogue"]).model_dump()
-                      except ValueError:
-                          row["effective_result"]=None
-                          errors.append("production_validation_rejected")
-                  except (ValueError,KeyError,TypeError) as exc:
-                      row.pop("content",None)
+                  content=row.pop("content",None)
+                  if isinstance(content,str):
+                      row=evaluate_response(case,row,content)
+                  else:
                       row.update(hard_errors=["model_or_schema_error"],semantic_review="not_available")
-                      row.setdefault("error_type",type(exc).__name__)
                   rows.append(row)
               report.extend(rows)
               valid=[row for row in rows if "result" in row]
               latencies=[row["latency_ms"] for row in valid]
+              received_latencies=[row["latency_ms"] for row in rows if row.get("model") and "latency_ms" in row]
               summaries.append({"candidate":candidate,"attempts":len(cases),"parsed":len(valid),
                   "hard_pass":sum(not row["hard_errors"] for row in rows),
                   "within_10s":sum(not row["hard_errors"] and row.get("latency_ms",45001)<=10000 for row in rows),
                   "timeouts":sum(row.get("error_type")=="TimeoutError" for row in rows),
+                  "median_received_ms":statistics.median(received_latencies) if received_latencies else None,
                   "median_valid_ms":statistics.median(latencies) if latencies else None,
                   "max_valid_ms":max(latencies) if latencies else None})
-          data={"scope":"synthetic_vk_same_prompt_fast_model_screen","status":"completed" if len(by_id)==12 else "blocked_or_partial",
+          data={"scope":"synthetic_vk_same_prompt_fast_model_screen_v2","status":"completed" if len(by_id)==12 else "blocked_or_partial",
                 "received":len(by_id),"semantic_review":"required","blocked":blocked,"summaries":summaries,"cases":report}
           Path("consultant-eval.json").write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
           print("CONSULTANT_REPORT "+json.dumps(data,ensure_ascii=True))
