@@ -28,6 +28,7 @@ from app.dispatcher.fast_routes import quick_capability, quick_video_request, re
 from app.dispatcher.models import DispatcherConversation, DispatcherMessage
 from app.dispatcher.policy import Cost, Verdict, verdict
 from app.dispatcher.readers import snapshot
+from app.dispatcher.seo_articles import SEO_CONFIRM_ACTIONS, recent_seo_choices, seo_recovery_chip
 from app.dispatcher.registry import CAPABILITIES
 from app.llm.costing import usage_cost_details
 from app.llm.lenient import relax
@@ -314,6 +315,7 @@ async def ask_model(db: Session, llm: LLMService, settings, ctx: Context, histor
                     "pending_creation_cards": pending_creation_cards(history),
                     "pending_booking_cards": pending_booking_cards(history),
                     "recent_booking_choices": recent_booking_choices(history),
+                    "recent_seo_choices": recent_seo_choices(history),
                     "pending_video_forms": pending_video_forms(history),
                     "pending_read_forms": pending_read_forms(history),
                     "pending_prepare_forms": pending_prepare_forms(history),
@@ -1151,6 +1153,11 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
     current_capability = (card.params or {}).get("_capability", card.capability)
     if current_capability in BOOKING_ACTIONS and (current_block is None or current_block.get("state")!="pending"):
         raise PermissionError("Карточка записи недоступна")
+    if current_capability in SEO_CONFIRM_ACTIONS:
+        if current_block is None or current_block.get("state") != "pending":
+            raise PermissionError("Карточка SEO недоступна")
+        if accept and (via != "button" or ctx.studio_role not in (None, "owner", "co_owner")):
+            raise PermissionError("Изменение SEO подтверждается владельцем кнопкой")
     if current_block and (current_block.get("editable") or current_capability in BOOKING_ACTIONS):
         saved_revision = int(current_block.get("revision", 0))
         # Legacy clients can approve unedited cards, but a modified card
@@ -1173,6 +1180,10 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
     card.confirmation_state = "confirmed" if accept else "declined"
     card.decided_at = datetime.now(timezone.utc)
     card.blocks = [({**b, "state": card.confirmation_state} if b.get("type") == "confirm" else b) for b in card.blocks]
+    if accept and capability_id in SEO_CONFIRM_ACTIONS:
+        recovery = seo_recovery_chip(capability_id, stored.get("task_id"))
+        if recovery is not None:
+            card.blocks = clean_blocks([*card.blocks, recovery])
     if accept and capability_id == "change_booking_service":
         from app.dispatcher.booking_service import recovery_chip
         recovery = recovery_chip(stored.get("request_id"))

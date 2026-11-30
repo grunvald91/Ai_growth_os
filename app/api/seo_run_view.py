@@ -196,9 +196,39 @@ def seo_runs(db: Session, product_id: UUID, *, limit: int = 20,
         Task.product_id == product_id, Task.assigned_agent == "content_factory",
         or_(*filters),
     ).order_by(Task.created_at, Task.id).limit(500)))
-    if not article_tasks:
-        return rows
+    by_run = _article_rows(db, product_id, article_tasks, plan_run, preferences.timezone_name)
+    for row, task in zip(rows, tasks):
+        row["articles"] = by_run.get(task.id, [])
+    return rows
 
+
+def seo_article_detail(db: Session, product_id: UUID, task_id: UUID) -> dict | None:
+    """Exact lookup independent of the run list and its artifact/row limits."""
+    task = db.scalar(select(Task).where(Task.id == task_id, Task.product_id == product_id,
+        Task.assigned_agent == "content_factory", Task.title.like("SEO-ARTICLE:%"))
+        .execution_options(populate_existing=True))
+    if task is None:
+        return None
+    parts = task.title.split(":", 2)
+    if len(parts) != 3 or not parts[2]:
+        return None
+    try:
+        plan_id = UUID(parts[1])
+    except ValueError:
+        return None
+    plan = db.scalar(select(Artifact).where(Artifact.id == plan_id,
+        Artifact.product_id == product_id, Artifact.kind == "seo_content_plan"))
+    if plan is None:
+        return None
+    rows = _article_rows(db, product_id, [task], {parts[1]: plan_id},
+                         editorial_preferences(db, product_id).timezone_name)
+    articles = rows.get(plan_id, [])
+    return articles[0] if articles else None
+
+
+def _article_rows(db, product_id, article_tasks, plan_run, timezone_name):
+    if not article_tasks:
+        return {}
     article_ids = [task.id for task in article_tasks]
     contents = list(db.scalars(select(Artifact).where(
         Artifact.product_id == product_id,
@@ -253,7 +283,7 @@ def seo_runs(db: Session, product_id: UUID, *, limit: int = 20,
     approval_by_article = {}
     for approval in approvals:
         approval_by_article.setdefault(approval.artifact_id, approval)
-    company_timezone = ZoneInfo(preferences.timezone_name)
+    company_timezone = ZoneInfo(timezone_name)
     by_run = defaultdict(list)
     for task in article_tasks:
         parts_of_title = task.title.split(":", 2)
@@ -313,6 +343,4 @@ def seo_runs(db: Session, product_id: UUID, *, limit: int = 20,
                 if published_confirmed and publish_record.published_at else None
             ),
         })
-    for row, task in zip(rows, tasks):
-        row["articles"] = by_run.get(task.id, [])
-    return rows
+    return by_run

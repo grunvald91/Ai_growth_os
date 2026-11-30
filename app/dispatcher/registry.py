@@ -702,6 +702,14 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
                "Только конкретный failed/cancelled запуск SEO по точному task_id. "
                "Повторная очередь может вызвать платные обращения; требуется подтверждение.",
                ToolOperation.GENERATE_DRAFT, Cost.PAID, SeoRunParams, always_confirm=True),
+    Capability("show_seo_article", "Посмотреть конкретную SEO-статью",
+               "Точный task_id задания SEO-статьи из списка связанных статей; только чтение статуса, критика, "
+               "плановой даты и записи публикации, не проверка сайта или индексации.",
+               ToolOperation.ANALYTICS, Cost.NONE, SeoRunParams),
+    Capability("retry_seo_article", "Подготовить повтор SEO-статьи",
+               "Точный task_id неудачной SEO-статьи. Сохраняет исходный план, дату и лимиты. "
+               "Возможны платные вызовы, обязательно подтверждение.",
+               ToolOperation.GENERATE_DRAFT, Cost.PAID, SeoRunParams, always_confirm=True),
     Capability("show_seo_status", "Проверить состояние SEO-завода",
                "Только чтение: подключение, автоматический режим, ошибки SEO-генерации, "
                "расхождения публикаций, пропущенные сроки, готовый запас и ожидание модели "
