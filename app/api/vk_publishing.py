@@ -1228,6 +1228,7 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
     from app.vk_consultant import excerpt, DRAFT_KIND, MAX_CONTEXT
     from app.vk_auto_faq import policy, dialog_review
     from app.vk_handoff import get_state
+    from app.schedule.source import linked_business_ids
     product = _owner_product(db, product_id)
     scope = getattr(request.state, "studio_product_ids", None)
     if scope is not None and str(product_id) not in scope:
@@ -1352,13 +1353,17 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
                 if reviewed and CommentService(db, settings).config(product_id)[0].enabled:
                     draft_ticket = reply_ticket(settings, product_id, selected.id, peer_id, login, kind=DRAFT_KIND, revision=revision)
                     selection_fields = ""
-                    if booking_service_id and booking_day:
+                    booking_ids = linked_business_ids(db, product_id)
+                    booking_link = ""
+                    if len(booking_ids) == 1:
+                        booking_link = f'<p><a class="btn secondary" href="{inbox}/booking-options?connection_id={selected.id}&amp;peer_id={peer_id}">Подобрать услугу, мастера и время</a></p>'
+                    if len(booking_ids) == 1 and booking_service_id and booking_day:
                         selection_fields = (f'<p>Подобранные окна на {esc(booking_day)} будут проверены заново перед генерацией.</p>'
                             f'<input type="hidden" name="booking_service_id" value="{booking_service_id}">'
                             f'<input type="hidden" name="booking_day" value="{esc(booking_day)}">'
                             f'<input type="hidden" name="booking_resource_id" value="{booking_resource_id or ""}">')
                     body += (f'<details class="sg-surface"{" open" if selection_fields else ""}><summary>Подготовить ответ с ИИ</summary>'
-                             f'<p><a class="btn secondary" href="{inbox}/booking-options?connection_id={selected.id}&amp;peer_id={peer_id}">Подобрать услугу, мастера и время</a></p>'
+                             f'{booking_link}'
                              '<p>ИИ получит факты компании и этот фрагмент переписки. Проверьте и удалите имена, адреса, номера заказов и другие личные данные. Автоматическое скрытие не гарантирует обезличивание.</p>'
                              f'<form class="sg-fields" method="post" action="{inbox}/consult">'
                              f'<input type="hidden" name="connection_id" value="{selected.id}">'
@@ -1481,6 +1486,13 @@ async def vk_inbox_booking_options(product_id: UUID, request: Request, connectio
     here = f"{inbox}?connection_id={connection_id}&amp;peer_id={peer_id}"
     url = inbox + "/booking-options"
     login = getattr(request.state, "studio_login", None)
+    from app.schedule.source import linked_business_ids
+    if not linked_business_ids(db, product_id):
+        return HTMLResponse(studio_page_shell(product, active="channels", title="Онлайн-запись",
+            subtitle="Организация работает без BookingBot",
+            body='<section class="sg-surface"><p>Онлайн-запись для этой организации не подключена. Сообщения и ИИ-консультант доступны независимо от неё.</p>'
+                 f'<p><a class="btn ghost" href="{here}">Вернуться к диалогу</a></p></section>'),
+            headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
     body = '<section class="sg-surface"><h2>Подбор записи в BookingBot</h2><p>Поиск не создаёт и не резервирует запись. Все даты и время — Москва.</p>'
     data = None
     selected_resource = None

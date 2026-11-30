@@ -347,6 +347,8 @@ async def test_vk_consultation_uses_reviewed_context_and_never_sends(db, tmp_pat
             assert "только черновик" in request.system_prompt
             payload = json.loads(request.messages[0].content)
             assert payload["facts"][0]["id"] == "price"
+            assert payload["booking_catalog"]["status"] == "not_linked"
+            assert "организация работает без BookingBot" in request.system_prompt
             assert "customer@example.com" not in request.messages[0].content
             assert "+7 999 123 45 67" not in request.messages[0].content
             assert "key-123" not in request.messages[0].content
@@ -575,19 +577,24 @@ async def test_vk_booking_status_only_notifies_consented_actual_status_once(db, 
 
 
 @pytest.mark.asyncio
-async def test_vk_auto_faq_opt_in_duplicate_and_handoff(db, tmp_path, monkeypatch):
+@pytest.mark.parametrize("linked", [True, False], ids=["bookingbot", "studio-only"])
+async def test_vk_auto_faq_opt_in_duplicate_and_handoff(db, tmp_path, monkeypatch, linked):
     from datetime import datetime, timezone
     from app import vk_auto_faq as af, vk_callbacks as cb
-    from app.sso.models import StudioBusinessLink
+    from app.sso.models import StudioBusinessLink, StudioAccountProduct
     from app.models.domain import ToolCall
     from sqlalchemy import select
     settings = Settings(products_root=tmp_path)
     product = company(db, "vk-auto-faq")
     channel = connect_community(db, settings, product.id, "123", "key-123")
-    db.add(StudioBusinessLink(product_id=product.id, servgo_business_id=17))
+    if linked:
+        db.add(StudioBusinessLink(product_id=product.id, servgo_business_id=17))
+    else:
+        db.add(StudioAccountProduct(servgo_user_id=7, product_id=product.id))
     db.commit()
     cb._save(settings, channel, {"messages_ready": True, "group_id":"123", "secret":"secret"})
-    monkeypatch.setattr(af.access, "servgo_role", lambda *args, **kwargs: "owner")
+    monkeypatch.setattr(af.access, "servgo_role", lambda *args, **kwargs: "owner" if linked else None)
+    monkeypatch.setattr(af.access, "servgo_account_active", lambda settings, uid: not linked and uid == 7)
     stamp = int(datetime.now(timezone.utc).timestamp())
     def event(cmid):
         return {"type":"message_new","group_id":123,"secret":"secret","event_id":str(cmid),
@@ -739,3 +746,271 @@ def test_vk_handoff_isolation_and_stale_resume(db, tmp_path):
     ho.mark_waiting(db, settings, product.id, channel.id, 42, 11, first["revision"], "needs_review")
     db.commit()
     assert ho.get_state(db, settings, product.id, channel.id, 42)["mode"] == "auto"
+
+
+@pytest.mark.asyncio
+async def test_vk_booking_journey_from_inbox_to_consented_status(db, tmp_path, monkeypatch):
+    """Full Growth-side journey; VK, BookingBot HTTP and LLM are test doubles.
+
+    The test never creates a real booking or sends a real message. It exercises
+    the real catalogue/slot validation, offer form, signed receipt, send claim
+    and status tracking together rather than constructing a tracking row by hand.
+    """
+    import html
+    import json
+    import re
+    from datetime import date, datetime, timedelta, timezone
+    from urllib.parse import parse_qs, urlsplit
+    from sqlalchemy import select
+    from app.api import vk_publishing as view
+    from app import vk_booking_context as bc, vk_booking_status as vs, vk_consultant as vc
+    from app import vk_callbacks as cb
+    from app.comments.contracts import AgentSettings
+    from app.dispatcher import booking_options as bo
+    from app.llm.schemas import LLMResponse
+    from app.models.domain import ToolCall
+    from app.sso.models import StudioBusinessLink
+
+    settings = Settings(products_root=tmp_path, servgo_internal_key="k" * 40)
+    product = company(db, "vk-journey")
+    channel = connect_community(db, settings, product.id, "123", "key-123")
+    db.add(StudioBusinessLink(product_id=product.id, servgo_business_id=17))
+    db.commit()
+    login = "servgo:7"
+    day = (date.today() + timedelta(days=1)).isoformat()
+    question = "Сколько стоит стрижка и можно ли завтра в 11:30?"
+    stamp = int(datetime.now(timezone.utc).timestamp())
+    available = ["11:30"]
+    sent = []
+
+    class JourneyAPI(API):
+        async def call(self, method, token, **params):
+            if method == "messages.send":
+                assert token == "key-123" and params["group_id"] == 123 and params["peer_id"] == 42
+                self.calls.append(method)
+                sent.append(params["message"])
+                return 100 + len(sent)
+            result = await super().call(method, token, **params)
+            if method == "messages.getHistory":
+                result["items"][0].update(text=question, attachments=[], date=stamp,
+                                          conversation_message_id=1)
+            return result
+
+    api = JourneyAPI()
+    cb._save(settings, channel, {"messages_ready": True, "group_id": "123", "secret": "secret"})
+    assert cb.verified_event(db, settings, product.id, channel.id, {
+        "type": "message_new", "group_id": 123, "secret": "secret", "event_id": "journey-1",
+        "object": {"message": {"peer_id": 42, "from_id": 42, "out": 0,
+            "conversation_message_id": 1, "date": stamp, "text": question}}
+    }) == "ok"
+
+    def catalog(_settings, user_id, business_id):
+        assert (user_id, business_id) == (7, 17)
+        return {"name": "Тестовый салон", "services": [
+            {"name": "Стрижка", "price": 1000, "duration_minutes": 30}],
+            "resources": [{"name": "Мастер"}]}
+
+    def booking_options(_settings, user_id, business_id, params):
+        assert (user_id, business_id) == (7, 17)
+        assert params["service_id"] == 21 and params["resource_id"] == 31 and params["day"] == day
+        return 200, bo.Options.model_validate({
+            "business_id": 17, "today": date.today().isoformat(), "timezone": "Europe/Moscow",
+            "day": day, "service_id": 21, "services": [{"id": 21, "name": "Стрижка"}],
+            "resources": [{"id": 31, "name": "Мастер"}],
+            "slots": [{"resource_id": 31, "times": list(available)}],
+            "prepayment_enabled": False, "business_type": "salon",
+        })
+
+    monkeypatch.setattr(bc.access, "servgo_business", catalog)
+    monkeypatch.setattr(bo, "_fetch", booking_options)
+    config = AgentSettings()
+    monkeypatch.setattr(vc.CommentService, "knowledge", lambda self, pid: ([], "digest", config, None))
+    original_history = vk_inbox.history
+    original_send = vk_inbox.send_reply
+
+    async def history(*args, **kwargs):
+        kwargs.setdefault("adapter", api)
+        return await original_history(*args, **kwargs)
+
+    async def send(*args, **kwargs):
+        kwargs.setdefault("adapter", api)
+        return await original_send(*args, **kwargs)
+
+    monkeypatch.setattr(vk_inbox, "history", history)
+    monkeypatch.setattr(vk_inbox, "send_reply", send)
+
+    class Model:
+        async def generate(self, request):
+            data = json.loads(request.messages[0].content)
+            facts = {f["id"]: json.loads(f["text"]) for f in data["facts"]}
+            assert facts[bc.FACT_ID]["services"][0]["catalog_price_rub"] == 1000
+            assert facts[bc.SLOTS_FACT_ID]["resources"][0]["times"] == ["11:30"]
+            assert facts[bc.SLOTS_FACT_ID]["reserved"] is False
+            return LLMResponse(model="test", content=json.dumps({
+                "intent": "purchase_interest", "action": "draft",
+                "reply": "Стрижка стоит 1000 рублей. Есть окно в 11:30.",
+                "reason": "catalogue and availability",
+                "used_fact_ids": [bc.FACT_ID, bc.SLOTS_FACT_ID], "missing_information": [],
+            }))
+
+    _, rows, _ = await history(db, settings, product.id, channel.id, 42)
+    ticket = vk_inbox.reply_ticket(settings, product.id, channel.id, 42, login,
+        kind=vc.DRAFT_KIND, revision=vk_inbox.history_revision(rows))
+    result = await vc.draft_reply(db, settings, product.id, channel.id, 42, login, ticket,
+        question, llm=Model(), adapter=api,
+        booking_selection={"service_id": 21, "resource_id": 31, "day": day})
+    assert result.action == "human_review"
+    assert not sent
+
+    request = SimpleNamespace(state=SimpleNamespace(
+        studio_product_ids=[str(product.id)], studio_login=login, studio_sso_role="owner"))
+
+    async def offer_form():
+        response = await view.vk_inbox_booking_options(product.id, request, channel.id, 42,
+            service_id=21, resource_id="31", day=day, offer_time="11:30",
+            db=db, settings=settings)
+        markup = response.body.decode()
+        assert "Окно пока не забронировано" in markup
+        return {
+            "connection_id": str(channel.id), "peer_id": "42", "reply_kind": vs.OFFER_KIND,
+            "reply_ticket": html.unescape(re.search(r'name="reply_ticket" value="([^"]+)"', markup)[1]),
+            "message": html.unescape(re.search(r'<textarea name="message"[^>]*>(.*?)</textarea>', markup, re.S)[1]),
+        }
+
+    fields = await offer_form()
+
+    async def form(_request):
+        return fields
+
+    monkeypatch.setattr(view, "_studio_form", form)
+    response = await view.vk_inbox_reply(product.id, request, db=db, settings=settings)
+    assert "result=rejected" in response.headers["location"] and not sent
+    fields["reviewed"] = "yes"
+    available.clear()
+    response = await view.vk_inbox_reply(product.id, request, db=db, settings=settings)
+    assert "result=rejected" in response.headers["location"] and not sent
+
+    available.append("11:30")
+    fields = await offer_form()
+    fields["reviewed"] = "yes"
+    response = await view.vk_inbox_reply(product.id, request, db=db, settings=settings)
+    assert "result=sent" in response.headers["location"] and len(sent) == 1
+    response = await view.vk_inbox_reply(product.id, request, db=db, settings=settings)
+    assert "result=sent" in response.headers["location"] and len(sent) == 1
+
+    link = sent[0].split()[-1]
+    params = parse_qs(urlsplit(link).query)
+    assert urlsplit(link).path == "/book/17"
+    assert params["service"] == ["21"] and params["employee"] == ["31"]
+    assert params["date"] == [day] and params["time"] == ["11:30"]
+    import hashlib
+    digest = hashlib.sha256(params["vk_offer"][0].encode("ascii")).hexdigest()
+    rows = list(db.scalars(select(ToolCall).where(ToolCall.product_id == product.id,
+        ToolCall.operation == vs.OFFER_OPERATION, ToolCall.status == "executed")))
+    assert len(rows) == 1
+    row = rows[0]
+    route = vs.open_route(settings, row)
+    assert route["digest"] == digest and route["business_id"] == 17 and route["peer"] == 42
+    assert link not in str(row.request_data)
+
+    # The simulated BookingBot response is the boundary: an offer by itself
+    # does not mean a booking exists or consent has been granted.
+    observed = {"business_id": 17, "state": "not_redeemed", "notify": False}
+
+    def status(_settings, route):
+        assert route["digest"] == digest
+        return dict(observed)
+
+    monkeypatch.setattr(vs, "fetch_status", status)
+
+    def advance_poll():
+        row.response_data = {**(row.response_data or {}), "last_checked": "2000-01-01T00:00:00+00:00"}
+        db.commit()
+
+    assert not await vs.poll_offer(db, settings, row.id, product.id, adapter=api)
+    assert len(sent) == 1
+    observed.update(state="pending", notify=False)
+    advance_poll()
+    assert not await vs.poll_offer(db, settings, row.id, product.id, adapter=api)
+    assert len(sent) == 1
+    observed.update(state="confirmed", notify=True)
+    advance_poll()
+    assert await vs.poll_offer(db, settings, row.id, product.id, adapter=api)
+    assert len(sent) == 2 and "подтверждена" in sent[-1]
+    assert "https://" not in sent[-1] and "11:30" not in sent[-1]
+    advance_poll()
+    assert not await vs.poll_offer(db, settings, row.id, product.id, adapter=api)
+    assert len(sent) == 2
+    assert vs.dialog_statuses(db, settings, product.id, channel.id, 42)[0]["delivery"] == "sent"
+    assert not vs.dialog_statuses(db, settings, product.id, channel.id, 43)
+
+
+@pytest.mark.asyncio
+async def test_vk_standalone_studio_faq_owner_and_revocation(db, tmp_path, monkeypatch):
+    from sqlalchemy import select
+    from app import vk_auto_faq as af, vk_callbacks as cb
+    from app.sso.models import StudioAccountProduct, StudioBusinessLink
+    settings = Settings(products_root=tmp_path)
+    product = company(db, "vk-standalone-faq")
+    other = company(db, "vk-standalone-other")
+    channel = connect_community(db, settings, product.id, "123", "key-123")
+    db.add(StudioAccountProduct(servgo_user_id=7, product_id=product.id))
+    db.add(StudioAccountProduct(servgo_user_id=8, product_id=other.id))
+    db.commit()
+    cb._save(settings, channel, {"messages_ready": True, "group_id": "123", "secret": "secret"})
+    active = {7, 8}
+    monkeypatch.setattr(af.access, "servgo_account_active", lambda settings, uid: uid in active)
+    def no_booking(*args, **kwargs):
+        raise AssertionError("Standalone FAQ must not check BookingBot roles")
+    monkeypatch.setattr(af.access, "servgo_role", no_booking)
+    for login in ("servgo:8", "legacy-owner"):
+        with pytest.raises(ValueError):
+            await af.configure(db, settings, product.id, channel.id, login,
+                enabled=True, ai=False, raw="Есть парковка? | Да, есть парковка.")
+    await af.configure(db, settings, product.id, channel.id, "servgo:7",
+        enabled=True, ai=False, raw="Есть парковка? | Да, есть парковка.")
+    policy = af.policy(settings, channel)
+    assert policy["enabled"] and policy["business_id"] is None
+    route = {"connection": str(channel.id), "peer": 42, "cmid": 1,
+             "revision": policy["revision"], "handoff_revision": ""}
+    assert await af.live_policy(db, settings, product.id, route) == policy
+    active.remove(7)
+    assert await af.live_policy(db, settings, product.id, route) is None
+    active.add(7)
+    db.add(StudioBusinessLink(product_id=product.id, servgo_business_id=17))
+    db.commit()
+    assert await af.live_policy(db, settings, product.id, route) is None
+    link = db.scalar(select(StudioBusinessLink).where(
+        StudioBusinessLink.product_id == product.id))
+    db.delete(link)
+    db.delete(db.get(StudioAccountProduct, (7, product.id)))
+    db.commit()
+    assert await af.live_policy(db, settings, product.id, route) is None
+
+
+@pytest.mark.asyncio
+async def test_vk_standalone_inbox_hides_booking_actions(db, tmp_path, monkeypatch):
+    from app.api import vk_publishing as view
+    from app.dispatcher import booking_options as bo
+    settings = Settings(products_root=tmp_path)
+    product = company(db, "vk-standalone-inbox")
+    channel = connect_community(db, settings, product.id, "123", "key-123")
+    original = vk_inbox.history
+    async def history(*args, **kwargs):
+        return await original(*args, **kwargs, adapter=API())
+    async def no_booking(*args, **kwargs):
+        raise AssertionError("Studio-only workspace must not query BookingBot")
+    monkeypatch.setattr(vk_inbox, "history", history)
+    monkeypatch.setattr(bo, "read_booking_options", no_booking)
+    request = SimpleNamespace(state=SimpleNamespace(studio_product_ids=[str(product.id)],
+        studio_login="servgo:7", studio_sso_role="owner"))
+    response = await view.vk_inbox_page(product.id, request, connection_id=channel.id,
+        peer_id=42, booking_service_id=21, booking_day="2026-12-01",
+        db=db, settings=settings)
+    markup = response.body.decode()
+    assert "Подготовить ответ с ИИ" in markup
+    assert "Подобрать услугу, мастера и время" not in markup
+    assert 'name="booking_service_id"' not in markup
+    response = await view.vk_inbox_booking_options(product.id, request, channel.id, 42,
+        db=db, settings=settings)
+    assert "Организация работает без BookingBot" in response.body.decode()
