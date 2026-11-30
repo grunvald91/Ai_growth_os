@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.api.content_studio_auth import require_studio_auth, require_studio_csrf
-from app.api.pwa_core import attach_pwa_core
+from app.api.pwa_core import attach_pwa_core, pwa_document_path
 from app.api.content_studio import MATERIAL_KINDS, _owner_product, _studio_form, studio_page_shell
 from app.db.session import get_db
 from app.core.config import get_settings
@@ -105,7 +105,7 @@ class GrowthDesignMiddleware(BaseHTTPMiddleware):
                 page = body.decode('utf-8')
                 if eligible and '</body>' in page:
                     page = decorate(page, request, new)
-                page = attach_pwa_core(page, canonical=canonical)
+                page = attach_pwa_core(page, canonical=canonical and pwa_document_path(path))
                 body = page.encode('utf-8')
                 headers = dict(response.headers)
                 for stale in ('content-length', 'etag', 'last-modified'):

@@ -1,4 +1,4 @@
-from app.api.pwa_core import attach_pwa_core
+from app.api.pwa_core import attach_pwa_core, pwa_document_path
 
 
 def test_canonical_full_document_gets_shared_core_and_metadata_once():
@@ -24,7 +24,28 @@ def test_legacy_partial_or_conflicting_documents_not_modified():
     for page, canonical in [
         ('<head></head>', False),
         ('<div>fragment</div>', True),
-        ('<head><link rel="manifest" href="/other.webmanifest"></head>', True),
-        ('<head><link rel="manifest" href="/manifest.webmanifest"><link rel="manifest" href="/manifest.webmanifest"></head>', True),
+        ('<html><head><link rel="manifest" href="/other.webmanifest"></head></html>', True),
+        ('<html><head><link rel="manifest" href="/manifest.webmanifest"><link rel="manifest" href="/manifest.webmanifest"></head></html>', True),
     ]:
         assert attach_pwa_core(page, canonical=canonical) == page
+
+
+def test_script_and_comment_do_not_confuse_actual_head_end():
+    page = '<html>\n<head><!-- </head> --><script>const text = "</head>";</script>\n</head><body></body></html>'
+    result = attach_pwa_core(page, canonical=True)
+    assert '<script>const text = "</head>";</script>' in result
+    assert result.index('src="/pwa-core.js"') > result.index('</script>')
+    assert result.endswith('</head><body></body></html>')
+
+
+def test_oauth_api_files_and_preview_are_excluded():
+    for path in [
+        '/studio/sso', '/studio/sso/create', '/studio/login',
+        '/studio/social/vk/callback', '/studio/social/vk/group-callback',
+        '/studio/integrations/instagram/oauth/callback',
+        '/studio/api/ai-chat/files/123', '/studio/design-preview',
+        '/studio/assets/app.js', '/studio-other',
+    ]:
+        assert not pwa_document_path(path)
+    for path in ['/studio', '/studio/chat', '/studio/team', '/studio/tune', '/intelligence']:
+        assert pwa_document_path(path)
