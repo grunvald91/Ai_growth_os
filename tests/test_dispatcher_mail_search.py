@@ -155,6 +155,13 @@ async def test_intent_only_search_uses_backend_plan_then_confirms_exact_first_st
 @pytest.mark.parametrize("plan", [
     {"status":"needs_input","needs":["city"],"steps":[]},
     {"status":"provider_unavailable","steps":[]},
+    {"status":"model_unavailable","steps":[]},
+    {"status":"ready","starts_search":False,"want":15,"steps":[
+        {"niche":"салоны","city":"Сочи","want":True,"provider":"exa"},
+        {"niche":"барбершопы","city":"Сочи","want":14,"provider":"exa"}]},
+    {"status":"ready","starts_search":False,"want":15,"steps":[
+        {"niche":"салоны","city":"Сочи","want":7,"provider":"exa"},
+        {"niche":"САЛОНЫ","city":"Сочи","want":8,"provider":"exa"}]},
     {"status":"ready","starts_search":False,"want":15,"steps":[
         {"niche":"салоны","city":"Москва","want":15,"provider":"exa"}]},
     {"status":"ready","starts_search":False,"want":15,"steps":[
