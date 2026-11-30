@@ -10,7 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.dispatcher.registry import PLATFORM_GUIDE, catalog_for_model
+from app.dispatcher.registry import PLATFORM_GUIDE, catalog_json_for_model
 
 CONFIDENCE_TO_ACT = 0.6  # below this the dispatcher asks instead of acting
 
@@ -135,6 +135,6 @@ SYSTEM_PROMPT = """Ты — диспетчер главной страницы �
 
 def build_user_message(context: dict, text: str) -> str:
     return ("Контекст (данные):\n" + json.dumps(context, ensure_ascii=False)
-            + "\n\nВозможности:\n" + json.dumps(catalog_for_model(), ensure_ascii=False)
+            + "\n\nВозможности:\n" + catalog_json_for_model()
             + "\n\nplatform_guide (навигация, не исполняемые действия):\n" + json.dumps(PLATFORM_GUIDE, ensure_ascii=False)
             + "\n\nСообщение владельца:\n" + text)

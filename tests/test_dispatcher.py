@@ -2180,3 +2180,17 @@ def test_dynamic_link_normalization_rejects_out_of_scope_paths(href):
 def test_parameterized_views_are_not_swallowed_by_fast_routes(text):
     from app.dispatcher.fast_routes import quick_capability
     assert quick_capability(text) is None
+
+
+def test_cached_dispatcher_catalog_returns_independent_schema_and_matches_registry():
+    from app.dispatcher.registry import CAPABILITIES, catalog_for_model, catalog_json_for_model
+    import json
+    entries = catalog_for_model()
+    assert {item["id"] for item in entries} == set(CAPABILITIES)
+    for item in entries:
+        schema = CAPABILITIES[item["id"]].params.model_json_schema()
+        assert item["params"] == schema.get("properties", {})
+        assert item["required"] == schema.get("required", [])
+    entries[0]["params"]["unexpected"] = {"type": "string"}
+    assert catalog_for_model() == json.loads(catalog_json_for_model())
+    assert "unexpected" not in catalog_for_model()[0]["params"]

@@ -11,6 +11,7 @@ import logging
 import re
 import time
 from dataclasses import replace
+from copy import deepcopy
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
@@ -43,6 +44,8 @@ _logger = logging.getLogger(__name__)
 # should finish promptly on the dedicated dispatcher model. Other generations
 # retain independent longer time budgets.
 DECISION_TIMEOUT_SECONDS = 45
+# Static output schema, copied per request so a provider cannot mutate the template.
+_DECISION_SCHEMA = DispatcherDecision.model_json_schema()
 # The model sees only the latest messages of the thread (owner's decision, 22.10.2026); the whole
 # thread stays stored and visible on the page.
 HISTORY_FOR_MODEL = 20
@@ -322,7 +325,7 @@ async def ask_model(db: Session, llm: LLMService, settings, ctx: Context, histor
                     "specialist_catalog": specialist_catalog()}, text))],
             model=(settings.dispatcher_llm_model if settings.llm_provider == "xai" else settings.llm_model),
             max_tokens=900,
-            response_schema=DispatcherDecision.model_json_schema(),
+            response_schema=deepcopy(_DECISION_SCHEMA),
             metadata={"team_role": "dispatcher", "task_type": "dispatcher", "reasoning_effort": "low"},
         )
         reply = await asyncio.wait_for(llm.generate(request, on_observed=observed), timeout=min(12, DECISION_TIMEOUT_SECONDS) if recovery else DECISION_TIMEOUT_SECONDS)

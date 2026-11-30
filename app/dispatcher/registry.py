@@ -6,6 +6,8 @@ plus an executor in `executors.py`. Risk and cost live here, and the policy read
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
+import json
 from datetime import date
 from typing import Literal
 from uuid import UUID
@@ -858,12 +860,20 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
 )}
 
 
+@lru_cache(maxsize=1)
+def catalog_json_for_model() -> str:
+    """Static capability schemas: build once per process, not twice per request."""
+    entries = []
+    for c in CAPABILITIES.values():
+        schema = c.params.model_json_schema()
+        entries.append({"id": c.id, "title": c.title, "description": c.description,
+                        "params": schema.get("properties", {}), "required": schema.get("required", [])})
+    return json.dumps(entries, ensure_ascii=False)
+
+
 def catalog_for_model() -> list[dict]:
-    """The list sent to the model: ids, meaning and parameter shapes. No policy details."""
-    return [{"id": c.id, "title": c.title, "description": c.description,
-             "params": c.params.model_json_schema().get("properties", {}),
-             "required": c.params.model_json_schema().get("required", [])}
-            for c in CAPABILITIES.values()]
+    """Fresh caller-owned list from the cached immutable representation."""
+    return json.loads(catalog_json_for_model())
 
 
 # Navigation-only guidance; these are NOT callable actions. All targets are
@@ -895,3 +905,7 @@ PLATFORM_GUIDE = {
     "schedule": "Онлайн-запись: расписание клиентов и мастеров.",
     "admin": "Админка онлайн-записи; возможности зависят от роли пользователя.",
 }
+
+
+# Warm static schema metadata before serving any deadline-bound request.
+catalog_json_for_model()

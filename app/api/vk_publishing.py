@@ -9,7 +9,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -1115,6 +1115,43 @@ VK_INBOX_REFRESH_SCRIPT = r"""<script>
 </script>"""
 
 
+def _handoff_notice(inbox, db, product_id):
+    from app.vk_handoff import waiting_count
+    count = waiting_count(db, product_id)
+    return (f'<p><a class="btn secondary" href="{inbox}/handoff">Требуют участия администратора: '
+            f'<span id="vk-handoff-count" data-url="{inbox}/handoff/count" role="status">{count}</span></a></p>'
+            + """<script>(() => {
+              const count = document.getElementById("vk-handoff-count");
+              if (!count) return;
+              let busy = false;
+              const poll = async () => {
+                if (busy || document.hidden) return;
+                busy = true;
+                try {
+                  const r = await fetch(count.dataset.url, {credentials:"same-origin",cache:"no-store"});
+                  if (r.ok) {
+                    const data = await r.json();
+                    if (Number.isSafeInteger(data.waiting) && data.waiting >= 0)
+                      count.textContent = String(data.waiting);
+                  }
+                } catch (_) {} finally { busy = false; }
+              };
+              window.setInterval(poll, 10000);
+              document.addEventListener("visibilitychange", poll);
+            })();</script>""")
+
+
+@router.get("/studio/products/{product_id}/vk/inbox/handoff/count")
+def vk_handoff_count(product_id: UUID, request: Request,
+                     db: Session = Depends(get_db), settings=Depends(get_settings)):
+    from app.vk_handoff import waiting_count
+    _owner_product(db, product_id)
+    scope = getattr(request.state, "studio_product_ids", None)
+    if scope is not None and str(product_id) not in scope:
+        raise HTTPException(404, "Компания не найдена")
+    return JSONResponse({"waiting": waiting_count(db, product_id)}, headers={"Cache-Control":"private, no-store"})
+
+
 @router.get("/studio/products/{product_id}/vk/inbox/all", response_class=HTMLResponse)
 async def vk_combined_inbox_page(product_id: UUID, request: Request, group_offset: int = 0,
                                  unread: bool = False, db: Session = Depends(get_db),
@@ -1141,6 +1178,7 @@ async def vk_combined_inbox_page(product_id: UUID, request: Request, group_offse
             f'<a class="btn ghost" href="{inbox}">Выбрать сообщество</a> '
             f'<a class="btn ghost" href="{here}">Обновить</a>'
             f'<p class="sg-footnote">Последние {PAGE_SIZE} диалогов каждого сообщества в этой выборке. Сортировка по времени последнего сообщения. Для полной истории откройте конкретное сообщество.</p>')
+    body += _handoff_notice(inbox, db, product_id)
     if total_groups == 0:
         body += f'<p>Нет подключённых сообществ.</p><a class="btn primary" href="{base}">Подключить VK</a>'
     else:
@@ -1189,6 +1227,7 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
     from app.vk_callbacks import callback_state
     from app.vk_consultant import excerpt, DRAFT_KIND, MAX_CONTEXT
     from app.vk_auto_faq import policy, dialog_review
+    from app.vk_handoff import get_state
     product = _owner_product(db, product_id)
     scope = getattr(request.state, "studio_product_ids", None)
     if scope is not None and str(product_id) not in scope:
@@ -1200,12 +1239,15 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
     if connection_id and selected is None:
         raise HTTPException(404, "Сообщество не найдено")
     body = f'<section class="sg-surface"><h2>Сообщения клиентов</h2><p><a class="btn secondary" href="{inbox}/all">Все сообщества</a></p>'
+    body += _handoff_notice(inbox, db, product_id)
     notices = {"sent": "VK подтвердил отправку ответа.",
                "unknown": "Результат отправки неизвестен. Проверьте переписку, не отправляйте тот же ответ повторно.",
                "rejected": "Ответ не отправлен: проверьте доступ, актуальность диалога, каталога и свободных окон.",
                "events_ready": "VK подтвердил подписку на новые сообщения.",
                "events_unavailable": "VK пока не подтвердил события сообщений. Проверьте права и доступность Callback API.",
                "consultation_failed": "Не удалось подготовить черновик. Проверьте профиль бизнеса, настройки ИИ и актуальность диалога.",
+               "handoff_saved": "Режим обслуживания диалога изменён.",
+               "handoff_failed": "Режим не изменён. Обновите диалог и повторите действие.",
                "faq_saved": "Настройки автоответов сохранены.",
                "faq_failed": "Настройки не сохранены. Проверьте формат FAQ, права владельца и Callback API."}
     if result in notices:
@@ -1242,7 +1284,7 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
         if peer_id is not None:
             body += f'<p><a class="btn ghost" href="{here}">← Все диалоги</a></p>'
             review = dialog_review(db, settings, product_id, selected.id, peer_id)
-            if review in {"human_review", "delivery_unknown", "claimed"}:
+            if review in {"human_review", "delivery_unknown", "claimed"} and get_state(db, settings, product_id, selected.id, peer_id)["mode"] != "auto":
                 body += '<p role="status">Автоответ требует проверки администратором. Проверьте последнее сообщение и не повторяйте неизвестную отправку.</p>'
         body += '<p class="sg-footnote">Чтение непосредственно из VK, без сохранения переписки в ServGo и без отметки о прочтении. Пока только личные диалоги.</p>'
         try:
@@ -1269,6 +1311,21 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
             login = getattr(request.state, "studio_login", None)
             if peer_id is not None and login and offset == 0 and rows:
                 revision = history_revision(rows)
+                handoff = get_state(db, settings, product_id, selected.id, peer_id)
+                mode = handoff["mode"]
+                mode_label = {"auto": "Автоответы разрешены, если включены для сообщества", "waiting": "Ожидает администратора — ИИ на паузе", "manual": "Ручное обслуживание — ИИ на паузе"}[mode]
+                handoff_ticket = reply_ticket(settings, product_id, selected.id, peer_id, login,
+                    kind="vk_handoff", revision=revision, booking_receipt={"handoff_revision": handoff["revision"]})
+                body += (f'<section class="sg-surface"><h3>Режим обслуживания</h3><p role="status">{esc(mode_label)}</p>'
+                         f'<form method="post" action="{inbox}/handoff" class="sg-fields">'
+                         f'<input type="hidden" name="connection_id" value="{selected.id}">'
+                         f'<input type="hidden" name="peer_id" value="{peer_id}">'
+                         f'<input type="hidden" name="ticket" value="{esc(handoff_ticket)}">')
+                if mode != "manual":
+                    body += '<button class="btn primary" name="mode" value="manual" type="submit">Взять диалог в работу</button>'
+                if mode != "auto":
+                    body += '<button class="btn secondary" name="mode" value="auto" type="submit">Вернуть управление ИИ</button><p>ИИ обработает только новые сообщения. Прежние ответы не возобновляются.</p>'
+                body += '</form></section>'
                 ticket = reply_ticket(settings, product_id, selected.id, peer_id, login, revision=revision)
                 body += (f'<form class="sg-fields" method="post" action="{inbox}/reply">'
                          f'<input type="hidden" name="connection_id" value="{selected.id}">'
@@ -1329,6 +1386,80 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
                         subtitle="Входящие диалоги выбранного сообщества", body=body,
                         actions=f'<a class="btn ghost" href="{base}">← ВКонтакте</a>'),
                         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
+
+
+@router.get("/studio/products/{product_id}/vk/inbox/handoff", response_class=HTMLResponse)
+def vk_handoff_queue(product_id: UUID, request: Request, offset: int = 0,
+                     db: Session = Depends(get_db), settings=Depends(get_settings)):
+    from app.vk_handoff import queue_page
+    product = _owner_product(db, product_id)
+    scope = getattr(request.state, "studio_product_ids", None)
+    if scope is not None and str(product_id) not in scope:
+        raise HTTPException(404, "Компания не найдена")
+    inbox = f"/studio/products/{product_id}/vk/inbox"
+    try:
+        rows, more = queue_page(db, settings, product_id, offset=offset)
+    except ValueError:
+        raise HTTPException(422, "Некорректная страница") from None
+    body = '<section class="sg-surface"><h2>Диалоги администратора</h2><p>Автоответы в этих диалогах приостановлены. Очередь не зависит от отметки прочтения VK.</p>'
+    body += _handoff_notice(inbox, db, product_id)
+    body += f'<p><a class="btn ghost" href="{inbox}/handoff?offset={offset}">Обновить очередь</a></p>'
+    if not rows:
+        body += '<p>На этой странице нет активных передач.</p>'
+    for row in rows:
+        label = "Ожидает администратора" if row["mode"] == "waiting" else "В ручной работе"
+        body += (f'<article class="sg-surface"><h3>{esc(row["community"])} · клиент VK #{row["peer"]}</h3>'
+                 f'<p>{esc(label)}</p><a class="btn primary" href="{inbox}?connection_id={row["connection_id"]}&amp;peer_id={row["peer"]}">Открыть диалог</a></article>')
+    if offset:
+        body += f'<a class="btn secondary" href="{inbox}/handoff?offset={max(0,offset-25)}">Назад</a> '
+    if more and offset < 10000:
+        body += f'<a class="btn secondary" href="{inbox}/handoff?offset={offset+25}">Далее</a> '
+    body += f'<a class="btn ghost" href="{inbox}">Все сообщения</a></section>'
+    return HTMLResponse(studio_page_shell(product, active="channels", title="Диалоги администратора",
+                        subtitle="Ручное обслуживание", body=body),
+                        headers={"Cache-Control":"private, no-store", "Referrer-Policy":"no-referrer"})
+
+
+@router.post("/studio/products/{product_id}/vk/inbox/handoff")
+async def vk_change_handoff(product_id: UUID, request: Request,
+                            db: Session = Depends(get_db), settings=Depends(get_settings)):
+    from app.vk_inbox import lock_product, history, history_revision, _read_ticket
+    from app.vk_handoff import set_state
+    _owner_product(db, product_id)
+    scope = getattr(request.state, "studio_product_ids", None)
+    if scope is not None and str(product_id) not in scope:
+        raise HTTPException(404, "Компания не найдена")
+    fields = await _studio_form(request)
+    base = f"/studio/products/{product_id}/vk/inbox"
+    result = "handoff_failed"
+    try:
+        connection_id = UUID(fields.get("connection_id", ""))
+        peer = int(fields.get("peer_id", ""))
+        base += f"?connection_id={connection_id}&peer_id={peer}"
+        mode = fields.get("mode")
+        if mode not in {"manual", "auto"}:
+            raise ValueError("Invalid mode")
+        login = getattr(request.state, "studio_login", None)
+        _, _, revision, receipt = _read_ticket(settings, fields.get("ticket", ""), product_id,
+            connection_id, peer, login, kind="vk_handoff", with_receipt=True)
+        if not revision or not isinstance(receipt, dict) or not isinstance(receipt.get("handoff_revision"), str):
+            raise ValueError("Invalid ticket")
+        lock_product(db, product_id)
+        _, rows, _ = await history(db, settings, product_id, connection_id, peer)
+        if not rows or history_revision(rows) != revision:
+            raise ValueError("Диалог изменился")
+        floor = max((r["conversation_message_id"] for r in rows
+                     if type(r.get("conversation_message_id")) is int), default=0)
+        if floor <= 0:
+            raise ValueError("VK не подтвердил номер сообщения")
+        set_state(db, settings, product_id, connection_id, peer, mode, cmid=floor,
+            reason="manual_takeover" if mode == "manual" else "", expected=receipt["handoff_revision"])
+        db.commit()
+        result = "handoff_saved"
+    except (ValueError, LookupError, OSError, RuntimeError, TypeError, KeyError):
+        db.rollback()
+    return RedirectResponse(base + ("&" if "?" in base else "?") + "result=" + result, status_code=303,
+                            headers={"Cache-Control":"no-store", "Referrer-Policy":"no-referrer"})
 
 
 @router.get("/studio/products/{product_id}/vk/inbox/booking-options", response_class=HTMLResponse)
