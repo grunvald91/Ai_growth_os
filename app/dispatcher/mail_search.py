@@ -31,7 +31,8 @@ def _call(settings, user, route, *, payload=None, job_id=None, prefix=PATH, extr
     if job_id:
         query["job_id"] = job_id
     try:
-        with http_client(15.0) as client:
+        # Planning calls the model; the fast job/progress endpoints keep their short timeout.
+        with http_client(75.0 if route == "auto-plan" and prefix == PATH else 15.0) as client:
             url = settings.servgo_api_url.rstrip("/") + prefix + route
             headers = {"X-Studio-Key": key}
             if payload is None:
@@ -75,6 +76,8 @@ async def describe_start(ctx: Context, params: MailSearchParams):
         if not missing:
             return Outcome("Не удалось определить параметры поиска. Поиск не запущен.", ok=False)
         return Outcome("Уточните только: " + ", ".join(missing) + ". Поиск не запущен.", ok=False)
+    if data.get("status") == "model_unavailable":
+        return Outcome("ИИ не смог подготовить план. Поиск не запущен; можно повторить планирование или указать нишу и город.", ok=False)
     if data.get("status") == "provider_unavailable":
         return Outcome("Для этого плана нет доступного источника поиска. Поиск не запущен.", ok=False)
     raw_steps = data.get("steps")
@@ -83,10 +86,12 @@ async def describe_start(ctx: Context, params: MailSearchParams):
         return Outcome("Mail вернул некорректный план. Поиск не запущен.", ok=False)
     try:
         steps = [MailSearchLaunchParams.model_validate({k: v for k, v in row.items() if k != "why"})
-                 for row in raw_steps if isinstance(row, dict)]
+                 for row in raw_steps if isinstance(row, dict) and type(row.get("want")) is int]
         total = data.get("want")
         if (len(steps) != len(raw_steps) or type(total) is not int or not 1 <= total <= 25
                 or sum(step.want for step in steps) != total
+                or len({step.city.casefold() for step in steps}) != 1
+                or len({(step.niche.casefold(), step.city.casefold(), step.provider) for step in steps}) != len(steps)
                 or ("want" in values and total != values["want"])
                 or any(getattr(step, key) != values[key] for step in steps
                        for key in ("niche", "city", "provider") if key in values)):
