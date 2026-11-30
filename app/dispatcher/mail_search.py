@@ -83,8 +83,11 @@ async def describe_start(ctx: Context, params: MailSearchParams):
     if code != 200 or not isinstance(data, dict):
         return Outcome("Не удалось подтвердить состояние плана Mail. Проверьте этот же план; поиск не запущен.",
                        blocks=[_plan_chip(plan_id)], ok=False)
-    if data.get("plan_id") != plan_id or data.get("starts_search") is not False:
+    canonical_id = data.get("plan_id")
+    if (not _hex(canonical_id, 32) or data.get("request_id") != plan_id
+            or data.get("starts_search") is not False):
         return Outcome("Mail не подтвердил идентификатор сохранённого плана. Поиск не запущен.", ok=False)
+    plan_id = canonical_id
     request = data.get("request")
     try:
         if not isinstance(request, dict) or request.get("company_id", "") != "" or "plan_id" in request:
@@ -96,6 +99,10 @@ async def describe_start(ctx: Context, params: MailSearchParams):
         values = original
     except (ValueError, TypeError):
         return Outcome("Mail вернул несогласованные параметры плана. Поиск не запущен.", ok=False)
+    if "search_job_id" in data:
+        if data["search_job_id"] != plan_id or data.get("status") != "ready":
+            return Outcome("Mail вернул несогласованное состояние поиска.", ok=False)
+        return Outcome("По этому плану поиск уже создан. Новый поиск не запускаю.", blocks=[_refresh(plan_id)])
     if data.get("status") in ("queued", "running", "waiting_model"):
         status = data["status"]
         message = {"queued": "План поиска сохранён в очереди.", "running": "ИИ подготавливает сохранённый план.",
