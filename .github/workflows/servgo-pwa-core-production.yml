@@ -1,0 +1,66 @@
+name: ServGo PWA Core production dependency
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/servgo-pwa-core-production.yml'
+      - 'app/api/pwa_core.py'
+      - 'app/api/growth_live.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Confirm canonical public PWA runtime before Studio rollout
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          import urllib.request
+          from html.parser import HTMLParser
+
+          origin = "https://servgo.ru"
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+          def fetch(path, mime):
+              req = urllib.request.Request(origin + path, headers={"Cache-Control": "no-cache", "User-Agent": "ServGo-PWA-production-check/1"})
+              with opener.open(req, timeout=15) as response:
+                  assert response.status == 200 and response.url == origin + path, path
+                  assert response.headers.get_content_type() in mime, path + " unexpected MIME"
+                  body = response.read(2_000_001)
+                  assert 0 < len(body) <= 2_000_000, path + " unexpected size"
+                  return body
+
+          core = fetch("/pwa-core.js", {"application/javascript", "text/javascript", "application/x-javascript"})
+          for marker in (b"window.ServGoPWA", b"servgo-pwa-state", b"enableInstallPrompt", b"checkForUpdate"):
+              assert marker in core, "Missing shared lifecycle interface"
+          blob = hashlib.sha1(b"blob " + str(len(core)).encode() + b"\0" + core).hexdigest()
+          print("LIVE core Git blob:", blob, flush=True)
+          # Initial rollout version is pinned only until the first Studio release.
+          assert blob == "71f03eec0b976e511a334e354830cb26741d60d3", "Production core does not match merged BookingBot version"
+          manifest = json.loads(fetch("/manifest.webmanifest", {"application/manifest+json", "application/json"}))
+          assert all(manifest.get(k) == "/" for k in ("id", "scope", "start_url")), "Wrong canonical identity"
+          assert manifest.get("display") == "standalone"
+          worker = fetch("/sw.js", {"application/javascript", "text/javascript", "application/x-javascript"})
+          assert b"/pwa-core.js" in worker, "Worker missing public core"
+          class Shell(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.scripts = []
+                  self.manifests = []
+              def handle_starttag(self, tag, attrs):
+                  a = dict(attrs)
+                  if tag == "script":
+                      self.scripts.append(a.get("src"))
+                  if tag == "link" and a.get("rel") == "manifest":
+                      self.manifests.append(a.get("href"))
+          shell = Shell()
+          shell.feed(fetch("/", {"text/html"}).decode("utf-8"))
+          assert shell.scripts.count("/pwa-core.js") == 1
+          assert shell.manifests == ["/manifest.webmanifest"]
+          print("LIVE PWA CORE: canonical script, manifest, worker and CRM shell verified", flush=True)
+          PY

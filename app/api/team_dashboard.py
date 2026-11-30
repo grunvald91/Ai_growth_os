@@ -276,7 +276,7 @@ def _secure_response(content: str, media_type: str) -> Response:
     if media_type == "text/html":
         response.headers["Content-Security-Policy"] = (
             "default-src 'none'; script-src 'self'; style-src 'self'; "
-            "connect-src 'self'; img-src 'self' data:; "
+            "connect-src 'self'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; "
             "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
         )
     return response

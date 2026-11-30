@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.api.content_studio_auth import require_studio_auth, require_studio_csrf
+from app.api.pwa_core import attach_pwa_core, pwa_document_path
 from app.api.content_studio import MATERIAL_KINDS, _owner_product, _studio_form, studio_page_shell
 from app.db.session import get_db
 from app.core.config import get_settings
@@ -92,16 +93,24 @@ class GrowthDesignMiddleware(BaseHTTPMiddleware):
         # Canonical ServGo starts on v4, while an explicit Classic choice
         # and the old Growth domain both retain their existing behavior.
         new = preference == 'v4' or (preference not in {'v4', 'classic'} and canonical)
-        if eligible and request.method in {'GET', 'POST'}:
-            if response.status_code in {200, 409, 422} and 'text/html' in response.headers.get('content-type', ''):
+        # The standalone chat/team pages keep their own layout and security
+        # headers; only their exact successful document routes receive PWA metadata.
+        standalone_pwa = canonical and path in {'/studio/chat', '/studio/team'} and request.method == 'GET'
+        if (eligible and request.method in {'GET', 'POST'}) or standalone_pwa:
+            if (response.status_code in ({200} if standalone_pwa else {200, 409, 422})
+                    and 'text/html' in response.headers.get('content-type', '')
+                    and not response.headers.get('content-encoding')
+                    and not response.headers.get('content-disposition')):
                 body = b''.join([chunk async for chunk in response.body_iterator])
                 page = body.decode('utf-8')
-                if '</body>' in page:
-                    body = decorate(page, request, new).encode('utf-8')
+                if eligible and '</body>' in page:
+                    page = decorate(page, request, new)
+                page = attach_pwa_core(page, canonical=canonical and pwa_document_path(path))
+                body = page.encode('utf-8')
                 headers = dict(response.headers)
                 for stale in ('content-length', 'etag', 'last-modified'):
                     headers.pop(stale, None)
-                if new:
+                if new or standalone_pwa:
                     headers['cache-control'] = 'private, no-store'
                 else:
                     headers.setdefault('cache-control', 'no-store')
@@ -111,10 +120,10 @@ class GrowthDesignMiddleware(BaseHTTPMiddleware):
                 # Preserve multiple Set-Cookie headers set by the original handler.
                 response.raw_headers = [(k,v) for k,v in response.raw_headers if k != b'set-cookie'] + [
                     (k,v) for k,v in original.raw_headers if k == b'set-cookie']
-            if request.method == 'GET' and choice in {'v4', 'classic'} and response.status_code < 400:
+            if eligible and request.method == 'GET' and choice in {'v4', 'classic'} and response.status_code < 400:
                 response.set_cookie(COOKIE, choice, httponly=True, samesite='lax',
                                     secure=request.url.scheme == 'https', max_age=31536000)
-            if new and request.method == 'GET' and response.status_code == 200 and 'text/html' in response.headers.get('content-type', ''):
+            if eligible and new and request.method == 'GET' and response.status_code == 200 and 'text/html' in response.headers.get('content-type', ''):
                 company = re.match(r'^/studio/products/([0-9a-f-]{36})(?:/|$)', path, re.I)
                 if company:
                     response.set_cookie('studio_last_product', company[1], path='/studio',
