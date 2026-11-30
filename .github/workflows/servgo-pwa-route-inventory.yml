@@ -1,0 +1,25 @@
+name: ServGo PWA route inventory
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test inventory extraction
+        run: python scripts/ci/pwa_route_inventory.py --self-test
+      - name: Generate route inventory
+        run: python scripts/ci/pwa_route_inventory.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: servgo-pwa-route-inventory
+          path: artifacts/pwa-route-inventory.json
+          if-no-files-found: error
+          retention-days: 14
