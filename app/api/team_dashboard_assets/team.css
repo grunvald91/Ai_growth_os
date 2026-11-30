@@ -132,4 +132,4 @@ input::placeholder{color:var(--s-muted)}
 .budget input::placeholder{color:#d1e4fa}
 .primary{background:#0869e4;color:#fff}
 @media(min-width:1141px){.main{margin:0 auto}.top-settings{grid-template-columns:minmax(0,1fr) auto minmax(0,315px)}}
-@media(max-width:700px){.top-actions{background:var(--s-surface);border-color:var(--s-line-2)}.card-grid{grid-template-columns:minmax(0,1fr)}.stat strong{overflow-wrap:anywhere}.top-actions .button{white-space:normal}}
+@media(max-width:700px){.top-actions{position:fixed;background:var(--s-surface);border-color:var(--s-line-2)}.card-grid{grid-template-columns:minmax(0,1fr)}.stat strong{overflow-wrap:anywhere}.top-actions .button{white-space:normal}}
