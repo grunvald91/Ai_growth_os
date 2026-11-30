@@ -6,6 +6,53 @@ from app.dispatcher.outcome import Confirmation, Context, Outcome, links_block
 from app.dispatcher.seo_runs import _stamp
 from app.seo.article_retry import inspect_failed_article, retry_failed_article
 
+SEO_CONFIRM_ACTIONS = frozenset({"retry_seo_article", "cancel_seo_run", "retry_seo_run"})
+_SEO_CHOICES = SEO_CONFIRM_ACTIONS | {"show_seo_article", "show_seo_run"}
+_SEO_SOURCES = _SEO_CHOICES | {"show_seo_runs"}
+
+
+def seo_recovery_chip(capability, task_id):
+    """Persist a read-only recovery action before consuming the approval."""
+    try:
+        key = str(UUID(str(task_id)))
+    except (ValueError, TypeError):
+        return None
+    target = "show_seo_article" if capability == "retry_seo_article" else "show_seo_run"
+    return {"type": "chips", "items": [{"label": "Проверить результат SEO",
+        "capability": target, "params": {"task_id": key}}]}
+
+
+def recent_seo_choices(history):
+    """Only exact, displayed choices from this conversation; never confirmation params."""
+    result = []
+    for message in reversed(history):
+        if message.role != "assistant" or message.capability not in _SEO_SOURCES:
+            continue
+        choices = []
+        for block in message.blocks or []:
+            if block.get("type") != "chips":
+                continue
+            for chip in block.get("items", []):
+                action, raw = chip.get("capability"), chip.get("params")
+                if action not in _SEO_CHOICES or not isinstance(raw, dict) or set(raw) != {"task_id"}:
+                    continue
+                try:
+                    key = str(UUID(str(raw["task_id"])))
+                except (ValueError, TypeError):
+                    continue
+                choices.append({"action": action, "label": str(chip.get("label", ""))[:80],
+                                "params": {"task_id": key}})
+                if len(choices) >= 24:
+                    break
+            if len(choices) >= 24:
+                break
+        if choices:
+            result.append({"source": message.capability, "choices": choices})
+        if len(result) >= 3:
+            break
+    return result
+
+
 FAILURES = {"invalid_article_output": "Ошибка формата ответа ИИ",
             "timeout": "Истекло время ожидания", "production_failed": "Ошибка генерации"}
 
@@ -52,7 +99,7 @@ async def describe_retry(ctx: Context, params):
     try:
         task = inspect_failed_article(ctx.db, product_id=ctx.product.id, task_id=params.task_id)
         a = seo_article_detail(ctx.db, ctx.product.id, task.id)
-        if not a:
+        if not a or a["task_status"] != "failed" or a["article_id"] is not None:
             raise LookupError
     except (LookupError, ValueError):
         ctx.db.rollback()
@@ -60,7 +107,9 @@ async def describe_retry(ctx: Context, params):
                        ok=False, blocks=[_open_chip(params.task_id)])
     return Confirmation("Повторить генерацию этой SEO-статьи?",
         [str(a["title"])[:200], f"Задание №{task.id}",
-         "Исходный план и существующая дата сохраняются. Возможны платные обращения к ИИ.",
+         ("Исходный план и дата сохраняются: " + _stamp(a["scheduled_iso"])
+          + " (МСК)." if a["scheduled_iso"] else "Исходный план сохраняется; без даты задание станет доступно сразу."),
+         "Возможны платные обращения к ИИ.",
          "Новая статья или запуск всего завода не создаются."],
         {"task_id": str(task.id), "updated_at": task.updated_at.isoformat()},
         paid=True, confirm_label="Повторить статью")
