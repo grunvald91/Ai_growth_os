@@ -47,7 +47,8 @@ class OpenAICompatibleSTT:
     def __init__(self, *, api_key: str, model: str = "openai/whisper-large-v3",
                  base_url: str = "https://openrouter.ai/api/v1", timeout_seconds: float = 60.0,
                  proxy_url: str | None = None, send_prompt: bool = False,
-                 transport: httpx.AsyncBaseTransport | None = None) -> None:
+                 transport: httpx.AsyncBaseTransport | None = None,
+                 modern_openai: bool = False) -> None:
         if not api_key:
             raise ValueError("A speech recognition API key is required")
         self._api_key = api_key
@@ -58,6 +59,7 @@ class OpenAICompatibleSTT:
         # OpenRouter accepts the field in multipart requests but ignores it, so it is off by default.
         self._send_prompt = send_prompt
         self._transport = transport
+        self._modern_openai = modern_openai
 
     async def transcribe(self, audio: bytes, *, filename: str, content_type: str,
                          language: str = "ru", prompt: str | None = None) -> Transcript:
@@ -65,6 +67,8 @@ class OpenAICompatibleSTT:
             raise STTError("Запись больше 25 МБ: распознавание не принимает такие файлы")
         content_type = content_type.split(";", 1)[0].strip() or "application/octet-stream"
         data = {"model": self._model, "language": language, "temperature": "0"}
+        if self._modern_openai:
+            data = {"model": self._model, "languages[]": language}
         if prompt and self._send_prompt:
             data["prompt"] = prompt
         headers = {"Authorization": f"Bearer {self._api_key}"}
@@ -73,8 +77,9 @@ class OpenAICompatibleSTT:
                                      trust_env=False, follow_redirects=False) as client:
             response = None
             # Segments with confidence help to drop silence; a model that cannot return them gets a plain request.
-            for response_format in ("verbose_json", "json"):
-                response = await self._post_with_retries(client, headers, {**data, "response_format": response_format},
+            for response_format in (("json",) if self._modern_openai else ("verbose_json", "json")):
+                fields = data if self._modern_openai else {**data, "response_format": response_format}
+                response = await self._post_with_retries(client, headers, fields,
                                                          audio, filename, content_type)
                 if response.status_code != 400 or response_format == "json":
                     break
