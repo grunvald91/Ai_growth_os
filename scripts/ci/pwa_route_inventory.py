@@ -37,6 +37,69 @@ def head_fields(source):
 def literal(node):
     return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
 
+def static_path(node, constants):
+    value = literal(node)
+    if value is not None:
+        return value
+    if isinstance(node, ast.Name):
+        return constants.get(node.id)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = static_path(node.left, constants)
+        right = static_path(node.right, constants)
+        if left is not None and right is not None:
+            return left + right
+    return None
+
+def return_values(fn):
+    # Do not mistake returns in nested stream functions or callbacks for
+    # responses of the HTTP handler itself.
+    pending = list(fn.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            continue
+        if isinstance(node, ast.Return):
+            if node.value is not None:
+                yield node.value
+            continue
+        pending.extend(ast.iter_child_nodes(node))
+
+def response_evidence(fn, declared):
+    values = list(return_values(fn))
+    kinds = set()
+    for value in values:
+        if isinstance(value, (ast.Dict, ast.List, ast.DictComp, ast.ListComp)):
+            kinds.add("json")
+        elif isinstance(value, ast.Call):
+            called = value.func.id if isinstance(value.func, ast.Name) else name(value.func)
+            if called == "JSONResponse":
+                kinds.add("json")
+            elif called == "RedirectResponse":
+                kinds.add("redirect")
+            elif called in {"HTMLResponse", "TemplateResponse"}:
+                kinds.add("html")
+            elif called in {"FileResponse", "StreamingResponse", "Response", "PlainTextResponse"}:
+                media = next((literal(k.value) for k in value.keywords if k.arg == "media_type"), None)
+                if media == "text/event-stream":
+                    kinds.add("events")
+                elif media and (media.startswith(("image/", "audio/", "video/", "font/"))
+                                or media in {"text/css", "application/javascript", "application/pdf",
+                                             "application/zip", "application/octet-stream", "application/xml", "text/xml"}):
+                    kinds.add("resource")
+                else:
+                    kinds.add("unknown")
+            else:
+                kinds.add("unknown")
+        else:
+            kinds.add("unknown")
+    if declared.get("response_class", "").endswith("HTMLResponse"):
+        kinds.add("html")
+    if declared.get("response_class", "").endswith("JSONResponse"):
+        kinds.add("json")
+    if declared.get("response_model") not in {None, "None"}:
+        kinds.add("json-model")
+    return sorted(kinds)
+
 def name(node):
     return node.attr if isinstance(node, ast.Attribute) else ""
 
@@ -68,6 +131,20 @@ def entry(source, line, path, method, kind, **extra):
 def python_inventory(source, text):
     tree = ast.parse(text, filename=source)
     routes, wiring = [], []
+    # Only unique top-level string assignments; imported or reassigned values
+    # remain unresolved rather than evaluating application code.
+    constants = {}
+    assigned = set()
+    for node in tree.body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    if target.id not in assigned and literal(node.value) is not None:
+                        constants[target.id] = literal(node.value)
+                    else:
+                        constants.pop(target.id, None)
+                    assigned.add(target.id)
     for fn in ast.walk(tree):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
@@ -77,9 +154,9 @@ def python_inventory(source, text):
             method = name(dec.func)
             arg = dec.args[0] if dec.args else next(
                 (k.value for k in dec.keywords if k.arg == "path"), None)
-            path = literal(arg)
+            path = static_path(arg, constants)
             declared = {k.arg: render(k.value) for k in dec.keywords
-                        if k.arg in {"response_class", "methods", "include_in_schema"}}
+                        if k.arg in {"response_class", "response_model", "methods", "include_in_schema"}}
             body = ast.get_source_segment(text, fn) or ""
             evidence = " ".join(str(v) for v in declared.values()) + " " + body
             if path is None:
@@ -96,7 +173,8 @@ def python_inventory(source, text):
                 kind = "api_or_unknown"
             routes.append(entry(source, dec.lineno, path, method.upper(), kind,
                                 handler=fn.name, receiver=render(dec.func.value),
-                                expression=render(arg), declared=declared))
+                                expression=render(arg), declared=declared,
+                                response_evidence=response_evidence(fn, declared)))
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and name(node.func) in {
             "include_router", "mount", "add_api_route", "add_route", "add_websocket_route"
@@ -173,6 +251,9 @@ app.mount("/static", files)
 '''
     routes, wiring = python_inventory("app/api/demo.py", sample)
     assert [r["kind"] for r in routes] == ["html_candidate", "dynamic", "api_or_unknown", "non_navigation"]
+    assert routes[2]["response_evidence"] == ["json"]
+    assert static_path(ast.parse('BASE + "/x"', mode="eval").body, {"BASE": "/a"}) == "/a/x"
+    assert static_path(ast.parse('UNRESOLVED', mode="eval").body, {}) is None
     assert len(wiring) == 2 and 'prefix=' in wiring[0]["call"]
     assert routes[0]["policy"]["cache"] == "network-only"
     assert routes[1]["path"] is None
