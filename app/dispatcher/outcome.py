@@ -18,6 +18,8 @@ class Context:
     account: str
     studio_role: str | None = None
     servgo_user_id: int | None = None
+    # Server-only launch surface; None preserves the Studio dispatcher contract.
+    admin_schedule: dict | None = None
 
 
 @dataclass
