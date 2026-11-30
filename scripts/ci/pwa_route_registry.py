@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Build a reviewed-source registry from the P0 inventory, without importing apps."""
+import argparse
+import hashlib
+import json
+from collections import Counter
+from pathlib import Path
+
+MIRROR = "services/booking_bot/"
+TRANSITIONS = {"auth-transition", "oauth-transition", "legacy-redirect", "workspace-entry", "mail-entry"}
+OTHER = {"protected-resource", "not-found"}
+
+def key(source, path):
+    return (source, path)
+
+def classify(inventory, policy, root):
+    rules = {}
+    for rule in policy["rules"]:
+        k = key(rule["source"], rule["path"])
+        if k in rules:
+            raise ValueError(f"Duplicate review rule: {k}")
+        rules[k] = rule
+    matched, rows, mirror, unresolved = set(), [], [], []
+    for route in inventory["routes"]:
+        source, path = route["source"], route["path"]
+        mirrored = source.startswith(MIRROR)
+        canonical_source = source.removeprefix(MIRROR)
+        rule = rules.get(key(canonical_source, path))
+        # Never apply a screen rule to a write endpoint at the same path.
+        if route["method"] not in {"NAVIGATE", "GET", "HEAD", "API_ROUTE", "ROUTE"}:
+            rule = None
+        if rule is not None:
+            matched.add(key(canonical_source, path))
+            category = rule["category"]
+            state = "reviewed-source"
+            candidate = None if path == "*" else (
+                rule.get("prefix", "") + path if rule.get("prefix") or rule.get("url") == "declared" else None)
+            mode = "transition" if category in TRANSITIONS else (
+                "resource" if category in OTHER else "screen")
+            access = rule["access"]
+            offline = rule.get("offline", "network-only")
+            origin = rule.get("origin", "canonical-target")
+        elif route["kind"] == "non_navigation":
+            category, mode, state = "non-navigation", "non-navigation", "method-classified"
+            candidate, access, offline, origin = None, "review", "network-only", "unverified"
+        else:
+            # Unknown GET, static assets, HTML candidates and computed paths
+            # stay visible until a human confirms their response and access.
+            category, mode, state = "unresolved", "review", "unresolved"
+            candidate, access, offline, origin = None, "review", "network-only", "unverified"
+        item = {"source": source, "line": route["line"], "declared_path": path,
+                "method": route["method"], "kind": route["kind"],
+                "source_category": category, "navigation_kind": mode,
+                "classification": state, "candidate_url": candidate,
+                "origin_policy": origin, "access_policy": access,
+                "offline_policy": offline, "html_cache": "never-private",
+                "runtime_verified": False}
+        (mirror if mirrored else rows).append(item)
+        if state == "unresolved" and not mirrored:
+            unresolved.append(item)
+    # Fingerprints allow exact mirror-vs-canonical comparison outside this repo;
+    # neither same paths nor same route counts prove identical source bytes.
+    fingerprint = {}
+    for source in sorted({r["source"] for r in rows + mirror}
+                         | {t["source"] for t in inventory["templates"]}):
+        f = root / source
+        fingerprint[source] = hashlib.sha256(f.read_bytes()).hexdigest()
+    missing_react = [r for r in unresolved if r["method"] == "NAVIGATE"]
+    if missing_react:
+        raise ValueError("Unclassified React route(s): " + str([(r["source"], r["declared_path"]) for r in missing_react]))
+    # A policy is shared across two repos: absent rules for the other repo
+    # are expected; missing rules for a source present here are drift.
+    seen_sources = {r["source"].removeprefix(MIRROR) for r in rows + mirror}
+    stale = sorted(k for k in rules if k[0] in seen_sources and k not in matched)
+    return {"schema": 1, "source_only": True, "canonical_origin_target": "https://servgo.ru",
+            "counts": {"primary_declarations": len(rows), "mirror_declarations": len(mirror),
+                       "reviewed_screens": sum(r["navigation_kind"] == "screen" for r in rows),
+                       "reviewed_transitions": sum(r["navigation_kind"] == "transition" for r in rows),
+                       "reviewed_resources": sum(r["navigation_kind"] == "resource" for r in rows),
+                       "unresolved": len(unresolved),
+                       "non_navigation": sum(r["navigation_kind"] == "non-navigation" for r in rows),
+                       "unmatched_rules_for_present_sources": len(stale)},
+            "primary": rows, "mirror": mirror, "unresolved": unresolved,
+            "stale_rules": stale, "source_sha256": fingerprint,
+            "limitations": ["Candidate URL is not a verified public route.",
+                            "Mirror excluded from primary counts; compare fingerprints across repos.",
+                            "Review unresolved GET, router wiring, nginx and rendered response before release.",
+                            "No runtime verification and no changes to application behavior."]}
+
+def self_test():
+    from tempfile import TemporaryDirectory
+    with TemporaryDirectory() as d:
+        root = Path(d)
+        source = "web/frontend/src/App.tsx"
+        file = root / source
+        file.parent.mkdir(parents=True)
+        file.write_text("test")
+        mirror = root / (MIRROR + source)
+        mirror.parent.mkdir(parents=True)
+        mirror.write_text("different")
+        def route(s, method, kind):
+            return {"source": s, "path": "/x", "line": 1, "method": method, "kind": kind}
+        policy = {"rules": [{"source": source, "path": "/x", "category": "crm",
+                             "access": "role", "url": "declared"}]}
+        inv = {"routes": [route(source, "NAVIGATE", "react"), route(source, "POST", "non_navigation"),
+                          route(MIRROR + source, "NAVIGATE", "react")], "templates": []}
+        result = classify(inv, policy, root)
+        assert result["counts"]["primary_declarations"] == 2
+        assert result["counts"]["mirror_declarations"] == 1
+        assert result["counts"]["reviewed_screens"] == 1
+        assert result["primary"][1]["navigation_kind"] == "non-navigation"
+        assert result["source_sha256"][source] != result["source_sha256"][MIRROR + source]
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--root", type=Path, default=Path("."))
+    args = parser.parse_args()
+    self_test()
+    if args.self_test:
+        print("PWA registry self-test passed")
+        return
+    root = args.root.resolve()
+    inv = json.loads((root / "artifacts/pwa-route-inventory.json").read_text())
+    policy = json.loads((root / "docs/pwa-route-policy.json").read_text())
+    registry = classify(inv, policy, root)
+    (root / "artifacts/pwa-route-registry.json").write_text(
+        json.dumps(registry, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print("PWA registry counts:", json.dumps(registry["counts"], sort_keys=True))
+    print("PWA registry stale rules:", json.dumps(registry["stale_rules"], ensure_ascii=False))
+    print("PWA registry unresolved by source:", json.dumps(Counter(r["source"] for r in registry["unresolved"]), sort_keys=True))
+
+if __name__ == "__main__":
+    main()
