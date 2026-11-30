@@ -31,8 +31,10 @@ def _call(settings, user, route, *, payload=None, job_id=None, prefix=PATH, extr
     if job_id:
         query["job_id"] = job_id
     try:
-        # Planning calls the model; the fast job/progress endpoints keep their short timeout.
-        with http_client(75.0 if route == "auto-plan" and prefix == PATH else 15.0) as client:
+        # Planning reads the company profile and calls the model; start reads the
+        # profile and provider capabilities. Progress still has a short deadline.
+        timeout = {"auto-plan": 120.0, "start": 70.0}.get(route, 15.0) if prefix == PATH else 15.0
+        with http_client(timeout) as client:
             url = settings.servgo_api_url.rstrip("/") + prefix + route
             headers = {"X-Studio-Key": key}
             if payload is None:
