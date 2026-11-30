@@ -56,3 +56,19 @@ async def test_booking_confirmation_and_recovery(db,monkeypatch):
     ctx.studio_role="viewer"
     assert not (await booking_confirm.confirm_booking(ctx,card.params,"button")).ok
     assert len(calls)==3
+
+
+def test_linked_operator_booking_scope_uses_verified_servgo_actor(db):
+    p=Product(name="Salon",slug="booking-linked-operator")
+    db.add(p)
+    db.flush()
+    db.add(StudioBusinessLink(product_id=p.id,servgo_business_id=17))
+    db.commit()
+    ctx=Context(db=db,product=p,account="verified-operator",studio_role="administrator",
+                servgo_user_id=7,settings=Settings(_env_file=None,servgo_internal_key="k"*40))
+    assert booking_confirm._scope(ctx)==(7,17)
+    ctx.studio_role="viewer"
+    assert booking_confirm._scope(ctx) is None
+    ctx.studio_role="administrator"
+    ctx.servgo_user_id=None
+    assert booking_confirm._scope(ctx) is None

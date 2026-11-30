@@ -99,9 +99,9 @@ def _chip(label, params):
 
 
 async def find_booking_options(ctx: Context, params):
-    match=re.fullmatch(r"servgo:([1-9][0-9]{0,17})",ctx.account)
-    ids=linked_business_ids(ctx.db,ctx.product.id)
-    if not match or ctx.studio_role not in ("owner","co_owner","administrator") or len(ids)!=1:
+    from app.dispatcher.booking_confirm import _scope
+    scope=_scope(ctx)
+    if not scope:
         return Outcome("Для выбора записи нужен вход через ServGo и одна связанная организация.",
                        blocks=[links_block(ctx,"schedule")],ok=False)
     today=datetime.now(ZoneInfo("Europe/Moscow")).date()
@@ -112,7 +112,7 @@ async def find_booking_options(ctx: Context, params):
     if day:
         query["day"]=day.isoformat()
     try:
-        data = await read_booking_options(ctx.db, ctx.settings, ctx.product.id, ctx.account,
+        data = await read_booking_options(ctx.db, ctx.settings, ctx.product.id, f"servgo:{scope[0]}",
             service_id=params.service_id, resource_id=params.resource_id, day=day.isoformat() if day else None,
             service_query=params.service_query, resource_query=params.resource_query)
     except ValueError as exc:

@@ -399,6 +399,14 @@ class MovePublicationParams(PublicationParams):
     when: str = Field(min_length=10, max_length=25)
 
 
+class SeoRunsParams(_Params):
+    status: Literal["all","queued","running","waiting_approval","completed","failed","cancelled"] = "all"
+
+
+class SeoRunParams(_Params):
+    task_id: UUID
+
+
 class SeoFactoryParams(_Params):
     horizon_days: Literal[7, 30] = Field(
         default=7, description="Период SEO-контент-плана: 7 дней, или 30 дней, если владелец сказал «на месяц».")
@@ -680,6 +688,22 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
                "Проверить наличие настроек почты и агрегированные показатели всех почтовых кампаний "
                "по данным Mail, не содержимое писем, не подключение к SMTP/IMAP, не отправка.",
                ToolOperation.ANALYTICS, Cost.NONE, NoParams),
+    Capability("show_seo_runs", "Посмотреть запуски SEO-завода",
+               "Только чтение: последние запуски выбранной компании по статусу, семантика, план, число поставленных статей. "
+               "Не запускает работу, не проверяет HTTP или индексацию.",
+               ToolOperation.ANALYTICS, Cost.NONE, SeoRunsParams),
+    Capability("show_seo_run", "Посмотреть конкретный запуск SEO",
+               "Только чтение: точный task_id из списка, отчёт, связанные статьи, критик и подтверждение публикации в БД. "
+               "Не угадывай ID, не меняй задания.",
+               ToolOperation.ANALYTICS, Cost.NONE, SeoRunParams),
+    Capability("cancel_seo_run", "Подготовить отмену запуска SEO",
+               "Только конкретный queued запуск SEO, по точному task_id из списка или карточки. "
+               "Не отменяет работающие задания. Требует подтверждения.",
+               ToolOperation.GENERATE_DRAFT, Cost.NONE, SeoRunParams, always_confirm=True),
+    Capability("retry_seo_run", "Подготовить повтор запуска SEO",
+               "Только конкретный failed/cancelled запуск SEO по точному task_id. "
+               "Повторная очередь может вызвать платные обращения; требуется подтверждение.",
+               ToolOperation.GENERATE_DRAFT, Cost.PAID, SeoRunParams, always_confirm=True),
     Capability("show_seo_status", "Проверить состояние SEO-завода",
                "Только чтение: подключение, автоматический режим, ошибки SEO-генерации, "
                "расхождения публикаций, пропущенные сроки, готовый запас и ожидание модели "

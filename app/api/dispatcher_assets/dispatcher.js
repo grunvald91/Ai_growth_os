@@ -1478,7 +1478,9 @@
   }
 
   function renderConfirm(block) {
-    var card = el('div', 'dp-confirm' + (block.paid ? ' paid' : ''));
+    var bookingAction = ['Записать клиента','Перенести запись','Отменить запись','Изменить услугу'].includes(block.confirm_label);
+    var card = el('div', 'dp-confirm' + (block.paid ? ' paid' : '') + (bookingAction ? ' dp-booking-confirm' : ''));
+    if (bookingAction && block.confirm_label === 'Отменить запись') card.classList.add('dp-booking-cancel');
     card.appendChild(el('strong', 'dp-confirm-title', voiceHoldEnabled ? friendlyTitle(block.title) : block.title));
     if (block.paid) card.appendChild(el('span', 'dp-badge', 'Платно'));
     var details = el('div', block.editable ? 'dp-create-details' : 'dp-confirm-list');
@@ -1713,7 +1715,19 @@
 
   function renderHints() {
     chipsBox.textContent = '';
-    if (state.hints && state.hints.length) chipsBox.appendChild(renderChips(state.hints, sendChip));
+    var row = renderChips(state.hints || [], sendChip);
+    if (state.booking_ready && !root.classList.contains('sg-create-dispatch')) {
+      var booking = el('button','dp-chip dp-booking-entry','Записать клиента');
+      booking.type = 'button';
+      booking.addEventListener('click',function () {
+        if (busy) return;
+        if (!input.value.trim()) input.value = 'Найди клиента ';
+        grow(); input.focus();
+        input.setSelectionRange(input.value.length,input.value.length);
+      });
+      row.prepend(booking);
+    }
+    if (row.children.length) chipsBox.appendChild(row);
   }
 
   function toBottom() { feed.scrollTop = feed.scrollHeight; }
