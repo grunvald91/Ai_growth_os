@@ -73,6 +73,8 @@ async def show_seo_run(ctx: Context, params) -> Outcome:
         def publication(a):
             if a["publication_mismatch"]:
                 return "Расхождение записей"
+            if a["publication_hidden"]:
+                return "Скрыта (по БД)"
             return "Подтверждена в БД" if a["published_confirmed"] else "Не подтверждена"
         blocks.append({"type":"table","columns":["Статья","Статус задачи","Критик","Публикация"],
             "rows":[[str(a["title"])[:200],SEO_STATUS_NAMES.get(a["task_status"],"Неизвестно"),
