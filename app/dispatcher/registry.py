@@ -98,6 +98,13 @@ class MailPreparationProgressParams(MailPreparationParams):
 
 
 class MailSearchParams(_Params):
+    niche: str | None = Field(default=None, min_length=2, max_length=100)
+    city: str | None = Field(default=None, min_length=2, max_length=60)
+    want: int | None = Field(default=None, ge=1, le=25)
+    provider: Literal["exa", "2gis", "yandex"] | None = None
+
+
+class MailSearchLaunchParams(_Params):
     niche: str = Field(min_length=2, max_length=100)
     city: str = Field(min_length=2, max_length=60)
     want: int = Field(ge=1, le=25)
@@ -669,7 +676,8 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
                ToolOperation.ANALYTICS, Cost.NONE, MailPreparationProgressParams),
     Capability("start_mail_search", "Начать поиск для Mail",
                "Найти потенциальные организации для ServGo через выбранный Exa, 2ГИС или Яндекс. "
-               "Нужны ниша, город, источник и число подходящих организаций от 1 до 25. "
+               "Для «найди новых клиентов» передай только явно заданные параметры; остальные предложит Mail по профилю. "
+                "Автоплан показывает направления и пока запускает только первый шаг после подтверждения. "
                "Расходует квоту и может использовать ИИ; отдельное подтверждение обязательно. "
                "Не добавляет адресатов в кампанию, не генерирует и не отправляет письма.",
                ToolOperation.RESEARCH, Cost.PAID, MailSearchParams, always_confirm=True),
