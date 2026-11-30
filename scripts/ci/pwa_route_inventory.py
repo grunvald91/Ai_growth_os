@@ -128,6 +128,23 @@ def entry(source, line, path, method, kind, **extra):
     return {"source": source, "line": line, "path": path, "method": method,
             "kind": kind, "policy": policy(path or "", kind, source), **extra}
 
+def navigation_methods(method, declared):
+    if method in {"GET", "HEAD", "NAVIGATE"}:
+        return True
+    if method not in {"API_ROUTE", "ROUTE"}:
+        return False
+    # Explicit method sets only; do not assume computed method lists are GET.
+    if "methods" not in declared:
+        return None
+    try:
+        values = ast.literal_eval(declared["methods"])
+    except (ValueError, SyntaxError):
+        return None
+    if not isinstance(values, (list, tuple, set)) or not all(isinstance(v, str) for v in values):
+        return None
+    return bool({"GET", "HEAD"} & {v.upper() for v in values})
+
+
 def python_inventory(source, text):
     tree = ast.parse(text, filename=source)
     routes, wiring = [], []
@@ -159,10 +176,11 @@ def python_inventory(source, text):
                         if k.arg in {"response_class", "response_model", "methods", "include_in_schema"}}
             body = ast.get_source_segment(text, fn) or ""
             evidence = " ".join(str(v) for v in declared.values()) + " " + body
-            if path is None:
-                kind = "dynamic"
-            elif method not in {"get", "head", "api_route", "route"}:
+            nav = navigation_methods(method.upper(), declared)
+            if nav is False:
                 kind = "non_navigation"
+            elif path is None or nav is None:
+                kind = "dynamic"
             elif re.search(r"\b(?:HTMLResponse|TemplateResponse|render_template)\b", evidence):
                 kind = "html_candidate"
             elif "RedirectResponse" in evidence:
@@ -174,7 +192,8 @@ def python_inventory(source, text):
             routes.append(entry(source, dec.lineno, path, method.upper(), kind,
                                 handler=fn.name, receiver=render(dec.func.value),
                                 expression=render(arg), declared=declared,
-                                response_evidence=response_evidence(fn, declared)))
+                                response_evidence=response_evidence(fn, declared),
+                                navigation_method=nav))
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and name(node.func) in {
             "include_router", "mount", "add_api_route", "add_route", "add_websocket_route"
@@ -195,11 +214,17 @@ def react_inventory(source, text):
 
 def build(root):
     paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).decode().split("\0")
-    routes, templates, wiring, proxy = [], [], [], []
+    routes, templates, wiring, proxy, core_files = [], [], [], [], []
     for source in sorted(p for p in paths if p and p.startswith(SOURCES)):
         p = root / source
         if not p.is_file():
             raise ValueError(f"Tracked source unavailable: {source}")
+        if source.removeprefix("services/booking_bot/") in {
+            "web/frontend/public/manifest.webmanifest", "web/frontend/public/sw.js",
+            "web/frontend/src/main.tsx", "web/frontend/src/utils/offlineStore.ts",
+            "web/frontend/index.html",
+        }:
+            core_files.append(source)
         if p.suffix not in {".py", ".tsx", ".jsx", ".html", ".htm", ".conf", ".example", ".inc"}:
             continue
         text = p.read_text(encoding="utf-8")
@@ -231,7 +256,8 @@ def build(root):
             "counts": {"routes": len(routes), "templates": len(templates),
                        "wiring": len(wiring), "proxy_files": len(proxy),
                        "review_or_dynamic": sum(r["kind"] in {"api_or_unknown", "dynamic"} for r in routes)},
-            "routes": routes, "templates": templates, "wiring": wiring, "proxy": proxy}
+            "routes": routes, "templates": templates, "wiring": wiring, "proxy": proxy,
+            "core_files": core_files}
 
 def self_test():
     sample = '''@router.get("/studio", response_class=HTMLResponse)
@@ -252,6 +278,10 @@ app.mount("/static", files)
     routes, wiring = python_inventory("app/api/demo.py", sample)
     assert [r["kind"] for r in routes] == ["html_candidate", "dynamic", "api_or_unknown", "non_navigation"]
     assert routes[2]["response_evidence"] == ["json"]
+    assert navigation_methods("API_ROUTE", {"methods": "['POST']"}) is False
+    assert navigation_methods("API_ROUTE", {"methods": "['GET', 'POST']"}) is True
+    assert navigation_methods("API_ROUTE", {"methods": "METHODS"}) is None
+    assert navigation_methods("API_ROUTE", {}) is None
     assert static_path(ast.parse('BASE + "/x"', mode="eval").body, {"BASE": "/a"}) == "/a/x"
     assert static_path(ast.parse('UNRESOLVED', mode="eval").body, {}) is None
     assert len(wiring) == 2 and 'prefix=' in wiring[0]["call"]
