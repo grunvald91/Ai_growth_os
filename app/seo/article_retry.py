@@ -17,8 +17,15 @@ from app.workflows.article_contracts import ArticleProductionInput
 
 
 def retry_failed_article(db: Session, *, product_id: UUID, task_id: UUID,
-                         actor: str) -> Task:
-    return _retry(db, product_id=product_id, task_id=task_id, actor=actor, automatic=False)
+                         actor: str, expected_updated_at: str | None = None) -> Task:
+    return _retry(db, product_id=product_id, task_id=task_id, actor=actor, automatic=False,
+                  expected_updated_at=expected_updated_at)
+
+
+def inspect_failed_article(db: Session, *, product_id: UUID, task_id: UUID) -> Task:
+    """Read-only preview of the manual retry gates, not automatic-recovery eligibility."""
+    return _retry(db, product_id=product_id, task_id=task_id, actor="preview",
+                  automatic=False, inspect_only=True)
 
 
 AUTO_RECOVERY = "seo_article_auto_recovery"
@@ -45,7 +52,8 @@ def recovery_blocker(db: Session, *, product_id: UUID, task_id: UUID) -> str | N
 
 
 def _retry(db: Session, *, product_id: UUID, task_id: UUID, actor: str,
-           automatic: bool, inspect_only: bool = False) -> Task:
+           automatic: bool, inspect_only: bool = False,
+           expected_updated_at: str | None = None) -> Task:
     # The same company lock serializes this operator action with SEO opt-out.
     product_query = select(Product.id).where(Product.id == product_id)
     if db.scalar(product_query if inspect_only else product_query.with_for_update()) is None:
@@ -58,9 +66,12 @@ def _retry(db: Session, *, product_id: UUID, task_id: UUID, actor: str,
         Task.assigned_agent == "content_factory",
         Task.title.like(f"{SEO_TASK_PREFIX}%"),
     )
-    task = db.scalar(task_query if inspect_only else task_query.with_for_update())
+    task = db.scalar((task_query if inspect_only else task_query.with_for_update())
+                     .execution_options(populate_existing=True))
     if task is None:
         raise LookupError("Задание SEO-статьи не найдено")
+    if expected_updated_at is not None and task.updated_at.isoformat() != expected_updated_at:
+        raise RecoveryBlocked("stale_card", "Задание изменилось. Проверьте его снова")
     if task.status != TaskStatus.FAILED:
         raise RecoveryBlocked("not_failed", "Повторить можно только статью со статусом ошибки")
     parts = task.title.split(":", 2)
@@ -97,6 +108,9 @@ def _retry(db: Session, *, product_id: UUID, task_id: UUID, actor: str,
     ).limit(1))
     if article is not None:
         raise RecoveryBlocked("article_exists", "Для этого задания уже существует статья; проверьте её статус")
+    if db.scalar(select(exists().where(
+            AgentRun.task_id == task.id, AgentRun.status == "running"))):
+        raise RecoveryBlocked("agent_still_running", "Исполнитель статьи ещё работает")
     if automatic:
         from app.seo.failure_guard import paused_products
         from app.seo.failure_report import safe_error
@@ -137,10 +151,6 @@ def _retry(db: Session, *, product_id: UUID, task_id: UUID, actor: str,
         if (latest is None or latest.status not in {"failed", "completed"}
                 or latest.finished_at is None or not eligible):
             raise RecoveryBlocked("failure_evidence_not_eligible", "Failure is not eligible for automatic schema recovery")
-        if db.scalar(select(exists().where(
-            AgentRun.task_id == task.id, AgentRun.status == "running"
-        ))):
-            raise RecoveryBlocked("agent_still_running", "An agent is still running")
     if inspect_only:
         return task
     # Requeued tasks are subject to the usual per-company daily limits,
