@@ -347,6 +347,8 @@ async def test_vk_consultation_uses_reviewed_context_and_never_sends(db, tmp_pat
             assert "только черновик" in request.system_prompt
             payload = json.loads(request.messages[0].content)
             assert payload["facts"][0]["id"] == "price"
+            assert payload["booking_catalog"]["status"] == "not_linked"
+            assert "организация работает без BookingBot" in request.system_prompt
             assert "customer@example.com" not in request.messages[0].content
             assert "+7 999 123 45 67" not in request.messages[0].content
             assert "key-123" not in request.messages[0].content
@@ -936,3 +938,73 @@ async def test_vk_booking_journey_from_inbox_to_consented_status(db, tmp_path, m
     assert len(sent) == 2
     assert vs.dialog_statuses(db, settings, product.id, channel.id, 42)[0]["delivery"] == "sent"
     assert not vs.dialog_statuses(db, settings, product.id, channel.id, 43)
+
+
+@pytest.mark.asyncio
+async def test_vk_standalone_studio_faq_owner_and_revocation(db, tmp_path, monkeypatch):
+    from app import vk_auto_faq as af, vk_callbacks as cb
+    from app.sso.models import StudioAccountProduct, StudioBusinessLink
+    settings = Settings(products_root=tmp_path)
+    product = company(db, "vk-standalone-faq")
+    other = company(db, "vk-standalone-other")
+    channel = connect_community(db, settings, product.id, "123", "key-123")
+    db.add(StudioAccountProduct(servgo_user_id=7, product_id=product.id))
+    db.add(StudioAccountProduct(servgo_user_id=8, product_id=other.id))
+    db.commit()
+    cb._save(settings, channel, {"messages_ready": True, "group_id": "123", "secret": "secret"})
+    active = {7, 8}
+    monkeypatch.setattr(af.access, "servgo_account_active", lambda settings, uid: uid in active)
+    def no_booking(*args, **kwargs):
+        raise AssertionError("Standalone FAQ must not check BookingBot roles")
+    monkeypatch.setattr(af.access, "servgo_role", no_booking)
+    for login in ("servgo:8", "legacy-owner"):
+        with pytest.raises(ValueError):
+            await af.configure(db, settings, product.id, channel.id, login,
+                enabled=True, ai=False, raw="Есть парковка? | Да, есть парковка.")
+    await af.configure(db, settings, product.id, channel.id, "servgo:7",
+        enabled=True, ai=False, raw="Есть парковка? | Да, есть парковка.")
+    policy = af.policy(settings, channel)
+    assert policy["enabled"] and policy["business_id"] is None
+    route = {"connection": str(channel.id), "peer": 42, "cmid": 1,
+             "revision": policy["revision"], "handoff_revision": ""}
+    assert await af.live_policy(db, settings, product.id, route) == policy
+    active.remove(7)
+    assert await af.live_policy(db, settings, product.id, route) is None
+    active.add(7)
+    db.add(StudioBusinessLink(product_id=product.id, servgo_business_id=17))
+    db.commit()
+    assert await af.live_policy(db, settings, product.id, route) is None
+    link = db.scalar(__import__("sqlalchemy").select(StudioBusinessLink).where(
+        StudioBusinessLink.product_id == product.id))
+    db.delete(link)
+    db.delete(db.get(StudioAccountProduct, (7, product.id)))
+    db.commit()
+    assert await af.live_policy(db, settings, product.id, route) is None
+
+
+@pytest.mark.asyncio
+async def test_vk_standalone_inbox_hides_booking_actions(db, tmp_path, monkeypatch):
+    from app.api import vk_publishing as view
+    from app.dispatcher import booking_options as bo
+    settings = Settings(products_root=tmp_path)
+    product = company(db, "vk-standalone-inbox")
+    channel = connect_community(db, settings, product.id, "123", "key-123")
+    original = vk_inbox.history
+    async def history(*args, **kwargs):
+        return await original(*args, **kwargs, adapter=API())
+    async def no_booking(*args, **kwargs):
+        raise AssertionError("Studio-only workspace must not query BookingBot")
+    monkeypatch.setattr(vk_inbox, "history", history)
+    monkeypatch.setattr(bo, "read_booking_options", no_booking)
+    request = SimpleNamespace(state=SimpleNamespace(studio_product_ids=[str(product.id)],
+        studio_login="servgo:7", studio_sso_role="owner"))
+    response = await view.vk_inbox_page(product.id, request, connection_id=channel.id,
+        peer_id=42, booking_service_id=21, booking_day="2026-12-01",
+        db=db, settings=settings)
+    markup = response.body.decode()
+    assert "Подготовить ответ с ИИ" in markup
+    assert "Подобрать услугу, мастера и время" not in markup
+    assert 'name="booking_service_id"' not in markup
+    response = await view.vk_inbox_booking_options(product.id, request, channel.id, 42,
+        db=db, settings=settings)
+    assert "Организация работает без BookingBot" in response.body.decode()
