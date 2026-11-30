@@ -31,7 +31,7 @@ from app.dispatcher.policy import Cost, Verdict, verdict
 from app.dispatcher.readers import snapshot
 from app.dispatcher.seo_articles import SEO_CONFIRM_ACTIONS, recent_seo_choices, seo_recovery_chip
 from app.dispatcher.registry import CAPABILITIES
-from app.dispatcher.admin_surface import BOOKING_CAPABILITIES, booking_model_context, restrict_decision, scoped_blocks
+from app.dispatcher.admin_surface import BOOKING_CAPABILITIES, booking_model_context, booking_user_message, restrict_decision, scoped_blocks
 from app.llm.costing import usage_cost_details
 from app.llm.lenient import relax
 from app.llm.schemas import LLMMessage, LLMRequest
@@ -317,7 +317,7 @@ async def ask_model(db: Session, llm: LLMService, settings, ctx: Context, histor
                 "Заново сопоставь исходную цель с разрешённым каталогом. Выбери точное действие с реальными параметрами, "
                 "либо предложи ближайшее доступное действие с пояснением, либо задай один предметный вопрос. "
                 "Не повторяй отказ автоматически. Не выдумывай возможностей и не обходи подтверждения." if recovery else ""),
-            messages=[*turns, LLMMessage(role="user", content=build_user_message(surface_context if surface_context is not None else {**snapshot(ctx.db, ctx.product),
+            messages=[*turns, LLMMessage(role="user", content=(booking_user_message(surface_context, text) if surface_context is not None else build_user_message({**snapshot(ctx.db, ctx.product),
                     "pending_creation_cards": pending_creation_cards(history),
                     "pending_booking_cards": pending_booking_cards(history),
                     "recent_booking_choices": recent_booking_choices(history),
@@ -325,7 +325,7 @@ async def ask_model(db: Session, llm: LLMService, settings, ctx: Context, histor
                     "pending_video_forms": pending_video_forms(history),
                     "pending_read_forms": pending_read_forms(history),
                     "pending_prepare_forms": pending_prepare_forms(history),
-                    "specialist_catalog": specialist_catalog()}, text))],
+                    "specialist_catalog": specialist_catalog()}, text)))],
             model=(settings.dispatcher_llm_model if settings.llm_provider == "xai" else settings.llm_model),
             max_tokens=900,
             response_schema=deepcopy(_DECISION_SCHEMA),
