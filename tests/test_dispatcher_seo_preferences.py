@@ -65,3 +65,34 @@ async def test_metrics_unknown_not_zero_and_period(db, monkeypatch):
     rows = result.blocks[0]["rows"]
     assert rows[0][-2:] == ["0", "12"]
     assert rows[1][1] == "14" and rows[1][-2:] == ["Нет данных", "Нет данных"]
+
+
+@pytest.mark.asyncio
+async def test_seo_readonly_chain_never_mutates(db, monkeypatch):
+    from app.dispatcher.decision import PlannedStep
+    from app.dispatcher.investigation import read_params, run_investigation, NextRead
+    from app.dispatcher.blocks import clean_blocks
+    p = Product(name="Chain", slug="seo-dispatcher-chain")
+    db.add(p)
+    db.commit()
+    ctx = Context(db=db, product=p, settings=Settings(_env_file=None), account="owner", studio_role="owner")
+    steps = [PlannedStep(capability="show_seo_status"), PlannedStep(capability="show_seo_preferences"),
+             PlannedStep(capability="show_seo_runs")]
+    result = await service.run_readonly_plan(ctx, steps)
+    assert result.ok and clean_blocks(result.blocks)
+    assert [s["status"] for s in result.blocks[0]["steps"]] == ["no_data", "completed", "no_data"]
+    mutation = PlannedStep(capability="change_seo_preferences", params={"publications_per_day": "5"})
+    rejected = await service.run_readonly_plan(ctx, [steps[0], mutation])
+    assert not rejected.ok and not rejected.blocks
+    with pytest.raises(ValueError):
+        read_params(mutation)
+    with pytest.raises(ValueError):
+        read_params(PlannedStep(capability="show_seo_metrics"))
+    async def next_read(observations):
+        if len(observations) == 1:
+            return NextRead(next_step=steps[1])
+        return NextRead(conclusion="Настройки прочитаны; SEO выключен.")
+    investigation = await run_investigation(ctx, steps[0], act=service.act, next_read=next_read)
+    assert investigation.ok
+    assert db.get(SeoFactoryActivation, p.id) is None
+    assert not list(db.scalars(select(Task).where(Task.product_id == p.id)))
