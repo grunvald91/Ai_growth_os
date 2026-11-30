@@ -207,6 +207,7 @@ def duplicate_page_problems(db: Session, row: Artifact, article: ArticleArtifact
     published = db.scalars(
         select(Artifact).join(Publication, Publication.artifact_id == Artifact.id).where(
             Publication.product_id == row.product_id,
+            Artifact.product_id == row.product_id,
             Publication.channel == CHANNEL,
             Publication.status == "published",
             Artifact.kind == "article",
