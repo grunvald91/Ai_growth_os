@@ -8,10 +8,12 @@ from pathlib import Path
 
 MIRROR = "services/booking_bot/"
 TRANSITIONS = {"auth-transition", "oauth-transition", "legacy-redirect", "workspace-entry", "mail-entry"}
-OTHER = {"protected-resource", "not-found"}
+OTHER = {"protected-resource", "network-resource"}
+DATA = {"data-api", "event-stream", "webhook"}
 
-def key(source, path):
-    return (source, path)
+def key(source, path, expression=None):
+    # Computed paths are keyed by exact decorator expression, not a shared null.
+    return (source, path if path is not None else "EXPR:" + str(expression))
 
 def evidence_category(route):
     # This is a conservative source-only suggestion, not proof of MIME or
@@ -34,7 +36,7 @@ def evidence_category(route):
 def classify(inventory, policy, root):
     rules = {}
     for rule in policy["rules"]:
-        k = key(rule["source"], rule["path"])
+        k = key(rule["source"], rule["path"], rule.get("expression"))
         if k in rules:
             raise ValueError(f"Duplicate review rule: {k}")
         rules[k] = rule
@@ -43,18 +45,19 @@ def classify(inventory, policy, root):
         source, path = route["source"], route["path"]
         mirrored = source.startswith(MIRROR)
         canonical_source = source.removeprefix(MIRROR)
-        rule = rules.get(key(canonical_source, path))
+        rule = rules.get(key(canonical_source, path, route.get("expression")))
         # Never apply a screen rule to a write endpoint at the same path.
         if route["method"] not in {"NAVIGATE", "GET", "HEAD", "API_ROUTE", "ROUTE"}:
             rule = None
         if rule is not None:
-            matched.add(key(canonical_source, path))
+            matched.add(key(canonical_source, path, route.get("expression")))
             category = rule["category"]
             state = "reviewed-source"
-            candidate = None if path == "*" else (
-                rule.get("prefix", "") + path if rule.get("prefix") or rule.get("url") == "declared" else None)
+            candidate = rule.get("candidate_path") if path is None else (None if path == "*" else (
+                rule.get("prefix", "") + path if rule.get("prefix") or rule.get("url") == "declared" else None))
             mode = "transition" if category in TRANSITIONS else (
-                "resource" if category in OTHER else "screen")
+                "resource" if category in OTHER else ("data" if category in DATA else
+                ("special" if category in {"development-preview", "not-found"} else "screen")))
             access = rule["access"]
             offline = rule.get("offline", "network-only")
             origin = rule.get("origin", "canonical-target")
@@ -101,7 +104,10 @@ def classify(inventory, policy, root):
             "counts": {"primary_declarations": len(rows), "mirror_declarations": len(mirror),
                        "reviewed_screens": sum(r["navigation_kind"] == "screen" for r in rows),
                        "reviewed_transitions": sum(r["navigation_kind"] == "transition" for r in rows),
-                       "reviewed_resources": sum(r["navigation_kind"] == "resource" for r in rows),
+                       "reviewed_resources": sum(r["navigation_kind"] == "resource" and r["classification"] == "reviewed-source" for r in rows),
+                       "resources_total": sum(r["navigation_kind"] == "resource" for r in rows),
+                       "data_routes": sum(r["navigation_kind"] == "data" for r in rows),
+                       "special_routes": sum(r["navigation_kind"] == "special" for r in rows),
                        "unresolved": len(unresolved),
                        "evidence_classified": sum(r["classification"] == "source-evidence" for r in rows),
                        "non_navigation": sum(r["navigation_kind"] == "non-navigation" for r in rows),
@@ -117,6 +123,8 @@ def self_test():
     assert evidence_category({"method": "GET", "path": "/x", "kind": "api_or_unknown", "response_evidence": ["json-model", "unknown"]}) == "data-api"
     assert evidence_category({"method": "GET", "path": "/x", "kind": "html_candidate", "response_evidence": ["json-model"]}) is None
     assert evidence_category({"method": "GET", "path": "/x", "kind": "api_or_unknown", "response_evidence": ["json", "unknown"]}) is None
+    assert key("a", None, "A") != key("a", None, "B")
+    assert key("a", "/x", "A") == key("a", "/x", "B")
     from tempfile import TemporaryDirectory
     with TemporaryDirectory() as d:
         root = Path(d)
