@@ -10,6 +10,12 @@ MIRROR = "services/booking_bot/"
 TRANSITIONS = {"auth-transition", "oauth-transition", "legacy-redirect", "workspace-entry", "mail-entry"}
 OTHER = {"protected-resource", "network-resource"}
 DATA = {"data-api", "event-stream", "webhook"}
+SCREENS = {"account", "agent-settings", "ai-chat", "brand", "campaign", "client-account",
+           "client-public", "client-token", "comments", "company", "crm", "intelligence",
+           "mail", "public-seo", "public-token", "seo", "studio-content", "studio-entry",
+           "team", "video", "vk"}
+SPECIAL = {"development-preview", "not-found"}
+OFFLINE_ALLOWED = {"/my", "/master", "/admin/schedule"}
 
 def key(source, path, expression=None):
     # Computed paths are keyed by exact decorator expression, not a shared null.
@@ -39,18 +45,28 @@ def classify(inventory, policy, root):
         k = key(rule["source"], rule["path"], rule.get("expression"))
         if k in rules:
             raise ValueError(f"Duplicate review rule: {k}")
+        if rule["category"] not in TRANSITIONS | OTHER | DATA | SCREENS | SPECIAL:
+            raise ValueError(f"Unknown policy category: {k}")
+        offline = rule.get("offline", "network-only")
+        if offline not in {"network-only", "approved-booking-snapshots"}:
+            raise ValueError(f"Unknown offline policy: {k}")
+        if offline == "approved-booking-snapshots" and (
+            rule["source"] != "web/frontend/src/App.tsx" or rule["path"] not in OFFLINE_ALLOWED
+        ):
+            raise ValueError(f"Offline policy outside approved booking screens: {k}")
         rules[k] = rule
-    matched, rows, mirror, unresolved = set(), [], [], []
+    matched, mirror_matched, rows, mirror, unresolved = set(), set(), [], [], []
     for route in inventory["routes"]:
         source, path = route["source"], route["path"]
         mirrored = source.startswith(MIRROR)
         canonical_source = source.removeprefix(MIRROR)
         rule = rules.get(key(canonical_source, path, route.get("expression")))
         # Never apply a screen rule to a write endpoint at the same path.
-        if route["method"] not in {"NAVIGATE", "GET", "HEAD", "API_ROUTE", "ROUTE"}:
+        if not (route["method"] in {"NAVIGATE", "GET", "HEAD"}
+                or route.get("navigation_method") is True):
             rule = None
         if rule is not None:
-            matched.add(key(canonical_source, path, route.get("expression")))
+            (mirror_matched if mirrored else matched).add(key(canonical_source, path, route.get("expression")))
             category = rule["category"]
             state = "reviewed-source"
             candidate = rule.get("candidate_path") if path is None else (None if path == "*" else (
@@ -90,7 +106,8 @@ def classify(inventory, policy, root):
     # neither same paths nor same route counts prove identical source bytes.
     fingerprint = {}
     for source in sorted({r["source"] for r in rows + mirror}
-                         | {t["source"] for t in inventory["templates"]}):
+                         | {t["source"] for t in inventory["templates"]}
+                         | set(inventory.get("core_files", []))):
         f = root / source
         fingerprint[source] = hashlib.sha256(f.read_bytes()).hexdigest()
     missing_react = [r for r in unresolved if r["method"] == "NAVIGATE"]
@@ -98,8 +115,11 @@ def classify(inventory, policy, root):
         raise ValueError("Unclassified React route(s): " + str([(r["source"], r["declared_path"]) for r in missing_react]))
     # A policy is shared across two repos: absent rules for the other repo
     # are expected; missing rules for a source present here are drift.
-    seen_sources = {r["source"].removeprefix(MIRROR) for r in rows + mirror}
+    seen_sources = {r["source"] for r in rows}
+    mirror_sources = {r["source"].removeprefix(MIRROR) for r in mirror}
     stale = sorted(k for k in rules if k[0] in seen_sources and k not in matched)
+    mirror_stale = sorted(k for k in rules if k[0] in mirror_sources and k not in mirror_matched)
+    mirror_unresolved = [r for r in mirror if r["classification"] == "unresolved"]
     return {"schema": 1, "source_only": True, "canonical_origin_target": "https://servgo.ru",
             "counts": {"primary_declarations": len(rows), "mirror_declarations": len(mirror),
                        "reviewed_screens": sum(r["navigation_kind"] == "screen" for r in rows),
@@ -111,9 +131,12 @@ def classify(inventory, policy, root):
                        "unresolved": len(unresolved),
                        "evidence_classified": sum(r["classification"] == "source-evidence" for r in rows),
                        "non_navigation": sum(r["navigation_kind"] == "non-navigation" for r in rows),
-                       "unmatched_rules_for_present_sources": len(stale)},
+                       "unmatched_rules_for_present_sources": len(stale),
+                       "mirror_unmatched_rules": len(mirror_stale),
+                       "mirror_unresolved": len(mirror_unresolved)},
             "primary": rows, "mirror": mirror, "unresolved": unresolved,
-            "stale_rules": stale, "source_sha256": fingerprint,
+            "stale_rules": stale, "mirror_stale_rules": mirror_stale,
+            "mirror_unresolved": mirror_unresolved, "source_sha256": fingerprint,
             "limitations": ["Candidate URL is not a verified public route.",
                             "Mirror excluded from primary counts; compare fingerprints across repos.",
                             "Review unresolved GET, router wiring, nginx and rendered response before release.",
@@ -147,11 +170,17 @@ def self_test():
         assert result["counts"]["reviewed_screens"] == 1
         assert result["primary"][1]["navigation_kind"] == "non-navigation"
         assert result["source_sha256"][source] != result["source_sha256"][MIRROR + source]
+        assert not result["stale_rules"] and not result["mirror_stale_rules"]
+        # A mirror match cannot hide a removed canonical declaration.
+        inv["routes"] = [route(source, "POST", "non_navigation"), route(MIRROR + source, "NAVIGATE", "react")]
+        result = classify(inv, policy, root)
+        assert result["stale_rules"] == [(source, "/x")] and not result["mirror_stale_rules"]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--root", type=Path, default=Path("."))
+    parser.add_argument("--strict", action="store_true", help="Fail on primary unresolved routes or stale rules")
     args = parser.parse_args()
     self_test()
     if args.self_test:
@@ -169,6 +198,9 @@ def main():
               ("source", "declared_path", "method", "handler", "expression", "kind", "response_evidence")}, ensure_ascii=False))
     print("PWA registry stale rules:", json.dumps(registry["stale_rules"], ensure_ascii=False))
     print("PWA registry unresolved by source:", json.dumps(Counter(r["source"] for r in registry["unresolved"]), sort_keys=True))
+    print("PWA mirror stale rules:", json.dumps(registry["mirror_stale_rules"], ensure_ascii=False))
+    if args.strict and (registry["unresolved"] or registry["stale_rules"]):
+        raise SystemExit("Primary route registry requires review; see artifact")
 
 if __name__ == "__main__":
     main()
