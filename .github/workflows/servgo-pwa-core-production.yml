@@ -40,13 +40,17 @@ jobs:
               assert marker in core, "Missing shared lifecycle interface"
           blob = hashlib.sha1(b"blob " + str(len(core)).encode() + b"\0" + core).hexdigest()
           print("LIVE core Git blob:", blob, flush=True)
-          # Initial rollout version is pinned only until the first Studio release.
-          assert blob == "71f03eec0b976e511a334e354830cb26741d60d3", "Production core does not match merged BookingBot version"
+          # After the first Studio rollout, compatible BookingBot versions are allowed.
+          # Keep the fingerprint for audit; the runtime contract and root identity are the gate.
+          assert all(marker in core for marker in (b"state", b"install", b"register")), "Missing lifecycle methods"
           manifest = json.loads(fetch("/manifest.webmanifest", {"application/manifest+json", "application/json"}))
           assert all(manifest.get(k) == "/" for k in ("id", "scope", "start_url")), "Wrong canonical identity"
           assert manifest.get("display") == "standalone"
           worker = fetch("/sw.js", {"application/javascript", "text/javascript", "application/x-javascript"})
           assert b"/pwa-core.js" in worker, "Worker missing public core"
+          if b"openSettings" in core:
+              css = fetch("/pwa-controls.css", {"text/css"})
+              assert b".sg-pwa-panel" in css and b"/pwa-controls.css" in worker, "Shared controls assets incomplete"
           class Shell(HTMLParser):
               def __init__(self):
                   super().__init__()
