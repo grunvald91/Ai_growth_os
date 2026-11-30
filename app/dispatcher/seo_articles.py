@@ -6,13 +6,16 @@ from app.dispatcher.outcome import Confirmation, Context, Outcome, links_block
 from app.dispatcher.seo_runs import _stamp
 from app.seo.article_retry import inspect_failed_article, retry_failed_article
 
-SEO_CONFIRM_ACTIONS = frozenset({"retry_seo_article", "cancel_seo_run", "retry_seo_run"})
+SEO_CONFIRM_ACTIONS = frozenset({"retry_seo_article", "cancel_seo_run", "retry_seo_run", "change_seo_preferences"})
 _SEO_CHOICES = SEO_CONFIRM_ACTIONS | {"show_seo_article", "show_seo_run"}
 _SEO_SOURCES = _SEO_CHOICES | {"show_seo_runs"}
 
 
 def seo_recovery_chip(capability, task_id):
     """Persist a read-only recovery action before consuming the approval."""
+    if capability == "change_seo_preferences":
+        return {"type": "chips", "items": [{"label": "Проверить настройки SEO",
+            "capability": "show_seo_preferences", "params": {}}]}
     try:
         key = str(UUID(str(task_id)))
     except (ValueError, TypeError):
