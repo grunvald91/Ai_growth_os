@@ -377,3 +377,26 @@ def test_seo_dashboard_has_no_obsolete_not_deployed_message(env):
     assert 'станут доступны после выпуска' not in page.text
     assert 'публикации нужно проверить после отдельного выпуска' not in page.text
     assert client.get(url(other_pid)).status_code == 200
+
+
+def test_legacy_article_restore_requires_duplicate_check_when_other_page_exists(env):
+    client, db, pid, _ = env
+    legacy = Artifact(product_id=pid, kind="article", title="Legacy",
+                      content="{}", status=ArtifactStatus.APPROVED)
+    current = Artifact(product_id=pid, kind="article", title="Current",
+                       content="{}", status=ArtifactStatus.PUBLISHED)
+    db.add_all([legacy, current])
+    db.flush()
+    hidden = Publication(product_id=pid, artifact_id=legacy.id, channel="own_site",
+                         status="unpublished", external_reference="/blog/legacy")
+    visible = Publication(product_id=pid, artifact_id=current.id, channel="own_site",
+                          status="published", external_reference="/blog/current")
+    db.add_all([hidden, visible])
+    db.commit()
+    assert client.post(url(pid, f"/articles/{legacy.id}/restore")).status_code == 409
+    db.refresh(hidden)
+    assert hidden.status == "unpublished"
+    assert client.post(url(pid, f"/articles/{current.id}/hide"), follow_redirects=False).status_code == 303
+    assert client.post(url(pid, f"/articles/{legacy.id}/restore"), follow_redirects=False).status_code == 303
+    db.refresh(hidden)
+    assert hidden.status == "published" and hidden.external_reference == "/blog/legacy"
