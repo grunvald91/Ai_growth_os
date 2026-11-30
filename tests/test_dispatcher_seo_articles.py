@@ -57,7 +57,11 @@ async def test_exact_seo_article_and_confirmed_retry(db):
     due = task.due_at
     assert (await seo_articles.confirm_retry(ctx, card.params, "button")).ok
     db.refresh(task)
-    assert task.status == TaskStatus.QUEUED and task.due_at == due
+    assert task.status == TaskStatus.QUEUED
+    assert task.due_at is not None and due is not None
+    def utc(value):
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    assert utc(task.due_at) == utc(due)
     assert not (await seo_articles.confirm_retry(ctx, card.params, "button")).ok
     assert len(list(db.scalars(select(Task)))) == 2
     assert len(list(db.scalars(select(Artifact).where(Artifact.kind == "seo_article_manual_retry")))) == 1
