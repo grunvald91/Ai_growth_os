@@ -12,6 +12,7 @@ from app.social_vk import VKStore, connected
 from app.comments.service import CommentService
 from app.schedule.source import linked_business_ids
 from app.sso import access
+from app.sso.models import StudioAccountProduct
 from app.vk_handoff import get_state, mark_waiting
 
 OP = "auto_faq"
@@ -57,6 +58,34 @@ def policy(settings, channel):
     return value if isinstance(value, dict) else {}
 
 
+async def authorized_owner(db, settings, product_id, login, business_ids):
+    """Check current owner rights, including standalone Studio workspaces.
+
+    Linked companies keep their existing live BookingBot authorization.
+    For Studio-only companies require both active central account and an
+    explicit Studio ownership row. Neither path trusts a saved session role.
+    """
+    match = re.fullmatch(r"servgo:([1-9][0-9]{0,17})", login or "")
+    if not match or len(business_ids) > 1:
+        return False
+    user_id = int(match.group(1))
+    if business_ids:
+        allowed = await asyncio.to_thread(access.servgo_role, settings, user_id,
+                                          business_ids[0], fresh=True) in {"owner", "co_owner"}
+    else:
+        owned = db.scalar(select(StudioAccountProduct.product_id).where(
+            StudioAccountProduct.product_id == product_id,
+            StudioAccountProduct.servgo_user_id == user_id))
+        allowed = owned is not None and await asyncio.to_thread(
+            access.servgo_account_active, settings, user_id)
+        if allowed:
+            # Recheck local ownership after the network round trip.
+            allowed = db.scalar(select(StudioAccountProduct.product_id).where(
+                StudioAccountProduct.product_id == product_id,
+                StudioAccountProduct.servgo_user_id == user_id)) is not None
+    return bool(allowed and linked_business_ids(db, product_id) == business_ids)
+
+
 async def configure(db, settings, product_id, connection_id, login, *, enabled, ai, raw):
     from app.vk_inbox import lock_product
     from app.vk_callbacks import callback_state
@@ -66,12 +95,11 @@ async def configure(db, settings, product_id, connection_id, login, *, enabled, 
         raise LookupError("Сообщество не найдено")
     entries = parse_faq(raw) if enabled else policy(settings, channel).get("entries", [])
     ids = linked_business_ids(db, product_id)
-    match = re.fullmatch(r"servgo:([1-9][0-9]{0,17})", login or "")
-    if enabled and (not entries or not match or len(ids) != 1
-            or await asyncio.to_thread(access.servgo_role, settings, int(match.group(1)), ids[0], fresh=True) not in {"owner", "co_owner"}
+    if enabled and (not entries
+            or not await authorized_owner(db, settings, product_id, login, ids)
             or not callback_state(settings, channel).get("messages_ready")
             or not CommentService(db, settings).config(product_id)[0].enabled):
-        raise ValueError("Нужны активный агент, Callback API и полномочия владельца связанной компании")
+        raise ValueError("Нужны активный агент, Callback API и подтверждённые полномочия владельца компании")
     store = VKStore(settings.products_root)
     info = store.load_oauth(channel.id)
     info["auto_faq"] = {"enabled": bool(enabled), "ai": bool(enabled and ai),
@@ -154,11 +182,14 @@ async def live_policy(db, settings, product_id, route):
     if (not p.get("enabled") or p.get("revision") != route["revision"]
             or not callback_state(settings, ch).get("messages_ready")
             or not CommentService(db, settings).config(product_id)[0].enabled
-            or linked_business_ids(db, product_id) != [p.get("business_id")]):
+            or "business_id" not in p):
         return None
-    match = re.fullmatch(r"servgo:([1-9][0-9]{0,17})", p.get("login") or "")
-    if not match or await asyncio.to_thread(access.servgo_role, settings, int(match.group(1)),
-            p["business_id"], fresh=True) not in {"owner", "co_owner"}:
+    business_id = p["business_id"]
+    # Preserve the policy's original scope, including a deliberate Studio-only
+    # scope. A link/unlink requires a fresh explicit opt-in.
+    ids = [] if business_id is None else [business_id]
+    if linked_business_ids(db, product_id) != ids or not await authorized_owner(
+            db, settings, product_id, p.get("login"), ids):
         return None
     return p
 
