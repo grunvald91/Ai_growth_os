@@ -13,6 +13,24 @@ OTHER = {"protected-resource", "not-found"}
 def key(source, path):
     return (source, path)
 
+def evidence_category(route):
+    # This is a conservative source-only suggestion, not proof of MIME or
+    # runtime authorization. Never infer HTML or API from a URL suffix alone.
+    if route["method"] not in {"GET", "HEAD"} or route["path"] is None:
+        return None
+    evidence = set(route.get("response_evidence", []))
+    if route["kind"] in {"html_candidate", "redirect", "dynamic"} or evidence & {"html", "redirect"}:
+        return None
+    if "json-model" in evidence and evidence <= {"json", "json-model", "unknown"}:
+        return "data-api"
+    if evidence == {"json"}:
+        return "data-api"
+    if evidence == {"events"}:
+        return "event-stream"
+    if evidence == {"resource"}:
+        return "network-resource"
+    return None
+
 def classify(inventory, policy, root):
     rules = {}
     for rule in policy["rules"]:
@@ -43,13 +61,20 @@ def classify(inventory, policy, root):
         elif route["kind"] == "non_navigation":
             category, mode, state = "non-navigation", "non-navigation", "method-classified"
             candidate, access, offline, origin = None, "review", "network-only", "unverified"
+        elif evidence_category(route):
+            category = evidence_category(route)
+            mode = "resource" if category == "network-resource" else "data"
+            state = "source-evidence"
+            candidate, access, offline, origin = None, "review", "network-only", "unverified"
         else:
             # Unknown GET, static assets, HTML candidates and computed paths
             # stay visible until a human confirms their response and access.
             category, mode, state = "unresolved", "review", "unresolved"
             candidate, access, offline, origin = None, "review", "network-only", "unverified"
         item = {"source": source, "line": route["line"], "declared_path": path,
-                "method": route["method"], "kind": route["kind"],
+                "method": route["method"], "kind": route["kind"], "handler": route.get("handler"),
+                "expression": route.get("expression"),
+                "response_evidence": route.get("response_evidence", []),
                 "source_category": category, "navigation_kind": mode,
                 "classification": state, "candidate_url": candidate,
                 "origin_policy": origin, "access_policy": access,
@@ -78,6 +103,7 @@ def classify(inventory, policy, root):
                        "reviewed_transitions": sum(r["navigation_kind"] == "transition" for r in rows),
                        "reviewed_resources": sum(r["navigation_kind"] == "resource" for r in rows),
                        "unresolved": len(unresolved),
+                       "evidence_classified": sum(r["classification"] == "source-evidence" for r in rows),
                        "non_navigation": sum(r["navigation_kind"] == "non-navigation" for r in rows),
                        "unmatched_rules_for_present_sources": len(stale)},
             "primary": rows, "mirror": mirror, "unresolved": unresolved,
@@ -88,6 +114,9 @@ def classify(inventory, policy, root):
                             "No runtime verification and no changes to application behavior."]}
 
 def self_test():
+    assert evidence_category({"method": "GET", "path": "/x", "kind": "api_or_unknown", "response_evidence": ["json-model", "unknown"]}) == "data-api"
+    assert evidence_category({"method": "GET", "path": "/x", "kind": "html_candidate", "response_evidence": ["json-model"]}) is None
+    assert evidence_category({"method": "GET", "path": "/x", "kind": "api_or_unknown", "response_evidence": ["json", "unknown"]}) is None
     from tempfile import TemporaryDirectory
     with TemporaryDirectory() as d:
         root = Path(d)
@@ -127,6 +156,9 @@ def main():
     (root / "artifacts/pwa-route-registry.json").write_text(
         json.dumps(registry, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print("PWA registry counts:", json.dumps(registry["counts"], sort_keys=True))
+    for route in registry["unresolved"]:
+        print("PWA REVIEW:", json.dumps({k: route[k] for k in
+              ("source", "declared_path", "method", "handler", "expression", "kind", "response_evidence")}, ensure_ascii=False))
     print("PWA registry stale rules:", json.dumps(registry["stale_rules"], ensure_ascii=False))
     print("PWA registry unresolved by source:", json.dumps(Counter(r["source"] for r in registry["unresolved"]), sort_keys=True))
 
