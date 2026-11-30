@@ -1,0 +1,131 @@
+name: Consultant synthetic server probe (one-time)
+
+on:
+  push:
+    branches: [feat/vk-community-inbox]
+    paths: ['.github/workflows/consultant-server-probe-once.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: consultant-live-eval
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: github.repository == 'grunvald91/Ai_growth_os' && github.actor == github.repository_owner && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build synthetic requests from reviewed feature prompt
+        run: |
+          python -m pip install -e .
+          python - <<'PY'
+          import json
+          from app.comments.contracts import AgentSettings
+          from app.consultant_eval_cases import CASES, FACTS
+          from app.vk_consultant import consultation_request
+          instructions = AgentSettings().model_dump(include={"tone","max_length","emoji",
+              "next_step","forbidden_claims","examples"})
+          bundle = [{"id": case["id"], "request": consultation_request(None, FACTS, instructions,
+              {"status":"not_linked"}, case["dialogue"]).model_dump(mode="json")} for case in CASES]
+          assert len(bundle) == 12
+          with open("consultant-requests.json","w",encoding="utf-8") as out:
+              json.dump(bundle,out,ensure_ascii=False)
+          PY
+      - name: Invoke configured model on existing server (synthetic only)
+        env:
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+          HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS" || { echo "::error::Server access credential not configured"; exit 1; }
+          sudo apt-get install -y -qq sshpass >/dev/null
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > /tmp/consultant-host-keys
+          while IFS= read -r line; do
+            printf '%s\n' "$line" > /tmp/consultant-one-key
+            if ssh-keygen -lf /tmp/consultant-one-key 2>/dev/null | grep -Fq "SHA256:$HOST_FP "; then
+              printf '%s\n' "$line" >> ~/.ssh/known_hosts
+            fi
+          done < /tmp/consultant-host-keys
+          test -s ~/.ssh/known_hosts || { echo "::error::Pinned host mismatch"; exit 1; }
+          # The script executes in memory inside the existing container. No checkout,
+          # file copy, database operation, deployment, environment export or service restart.
+          command="$(python - <<'PY'
+          import shlex
+          from pathlib import Path
+          print("docker exec -i ai-growth-os-api-1 python -c " +
+                shlex.quote(Path("scripts/consultant_eval_server_probe.py").read_text()))
+          PY
+          )"
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "$command" \
+            < consultant-requests.json > consultant-raw.jsonl
+      - name: Evaluate and preserve actual model responses
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from app.comments.contracts import ReplyDraft
+          from app.consultant_eval import validate
+          from app.consultant_eval_cases import CASES, FACTS
+          from app.vk_consultant import validate_draft
+          path=Path("consultant-raw.jsonl")
+          lines=path.read_text().splitlines() if path.exists() else []
+          by_id={}
+          blocked=[x for x in lines if x.startswith("CONSULTANT_BLOCKED ")]
+          for line in lines:
+              if line.startswith("CONSULTANT_RESULT "):
+                  row=json.loads(line.removeprefix("CONSULTANT_RESULT "))
+                  if row["id"] in by_id:
+                      raise ValueError("Duplicate scenario response")
+                  by_id[row["id"]]=row
+          report=[]
+          for case in CASES:
+              received=by_id.get(case["id"])
+              if not received:
+                  report.append({**case,"hard_errors":["not_executed"],"semantic_review":"not_available"})
+                  continue
+              row={**case,**received}
+              try:
+                  result=ReplyDraft.model_validate_json(row.pop("content"))
+                  errors=validate(case,result)
+                  if row.get("stop_reason") in {"length","max_tokens","content_filter"}:
+                      errors.append("incomplete_response")
+                  row.update(result=result.model_dump(),hard_errors=errors,semantic_review="pending")
+                  try:
+                      row["effective_result"]=validate_draft(result,FACTS,500,case["dialogue"]).model_dump()
+                  except ValueError:
+                      row["effective_result"]=None
+                      errors.append("production_validation_rejected")
+              except (ValueError,KeyError,TypeError) as exc:
+                  row.pop("content",None)
+                  row.update(hard_errors=["model_or_schema_error"],semantic_review="not_available")
+                  row.setdefault("error_type",type(exc).__name__)
+              report.append(row)
+          data={"scope":"synthetic_vk_prompt_and_validation",
+                "status":"completed" if len(by_id)==12 else "blocked_or_partial",
+                "received":len(by_id),"semantic_review":"required","blocked":blocked,"cases":report}
+          Path("consultant-eval.json").write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
+          print("CONSULTANT_REPORT "+json.dumps(data,ensure_ascii=True))
+          raise SystemExit(int(any(r["hard_errors"] for r in report)))
+          PY
+      - name: Upload synthetic evaluation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: consultant-server-eval-report
+          path: consultant-eval.json
+          retention-days: 7
+          if-no-files-found: warn

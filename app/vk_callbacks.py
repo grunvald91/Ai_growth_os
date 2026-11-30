@@ -202,9 +202,6 @@ def verified_event(db, settings, product_id, connection_id, payload):
     if event == MESSAGE_EVENT:
         if not state.get("messages_ready"):
             return "ok"
-        # Optional FAQ queue stores only encrypted routing metadata, never text.
-        from app.vk_auto_faq import enqueue
-        enqueue(db, settings, product_id, current, payload)
         # Bounded deduplication avoids extra refreshes on VK callback retries.
         event_id = payload.get("event_id")
         recent = state.get("recent_message_events") or []
@@ -213,6 +210,23 @@ def verified_event(db, settings, product_id, connection_id, payload):
             key = hashlib.sha256(event_id.encode()).hexdigest()
             if key in recent:
                 db.commit()
+                return "ok"
+            recent = [*recent[-63:], key]
+        # Commit the durable queue before recording deduplication in the file.
+        # If the file write fails, a retry sees the deterministic queue ID.
+        from app.vk_auto_faq import enqueue
+        enqueue(db, settings, product_id, current, payload)
+        db.commit()
+        lock_product(db, product_id)
+        current = connected(db, product_id, connection_id)
+        if not current:
+            raise LookupError("Unknown VK connection")
+        state = callback_state(settings, current)
+        if state.get("secret") != secret or not state.get("messages_ready"):
+            return "ok"
+        recent = state.get("recent_message_events") or []
+        if isinstance(event_id, str) and 0 < len(event_id) <= 128:
+            if key in recent:
                 return "ok"
             recent = [*recent[-63:], key]
         state = {**state, "message_revision": secrets.token_hex(16),

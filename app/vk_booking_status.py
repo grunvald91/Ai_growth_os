@@ -98,7 +98,7 @@ async def poll_offer(db, settings, row_id, product_id, *, adapter=None):
     from app.vk_inbox import lock_product, _context, _conversation, _positive
     lock_product(db, product_id)
     row = db.get(ToolCall, row_id)
-    if not row or row.operation != OFFER_OPERATION or row.status != "executed":
+    if not row or row.product_id != product_id or row.tool_name != "vk_inbox" or row.operation != OFFER_OPERATION or row.status != "executed":
         return False
     db.refresh(row)
     if row.status != "executed":
@@ -129,6 +129,8 @@ async def poll_offer(db, settings, row_id, product_id, *, adapter=None):
         return False
     state = data["state"]
     snapshot.update(state=state, tracking="active")
+    if state != previous.get("state"):
+        snapshot.pop("delivery", None)
     if state == "not_redeemed" and now.timestamp() >= route["issued"] + 48 * 3600:
         row.status = "tracking_done"
         snapshot["tracking"] = "expired"
@@ -156,7 +158,11 @@ async def poll_offer(db, settings, row_id, product_id, *, adapter=None):
             return False
         current = await asyncio.to_thread(fetch_status, settings, route)
         if current != data or not current["notify"]:
-            db.rollback()
+            # No remote mutation occurred; allow the next poll to observe the
+            # actual current state rather than permanently losing a terminal update.
+            row.status = "executed"
+            row.response_data = {**previous, "last_checked": now.isoformat(), "tracking": "unavailable"}
+            db.commit()
             return False
         channel, adapter, token = await _context(db, settings, product_id, UUID(route["connection"]), adapter)
         conversation = await _conversation(channel, adapter, token, route["peer"])
@@ -202,6 +208,8 @@ def dialog_statuses(db, settings, product_id, connection_id, peer_id):
         try:
             route = open_route(settings, row)
             if route["connection"] == str(connection_id) and route["peer"] == peer_id:
+                if linked_business_ids(db, product_id) != [route["business_id"]]:
+                    continue
                 results.append({"day": route["day"], **(row.response_data or {})})
         except Exception:
             continue

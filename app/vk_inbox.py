@@ -283,6 +283,14 @@ async def send_reply(db, settings, product_id, connection_id, peer_id, login, ti
     conversation = await _conversation(channel, adapter, token, peer_id)
     if not isinstance(conversation.get("can_write"), dict) or conversation["can_write"].get("allowed") is not True:
         raise ValueError("VK не подтвердил возможность ответа клиенту")
+    # A human response takes ownership when automation is enabled. Persist
+    # this fence together with the send claim, before any remote mutation.
+    from app.vk_handoff import get_state, set_state
+    from app.vk_auto_faq import policy
+    handoff = get_state(db, settings, product_id, connection_id, peer_id)
+    if handoff["mode"] != "manual" and (policy(settings, channel).get("enabled") or handoff["mode"] == "waiting"):
+        set_state(db, settings, product_id, connection_id, peer_id, "manual", reason="manual_takeover", expected=handoff["revision"])
+    handoff_revision = get_state(db, settings, product_id, connection_id, peer_id)["revision"]
     # Reserve before remote mutation. Crash/timeout must not resend this ticket.
     # Store only operational metadata, no text, token or client VK ID.
     row = ToolCall(id=call_id, product_id=product_id, tool_name="vk_inbox",
@@ -294,6 +302,8 @@ async def send_reply(db, settings, product_id, connection_id, peer_id, login, ti
     try:
         # Recheck under the same company lock used by disconnection and rotation.
         lock_product(db, product_id)
+        if get_state(db, settings, product_id, connection_id, peer_id)["revision"] != handoff_revision:
+            raise ValueError("Режим обслуживания изменился; откройте диалог заново")
         channel, adapter, token = await _context(db, settings, product_id, connection_id, adapter)
         conversation = await _conversation(channel, adapter, token, peer_id)
         if not isinstance(conversation.get("can_write"), dict) or conversation["can_write"].get("allowed") is not True:
