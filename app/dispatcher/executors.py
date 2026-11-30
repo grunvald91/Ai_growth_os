@@ -1039,3 +1039,9 @@ from app.dispatcher import seo_queue_controls  # noqa: E402
 
 DESCRIBERS.update(seo_queue_controls.DESCRIBERS)
 CONFIRMERS.update(seo_queue_controls.CONFIRMERS)
+
+from app.dispatcher import seo_articles  # noqa: E402
+
+EXECUTORS["show_seo_article"] = seo_articles.show_article
+DESCRIBERS["retry_seo_article"] = seo_articles.describe_retry
+CONFIRMERS["retry_seo_article"] = seo_articles.confirm_retry
