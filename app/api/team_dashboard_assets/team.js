@@ -20,7 +20,20 @@ function alertMessage(message,error){
 $('notice').addEventListener('click',function(){this.hidden=true;});
 $('error').addEventListener('click',function(){this.hidden=true;});
 function errorMessage(error){
- if(error&&error.status===401){token='';$('authOverlay').hidden=false;}
+ var canonical=window.location.hostname==='servgo.ru';
+ if(error&&(error.status===401||error.status===403)){
+  token='';setReady(false);
+  if(canonical){
+   $('authOverlay').hidden=true;
+   var message=error.status===401?'Сессия ServGo завершилась. Войдите в аккаунт повторно.':'Для управления моделями нужен связанный профиль администратора платформы.';
+   alertMessage(message,true);
+   var link=element('a','',error.status===401?' Войти в ServGo':' Связать профиль');
+   link.href=error.status===401?'/studio/login?next=%2Fstudio%2Fteam':'/studio/identity';
+   $('error').appendChild(link);
+   return;
+  }
+  if(error.status===401)$('authOverlay').hidden=false;
+ }
  alertMessage(error.message||'Ошибка запроса',true);
 }
 async function api(path,method,body){
@@ -28,7 +41,7 @@ async function api(path,method,body){
  if(token)headers.Authorization='Bearer '+token;
  if(body!==undefined)headers['Content-Type']='application/json';
  var response=await fetch(path,{method:method||'GET',headers:headers,
-   body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});
+   body:body===undefined?undefined:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});
  var data={};try{data=await response.json();}catch(e){}
  if(!response.ok){
   var detail=data.detail, message=typeof detail==='string'?detail:
@@ -298,7 +311,7 @@ async function load(){
 }
 function loadFailed(error){
  state=null;setReady(false);errorMessage(error);
- if(!$('authOverlay').hidden)return;
+ if(!$('authOverlay').hidden||((error.status===401||error.status===403)&&window.location.hostname==='servgo.ru'))return;
  alertMessage('Не удалось загрузить настройки: '+(error.message||'ошибка запроса')+'. Нажмите «Повторить».',true);
 }
 function reload(){setReady(false);load().catch(loadFailed);}
@@ -307,7 +320,7 @@ $('authForm').addEventListener('submit',async function(ev){
  try{await load();$('ownerToken').value='';$('authError').textContent='';}
  catch(error){token='';$('authError').textContent=error.message||'Не удалось войти';}
 });
-$('roleSearch').addEventListener('input',renderRoles);
+$('roleSearch').addEventListener('input',function(){if(state)renderRoles();});
 $('enableRouter').addEventListener('change',function(){state.config.enabled=this.checked;markDirty();});
 $('budget').addEventListener('change',function(){state.config.max_call_usd=this.value.trim()||null;markDirty();});
 document.querySelectorAll('.tab').forEach(function(button){
