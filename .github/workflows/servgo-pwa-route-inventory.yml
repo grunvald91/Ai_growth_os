@@ -17,9 +17,15 @@ jobs:
         run: python scripts/ci/pwa_route_inventory.py --self-test
       - name: Generate route inventory
         run: python scripts/ci/pwa_route_inventory.py
+      - name: Test reviewed route classification
+        run: python scripts/ci/pwa_route_registry.py --self-test
+      - name: Build PWA route registry
+        run: python scripts/ci/pwa_route_registry.py
       - uses: actions/upload-artifact@v4
         with:
           name: servgo-pwa-route-inventory
-          path: artifacts/pwa-route-inventory.json
+          path: |
+            artifacts/pwa-route-inventory.json
+            artifacts/pwa-route-registry.json
           if-no-files-found: error
           retention-days: 14
