@@ -54,7 +54,7 @@
       "source": "web/frontend/src/App.tsx",
       "path": "/chat",
       "category": "client-public",
-      "access": "public",
+      "access": "review-auth-flow",
       "url": "declared",
       "offline": "network-only"
     },
@@ -603,7 +603,7 @@
       "source": "app/api/competitive_intelligence.py",
       "path": "/intelligence",
       "category": "intelligence",
-      "access": "review-role-and-tenant",
+      "access": "review-operator-only",
       "url": "declared",
       "origin": "verify-rewrite"
     },
@@ -847,6 +847,436 @@
       "access": "review-role-and-tenant",
       "url": "declared",
       "origin": "external-return"
+    },
+    {
+      "source": "web/api/rental.py",
+      "path": "/rental/bookings/{tracking_token}",
+      "category": "data-api",
+      "access": "review-token-access",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "web/api/routes/ai.py",
+      "path": "/admin/ai/businesses/{business_id}/settings",
+      "category": "data-api",
+      "access": "review-role-and-tenant",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "web/api/routes/ai.py",
+      "path": "/platform/sales/businesses/{business_id}/settings",
+      "category": "data-api",
+      "access": "review-role-and-tenant",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "web/api/routes/client.py",
+      "path": "/telegram-photo/{file_id:path}",
+      "category": "protected-resource",
+      "access": "review-resource-access",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "web/api/routes/client.py",
+      "path": "/businesses/{business_id}/blog/articles",
+      "category": "data-api",
+      "access": "public",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "web/api/routes/crm.py",
+      "path": "/businesses/{business_id}/contacts",
+      "category": "data-api",
+      "access": "review-role-and-tenant",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "web/api/routes/mail_campaign_api.py",
+      "path": "/automation",
+      "category": "data-api",
+      "access": "server-owner-only",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "web/api/routes/mail_campaign_review.py",
+      "path": "/internal/studio/preparation",
+      "category": "data-api",
+      "access": "review-internal-service-and-owner",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "web/api/routes/mail_campaign_ui.py",
+      "path": "/api/servgo-mail-theme-picker.js",
+      "category": "network-resource",
+      "access": "review-resource-access",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "web/api/routes/mail_campaign_ui.py",
+      "path": "/api/servgo-air-theme.js",
+      "category": "network-resource",
+      "access": "review-resource-access",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "web/api/routes/mail_company_search.py",
+      "path": "/companies",
+      "category": "data-api",
+      "access": "server-owner-only",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "web/api/routes/mail_company_search.py",
+      "path": "/auto-plan/{plan_id}",
+      "category": "data-api",
+      "access": "server-owner-only",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "web/api/routes/mail_company_search.py",
+      "path": "/{job_id}",
+      "category": "data-api",
+      "access": "server-owner-only",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "web/api/routes/mail_company_search.py",
+      "path": "/internal/studio/auto-plan",
+      "category": "data-api",
+      "access": "review-internal-service-and-owner",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "web/api/routes/mail_company_search.py",
+      "path": "/internal/studio/progress",
+      "category": "data-api",
+      "access": "review-internal-service-and-owner",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "web/api/routes/mail_company_search.py",
+      "path": "/internal/studio/resume-preview",
+      "category": "data-api",
+      "access": "review-internal-service-and-owner",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "web/api/routes/owner_mail.py",
+      "path": "/api/inbox",
+      "category": "data-api",
+      "access": "server-owner-only",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "web/api/routes/owner_mail.py",
+      "path": "/api/message/{uid}",
+      "category": "data-api",
+      "access": "server-owner-only",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "web/api/routes/payments.py",
+      "path": "/receipts/{receipt_id}",
+      "category": "protected-resource",
+      "access": "review-role-and-tenant",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "web/api/routes/telegram_link.py",
+      "path": "/telegram-link/{request_id}",
+      "category": "data-api",
+      "access": "authenticated",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/ai_chat.py",
+      "path": "/studio/assets/ai-chat.css",
+      "category": "network-resource",
+      "access": "review-resource-access",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/ai_chat.py",
+      "path": "/studio/assets/ai-chat.js",
+      "category": "network-resource",
+      "access": "review-resource-access",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/brand_kit.py",
+      "path": "/studio/products/{product_id}/brand-kit/assets/{asset_id}",
+      "category": "protected-resource",
+      "access": "review-role-and-tenant",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/comments_instagram.py",
+      "path": "/api/integrations/instagram/webhook",
+      "category": "webhook",
+      "access": "review-provider-verification",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/company_intake.py",
+      "path": "/products/{product_id}/intake/{session_id}",
+      "category": "data-api",
+      "access": "review-role-and-tenant",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/competitive_intelligence.py",
+      "path": "/competitive-intelligence/runs",
+      "category": "data-api",
+      "access": "review-operator-only",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/competitive_intelligence.py",
+      "path": "/competitive-intelligence/runs/{run_id}",
+      "category": "data-api",
+      "access": "review-operator-only",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/competitive_intelligence.py",
+      "path": "/competitive-intelligence/runs/{run_id}/evidence",
+      "category": "data-api",
+      "access": "review-operator-only",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/competitive_intelligence.py",
+      "path": "/competitive-intelligence/runs/{run_id}/report",
+      "category": "data-api",
+      "access": "review-operator-only",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/content_studio.py",
+      "path": "/studio/assets/servgo.svg",
+      "category": "network-resource",
+      "access": "review-resource-access",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/content_studio.py",
+      "path": "/studio/assets/studio.css",
+      "category": "network-resource",
+      "access": "review-resource-access",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/content_studio.py",
+      "path": "/studio/assets/studio.js",
+      "category": "network-resource",
+      "access": "review-resource-access",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/content_studio.py",
+      "path": "/studio/assets/servgo-organisations.js",
+      "category": "network-resource",
+      "access": "review-resource-access",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/content_studio.py",
+      "path": "/studio/products/{product_id}/activity.json",
+      "category": "data-api",
+      "access": "review-role-and-tenant",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/dispatcher.py",
+      "path": "/studio/products/{product_id}/organizations.json",
+      "category": "data-api",
+      "access": "review-role-and-tenant",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/dispatcher.py",
+      "path": "/studio/organizations.json",
+      "category": "data-api",
+      "access": "review-role-and-tenant",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/growth_design_preview.py",
+      "path": "/studio/design-preview",
+      "category": "development-preview",
+      "access": "review-feature-flag-and-access",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/growth_live.py",
+      "path": "/studio/assets/servgo-air-tokens.css",
+      "category": "network-resource",
+      "access": "review-resource-access",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/growth_live.py",
+      "path": "/studio/assets/growth-servgo-air.css",
+      "category": "network-resource",
+      "access": "review-resource-access",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/growth_live.py",
+      "path": "/studio/assets/servgo-air-theme.js",
+      "category": "network-resource",
+      "access": "review-resource-access",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/internal_models.py",
+      "path": "/studio/internal/yandex-organizations/capabilities",
+      "category": "data-api",
+      "access": "review-internal-service",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/internal_models.py",
+      "path": "/studio/internal/companies/{product_id}/brief",
+      "category": "data-api",
+      "access": "review-internal-service",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/public_blog.py",
+      "path": "/{product_slug}/articles/{slug}",
+      "category": "data-api",
+      "access": "public",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/team_dashboard.py",
+      "path": "/studio/team/assets/team.css",
+      "category": "network-resource",
+      "access": "review-role-and-tenant",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/team_dashboard.py",
+      "path": "/studio/team/assets/team.js",
+      "category": "network-resource",
+      "access": "review-role-and-tenant",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/team_dashboard.py",
+      "path": "/api/admin/team/usage",
+      "category": "data-api",
+      "access": "review-owner-only",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/team_dashboard.py",
+      "path": "/studio/team/api/usage",
+      "category": "data-api",
+      "access": "review-owner-only",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/vk_publishing.py",
+      "path": null,
+      "expression": "GROUP_OAUTH_PATH",
+      "candidate_path": "/studio/social/vk/group-callback",
+      "category": "oauth-transition",
+      "access": "review-oauth-state-and-tenant",
+      "origin": "external-return",
+      "offline": "network-only",
+      "evidence": "app/social_vk.py string constant"
+    },
+    {
+      "source": "app/api/vk_publishing.py",
+      "path": null,
+      "expression": "OAUTH_PATH",
+      "candidate_path": "/studio/social/vk/callback",
+      "category": "oauth-transition",
+      "access": "review-oauth-state-and-tenant",
+      "origin": "external-return",
+      "offline": "network-only",
+      "evidence": "app/social_vk.py string constant"
+    },
+    {
+      "source": "app/api/whiteboard.py",
+      "path": "/products/{product_id}/whiteboard/jobs/{task_id}",
+      "category": "data-api",
+      "access": "review-role-and-tenant",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/whiteboard.py",
+      "path": "/studio/products/{product_id}/whiteboard/topics.json",
+      "category": "data-api",
+      "access": "review-role-and-tenant",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/whiteboard.py",
+      "path": "/studio/products/{product_id}/create/topics.json",
+      "category": "data-api",
+      "access": "review-role-and-tenant",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/yandex_discovery.py",
+      "path": "/studio/products/{product_id}/market-research",
+      "category": "intelligence",
+      "access": "review-role-and-tenant",
+      "url": "declared",
+      "offline": "network-only"
     }
   ]
 }
