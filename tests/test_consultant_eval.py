@@ -5,11 +5,12 @@ from types import SimpleNamespace
 import pytest
 
 from app.comments.contracts import ReplyDraft
-from app.consultant_eval import evaluate, validate
+from app.consultant_eval import evaluate, evaluate_response, validate
 from app.consultant_eval_cases import CASES, FACTS
 from app.consultant_playbook import consultation_guidance
 from app.llm.schemas import LLMResponse, LLMUsage
-from app.vk_consultant import consultation_request, validate_draft
+from app.vk_consultant import consultation_request, parse_consultation_reply, validate_draft
+from pydantic import ValidationError
 
 
 def reply(**overrides):
@@ -97,3 +98,38 @@ async def test_eval_distinguishes_raw_model_failure_from_production_guard():
     assert {"unexpected_skip","missing_human_review","incomplete_response"} <= set(row["hard_errors"])
     assert row["semantic_review"] == "pending"
     assert len(row["request_sha256"]) == 64
+
+
+def test_customer_budget_is_not_a_service_price():
+    case = next(c for c in CASES if c["id"] == "objection")
+    good = reply(reply="В бюджет до 1500 руб. подходит базовая стрижка — 1200 руб.")
+    assert validate(case, good) == []
+    bad = reply(reply="Базовая стрижка стоит 1500 руб.")
+    assert "unsupported_price" in validate(case, bad)
+    no_price = reply(reply="В бюджет до 1500 руб. подходит базовая стрижка.")
+    assert "missing_budget_option" in validate(case, no_price)
+
+
+def test_handoff_claim_cannot_be_presented_as_completed():
+    case = next(c for c in CASES if c["id"] == "human")
+    original = reply(action="human_review", reply="Передаю запрос администратору, он подключится к чату.")
+    row = evaluate_response(case, {}, original.model_dump_json())
+    assert "unsupported_handoff_claim" in row["hard_errors"]
+    assert row["effective_result"]["reply"] == "Ваш вопрос требует участия администратора."
+    assert row["effective_result"]["action"] == "human_review"
+
+
+def test_complete_fence_is_allowed_but_extra_text_and_bad_schema_are_not():
+    raw = reply().model_dump_json()
+    fence = chr(96) * 3
+    assert parse_consultation_reply(fence + "json\n" + raw + "\n" + fence) == reply()
+    with pytest.raises(ValidationError):
+        parse_consultation_reply("Вот ответ:\n" + raw)
+    with pytest.raises(ValidationError):
+        parse_consultation_reply(raw + "\n" + raw)
+    case = CASES[0]
+    row = evaluate_response(case, {}, '{"intent":"unknown","secret":"synthetic-marker"}')
+    assert row["format_diagnostic"]["starts_with_object"]
+    assert row["format_diagnostic"]["errors"]
+    assert "synthetic-marker" not in json.dumps(row)
+    assert row["semantic_review"] == "not_available"
