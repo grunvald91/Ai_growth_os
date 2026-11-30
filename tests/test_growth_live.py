@@ -494,9 +494,24 @@ def test_v4_reuses_reviewed_css_and_keeps_team_access_overlay(live):
     reviewed_css=prototype.split('<style>',1)[1].split('</style>',1)[0]
     assert reviewed_css in page.text
     assert 'gv-layout' not in page.text
-    team=client.get('/studio/team')
-    assert team.text.count('id="authForm"')==1
-    assert team.text.count('class="topbar"')==1
+    for choice in ('', '?design=v4', '?design=classic'):
+        team=client.get('/studio/team'+choice)
+        assert team.status_code==200
+        assert team.text.count('id="authForm"')==1
+        assert team.text.count('class="topbar"')==1
+        assert 'data-growth-design="v4"' not in team.text
+        assert 'class="gv-switch"' not in team.text
+        assert 'class="shell"' not in team.text
+        assert '<style>' not in team.text
+        assert '<script>' not in team.text
+        assert 'style-src \'self\'' in team.headers['content-security-policy']
+        assert 'script-src \'self\'' in team.headers['content-security-policy']
+        assert '/studio/assets/servgo-air-tokens.css?v=1' in team.text
+        assert '/studio/assets/servgo-air-theme.js?v=1' in team.text
+        assert '/studio/team/assets/team.css?v=20261130-layout' in team.text
+        assert '/studio/team/assets/team.js?v=20261130-layout' in team.text
+    # The explicitly isolated route must not change the workspace preference.
+    assert 'data-growth-design="v4"' in client.get(f'/studio/products/{product.id}').text
 
 
 def test_library_preserves_server_search_filter_and_pagination(live):
