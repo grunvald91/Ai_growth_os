@@ -14,7 +14,7 @@ from uuid import UUID
 from sqlalchemy import select, or_
 from sqlalchemy.orm import Session
 
-from app.models.domain import AgentRun, Approval, Artifact, ArtifactStatus, Publication, Task
+from app.models.domain import AgentRun, Approval, Artifact, ArtifactStatus, Publication, Task, TaskStatus
 from app.seo.activation import editorial_preferences
 
 SEO_AGENT = "seo_factory"
@@ -155,12 +155,14 @@ def seo_run_summary(task: Task, artifacts: list[Artifact]) -> dict:
     }
 
 
-def seo_runs(db: Session, product_id: UUID, *, limit: int = 20) -> list[dict]:
-    tasks = list(db.scalars(
-        select(Task).where(Task.product_id == product_id,
-                           Task.assigned_agent == SEO_AGENT)
-        .order_by(Task.created_at.desc(), Task.id.desc()).limit(limit)
-    ))
+def seo_runs(db: Session, product_id: UUID, *, limit: int = 20,
+             task_id: UUID | None = None, status: str | None = None) -> list[dict]:
+    stmt = select(Task).where(Task.product_id == product_id, Task.assigned_agent == SEO_AGENT)
+    if task_id is not None:
+        stmt = stmt.where(Task.id == task_id)
+    if status is not None:
+        stmt = stmt.where(Task.status == TaskStatus(status))
+    tasks = list(db.scalars(stmt.order_by(Task.created_at.desc(), Task.id.desc()).limit(limit)))
     if not tasks:
         return []
     task_ids = [task.id for task in tasks]
