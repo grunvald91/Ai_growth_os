@@ -74,6 +74,8 @@ app.include_router(public_blog_router)
 
 from app.api.dispatcher import router as dispatcher_router
 app.include_router(dispatcher_router)
+from app.api.admin_schedule_dispatch import router as admin_schedule_dispatch_router
+app.include_router(admin_schedule_dispatch_router)
 
 from app.api.studio_accounts import router as studio_accounts_router
 app.include_router(studio_accounts_router)
