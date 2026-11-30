@@ -1052,3 +1052,11 @@ EXECUTORS.update({"show_seo_preferences": seo_preferences.show_preferences,
                   "show_seo_metrics": seo_preferences.show_metrics})
 DESCRIBERS["change_seo_preferences"] = seo_preferences.describe_change
 CONFIRMERS["change_seo_preferences"] = seo_preferences.confirm_change
+
+from app.dispatcher import seo_visibility  # noqa: E402
+EXECUTORS.update({"list_seo_visibility": seo_visibility.list_articles,
+                  "show_seo_visibility": seo_visibility.show_article})
+DESCRIBERS.update({"hide_seo_article": seo_visibility.describe_hide,
+                   "restore_seo_article": seo_visibility.describe_restore})
+CONFIRMERS.update({"hide_seo_article": seo_visibility.confirm_hide,
+                   "restore_seo_article": seo_visibility.confirm_restore})
