@@ -1185,7 +1185,8 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
     card.decided_at = datetime.now(timezone.utc)
     card.blocks = [({**b, "state": card.confirmation_state} if b.get("type") == "confirm" else b) for b in card.blocks]
     if accept and capability_id in SEO_CONFIRM_ACTIONS:
-        recovery = seo_recovery_chip(capability_id, stored.get("task_id"))
+        recovery = seo_recovery_chip(capability_id, stored.get("article_id") if capability_id in
+                                     {"hide_seo_article", "restore_seo_article"} else stored.get("task_id"))
         if recovery is not None:
             card.blocks = clean_blocks([*card.blocks, recovery])
     if accept and capability_id == "change_booking_service":

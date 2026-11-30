@@ -49,6 +49,7 @@ async def show_seo_status(ctx: Context, params) -> Outcome:
          {"type": "text", "text": "Проверено (UTC): " + scope},
          {"type": "chips", "items": [
              {"label": "Очередь SEO", "capability": "show_seo_runs", "params": {}},
+             {"label": "Опубликованные и скрытые статьи", "capability": "list_seo_visibility", "params": {}},
              {"label": "Настройки SEO", "capability": "show_seo_preferences", "params": {}},
              {"label": "Поисковые показатели", "capability": "show_seo_metrics", "params": {}}]},
          links_block(ctx, "seo", "seo_queue", "seo_metrics")],

@@ -6,9 +6,10 @@ from app.dispatcher.outcome import Confirmation, Context, Outcome, links_block
 from app.dispatcher.seo_runs import _stamp
 from app.seo.article_retry import inspect_failed_article, retry_failed_article
 
-SEO_CONFIRM_ACTIONS = frozenset({"retry_seo_article", "cancel_seo_run", "retry_seo_run", "change_seo_preferences"})
-_SEO_CHOICES = SEO_CONFIRM_ACTIONS | {"show_seo_article", "show_seo_run"}
-_SEO_SOURCES = _SEO_CHOICES | {"show_seo_runs"}
+SEO_CONFIRM_ACTIONS = frozenset({"retry_seo_article", "cancel_seo_run", "retry_seo_run", "change_seo_preferences", "hide_seo_article", "restore_seo_article"})
+_VISIBILITY_CHOICES = {"show_seo_visibility", "hide_seo_article", "restore_seo_article"}
+_SEO_CHOICES = SEO_CONFIRM_ACTIONS | {"show_seo_article", "show_seo_run"} | _VISIBILITY_CHOICES
+_SEO_SOURCES = _SEO_CHOICES | {"show_seo_runs", "list_seo_visibility"}
 
 
 def seo_recovery_chip(capability, task_id):
@@ -20,6 +21,9 @@ def seo_recovery_chip(capability, task_id):
         key = str(UUID(str(task_id)))
     except (ValueError, TypeError):
         return None
+    if capability in _VISIBILITY_CHOICES:
+        return {"type": "chips", "items": [{"label": "Проверить видимость статьи",
+            "capability": "show_seo_visibility", "params": {"article_id": key}}]}
     target = "show_seo_article" if capability == "retry_seo_article" else "show_seo_run"
     return {"type": "chips", "items": [{"label": "Проверить результат SEO",
         "capability": target, "params": {"task_id": key}}]}
@@ -48,14 +52,15 @@ def recent_seo_choices(history):
                 continue
             for chip in block.get("items", []):
                 action, raw = chip.get("capability"), chip.get("params")
-                if action not in _SEO_CHOICES or not isinstance(raw, dict) or set(raw) != {"task_id"}:
+                field = "article_id" if action in _VISIBILITY_CHOICES else "task_id"
+                if action not in _SEO_CHOICES or not isinstance(raw, dict) or set(raw) != {field}:
                     continue
                 try:
-                    key = str(UUID(str(raw["task_id"])))
+                    key = str(UUID(str(raw[field])))
                 except (ValueError, TypeError):
                     continue
                 choices.append({"action": action, "label": str(chip.get("label", ""))[:80],
-                                "params": {"task_id": key}})
+                                "params": {field: key}})
                 if len(choices) >= 24:
                     break
             if len(choices) >= 24:
@@ -102,6 +107,9 @@ async def show_article(ctx: Context, params):
     if _allowed(ctx) and a["task_status"] == "failed" and a["article_id"] is None:
         blocks.append({"type": "chips", "items": [{"label": "Подготовить повтор статьи",
             "capability": "retry_seo_article", "params": {"task_id": str(params.task_id)}}]})
+    if a["article_id"] is not None:
+        blocks.append({"type": "chips", "items": [{"label": "Проверить видимость статьи",
+            "capability": "show_seo_visibility", "params": {"article_id": a["article_id"]}}]})
     blocks.append(links_block(ctx, "seo", "seo_queue"))
     return Outcome("Состояние конкретной SEO-статьи по БД, не проверка страницы или индексации.",
                    blocks=blocks)
