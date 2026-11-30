@@ -694,6 +694,14 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
                "Только чтение: точный task_id из списка, отчёт, связанные статьи, критик и подтверждение публикации в БД. "
                "Не угадывай ID, не меняй задания.",
                ToolOperation.ANALYTICS, Cost.NONE, SeoRunParams),
+    Capability("cancel_seo_run", "Подготовить отмену запуска SEO",
+               "Только конкретный queued запуск SEO, по точному task_id из списка или карточки. "
+               "Не отменяет работающие задания. Требует подтверждения.",
+               ToolOperation.GENERATE_DRAFT, Cost.NONE, SeoRunParams, always_confirm=True),
+    Capability("retry_seo_run", "Подготовить повтор запуска SEO",
+               "Только конкретный failed/cancelled запуск SEO по точному task_id. "
+               "Повторная очередь может вызвать платные обращения; требуется подтверждение.",
+               ToolOperation.GENERATE_DRAFT, Cost.PAID, SeoRunParams, always_confirm=True),
     Capability("show_seo_status", "Проверить состояние SEO-завода",
                "Только чтение: подключение, автоматический режим, ошибки SEO-генерации, "
                "расхождения публикаций, пропущенные сроки, готовый запас и ожидание модели "

@@ -44,7 +44,8 @@ def create_seo_run(db: Session, *, product_id: UUID, focus: str | None = None,
         raise SeoControlError(str(exc)) from exc
 
 
-def change_seo_run(db: Session, *, product_id: UUID, task_id: UUID, action: str) -> str:
+def change_seo_run(db: Session, *, product_id: UUID, task_id: UUID, action: str,
+                   expected_updated_at: str | None = None) -> str:
     """Atomic, tenant-scoped status CAS. Never alter running/completed runs."""
     _product_lock(db, product_id)
     if action == "retry":
@@ -59,6 +60,9 @@ def change_seo_run(db: Session, *, product_id: UUID, task_id: UUID, action: str)
     ).with_for_update().execution_options(populate_existing=True))
     if task is None:
         raise LookupError("Запуск SEO-завода не найден")
+
+    if expected_updated_at is not None and task.updated_at.isoformat() != expected_updated_at:
+        raise SeoControlError("Состояние изменилось. Откройте запуск заново.")
 
     if action == "cancel":
         if task.status != TaskStatus.QUEUED:

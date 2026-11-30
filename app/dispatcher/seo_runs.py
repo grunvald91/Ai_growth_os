@@ -75,6 +75,13 @@ async def show_seo_run(ctx: Context, params) -> Outcome:
         blocks.append({"type":"table","columns":["Статья","Статус задачи","Критик","Публикация"],
             "rows":[[str(a["title"])[:200],SEO_STATUS_NAMES.get(a["task_status"],"Неизвестно"),
                      str(a["critic_status"])[:50],publication(a)] for a in articles[:20]]})
+    if ctx.studio_role in (None, "owner", "co_owner"):
+        action = {"queued": ("Подготовить отмену", "cancel_seo_run"),
+                  "failed": ("Подготовить повтор", "retry_seo_run"),
+                  "cancelled": ("Подготовить повтор", "retry_seo_run")}.get(r["status"])
+        if action:
+            blocks.append({"type": "chips", "items": [{"label": action[0],
+                "capability": action[1], "params": {"task_id": r["id"]}}]})
     blocks.append(links_block(ctx,"seo","seo_queue","seo_metrics"))
     return Outcome("Запуск SEO №"+r["id"]+". Состояние по сохранённым данным, не проверка живости worker, "
         "HTTP или индексации. "+("Связанные статьи: первые 20 из выборки." if articles else
