@@ -405,6 +405,29 @@ class SeoRunParams(_Params):
     task_id: UUID
 
 
+class SeoMetricsParams(_Params):
+    days: int = Field(default=28, ge=1, le=90)
+
+
+class SeoPreferencesParams(_Params):
+    timezone_name: str | None = Field(default=None, min_length=1, max_length=64)
+    autorun_interval_days: int | None = Field(default=None, ge=1, le=90)
+    autorun_horizon_days: Literal[7, 30] | None = None
+    publications_per_day: int | None = Field(default=None, ge=1, le=30)
+    articles_per_day: int | None = Field(default=None, ge=1, le=300)
+
+    @field_validator("autorun_horizon_days", mode="before")
+    @classmethod
+    def parse_horizon(cls, value):
+        return int(value) if isinstance(value, str) and value in ("7", "30") else value
+
+    @model_validator(mode="after")
+    def has_changes(self):
+        if not self.model_dump(exclude_none=True):
+            raise ValueError("Укажите изменяемые настройки SEO")
+        return self
+
+
 class SeoFactoryParams(_Params):
     horizon_days: Literal[7, 30] = Field(
         default=7, description="Период SEO-контент-плана: 7 дней, или 30 дней, если владелец сказал «на месяц».")
@@ -710,6 +733,18 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
                "Точный task_id неудачной SEO-статьи. Сохраняет исходный план, дату и лимиты. "
                "Возможны платные вызовы, обязательно подтверждение.",
                ToolOperation.GENERATE_DRAFT, Cost.PAID, SeoRunParams, always_confirm=True),
+    Capability("show_seo_preferences", "Настройки SEO-завода",
+               "Прочитать действующие настройки расписания и дневных лимитов компании, не меняя их.",
+               ToolOperation.ANALYTICS, Cost.NONE, NoParams),
+    Capability("change_seo_preferences", "Подготовить изменение настроек SEO",
+               "Только явно запрошенные поля: часовой пояс IANA, интервал, горизонт 7/30, дневные лимиты "
+               "генерации и публикации. Не включать и не отключать SEO, не менять глобальные настройки. "
+               "Изменение лимитов может влиять на будущие расходы; подтверждение кнопкой.",
+               ToolOperation.GENERATE_DRAFT, Cost.NONE, SeoPreferencesParams, always_confirm=True),
+    Capability("show_seo_metrics", "Поисковые показатели SEO",
+               "Только чтение: Google Search Console и Яндекс Вебмастер, за 1–90 дней, по доступным строкам "
+               "собственных опубликованных URL. Не выдумывай отсутствующие клики, показы, индекс или цитирование.",
+               ToolOperation.ANALYTICS, Cost.NONE, SeoMetricsParams),
     Capability("show_seo_status", "Проверить состояние SEO-завода",
                "Только чтение: подключение, автоматический режим, ошибки SEO-генерации, "
                "расхождения публикаций, пропущенные сроки, готовый запас и ожидание модели "
