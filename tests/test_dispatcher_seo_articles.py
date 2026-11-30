@@ -89,3 +89,62 @@ async def test_exact_seo_article_and_confirmed_retry(db):
     assert utc(task.due_at) == utc(due)
     assert len(list(db.scalars(select(Task)))) == 2
     assert len(list(db.scalars(select(Artifact).where(Artifact.kind == "seo_article_manual_retry")))) == 1
+
+
+@pytest.mark.asyncio
+async def test_seo_visibility_evidence_consistent_across_dispatcher_and_plan(db):
+    from app.api.seo_plan_board import _state
+    from app.api.seo_run_view import seo_article_detail
+    from app.models.domain import ArtifactStatus, Publication
+    from app.seo.control import create_seo_run
+    from app.seo.visibility import change_article_visibility
+
+    p = Product(name="SEO visibility", slug="dispatcher-visibility-review")
+    db.add(p)
+    db.commit()
+    set_enabled(db, p.id, enabled=True, actor="owner")
+    run = create_seo_run(db, product_id=p.id)
+    plan = Artifact(product_id=p.id, task_id=run.id, kind="seo_content_plan",
+                    title="Plan", content='{"items":[]}')
+    db.add(plan)
+    db.flush()
+    task = Task(product_id=p.id, assigned_agent="content_factory",
+                title=f"SEO-ARTICLE:{plan.id}:a001", status=TaskStatus.COMPLETED)
+    db.add(task)
+    db.flush()
+    article = Artifact(product_id=p.id, task_id=task.id, kind="article",
+                       title="Article", content="{}", status=ArtifactStatus.APPROVED)
+    db.add(article)
+    db.commit()
+    ctx = Context(db=db, product=p, settings=Settings(_env_file=None), account="owner", studio_role="owner")
+    params = {"task_id": str(task.id)}
+
+    async def verify(label, state, button):
+        result, _, _ = await service.act(ctx, "show_seo_article", params)
+        assert result.ok and ["Публикация", label] in result.blocks[0]["rows"]
+        assert any(i["capability"] == "show_seo_visibility" for b in result.blocks
+                   if b["type"] == "chips" for i in b["items"]) == button
+        detail = seo_article_detail(db, p.id, task.id)
+        assert _state(detail)[0] == state
+        run_view, _, _ = await service.act(ctx, "show_seo_run", {"task_id": str(run.id)})
+        assert any(row[-1] == label for b in run_view.blocks if b["type"] == "table"
+                   and b["columns"][-1] == "Публикация" for row in b["rows"])
+        return detail
+
+    await verify("Не подтверждена", "ready", False)
+    article.status = ArtifactStatus.PUBLISHED
+    pub = Publication(product_id=p.id, artifact_id=article.id, channel="own_site",
+                      status="published", external_reference="/blog/review",
+                      published_at=datetime.now(timezone.utc))
+    db.add(pub)
+    db.commit()
+    assert (await verify("Подтверждена в БД", "published", True))["publication_path"] == "/blog/review"
+    assert change_article_visibility(db, product_id=p.id, article_id=article.id, action="hide", actor="owner")
+    assert (await verify("Скрыта (по БД)", "hidden", True))["publication_path"] is None
+    assert change_article_visibility(db, product_id=p.id, article_id=article.id, action="restore", actor="owner")
+    await verify("Подтверждена в БД", "published", True)
+    # Contradictory historical records must not imply publication or expose a public link.
+    db.add(Publication(product_id=p.id, artifact_id=article.id, channel="own_site",
+                       status="unpublished", external_reference="/blog/old"))
+    db.commit()
+    assert (await verify("Расхождение записей", "mismatch", False))["publication_path"] is None

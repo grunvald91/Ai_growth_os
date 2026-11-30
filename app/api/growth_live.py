@@ -321,6 +321,8 @@ def seo_run_card(row: dict, product_id: UUID | None = None, *, blog_base: str | 
                 status = "Проверить запись публикации"
             elif article.get("published_confirmed"):
                 status = "Опубликована"
+            elif article.get("publication_hidden"):
+                status = "Скрыта"
             elif article.get("task_status") == "failed":
                 status = "Ошибка создания"
             else:
@@ -388,6 +390,8 @@ def seo_run_card(row: dict, product_id: UUID | None = None, *, blog_base: str | 
                 current_status = "Проверить запись публикации"
             elif article.get("published_confirmed"):
                 current_status = "Опубликована"
+            elif article.get("publication_hidden"):
+                current_status = "Скрыта"
             elif article.get("task_status") == "failed":
                 current_status = "Ошибка создания"
             elif article.get("article_status") == "awaiting_approval":

@@ -246,10 +246,11 @@ def _article_rows(db, product_id, article_tasks, plan_run, timezone_name):
     completed_ids = [a.id for a in finished.values()]
     publications = list(db.scalars(select(Publication).where(
         Publication.product_id == product_id, Publication.channel == "own_site",
-        Publication.status == "published",
         Publication.artifact_id.in_(completed_ids),
     ))) if completed_ids else []
-    published = {p.artifact_id: p for p in publications}
+    by_article = defaultdict(list)
+    for publication in publications:
+        by_article[publication.artifact_id].append(publication)
     failures = list(db.scalars(select(AgentRun).where(
         AgentRun.task_id.in_(article_ids), AgentRun.status == "failed",
     ).order_by(AgentRun.created_at.desc(), AgentRun.id.desc())))
@@ -298,10 +299,16 @@ def _article_rows(db, product_id, article_tasks, plan_run, timezone_name):
             "critic_status": "not_ready", "critic_findings": [],
         }
         approval = approval_by_article.get(article.id) if article else None
-        publish_record = published.get(article.id) if article else None
+        records = by_article.get(article.id, []) if article else []
+        relevant = [p for p in records if p.status in ("published", "unpublished")]
         article_marked_published = bool(article and article.status == ArtifactStatus.PUBLISHED)
-        published_confirmed = bool(publish_record and article_marked_published)
-        publication_mismatch = bool(publish_record) != article_marked_published
+        single = relevant[0] if len(records) == 1 and len(relevant) == 1 else None
+        published_confirmed = bool(single and single.status == "published" and article_marked_published)
+        publication_hidden = bool(single and single.status == "unpublished" and
+                                  article.status == ArtifactStatus.APPROVED)
+        publication_mismatch = bool((relevant or article_marked_published) and
+                                    not (published_confirmed or publication_hidden))
+        publish_record = single if published_confirmed else None
         failed_run = failed_by_task.get(task.id)
         failure_code = None
         if state == "failed" and failed_run is not None:
@@ -334,6 +341,7 @@ def _article_rows(db, product_id, article_tasks, plan_run, timezone_name):
             "article_id": str(article.id) if article else None,
             "article_status": article.status.value if article else None,
             "published_confirmed": published_confirmed,
+            "publication_hidden": publication_hidden,
             "publication_mismatch": publication_mismatch,
             "publication_path": publish_record.external_reference if published_confirmed else None,
             "published_at": (

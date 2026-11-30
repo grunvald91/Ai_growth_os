@@ -31,6 +31,8 @@ def _state(item: dict) -> tuple[str, str]:
         return "mismatch", "Проверить запись публикации"
     if item.get("published_confirmed"):
         return "published", "Опубликована"
+    if item.get("publication_hidden"):
+        return "hidden", "Скрыта"
     if item.get("task_status") == "failed":
         reason = item.get("failure_code")
         if reason == "invalid_article_output":
