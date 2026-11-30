@@ -85,12 +85,22 @@ def change_article_visibility(db: Session, *, product_id: UUID,
     if target == VISIBLE:
         from app.seo.publishing import duplicate_page_problems
         from app.workflows.article_contracts import ArticleArtifact
-        try:
-            article = ArticleArtifact.model_validate_json(row.content)
-        except (ValueError, TypeError) as exc:
-            raise VisibilityError("Не удалось проверить сохранённую статью") from exc
-        if duplicate_page_problems(db, row, article):
-            raise VisibilityError("У компании уже опубликована статья с этим запросом или текстом")
+        # Legacy articles may predate the current ArticleArtifact schema.
+        # With no other public article in this company there is nothing to
+        # compare; preserve the existing restore contract. If a competitor
+        # exists, require a valid article rather than bypassing duplicate checks.
+        competing = db.scalar(select(Publication.id).join(
+            Artifact, Publication.artifact_id == Artifact.id).where(
+            Publication.product_id == product_id, Artifact.product_id == product_id,
+            Publication.channel == CHANNEL, Publication.status == VISIBLE,
+            Artifact.kind == "article", Artifact.id != row.id).limit(1))
+        if competing is not None:
+            try:
+                article = ArticleArtifact.model_validate_json(row.content)
+            except (ValueError, TypeError) as exc:
+                raise VisibilityError("Не удалось проверить сохранённую статью на дубли") from exc
+            if duplicate_page_problems(db, row, article):
+                raise VisibilityError("У компании уже опубликована статья с этим запросом или текстом")
         # Never overwrite another page at the retained URL.
         if not publication.external_reference or db.scalar(select(Publication.id).where(
                 Publication.product_id == product_id, Publication.channel == CHANNEL,
