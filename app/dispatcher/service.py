@@ -506,6 +506,7 @@ FOLLOW_UP = [Chip(label="Что в работе", capability="show_work").model_
 # Do not infer permission from the model, the capability description or its cost.
 READ_ONLY_PLAN_CAPABILITIES = frozenset({
     "show_work", "show_review", "show_plan", "show_recent_videos", "show_material", "go_to", "show_seo_status",
+    "show_seo_runs", "show_seo_run", "show_seo_article", "show_seo_preferences", "show_seo_metrics",
 })
 
 
