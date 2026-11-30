@@ -202,24 +202,35 @@ def preview_configuration(config: RouterConfig) -> dict:
 STUDIO_API = "/studio/team/api"
 
 
-def require_owner(
+async def require_owner(
     request: Request,
-    credentials: HTTPBasicCredentials | None = Depends(_basic),
     authorization: str = Header(default=""),
     settings: Settings = Depends(get_settings),
     db=Depends(get_db),
 ) -> None:
     from app.core.studio_sessions import COOKIE
-    if credentials is not None or request.cookies.get(COOKIE):
-        # Basic credentials or a Studio login session (the page's own fetches send the cookie).
-        require_studio_auth(request, credentials, settings, db)
+    from app.sso.tickets import COOKIE as SSO_COOKIE
+    from app.api.studio_sso import _canonical_pwa
+
+    studio_api = request.url.path == STUDIO_API or request.url.path.startswith(STUDIO_API + "/")
+    canonical = studio_api and _canonical_pwa(request, settings)
+    # The canonical Studio must use the active ServGo SSO session, not a
+    # cached legacy password or a manually supplied owner token.
+    credentials = None if canonical else await _basic(request)
+    if canonical or credentials is not None or request.cookies.get(COOKIE) or (
+            studio_api and request.cookies.get(SSO_COOKIE)):
+        try:
+            require_studio_auth(request, credentials, settings, db)
+        except HTTPException as error:
+            if canonical and error.status_code in {401, 303}:
+                # A JSON fetch must never launch a native Basic-auth dialog.
+                raise HTTPException(401, "Войдите в ServGo повторно") from None
+            raise
         if getattr(request.state, "studio_product_ids", None) is not None:
-            raise HTTPException(403, "Administrator account required")
+            raise HTTPException(403, "Требуется связанный профиль администратора платформы")
         require_studio_csrf(request, settings)
         return
-    if request.url.path.startswith(STUDIO_API) and not authorization:
-        # The page calls this prefix: browsers resend the Studio login only
-        # under /studio/, so ask for it instead of failing on the token.
+    if studio_api and not authorization:
         raise HTTPException(401, "Authentication required", headers={"WWW-Authenticate": "Basic"})
     token = settings.model_router_admin_token or ""
     if len(token) < 32:
