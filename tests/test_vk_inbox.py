@@ -664,6 +664,31 @@ async def test_vk_auto_faq_opt_in_duplicate_and_handoff(db, tmp_path, monkeypatc
     cb.verified_event(db, settings, product.id, channel.id, event(6))
     queued = db.scalar(select(ToolCall).where(ToolCall.operation==af.OP, ToolCall.status=="queued"))
     assert await af.process(db, settings, queued.id, product.id, adapter=ReplyAPI(6, "Есть парковка?"))
+
+    # A queued message that ages out must reach the operator, not vanish
+    # from the handoff queue or be sent after its freshness window.
+    cb.verified_event(db, settings, product.id, channel.id, event(7))
+    expired = db.scalar(select(ToolCall).where(ToolCall.operation==af.OP, ToolCall.status=="queued"))
+    assert expired
+    from datetime import timedelta
+
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + timedelta(seconds=af.MAX_AGE + 1)
+
+    api = ReplyAPI(7, "Есть парковка?")
+    with monkeypatch.context() as m:
+        m.setattr(af, "datetime", Later)
+        assert not await af.process(db, settings, expired.id, product.id, adapter=api)
+    assert expired.status == "human_review"
+    assert expired.response_data["reason"] == "expired"
+    assert not api.calls
+    assert ho.get_state(db, settings, product.id, channel.id, 42)["mode"] == "waiting"
+    assert ho.waiting_count(db, product.id) == 1
+    assert not await af.process(db, settings, expired.id, product.id, adapter=api)
+    assert "messages.send" not in api.calls
+
     await af.configure(db, settings, product.id, channel.id, "servgo:7", enabled=False, ai=False, raw="")
     cb.verified_event(db, settings, product.id, channel.id, event(4))
     assert not list(db.scalars(select(ToolCall).where(ToolCall.operation==af.OP, ToolCall.status=="queued")))
