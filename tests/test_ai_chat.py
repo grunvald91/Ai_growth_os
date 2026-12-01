@@ -919,7 +919,14 @@ def test_chat_paid_model_access_is_server_enforced(chat_env):
     for cheap in ("claude-haiku-5-5", "gemini-3.1-flash", "deepseek-chat"):
         assert model_access(cheap).enabled is True
     assert model_access("kimi-k3").status == "review"
-    assert model_access("gemini-3.8-flash").status == "review"
+    for cheap in ("deepseek-v4-flash", "deepseek-v4.1-flash-1017",
+                  "gemini-3.7-flash", "gemini-3.8-flash", "gemini-flash-3.8",
+                  "glm-5.3-flash", "gpt-6-luna", "gpt-5.4"):
+        assert model_access(cheap).enabled is True
+    assert model_access("gemini-3.9-flash").status == "review"
+    assert model_access("glm-5.3-flash-uncensored").enabled is False
+    assert model_access("deepseek-v4.1-flash-uncensored").enabled is False
+    assert model_access("unknown/gpt-6-luna").enabled is False
     assert model_access("claude-haiku-6").status == "review"
     assert model_access("strange/gpt-4o-mini").status == "review"
     assert model_access("unknown/another/gpt-4o-mini").enabled is False
