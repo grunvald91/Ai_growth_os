@@ -62,24 +62,36 @@ jobs:
           # Never echo container output or request headers.
           if ! output="$(sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o BatchMode=no "root@$HOST" 'docker exec -i ai-growth-os-worker-1 python -' 2>/dev/null <<'PY'
           import json
-          import httpx
-          from sqlalchemy import inspect
-          from app.core.config import get_settings
-          from app.db.session import engine
-          from app.content.pwa_push import EVENTS
-          from app.models.domain import TaskStatus
-          settings = get_settings()
-          expected = {"task_id", "servgo_user_id", "servgo_business_id", "claimed_at"}
-          schema = {col["name"] for col in inspect(engine).get_columns("studio_task_push")} == expected
-          configured = settings.studio_servgo_gateway_enabled is True and len(settings.servgo_internal_key or "") >= 32
-          assert configured and schema
-          assert EVENTS == {TaskStatus.COMPLETED: "content_ready", TaskStatus.FAILED: "content_failed"}
-          url = settings.servgo_api_url.rstrip("/") + "/internal/studio/pwa-notice"
-          payload = {"user_id": 0, "business_id": 0, "task_id": "00000000-0000-0000-0000-000000000001", "event_kind": "content_ready"}
-          with httpx.Client(timeout=8, follow_redirects=False) as client:
-              anonymous = client.post(url, json=payload).status_code
-              protected = client.post(url, json=payload, headers={"X-Studio-Key": settings.servgo_internal_key}).status_code
-          print(json.dumps({"schema": schema, "configured": configured, "anonymous": anonymous, "authenticated_invalid": protected}))
+          report = {"schema": False, "gateway": False, "key": False, "events": False,
+                    "anonymous": None, "authenticated_invalid": None, "stage": "import"}
+          try:
+              import httpx
+              from sqlalchemy import inspect
+              from app.core.config import get_settings
+              from app.db.session import engine
+              from app.content.pwa_push import EVENTS
+              from app.models.domain import TaskStatus
+              report["stage"] = "settings"
+              settings = get_settings()
+              report["gateway"] = settings.studio_servgo_gateway_enabled is True
+              report["key"] = len(settings.servgo_internal_key or "") >= 32
+              report["events"] = EVENTS == {TaskStatus.COMPLETED: "content_ready", TaskStatus.FAILED: "content_failed"}
+              report["stage"] = "schema"
+              expected = {"task_id", "servgo_user_id", "servgo_business_id", "claimed_at"}
+              report["schema"] = {col["name"] for col in inspect(engine).get_columns("studio_task_push")} == expected
+              report["stage"] = "anonymous"
+              url = settings.servgo_api_url.rstrip("/") + "/internal/studio/pwa-notice"
+              payload = {"user_id": 0, "business_id": 0, "task_id": "00000000-0000-0000-0000-000000000001", "event_kind": "content_ready"}
+              with httpx.Client(timeout=8, follow_redirects=False) as client:
+                  report["anonymous"] = client.post(url, json=payload).status_code
+                  if report["key"]:
+                      report["stage"] = "authenticated"
+                      report["authenticated_invalid"] = client.post(url, json=payload, headers={"X-Studio-Key": settings.servgo_internal_key}).status_code
+              report["stage"] = "complete"
+          except Exception:
+              # Never print an exception, request, DSN or URL.
+              pass
+          print(json.dumps(report))
           PY
           )"; then
             echo "::error::PUSH_PROBE_FAILED reason=worker_probe_unavailable_or_error"
@@ -89,13 +101,21 @@ jobs:
           import json, os, sys
           try:
               report = json.loads(os.environ["PUSH_REPORT"].strip().splitlines()[-1])
-              expected = {"schema": True, "configured": True, "anonymous": 403, "authenticated_invalid": 422}
-              if set(report) != set(expected) or not all(type(report[k]) is type(v) and report[k] == v for k,v in expected.items()):
-                  # Report only finite HTTP status codes and booleans.
-                  for k in ("anonymous", "authenticated_invalid"):
-                      v = report.get(k)
-                      if type(v) is int and 100 <= v <= 599:
-                          print(f"PUSH_CONTRACT {k}={v}")
+              expected = {"schema": True, "gateway": True, "key": True, "events": True,
+                          "anonymous": 403, "authenticated_invalid": 422, "stage": "complete"}
+              if set(report) != set(expected):
+                  raise ValueError("unexpected_schema")
+              for k in ("schema", "gateway", "key", "events"):
+                  v = report.get(k)
+                  if type(v) is bool:
+                      print(f"PUSH_CONTRACT {k}={str(v).lower()}")
+              for k in ("anonymous", "authenticated_invalid"):
+                  v = report.get(k)
+                  if type(v) is int and 100 <= v <= 599:
+                      print(f"PUSH_CONTRACT {k}={v}")
+              if report.get("stage") in {"import", "settings", "schema", "anonymous", "authenticated", "complete"}:
+                  print("PUSH_CONTRACT stage=" + report["stage"])
+              if not all(type(report[k]) is type(v) and report[k] == v for k,v in expected.items()):
                   raise ValueError("unexpected_contract")
               print("PUSH_CONTRACT_OK schema=true worker_configured=true anonymous=403 authenticated_invalid=422 no_delivery=true")
           except (ValueError, KeyError, TypeError, IndexError, AttributeError):
