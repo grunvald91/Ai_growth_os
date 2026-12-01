@@ -221,7 +221,7 @@ def _preview(draft: CreativeDraft, *, images_requested: bool = False) -> str:
     return "\n\n".join(lines)
 
 
-def queue_creative(db, request: CreativeRequest, *, commit=True, settings=None) -> Task:
+def queue_creative(db, request: CreativeRequest, *, commit=True, settings=None, notice_user_id=None) -> Task:
     company = db.scalar(select(Product).where(
         Product.id == request.product_id).with_for_update())
     if company is None:
@@ -257,6 +257,9 @@ def queue_creative(db, request: CreativeRequest, *, commit=True, settings=None) 
         kind="creative_request", title=request.topic,
         content=request.model_dump_json(),
     )
+    if notice_user_id is not None:
+        from app.content.pwa_push import bind_new_task
+        bind_new_task(db, task, notice_user_id)
     if commit:
         db.commit()
     return task

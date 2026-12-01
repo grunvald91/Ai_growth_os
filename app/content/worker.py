@@ -8,6 +8,7 @@ from app.content.render import asset_path, render_video
 from app.content.quick_post import QuickPostRequest, run_quick_post
 from app.content.revisions import EditRequest, run_post_edit
 from app.content.creative import CreativeRequest, run_creative_once
+from app.content.pwa_push import notify_terminal
 from app.core.composition import build_article_production
 from app.models.domain import AgentRun, Artifact, Product, Task, TaskStatus
 from app.services.artifacts import ArtifactService
@@ -169,6 +170,7 @@ async def run_content_once(session_factory, settings, *, seo_only: bool | None =
                         except Exception:
                             db.rollback()
                             logging.getLogger(__name__).exception('SEO article publication failed for task %s', task_id)
+                await notify_terminal(session_factory, settings, task_id)
                 return 1
             except SeoQuotaDeferred:
                 # Another worker took the last daily slot; keep this task queued.
@@ -180,6 +182,7 @@ async def run_content_once(session_factory, settings, *, seo_only: bool | None =
                 db.commit()
                 if isinstance(exc, asyncio.CancelledError):
                     raise
+                await notify_terminal(session_factory, settings, task_id)
                 return 1
         if agent == 'content_creative':
             try:
@@ -193,6 +196,7 @@ async def run_content_once(session_factory, settings, *, seo_only: bool | None =
                 if data.product_id != product_id:
                     raise ValueError('Wrong creative company')
                 await run_creative_once(db, settings, data, task_id=task_id)
+                await notify_terminal(session_factory, settings, task_id)
                 return 1
             except (Exception, asyncio.CancelledError) as exc:
                 db.rollback()
@@ -202,6 +206,7 @@ async def run_content_once(session_factory, settings, *, seo_only: bool | None =
                 db.commit()
                 if isinstance(exc, asyncio.CancelledError):
                     raise
+                await notify_terminal(session_factory, settings, task_id)
                 return 1
         if agent == 'content_editor':
             try:
