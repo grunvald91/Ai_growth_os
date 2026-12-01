@@ -87,12 +87,19 @@ def deliver(settings, payload):
         logger.warning("Studio PWA notice not accepted status=%s", response.status_code)
 
 
+def worker_notice_configured(settings) -> bool:
+    """The HTTP gateway flag controls API routing, not worker authorization.
+
+    A worker has no public Studio HTTP routes and may legitimately leave that
+    flag disabled. Only tasks bound at verified canonical SSO enqueue can be
+    claimed. The private key, live tenant/account checks and central receiver
+    continue to gate delivery independently of the web-routing setting.
+    """
+    return len(getattr(settings, "servgo_internal_key", None) or "") >= 32
+
+
 async def notify_terminal(session_factory, settings, task_id):
-    # Existing canonical gateway flag is the opt-in; legacy password-only
-    # deployments and test configurations remain unaffected.
-    if not getattr(settings, "studio_servgo_gateway_enabled", False):
-        return
-    if len(getattr(settings, "servgo_internal_key", None) or "") < 32:
+    if not worker_notice_configured(settings):
         return
     try:
         payload = claim_terminal(session_factory, task_id)
