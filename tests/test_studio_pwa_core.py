@@ -49,3 +49,20 @@ def test_oauth_api_files_and_preview_are_excluded():
         assert not pwa_document_path(path)
     for path in ['/studio', '/studio/chat', '/studio/team', '/studio/tune', '/intelligence']:
         assert pwa_document_path(path)
+
+
+def test_existing_viewport_gets_safe_area_and_shared_css_once():
+    page = '<html><head><title>строка\u2028вторая</title>\n<meta name="viewport" content="width=device-width,initial-scale=1"></head><body>Studio</body></html>'
+    result = attach_pwa_core(page, canonical=True)
+    assert 'content="width=device-width,initial-scale=1,viewport-fit=cover"' in result
+    assert result.count('href="/pwa-controls.css"') == 1
+    assert result.endswith('</head><body>Studio</body></html>')
+    assert attach_pwa_core(result, canonical=True) == result
+    assert attach_pwa_core(page, canonical=False) == page
+
+
+def test_preexisting_viewport_fit_is_not_duplicated():
+    page = '<html><head><meta name="viewport" content="width=device-width,viewport-fit=cover"></head><body></body></html>'
+    result = attach_pwa_core(page, canonical=True)
+    assert result.count('viewport-fit=cover') == 1
+    assert result.count('href="/pwa-controls.css"') == 1
