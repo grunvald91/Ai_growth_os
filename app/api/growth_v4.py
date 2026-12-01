@@ -391,6 +391,12 @@ def render_v4(page, request, pid, switch):
                  ('chat','ИИ-чат','/studio/chat','message'),
                  ('team','ИИ-команда','/studio/team','user')]
 
+    # Keep the existing scoped AI Chat link near the top of desktop navigation.
+    chat = next((row for row in links if row[0] == 'chat'), None)
+    if chat is not None:
+        links = [row for row in links if row[0] != 'chat']
+        links.insert(1, chat)
+
     # The Mail workspace is platform-owner-only, not a tenant permission.
     # The canonical ServGo API verifies the browser's bearer before showing it.
     links.append(('mail', 'Почта', '/workspace/mail', 'mail'))
@@ -557,16 +563,13 @@ def render_v4(page, request, pid, switch):
         '<head><meta name="theme-color" content="#ffffff">'
         '<script src="/studio/assets/servgo-air-theme.js?v=1"></script>'
     ), 1)
-    nav = ''.join(link(r,True) for r in links[:3])
-    if pid:
-        calendar = next((r for r in links if r[0] == 'calendar'), None)
-        if calendar:
-            nav += link(calendar, True)
     by_key = {r[0]: r for r in links}
+    primary_keys = ('home', 'chat', 'create', 'work') if pid else ('companies', 'chat', 'team')
+    nav = ''.join(link(by_key[key], True) for key in primary_keys if key in by_key)
     more_groups = [
-        ('Контент и продвижение', ('seo','plan','materials','channels','campaigns','mail','comments')),
+        ('Контент и продвижение', ('calendar','seo','plan','materials','channels','campaigns','mail','comments')),
         ('Аналитика и исследования', ('analytics','intelligence')),
-        ('ИИ-инструменты', ('chat','team','tune','speed')),
+        ('ИИ-инструменты', ('team','tune','speed')),
         ('Компания и управление', ('profile','accounts','servgo','logout')),
     ]
     more_html = ''.join(
