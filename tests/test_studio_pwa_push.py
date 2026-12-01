@@ -96,7 +96,8 @@ async def test_sender_revalidates_current_role_and_never_resends(db, company, mo
         requests.append(request)
         return httpx.Response(200, json={"sent":1})
     monkeypatch.setattr(access, "_transport", httpx.MockTransport(respond))
-    settings=SimpleNamespace(studio_servgo_gateway_enabled=True, servgo_internal_key="k"*40,
+    # Production content worker has web gateway disabled; this must not suppress a bound event.
+    settings=SimpleNamespace(studio_servgo_gateway_enabled=False, servgo_internal_key="k"*40,
                              servgo_api_url="https://servgo.test/api")
     await pwa_push.notify_terminal(sessions(db),settings,task.id)
     await pwa_push.notify_terminal(sessions(db),settings,task.id)
@@ -132,3 +133,22 @@ async def test_revoked_role_and_network_failure_do_not_change_task(db, company, 
     assert task2.status==TaskStatus.FAILED
     await pwa_push.notify_terminal(sessions(db),settings,task2.id)
     assert network.call_count==1
+
+
+@pytest.mark.asyncio
+async def test_worker_without_gateway_does_not_send_unbound_or_without_key(db, company, monkeypatch):
+    legacy = queue(db, company, None, "Legacy post")
+    bound = queue(db, company, 7, "Verified post")
+    legacy.status = bound.status = TaskStatus.COMPLETED
+    db.commit()
+    settings = SimpleNamespace(studio_servgo_gateway_enabled=False,
+                               servgo_internal_key="k"*40)
+    send = Mock()
+    monkeypatch.setattr(pwa_push, "deliver", send)
+    assert pwa_push.worker_notice_configured(settings)
+    await pwa_push.notify_terminal(sessions(db), settings, legacy.id)
+    settings.servgo_internal_key = ""
+    assert not pwa_push.worker_notice_configured(settings)
+    await pwa_push.notify_terminal(sessions(db), settings, bound.id)
+    send.assert_not_called()
+    assert db.get(StudioTaskPush, bound.id).claimed_at is None
