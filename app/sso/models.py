@@ -43,3 +43,14 @@ class StudioAccountProduct(Base):
 
     servgo_user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
     product_id: Mapped[UUID] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), primary_key=True)
+
+
+
+class StudioTaskPush(Base):
+    """Private initiator binding; never editable through generic task/artifact APIs."""
+    __tablename__ = "studio_task_push"
+
+    task_id: Mapped[UUID] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True)
+    servgo_user_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    servgo_business_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

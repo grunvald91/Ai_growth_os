@@ -2569,6 +2569,8 @@ def studio_create_page(product_id: UUID, created: bool = False, db: Session = De
 async def studio_create_submit(product_id: UUID, request: Request, db: Session = Depends(get_db),
                                settings=Depends(get_settings)):
     product = _owner_product(db, product_id)
+    # Set only by verified canonical SSO middleware, never by submitted form fields.
+    notice_user_id = getattr(request.state, "studio_servgo_user_id", None)
     fields = await _studio_form(request)
     chosen = fields.get("format", "post")
     topic = fields.get("topic", "")
@@ -2577,7 +2579,8 @@ async def studio_create_submit(product_id: UUID, request: Request, db: Session =
     from app.content.brand_story_pipeline import brand_story_canary_allowed
     try:
         if chosen == "package":
-            task = queue_content(db, product.id, topic, audience=audience, editorial_brief=brief)
+            task = queue_content(db, product.id, topic, audience=audience, editorial_brief=brief,
+                                 notice_user_id=notice_user_id)
         elif chosen == "post":
             vk_image = fields.get("vk_generate_image") == "yes"
             image_model = fields.get("vk_image_model", "auto") if vk_image else "none"
@@ -2590,7 +2593,7 @@ async def studio_create_submit(product_id: UUID, request: Request, db: Session =
                 critic_profile(settings)  # Visual review is mandatory, not a hidden optional step.
             task = queue_content(db, product.id, topic, format="post",
                           channel=fields.get("channel"), audience=audience, editorial_brief=brief,
-                          image_model=image_model,
+                          image_model=image_model, notice_user_id=notice_user_id,
                           image_ratio=fields.get("vk_image_ratio", "4:5") if vk_image else "4:5")
         elif chosen in {"short_video", "story", "static_image"}:
             count_text = fields.get("frame_count") if chosen == "story" else None
@@ -2603,7 +2606,7 @@ async def studio_create_submit(product_id: UUID, request: Request, db: Session =
                                       if chosen == "story" else "none")
             if chosen == "story" and command.image_model != "none" and fields.get("paid_confirm") != "yes":
                 raise ValueError("Подтвердите платную генерацию фонов перед отправкой задания")
-            task = queue_creative(db, command, settings=settings)
+            task = queue_creative(db, command, settings=settings, notice_user_id=notice_user_id)
         else:
             raise ValueError("Неизвестный формат")
     except (ValueError, LookupError) as exc:

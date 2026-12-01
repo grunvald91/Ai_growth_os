@@ -13,7 +13,7 @@ DEFAULT_TOPIC = 'Как организовать онлайн-запись в н
 
 def queue_content(db, product_id: UUID, topic: str = DEFAULT_TOPIC, *, commit=True, dedupe_key=None,
                   audience=None, editorial_brief=None, format="package", channel=None,
-                  image_model="none", image_ratio="4:5"):
+                  image_model="none", image_ratio="4:5", notice_user_id=None):
     """Submit full package (legacy) or a single platform post (two-agent fast path)."""
     product = db.scalar(select(Product).where(Product.id == product_id).with_for_update())
     if product is None:
@@ -56,6 +56,9 @@ def queue_content(db, product_id: UUID, topic: str = DEFAULT_TOPIC, *, commit=Tr
     ArtifactService(db).create(product_id=product.id, task_id=task.id, kind='content_request',
                               title="Один пост" if format == "post" else "Пакет контента",
                               content=request.model_dump_json())
+    if notice_user_id is not None:
+        from app.content.pwa_push import bind_new_task
+        bind_new_task(db, task, notice_user_id)
     if commit:
         db.commit()
     return task
