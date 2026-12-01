@@ -13,6 +13,11 @@ _INCLUDED = frozenset({
     "deepseek-chat", "deepseek-v4.1-flash",
     "gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1-nano",
     "gpt-5-mini", "gpt-5-nano", "gpt-image-1-mini",
+    # Explicit economy candidates from ClaudeHub public rates (2026-12-02).
+    # The live gateway catalog must still list the exact ID before use.
+    "deepseek-v4-flash", "deepseek-v4.1-flash-1017",
+    "gemini-3.7-flash", "gemini-3.8-flash", "gemini-flash-3.8",
+    "glm-5.3-flash", "gpt-6-luna", "gpt-5.4",
 })
 _PROVIDER_FAMILIES = {
     "anthropic": ("claude-",),
@@ -20,6 +25,7 @@ _PROVIDER_FAMILIES = {
     "openai": ("gpt-", "chatgpt-", "dall-e-", "o1", "o3", "o4"),
     "deepseek": ("deepseek-",),
     "xai": ("grok-",),
+    "zhipu": ("glm-",),
 }
 
 
