@@ -1,0 +1,104 @@
+name: Studio PWA push production contract (read only)
+
+# Only a same-repository PR or an owner manual run may use the read-only SSH probe.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/studio-pwa-push-live-contract.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-pwa-push-contract
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: >-
+      ${{ github.repository == 'grunvald91/Ai_growth_os' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository) ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.actor == github.repository_owner)) }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify installed worker configuration, schema and protected receiver (no delivery)
+        env:
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+          # Same pinned fingerprint as deploy-growth.yml.
+          HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${SSHPASS:-}" ]; then
+            echo "::error::PUSH_PROBE_FAILED reason=read_only_ssh_credentials_unavailable"
+            exit 1
+          fi
+          if ! command -v sshpass >/dev/null 2>&1; then
+            sudo timeout 45 apt-get -qq update >/dev/null
+            sudo timeout 45 apt-get -y -qq install sshpass >/dev/null
+          fi
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkeys" || true
+          : > ~/.ssh/known_hosts
+          while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            printf '%s\n' "$line" > "$RUNNER_TEMP/onekey"
+            if ssh-keygen -lf "$RUNNER_TEMP/onekey" 2>/dev/null |
+                grep -Fq "SHA256:$HOST_FP "; then
+              printf '%s\n' "$line" >> ~/.ssh/known_hosts
+            fi
+          done < "$RUNNER_TEMP/hostkeys"
+          [ -s ~/.ssh/known_hosts ] || {
+            echo "::error::PUSH_PROBE_FAILED reason=pinned_host_key_mismatch"
+            exit 1
+          }
+          # Run inside the actual content worker, not a local test fixture.
+          # user_id=0 is rejected before subscription lookup even with a valid key.
+          # Never echo container output or request headers.
+          if ! output="$(sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o BatchMode=no "root@$HOST" 'docker exec -i ai-growth-os-worker-1 python -' 2>/dev/null <<'PY'
+          import json
+          import httpx
+          from sqlalchemy import inspect
+          from app.core.config import get_settings
+          from app.db.session import engine
+          from app.content.pwa_push import EVENTS
+          from app.models.domain import TaskStatus
+          settings = get_settings()
+          expected = {"task_id", "servgo_user_id", "servgo_business_id", "claimed_at"}
+          schema = {col["name"] for col in inspect(engine).get_columns("studio_task_push")} == expected
+          configured = settings.studio_servgo_gateway_enabled is True and len(settings.servgo_internal_key or "") >= 32
+          assert configured and schema
+          assert EVENTS == {TaskStatus.COMPLETED: "content_ready", TaskStatus.FAILED: "content_failed"}
+          url = settings.servgo_api_url.rstrip("/") + "/internal/studio/pwa-notice"
+          payload = {"user_id": 0, "business_id": 0, "task_id": "00000000-0000-0000-0000-000000000001", "event_kind": "content_ready"}
+          with httpx.Client(timeout=8, follow_redirects=False) as client:
+              anonymous = client.post(url, json=payload).status_code
+              protected = client.post(url, json=payload, headers={"X-Studio-Key": settings.servgo_internal_key}).status_code
+          print(json.dumps({"schema": schema, "configured": configured, "anonymous": anonymous, "authenticated_invalid": protected}))
+          PY
+          )"; then
+            echo "::error::PUSH_PROBE_FAILED reason=worker_probe_unavailable_or_error"
+            exit 1
+          fi
+          PUSH_REPORT="$output" python3 - <<'PY'
+          import json, os, sys
+          try:
+              report = json.loads(os.environ["PUSH_REPORT"].strip().splitlines()[-1])
+              expected = {"schema": True, "configured": True, "anonymous": 403, "authenticated_invalid": 422}
+              if set(report) != set(expected) or not all(type(report[k]) is type(v) and report[k] == v for k,v in expected.items()):
+                  # Report only finite HTTP status codes and booleans.
+                  for k in ("anonymous", "authenticated_invalid"):
+                      v = report.get(k)
+                      if type(v) is int and 100 <= v <= 599:
+                          print(f"PUSH_CONTRACT {k}={v}")
+                  raise ValueError("unexpected_contract")
+              print("PUSH_CONTRACT_OK schema=true worker_configured=true anonymous=403 authenticated_invalid=422 no_delivery=true")
+          except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+              print("::error::PUSH_PROBE_FAILED reason=invalid_or_unexpected_contract")
+              sys.exit(1)
+          PY
