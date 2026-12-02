@@ -548,7 +548,11 @@
       return state.modelTab === "image" ? m.supports_image_generation : m.supports_text;
     });
 
+    // Stable sort within access groups; the gateway list is not a usability order.
+    const selectable = (m) => m.available === true && m.access_enabled === true;
+    filtered.sort((a, b) => Number(selectable(b)) - Number(selectable(a)));
     el.modelList.textContent = "";
+    el.modelList.scrollTop = 0;
     if (filtered.length === 0) {
       const empty = document.createElement("div");
       empty.className = "ai-conv-empty";
@@ -1835,6 +1839,11 @@
     el.modelPickerBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       const willOpen = el.modelPopover.hidden;
+      if (willOpen) {
+        const more = document.getElementById("ai-nav-more");
+        if (more) more.open = false;
+        el.modelList.scrollTop = 0;
+      }
       el.modelPopover.hidden = !willOpen;
       el.modelPickerBtn.setAttribute("aria-expanded", String(willOpen));
     });
@@ -1846,7 +1855,26 @@
       });
     });
 
+    const more = document.getElementById("ai-nav-more");
+    if (more) more.addEventListener("toggle", () => {
+      if (more.open) {
+        el.modelPopover.hidden = true;
+        el.modelPickerBtn.setAttribute("aria-expanded", "false");
+      }
+    });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape") return;
+      if (!el.modelPopover.hidden) {
+        el.modelPopover.hidden = true;
+        el.modelPickerBtn.setAttribute("aria-expanded", "false");
+        el.modelPickerBtn.focus();
+      } else if (more?.open) {
+        more.open = false;
+        more.querySelector("summary")?.focus();
+      }
+    });
     document.addEventListener("click", (ev) => {
+      if (more?.open && !more.contains(ev.target)) more.open = false;
       if (!el.modelPopover.hidden && !el.modelPopover.contains(ev.target) && !el.modelPickerBtn.contains(ev.target)) {
         el.modelPopover.hidden = true;
         el.modelPickerBtn.setAttribute("aria-expanded", "false");
