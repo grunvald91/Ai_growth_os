@@ -242,8 +242,32 @@ def main():
                 page.emulate_media(reduced_motion='reduce')
                 assert page.locator('.animate-in').first.evaluate("e=>getComputedStyle(e).animationName") == 'none'
                 page.emulate_media(reduced_motion='no-preference')
-                page.goto(base+'/create')
                 page.set_viewport_size({'width':390,'height':844})
+                # Simulate a delayed/unavailable initializer: the first rendered
+                # form must have the same field parents and selected defaults.
+                page.route("**/studio/assets/create-studio.js?*", lambda route: route.abort())
+                page.goto(base+'/create')
+                snapshot = """() => ({
+                  parents: Object.fromEntries(['sg-create-platform-row','sg-create-video-settings',
+                    'sg-create-advanced','sg-create-video-advanced','sg-create-vk-review-tip',
+                    'sg-create-suggestions'].map(id=>[id,document.getElementById(id).parentElement.id])),
+                  format:document.querySelector('.sg-create-dispatch').dataset.createFormat,
+                  selected:document.querySelector('[data-sg-format][aria-pressed="true"]')?.dataset.sgFormat,
+                  platform:document.querySelector('#sg-create-platform').value,
+                  summary:document.querySelector('#sg-create-review-summary').textContent.trim()
+                })"""
+                before = page.evaluate(snapshot)
+                assert before['format'] == before['selected'] == 'post', before
+                assert before['platform'] == 'telegram', before
+                assert before['parents']['sg-create-platform-row'] == 'sg-create-platform-slot', before
+                assert before['parents']['sg-create-advanced'] == 'sg-create-extra-settings-slot', before
+                expect(page.locator('#dp-input')).to_be_visible()
+                expect(page.locator('#sg-create-platform')).to_be_visible()
+                page.screenshot(path='/tmp/growth-v4-create-layout-first-paint.png')
+                page.unroute("**/studio/assets/create-studio.js?*")
+                page.reload()
+                assert page.evaluate(snapshot) == before, (before,page.evaluate(snapshot))
+                page.screenshot(path='/tmp/growth-v4-create-layout-initialized.png')
                 # The Create editor is task-first, including on a narrow screen.
                 for width in (320, 390, 768, 1440):
                     page.set_viewport_size({'width':width,'height':844})
