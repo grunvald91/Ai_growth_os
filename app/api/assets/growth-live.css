@@ -686,12 +686,12 @@ body[data-growth-design="v4"] .sg-create-settings{display:grid;gap:10px;padding:
 body[data-growth-design="v4"] .sg-create-setting{display:grid;gap:5px;font-size:12px;font-weight:600}
 body[data-growth-design="v4"] .sg-create-setting[hidden]{display:none!important}
 body[data-growth-design="v4"] .sg-create-setting small{font-weight:400;color:var(--muted)}
-body[data-growth-design="v4"] .sg-create-setting :is(select,input,textarea){
+body[data-growth-design="v4"] .sg-create-setting :is(select,input:not([type="checkbox"]):not([type="radio"]),textarea){
   box-sizing:border-box;width:100%;min-height:40px;padding:9px 11px;border:1px solid var(--line);
   background:var(--card);color:var(--text);border-radius:10px;font:inherit;font-size:13px;
 }
 body[data-growth-design="v4"] .sg-create-setting textarea{min-height:66px;resize:vertical}
-body[data-growth-design="v4"] .sg-create-setting :is(select,input,textarea):focus-visible{
+body[data-growth-design="v4"] .sg-create-setting :is(select,input:not([type="checkbox"]):not([type="radio"]),textarea):focus-visible{
   outline:2px solid var(--blue);outline-offset:2px
 }
 body[data-growth-design="v4"] .sg-create-tools{display:grid;gap:0;margin-bottom:10px}
@@ -858,13 +858,13 @@ body[data-growth-design="v4"] .sg-create-dispatch .command-bar{
   padding:10px!important;border:1px solid var(--line);border-radius:14px;
   background:var(--card);box-shadow:none;
 }
-body[data-growth-design="v4"] .sg-create-dispatch .command-bar textarea{
+body[data-growth-design="v4"] .sg-create-dispatch .command-bar #dp-input{
   box-sizing:border-box;flex:1 0 100%;width:100%;min-height:90px;
   max-height:180px;padding:11px!important;resize:vertical;
   font-size:15px!important;line-height:1.5;text-align:left!important;
   border:0;border-radius:8px;outline:none;
 }
-body[data-growth-design="v4"] .sg-create-dispatch .command-bar textarea::placeholder{
+body[data-growth-design="v4"] .sg-create-dispatch .command-bar #dp-input::placeholder{
   font-size:14px;text-align:left;color:var(--muted);
 }
 body[data-growth-design="v4"] .sg-create-dispatch .command-bar .voice-hold-hitbox{
@@ -1083,7 +1083,7 @@ body[data-growth-design="v4"] .sg-create-extra-settings-slot .sg-create-setting{
   display:flex;flex-direction:column;gap:5px;
   color:var(--text);font-size:.875rem;line-height:1.45;
 }
-body[data-growth-design="v4"] .sg-create-extra-settings-slot .sg-create-setting>:is(input,textarea){
+body[data-growth-design="v4"] .sg-create-extra-settings-slot .sg-create-setting>:is(input:not([type="checkbox"]):not([type="radio"]),textarea){
   min-height:48px;width:100%;max-width:100%;box-sizing:border-box;
   font:inherit;font-size:1rem;
 }
@@ -1207,7 +1207,7 @@ body[data-growth-design="v4"] .sg-create-screen :is(
   .sg-create-primary-platform select,
   .sg-create-vk-image-primary select,
   .sg-create-format-options select,
-  .sg-create-extra-settings-slot input,
+  .sg-create-extra-settings-slot input:not([type="checkbox"]):not([type="radio"]),
   .sg-create-extra-settings-slot textarea
 ){
   font-size:1rem!important;
@@ -1220,7 +1220,7 @@ body[data-growth-design="v4"] .sg-create-screen :is(
   .sg-create-primary-platform select,
   .sg-create-vk-image-primary select,
   .sg-create-format-options select,
-  .sg-create-extra-settings-slot input,
+  .sg-create-extra-settings-slot input:not([type="checkbox"]):not([type="radio"]),
   .sg-create-extra-settings-slot textarea
 ){
   background:var(--s-surface-2)!important;
@@ -1345,3 +1345,111 @@ body[data-growth-design="v4"] .sg-create-video-fields{display:grid;gap:10px;min-
 body[data-growth-design="v4"] .sg-create-video-grip{cursor:pointer;touch-action:pan-x;min-height:44px;display:list-item;line-height:1.5;padding:8px 0;font-weight:650}
 body[data-growth-design="v4"] .sg-create-video-grip small{display:block;color:var(--muted);font-size:12px;font-weight:400;padding-left:16px}
 body[data-growth-design="v4"] #sg-create-video-settings select{max-width:100%;min-width:0}
+
+/* Create workspace: one semantic control system for every material type.
+   Existing request fields, dispatcher confirmation and format constraints are unchanged. */
+body[data-growth-design="v4"] .sg-create-screen {
+  --sg-create-gap: 12px;
+  --sg-create-section-gap: 20px;
+}
+body[data-growth-design="v4"] .sg-create-screen :is(.sg-create-main,.sg-create-aside) {
+  background:var(--s-surface);border-color:var(--s-line-2);
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-picks {gap:8px;}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-format {
+  min-width:0;gap:5px;border:1px solid var(--s-line-2);background:var(--s-surface-2);
+  color:var(--s-text);line-height:1.35;overflow-wrap:anywhere;
+  padding:12px;min-height:70px;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-format small {
+  color:var(--s-muted);font-size:.8125rem;line-height:1.35;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-format[aria-pressed="true"] {
+  border:2px solid var(--s-accent);background:var(--blue-soft);padding:11px;min-height:70px;
+  box-shadow:none;
+}
+body[data-growth-design="v4"] .sg-create-screen :is(.sg-create-primary-platform,.sg-create-vk-image-primary,.sg-create-format-options) {
+  margin-bottom:var(--sg-create-section-gap);
+}
+body[data-growth-design="v4"] .sg-create-screen :is(.sg-create-settings,.sg-create-video-advanced-fields,.sg-create-video-fields,#sg-create-format-options-slot) {
+  display:grid;grid-template-columns:minmax(0,1fr);gap:var(--sg-create-gap);min-width:0;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-video-advanced-fields {padding:8px 0 12px;}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-setting {
+  min-width:0;gap:6px;color:var(--s-text);font-size:.875rem;line-height:1.45;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-setting small {color:var(--s-muted);font-size:.8125rem;line-height:1.4;}
+body[data-growth-design="v4"] .sg-create-screen :is(.sg-create-setting,.sg-create-vk-model-choice) :is(select,textarea,input:not([type="checkbox"]):not([type="radio"])) {
+  box-sizing:border-box;min-width:0;width:100%;max-width:100%;
+  min-height:48px;padding:10px 12px;border:1px solid var(--s-line-2);
+  border-radius:12px;background:var(--s-surface-2);color:var(--s-text);
+  font-size:1rem;font-weight:400;line-height:1.45;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-setting textarea {
+  min-height:76px;max-height:none;resize:vertical;text-align:start;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-setting :is(input,textarea)::placeholder {color:var(--s-muted);opacity:1;}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-toggle {
+  display:flex;flex-direction:row;align-items:center;justify-content:space-between;
+  min-height:48px;gap:12px;cursor:pointer;padding:6px 0;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-toggle-copy {
+  display:grid;gap:4px;min-width:0;flex:1;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-toggle input {
+  appearance:none;box-sizing:border-box;position:relative;flex:0 0 44px;
+  width:44px;height:26px;min-height:0;margin:0;padding:0;
+  border:1px solid var(--s-line-2);border-radius:999px;background:var(--s-muted);
+  cursor:pointer;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-toggle input::before {
+  content:"";position:absolute;inset:3px auto auto 3px;width:18px;height:18px;
+  border-radius:50%;background:#fff;transition:transform .16s ease;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-toggle input:checked {background:var(--s-accent);border-color:var(--s-accent);}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-toggle input:checked::before {transform:translateX(18px);}
+body[data-growth-design="v4"] .sg-create-screen :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more)>summary {
+  min-height:44px;line-height:1.4;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-advanced>summary::after,
+body[data-growth-design="v4"] .sg-create-screen .sg-create-extra>summary::after,
+body[data-growth-design="v4"] .sg-create-screen .sg-create-timing>summary::after {margin-inline-start:auto;}
+body[data-growth-design="v4"] .sg-create-screen :is(.sg-create-tool,.sg-create-tool a,.sg-create-info,.sg-create-info-heading button,.sg-create-suggestions button,.sg-create-intro-links button) {
+  min-height:44px;
+}
+body[data-growth-design="v4"] .sg-create-screen :is(.sg-create-info,.sg-create-info-heading button) {min-width:44px;}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-info-panel {margin:8px 0;background:var(--s-surface-2);border-color:var(--s-line-2);}
+body[data-growth-design="v4"] .sg-create-screen :is(button,a,summary,input,select,textarea):focus-visible {
+  outline:2px solid var(--s-accent);outline-offset:2px;
+}
+body[data-growth-design="v4"] .sg-create-screen :is(button,a,.sg-create-toggle) {touch-action:manipulation;}
+body[data-growth-design="v4"] .sg-create-screen :is(.sg-create-format-options,.sg-create-extra-settings-slot) [hidden] {display:none!important;}
+@media (max-width:780px) {
+  body[data-growth-design="v4"] .sg-create-screen .sg-create-main {
+    padding:4px 2px 12px;background:transparent;border:0;border-radius:0;
+  }
+  body[data-growth-design="v4"] .sg-create-screen .sg-create-aside {
+    padding:12px 2px;background:transparent;border:0;border-top:1px solid var(--s-line-2);border-radius:0;
+  }
+}
+@container (max-width:300px) {
+  .sg-create-screen .sg-create-vk-image-choice {grid-template-columns:minmax(0,1fr);}
+}
+@media (prefers-reduced-motion:reduce) {
+  body[data-growth-design="v4"] .sg-create-screen .sg-create-toggle input::before,
+  body[data-growth-design="v4"] .sg-create-screen :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing)>summary::after {transition:none;}
+}
+@media (forced-colors:active) {
+  body[data-growth-design="v4"] .sg-create-screen .sg-create-toggle input {appearance:auto;flex:0 0 22px;width:22px;height:22px;}
+  body[data-growth-design="v4"] .sg-create-screen .sg-create-toggle input::before {display:none;}
+}
+
+/* Create's optional text fields are ordinary form controls, not voice
+   composer textareas. Match their placeholder, text and focus in either theme. */
+body[data-growth-design="v4"] .sg-create-screen .sg-create-setting textarea {
+  min-height:76px;max-height:none;text-align:start!important;
+  font-size:1rem!important;line-height:1.45;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-setting textarea::placeholder {
+  text-align:start;font-size:inherit;font-weight:400;
+}
