@@ -10,7 +10,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.api.seo_plan_board import seo_plan_board, visible_plan_run
 from app.db.models import Base
-from app.models.domain import Artifact, Product, Task, TaskStatus
+from app.models.domain import AgentRun, Artifact, Product, Task, TaskStatus
 from app.seo.activation import SeoFactoryActivation
 from app.seo.article_retry import retry_failed_article
 from app.workflows.article_contracts import ArticleProductionInput, SeoBrief
@@ -60,6 +60,61 @@ def test_seo_board_distinguishes_planned_from_actual_publication_and_escapes():
     assert "&lt;script&gt;" in page and "<script>" not in page
     assert page.index("Опубликованная статья") < page.index("&lt;script&gt;")
 
+
+
+def test_board_reports_only_safe_current_failure_and_recorded_retries():
+    from app.api.seo_run_view import seo_article_detail
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    failed_at = datetime(2026, 11, 8, 8, 1, tzinfo=timezone.utc)
+    marker_at = datetime(2026, 11, 8, 8, 2, tzinfo=timezone.utc)
+    with Session(engine) as db:
+        company = Product(name="Fixture", slug="seo-status-fixture")
+        other = Product(name="Other", slug="seo-other-fixture")
+        db.add_all([company, other])
+        db.flush()
+        plan = Artifact(product_id=company.id, kind="seo_content_plan", title="План", content="{}")
+        db.add(plan)
+        db.flush()
+        tasks = [Task(product_id=company.id, title=f"SEO-ARTICLE:{plan.id}:a00{idx}",
+                      assigned_agent="content_factory", status=status)
+                 for idx, status in enumerate((TaskStatus.FAILED, TaskStatus.QUEUED, TaskStatus.RUNNING,
+                                              TaskStatus.QUEUED, TaskStatus.QUEUED), 1)]
+        db.add_all(tasks)
+        db.flush()
+        for task in tasks:
+            db.add_all([
+                AgentRun(task_id=task.id, agent_name="article_writer", status="failed",
+                         error="provider_request_failed:article_writer:fixture-internal-message",
+                         started_at=failed_at, finished_at=failed_at),
+                AgentRun(task_id=task.id, agent_name="marketing_editor", status="failed",
+                         error="invalid_article_output:marketing_editor:fixture-copied-error"),
+            ])
+        for idx, product_id, kind, created_at in (
+            (1, company.id, "seo_article_retry_scheduled", marker_at),
+            (2, company.id, "seo_article_manual_retry", marker_at),
+            (3, other.id, "seo_article_auto_recovery", marker_at),
+            (4, company.id, "seo_article_auto_recovery", datetime(2026, 11, 8, 7, tzinfo=timezone.utc)),
+        ):
+            db.add(Artifact(product_id=product_id, task_id=tasks[idx].id, kind=kind, title="Marker",
+                            content="{}", created_at=created_at))
+        db.commit()
+
+        articles = [seo_article_detail(db, company.id, task.id) for task in tasks]
+        assert [item["retry_kind"] for item in articles] == [None, "automatic", "manual", None, None]
+        assert articles[0]["failure_stage"] == "article_writer"
+        assert articles[0]["failure_code"] == "provider_request_failed"
+        assert articles[3]["failure_code"] is None and articles[4]["failure_code"] is None
+        page = seo_plan_board({"articles": articles}, company.id, autorun=True, enabled=True)
+        assert "Ошибка запроса к ИИ-провайдеру" in page
+        assert "Этап: Написание статьи · 08.11.2026 11:01" in page
+        assert "Сейчас повтора в очереди нет." in page
+        assert page.count("Автоповтор в очереди.") == 1
+        assert page.count("Ручной повтор выполняется.") == 1
+        assert "fixture-internal-message" not in page and "fixture-copied-error" not in page
+        assert seo_article_detail(db, other.id, tasks[0].id) is None
+    engine.dispose()
 
 
 def test_seo_board_rejects_blog_path_as_success_without_matching_publication_evidence():
