@@ -499,7 +499,7 @@ JS = r"""
      headers:{Accept:'text/html'}}).then(async response=>{
      if(!response.ok||!response.headers.get('content-type')?.includes('text/html'))throw Error('preview');
      const finalUrl=new URL(response.url||url.href,location.origin);
-     const companyRoot=location.pathname.replace(/\\/work$/, '')+'/';
+     const companyRoot=location.pathname.replace(/\/work$/, '')+'/';
      if(finalUrl.origin!==location.origin||!finalUrl.pathname.startsWith(companyRoot))throw Error('preview');
      const parsed=new DOMParser().parseFromString(await response.text(),'text/html');
      if(version!==previewVersion||controller.signal.aborted)return;
@@ -660,7 +660,7 @@ JS = r"""
      const match=Array.from(previous.querySelectorAll('.sg-work-item[href]'))
        .find(a=>a.getAttribute('href')===selectedPreviewHref);
      if(match){
-       if(compactBoard)previewRequest=null;
+       if(compactBoard){previewRequest?.abort();previewRequest=null;}
        showTaskPreview(match.closest('.sg-resource-widget'));
      }
      else resetTaskPreview();
