@@ -418,7 +418,7 @@ def channels_html(product_id, connections, publications, approved_posts, *, adde
     <section class="sg-surface" style="margin-bottom:12px">
       <div class="sg-section-head"><div><span class="sg-overline">КАНАЛЫ ПУБЛИКАЦИИ</span>
         <h2>ВКонтакте</h2><p>Подключение сообщества через VK ID, публикация утверждённых постов и расписание.</p>
-      </div><a class="btn secondary" href="{base}/vk">Управлять VK →</a></div>
+      </div></div>
     </section>
     <div class="sg-layout-two">
       <div class="sg-aside-stack">
@@ -429,7 +429,7 @@ def channels_html(product_id, connections, publications, approved_posts, *, adde
           {feedback}<div class="sg-channel-list">{"".join(linked) or '<p class="sg-muted">Пока нет подключённых каналов.</p>'}</div>
           <form method="post" action="{base}/channels/connect" class="sg-fields sg-compact-form">
             <label class="sg-field"><span>Имя канала или ID</span>
-              <input name="channel" required maxlength="40" placeholder="@my_channel" autocomplete="off"></label>
+              <input id="telegram-channel-name" name="channel" required maxlength="40" placeholder="@my_channel" autocomplete="off"></label>
             <button class="btn secondary" type="submit">Проверить и подключить →</button>
           </form>
           <p class="sg-footnote">Перед подключением добавьте управляющего бота администратором с правом публикации.</p>
