@@ -887,28 +887,32 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
 
     # Status is always conveyed in words as well as by an icon.
     status_icons = {
-        "queued": "◷", "running": "◌", "review": "⚑",
-        "done": "✓", "error": "!", "cancelled": "⊘",
+        "queued": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+        "running": '<path d="M21 12a9 9 0 1 1-6.2-8.6"/>',
+        "review": '<path d="M5 21V4h11l-2 4 2 4H5"/>',
+        "done": '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 3 3 5-6"/>',
+        "error": '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17.5v.01"/>',
+        "cancelled": '<circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/>',
     }
     cards = []
     for item in visible:
         count = item.get("result_count", len(item.get("artifacts") or []))
-        state = item["state"]
+        task_state = item["state"]
         summary = item.get("display_summary") or (
-            item.get("current_stage") if state == "running" else None
+            item.get("current_stage") if task_state == "running" else None
         )
         if item.get("agent") == "whiteboard_renderer":
             stage = ANIMATOR_PHASES.get(str(item.get("animator_stage")))
             if stage:
                 summary = stage
-        if item.get("needs_decision") and state == "completed":
+        if item.get("needs_decision") and task_state == "completed":
             summary = "Материал подготовлен — требуется решение"
         if not summary:
             summary = (
                 f"Подготовлено материалов: {count}. Публикация отдельно."
-                if state == "completed" and count else
+                if task_state == "completed" and count else
                 "Задание завершено, но готовый результат не найден."
-                if state == "completed" else
+                if task_state == "completed" else
                 item.get("description") or "Подробности доступны в задании."
             )
         created = ""
@@ -923,11 +927,14 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
                 pass
         meta = (f'<time datetime="{safe(iso)}">{safe(created)}</time>'
                 if created else "")
+        icon_key = "cancelled" if item["state"] == "cancelled" else item["tone"]
+        icon_markup = status_icons.get(icon_key, status_icons["queued"])
         primary = (
             f'<a class="sg-work-item sg-work-{safe(item["tone"])}"'
             f' href="{work_url(product_id, item)}">'
             f'<span class="sg-work-state-icon sg-work-icon-{safe(item["tone"])}" aria-hidden="true">'
-            f'{status_icons.get("cancelled" if state == "cancelled" else item["tone"], "◷")}</span>'
+            '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+            f' stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{icon_markup}</svg></span>'
             '<span class="sg-work-item-head">'
             f'<span class="sg-work-kind">{safe(item.get("kind_label") or "Задание")}</span>'
             f'<span class="sg-work-item-foot">{meta}</span></span>'
