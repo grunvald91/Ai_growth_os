@@ -907,7 +907,7 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
         ("q", q, q), ("period", period, f"{period} дней"),
         ("kind", kind, WORK_TYPES.get(kind, kind)),
     ):
-        if not value or value == "all":
+        if not value or (key != "q" and value == "all"):
             continue
         remaining = {"tab": tab, "q": q, "period": period, "kind": kind}
         remaining.pop(key)
