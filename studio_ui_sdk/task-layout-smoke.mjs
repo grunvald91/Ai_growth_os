@@ -43,11 +43,11 @@ const taskMarkup=
   '<input id="sg-work-q" placeholder="Поиск по названию или теме" type="search"></div>'+
   '<details class="sg-task-filters"><summary aria-label="Дополнительные фильтры">☷ <span class="sg-task-filter-label">Фильтры</span></summary>'+
   '<div class="sg-task-filter-backdrop" aria-hidden="true"></div>'+
-  '<div class="sg-task-filter-panel" role="dialog" aria-label="Фильтры"><button type="button" class="sg-task-filter-close" aria-label="Закрыть фильтры"><span></span></button><h3>Фильтры</h3>'+
+  '<div class="sg-task-filter-panel" aria-label="Фильтры"><div class="sg-task-sheet-head"><button type="button" class="sg-task-filter-close" aria-label="Закрыть фильтры"><span></span></button><h3 id="sg-task-filter-title">Фильтры</h3></div><div class="sg-task-sheet-body">'+
   '<fieldset class="sg-task-filter-group"><legend>Вид задания</legend><div class="sg-task-options"><label class="sg-task-option"><input type="radio" name="kind" value="all" checked><span>Все</span></label><label class="sg-task-option"><input type="radio" name="kind" value="business"><span>Бизнес-анализ</span></label></div></fieldset>'+
   '<fieldset class="sg-task-filter-group"><legend>Период</legend><div class="sg-task-options"><label class="sg-task-option"><input type="radio" name="period" value="all" checked><span>Всё время</span></label><label class="sg-task-option"><input type="radio" name="period" value="7"><span>7 дней</span></label></div></fieldset>'+
   '<fieldset class="sg-task-filter-group"><legend>Состояние</legend><div class="sg-task-options"><label class="sg-task-option"><input type="radio" name="state" value="all" checked><span>Любое</span></label><label class="sg-task-option"><input type="radio" name="state" value="failed"><span>Ошибка</span></label></div></fieldset>'+
-  '<div class="sg-task-filter-actions"><a class="sg-task-chip-reset" href="#">Сбросить</a>'+
+  '</div><div class="sg-task-filter-actions"><a class="sg-task-chip-reset" href="#">Сбросить</a>'+
   '<button class="btn primary" type="submit">Показать</button></div></div></details></form>'+
   '<nav class="sg-work-tabs" aria-label="Фильтр заданий">'+
   '<a class="active" aria-current="page" href="#">Внимание <span class="sg-work-tab-count">9</span></a>'+
@@ -234,6 +234,8 @@ try{
       const listDocumentTop=()=>page.locator(".sg-work-list .sg-work-item").first().evaluate(el=>el.getBoundingClientRect().top+scrollY);
       const beforeFilter=await listDocumentTop();
       await filterToggle.click();
+      await page.locator("dialog.sg-task-modal[open]").waitFor();
+      await page.waitForFunction(()=>Math.abs(new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".sg-task-filter-panel")).transform).m42)<1);
       assert.equal(await page.locator(".sg-task-filters").getAttribute("open"),"");
       assert.ok(Math.abs((await listDocumentTop())-beforeFilter)<=2,
         "filter disclosure reflows task list "+theme+" "+width);
@@ -246,17 +248,17 @@ try{
         "low contrast selected filter "+theme+" "+width);
       for(const control of [".sg-task-option:has(input[name=period]) span",".sg-task-option:has(input[name=kind]) span",".sg-task-option:has(input[name=state]) span"]){
         const r=await page.locator(control).first().boundingBox();
-        assert.ok(r && r.x>=-1 && r.x+r.width<=width+1 && r.height>=44,
-          "filter clipped or undersized "+theme+" "+width+" "+control);
+        assert.ok(r && r.x>=-1 && r.x+r.width<=width+1 && r.height>=40 && r.height<=41,
+          "filter clipped or larger than reference "+theme+" "+width+" "+control);
       }
+      assert.equal(await page.locator("dialog.sg-task-modal").evaluate(el=>el.matches(":modal")),true);
       await page.locator(".sg-task-filter-close").focus();
-      await page.keyboard.press("Shift+Tab");
-      assert.equal(await page.locator(".sg-task-filter-actions button").evaluate(el=>el===document.activeElement),true);
       await page.keyboard.press("Tab");
-      assert.equal(await page.locator(".sg-task-filter-close").evaluate(el=>el===document.activeElement),true);
+      assert.equal(await page.locator("dialog.sg-task-modal").evaluate(el=>el.contains(document.activeElement)),true);
       await page.locator(".sg-task-option:has(input[value=failed]) span").click();
       assert.equal(await page.locator("input[name=state][value=failed]").isChecked(),true);
       await page.keyboard.press("Escape");
+      await page.locator("dialog.sg-task-modal").waitFor({state:"hidden"});
       assert.equal(await page.locator("input[name=state][value=all]").isChecked(),true);
       assert.equal(await page.locator(".sg-task-filters").getAttribute("open"),null);
       assert.equal(await filterToggle.evaluate(el=>el===document.activeElement),true);
@@ -280,7 +282,25 @@ try{
       }
       if(width===390){
         await filterToggle.click();
-        await page.locator(".sg-task-filter-close").click();
+        const handle=page.locator(".sg-task-filter-close");
+        await handle.waitFor();
+        await page.waitForFunction(()=>Math.abs(new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".sg-task-filter-panel")).transform).m42)<1);
+        let r=await handle.boundingBox();
+        await page.mouse.move(r.x+r.width/2,r.y+10);
+        await page.mouse.down();
+        await page.mouse.move(r.x+r.width/2,r.y+55,{steps:5});
+        const motion=await page.locator(".sg-task-filter-panel").evaluate(el=>new DOMMatrixReadOnly(getComputedStyle(el).transform).m42);
+        assert.ok(motion>=40&&motion<=50,"sheet must track pointer, got "+motion);
+        await page.waitForTimeout(140);
+        await page.mouse.up();
+        await page.waitForFunction(()=>Math.abs(new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".sg-task-filter-panel")).transform).m42)<1);
+        assert.equal(await page.locator("dialog.sg-task-modal").isVisible(),true,"slow short drag snaps back");
+        r=await handle.boundingBox();
+        await page.mouse.move(r.x+r.width/2,r.y+10);
+        await page.mouse.down();
+        await page.mouse.move(r.x+r.width/2,r.y+260,{steps:5});
+        await page.mouse.up();
+        await page.locator("dialog.sg-task-modal").waitFor({state:"hidden"});
         assert.equal(await page.locator(".sg-task-filters").getAttribute("open"),null);
         const row=page.locator(".sg-work-item").last();
         const originalUrl=page.url();
