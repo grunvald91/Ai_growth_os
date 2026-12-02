@@ -719,5 +719,5 @@ def render_v4(page, request, pid, switch):
         '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=24-create-shell-isolation">'
         '</head>'
     ))
-    template = template.replace('</body>', extras+'<script src="/studio/assets/growth-live.js?v=15-create-first-paint"></script></body>')
+    template = template.replace('</body>', extras+'<script src="/studio/assets/growth-live.js?v=16-task-board-authority"></script></body>')
     return template
