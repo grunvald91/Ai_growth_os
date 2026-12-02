@@ -202,6 +202,17 @@ def main():
                         assert result.status == 200, (suffix, result.status)
                         expect(page.locator('.topbar')).to_be_visible()
                         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width,suffix,'overflow')
+                        if width in (320, 390) and suffix in ('/plan', '/channels'):
+                            target = '#plan-requirements' if suffix == '/plan' else '#telegram-channel-name'
+                            shortcut = page.locator(f'.route-actions a[href="{target}"]')
+                            assert shortcut.evaluate('''e => {
+                              const r=e.getBoundingClientRect();
+                              const nav=document.querySelector('#mobileNav').getBoundingClientRect();
+                              return r.height >= 44 && r.top >= 0 && r.bottom <= nav.top && r.left >= 0 && r.right <= innerWidth;
+                            }'''), (width,suffix,'primary action outside initial viewport')
+                            shortcut.click()
+                            assert page.url.endswith(target), (width,suffix,page.url)
+                            expect(page.locator(target)).to_be_in_viewport()
                         if width == 390:
                             expect(page.locator('#mobileNav')).to_be_visible()
                             page.locator('#mobileNav summary').click()

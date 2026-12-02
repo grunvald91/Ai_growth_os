@@ -87,6 +87,27 @@ def test_studio_and_chat_share_mobile_menu_order_without_owner_mail(live):
     assert 'placeholder="Найти задание"' in studio.source
 
 
+@pytest.mark.parametrize(
+    ("route", "anchor", "label", "form_path"),
+    [
+        ("plan", "plan-requirements", "Новый контент-план", "plan/generate"),
+        ("channels", "telegram-channel-name", "Подключить Telegram", "channels/connect"),
+    ],
+)
+def test_primary_studio_actions_are_shortcuts_to_the_existing_forms(live, route, anchor, label, form_path):
+    client, _, product = live
+    base = f"/studio/products/{product.id}"
+    response = client.get(f"{base}/{route}?design=v4")
+    assert response.status_code == 200
+    heading, content = response.text.split('<div class="route-content">', 1)
+    assert f'href="#{anchor}">{label}</a>' in heading
+    assert content.count(f'id="{anchor}"') == 1
+    assert content.count(f'method="post" action="{base}/{form_path}"') == 1
+    if route == "channels":
+        assert f'href="{base}/vk">Управлять VK</a>' in heading
+        assert 'Управлять VK' not in content
+
+
 def test_daily_drawer_and_compact_navigation_use_v4_real_routes(live):
     client, _, product = live
     base = f"/studio/products/{product.id}"
@@ -332,7 +353,7 @@ def test_create_v4_layout_follows_visible_task_flow(live):
     assert 'id="sg-create-format-help"' in html
     assert 'data-sg-description="' in html
     assert 'create-topic-first-20261202-r3' in html
-    assert 'growth-live.css?v=33-create-first-paint' in html
+    assert 'growth-live.css?v=34-primary-route-actions' in html
     assert "vkImageSlot.appendChild(vkReviewTip)" not in js
     assert html.index('id="dp-input"') < html.index('id="sg-create-vk-image-slot"') < html.index('id="sg-create-vk-review-tip"') < html.index('id="dp-send"')
     assert "vkImageRow" not in js
@@ -404,7 +425,7 @@ def test_home_keeps_real_dispatcher_and_voice(live):
     assert page.text.count('id="dp-new"') == 1
     assert 'class="command-topicbar"' in page.text
     assert page.text.index('id="dp-feed"') < page.text.index('id="dp-new"')
-    assert '/studio/assets/growth-live.css?v=33-create-first-paint' in page.text
+    assert '/studio/assets/growth-live.css?v=34-primary-route-actions' in page.text
     assert '/studio/assets/dispatcher-review.css?v=2' in page.text
     assert '/studio/assets/dispatcher.js?v=ui-sdk-create-first-paint-20261202-r3' in page.text
     assert page.text.count('href="/studio/assets/resource-widgets.css') == 1

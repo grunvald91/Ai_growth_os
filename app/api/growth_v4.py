@@ -710,7 +710,7 @@ def render_v4(page, request, pid, switch):
     extras += '<script src="/studio/assets/servgo-organisations.js?v=3"></script>'
     extras += '<script src="/studio/assets/growth-daily.js?v=4"></script>'
     template = template.replace('</head>', (
-        '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=33-create-first-paint">'
+        '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=34-primary-route-actions">'
         '<link rel="stylesheet" href="/studio/assets/servgo-air-tokens.css?v=1">'
         '<style>html[data-theme]{background:var(--s-bg)}</style>'
         '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=24-create-shell-isolation">'

@@ -1365,6 +1365,11 @@ def plan_page(db: Session, product: Product, status: str = "all", view: str = "c
                 '<button class="btn ghost" type="submit">Ⅱ Поставить на паузу</button></form>'
             )
 
+    new_plan_style = "secondary" if action_html else "primary"
+    action_html += (
+        f'<a class="btn {new_plan_style} sg-route-primary-shortcut" href="#plan-requirements">Новый контент-план</a>'
+    )
+
     cards = []
     for index, (key, group) in enumerate(sorted(
         groups.items(), key=lambda item: min((s.get("publish_at") or "" for s in item[1]), default="")
@@ -1422,7 +1427,7 @@ def plan_page(db: Session, product: Product, status: str = "all", view: str = "c
       <p>Напишите свободно, что важно компании. ИИ предложит новый черновик; действующий план не изменится до утверждения.</p></div></div>
       <form class="sg-inline-form" method="post" action="/studio/products/{product.id}/plan/generate">
         <label class="sg-field"><span>Пожелания к следующему плану <em>· необязательно</em></span>
-          <textarea name="requirements" maxlength="6000" rows="3" placeholder="Например: 4 поста в Telegram в неделю, короткие ролики для тёплой аудитории, акцент на преимуществах"></textarea>
+          <textarea id="plan-requirements" name="requirements" maxlength="6000" rows="3" placeholder="Например: 4 поста в Telegram в неделю, короткие ролики для тёплой аудитории, акцент на преимуществах"></textarea>
         </label><button class="btn secondary" type="submit">✦ Подготовить новый контент-план</button>
         <small class="sg-duration-note">{esc(duration_notice(task_durations(db), "plan"))}</small>
       </form>
@@ -3272,6 +3277,10 @@ def studio_channels(product_id: UUID, added: bool = False, scheduled: bool = Fal
     response = HTMLResponse(studio_page_shell(
         product, active="channels", title="Каналы и публикации",
         subtitle="Подключения, назначенные отправки и реальные результаты Telegram.",
+        actions=(
+            '<a class="btn primary sg-route-primary-shortcut" href="#telegram-channel-name">Подключить Telegram</a>'
+            f'<a class="btn secondary" href="/studio/products/{product.id}/vk">Управлять VK</a>'
+        ),
         body=channels_html(product.id, connections, publications, approved_posts,
                            added=added, scheduled=scheduled, selected_post=post_id,
                            autopost_enabled=get_settings().content_telegram_autopost_enabled,
