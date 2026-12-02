@@ -407,6 +407,13 @@ def main():
                                 form.querySelectorAll('button[type="submit"]').length===1 &&
                                 document.querySelectorAll('#dp-input').length===1;
                             }"""), (theme,width,kind)
+                            # Trial checks actual clickability without dispatching a request.
+                            page.locator('#dp-send').click(trial=True)
+                            if width in (390, 1440):
+                                page.locator('[data-sg-format="post"]').scroll_into_view_if_needed()
+                                page.screenshot(path=f'/tmp/growth-v4-create-layout-{kind}-{theme}-{width}-top.png')
+                                page.locator('#dp-send').scroll_into_view_if_needed()
+                                page.screenshot(path=f'/tmp/growth-v4-create-layout-{kind}-{theme}-{width}-action.png')
                             if kind == 'whiteboard':
                                 advanced=page.locator('#sg-create-video-advanced')
                                 if not advanced.evaluate('e=>e.open'):
@@ -421,7 +428,17 @@ def main():
                                 toggle.check()
                                 expect(toggle).to_be_checked()
                                 toggle.uncheck()
+                                if width in (390, 1440):
+                                    toggle.scroll_into_view_if_needed()
+                                    page.screenshot(path=f'/tmp/growth-v4-create-layout-{kind}-{theme}-{width}-settings.png')
                                 advanced.locator('summary').click()
+                            elif width in (390, 1440):
+                                common=page.locator('#sg-create-advanced')
+                                if not common.evaluate('e=>e.open'):
+                                    common.locator('summary').click()
+                                page.locator('#sg-create-audience').scroll_into_view_if_needed()
+                                page.screenshot(path=f'/tmp/growth-v4-create-layout-{kind}-{theme}-{width}-settings.png')
+                                common.locator('summary').click()
                             if kind in ('story','static_image'):
                                 expect(page.locator('#sg-create-model-row')).to_be_visible()
                             if kind == 'story':
