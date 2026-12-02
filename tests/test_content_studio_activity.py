@@ -1305,9 +1305,11 @@ def test_search_artifact_text_is_uncorrelated_and_tenant_scoped(owner_studio):
     assert all("union select" in statement for statement in statements)
     assert all("join work_search_ids" in statement for statement in statements)
     assert all("artifacts.product_id" in statement for statement in statements)
-    # Two searches with a hit each execute counts and page queries; a miss
-    # executes only the aggregate. No redundant second scan for an empty page.
-    assert len(statements) == 5
+    # One statement per search, even on hits. The shared set is used for
+    # both counters and page selection, without rerunning the text predicate.
+    assert len(statements) == 3
+    assert all(statement.count("sg_casefold(artifacts.content)") == 1
+               for statement in statements)
 
 
 def test_work_search_union_deduplicates_and_preserves_filters_and_counts(owner_studio):
@@ -1359,3 +1361,18 @@ def test_work_search_union_deduplicates_and_preserves_filters_and_counts(owner_s
     assert empty["total"] == 0 and empty["items"] == [] and empty["page"] == 1
     assert empty["counts"]["all"] == 2
     assert work_page(db, company.id, query="чужой уникальный текст")["total"] == 0
+    # Search pages must preserve exactly the same ordering as the ordinary
+    # list; out-of-range pages clamp to the last nonempty page.
+    expected = [row["id"] for row in found["items"]]
+    for number in (1, 2, 3, 999):
+        result = work_page(db, company.id, query="общая тема", period="30",
+                           page=number, page_size=1)
+        assert result["total"] == 3 and result["counts"] == found["counts"]
+        assert result["page"] == min(number, 3)
+        assert [row["id"] for row in result["items"]] == [expected[min(number, 3)-1]]
+    for tab in ("approval", "active", "ready", "problems"):
+        result = work_page(db, company.id, query="общая тема", period="30",
+                           tab=tab, page=999, page_size=1)
+        assert result["total"] == found["counts"][tab]
+        assert result["page"] == found["counts"][tab]
+        assert len(result["items"]) == 1
