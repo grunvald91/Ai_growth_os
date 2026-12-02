@@ -214,7 +214,7 @@ def test_create_has_bottom_dispatcher_and_real_voice_controls(live):
     assert 'id="sg-create-audience"' in page.text
     assert 'id="sg-create-brief"' in page.text
     assert 'id="sg-create-form"' not in page.text
-    assert '/studio/assets/create-studio.js?v=create-first-paint-20261202-r2' in page.text
+    assert '/studio/assets/create-studio.js?v=create-topic-first-20261202-r3' in page.text
     assert '/studio/assets/dispatcher-review.css?v=2' in page.text
     assert page.text.count('/studio/assets/dispatcher.js?v=') == 1
     assert page.text.count('href="/studio/assets/resource-widgets.css') == 1
@@ -239,9 +239,9 @@ def test_create_v4_layout_follows_visible_task_flow(live):
     assert 'class="sg-create-main"' in html
     assert 'class="sg-create-aside"' in html
     assert '1. Что создаём?' in html
-    assert '2. Площадка' in html
-    assert '3. О чём материал?' in html
-    assert html.index('id="sg-create-platform-slot"') < html.index('id="dp-input"')
+    assert '3. Площадка' in html
+    assert '2. О чём материал?' in html
+    assert html.index('class="sg-create-picks"') < html.index('id="sg-create-topic-label"') < html.index('id="dp-input"') < html.index('id="sg-create-platform-slot"')
     assert 'aria-label="Проверить задание"' in html
     assert html.count('data-sg-suggest') == 1
     assert 'Статья · SEO-завод</' not in html
@@ -249,12 +249,12 @@ def test_create_v4_layout_follows_visible_task_flow(live):
     assert html.index('Нужна SEO-статья?') < html.index('id="sg-create-primary-platform"')
     assert 'id="sg-create-topic-label"' in html
     js = client.get('/studio/assets/create-studio.js').text
-    assert "topicLabel.textContent=platformRow.hidden" in js
+    assert 'topicLabel.textContent' not in js
     assert 'platformSlot.appendChild(platformRow)' not in js
     assert 'data-create-format="post"' in html
     assert 'data-sg-format="post" aria-pressed="true"' in html
     assert '<option value="telegram" selected>Telegram</option>' in html
-    assert html.index('id="sg-create-platform-slot"') < html.index('id="sg-create-platform"') < html.index('id="dp-input"')
+    assert html.index('id="dp-input"') < html.index('id="sg-create-platform-slot"') < html.index('id="sg-create-platform"') < html.index('id="dp-send"')
     assert "target.scrollIntoView" in js
     assert "sg:dispatcher:response" in js
     assert 'id="sg-create-extra-settings-slot"' in html
@@ -284,7 +284,7 @@ def test_create_v4_layout_follows_visible_task_flow(live):
     assert 'type="checkbox" role="switch" id="sg-create-video-science"' in html
     assert '.sg-create-toggle input' in client.get('/studio/assets/growth-live.css').text
     assert "formatOptionsSlot.appendChild(row)" not in js
-    assert html.index('id="sg-create-format-options-slot"') < html.index('id="sg-create-video-settings"') < html.index('id="dp-input"')
+    assert html.index('id="dp-input"') < html.index('id="sg-create-format-options-slot"') < html.index('id="sg-create-video-settings"') < html.index('id="dp-send"')
     assert "Math.abs(velocity)>.65" in js
     assert "translate3d(0," in js
     css = client.get('/studio/assets/growth-live.css').text
@@ -308,10 +308,10 @@ def test_create_v4_layout_follows_visible_task_flow(live):
     assert 'id="sg-create-vk-image-slot"' in html
     assert 'id="sg-create-format-help"' in html
     assert 'data-sg-description="' in html
-    assert 'create-first-paint-20261202-r2' in html
+    assert 'create-topic-first-20261202-r3' in html
     assert 'growth-live.css?v=33-create-first-paint' in html
     assert "vkImageSlot.appendChild(vkReviewTip)" not in js
-    assert html.index('id="sg-create-vk-image-slot"') < html.index('id="sg-create-vk-review-tip"') < html.index('id="dp-input"')
+    assert html.index('id="dp-input"') < html.index('id="sg-create-vk-image-slot"') < html.index('id="sg-create-vk-review-tip"') < html.index('id="dp-send"')
     assert "vkImageRow" not in js
     assert "vkImageModel.value" not in js
     assert "event.target instanceof Node && !history.contains(event.target)" not in js

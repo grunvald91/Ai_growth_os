@@ -2509,7 +2509,67 @@
     });
   }
 
+  function setupComposerViewport() {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const root = document.documentElement;
+    const handset = window.matchMedia("(max-width: 860px) and (any-pointer: coarse)");
+    let fullHeight = 0;
+    let layoutWidth = 0;
+    let frame = 0;
+
+    function clearKeyboard() {
+      delete root.dataset.sgKeyboard;
+      root.style.removeProperty("--sg-keyboard-height");
+      root.style.removeProperty("--sg-keyboard-offset");
+    }
+
+    function sync() {
+      frame = 0;
+      // Ignore pinch zoom: it also shrinks and offsets the visual viewport.
+      if (!handset.matches || Math.abs(viewport.scale - 1) > 0.02) {
+        clearKeyboard();
+        if (!handset.matches) fullHeight = layoutWidth = 0;
+        return;
+      }
+
+      const height = viewport.height;
+      const width = root.clientWidth;
+      const layoutHeight = Math.max(root.clientHeight, window.innerHeight);
+      if (width !== layoutWidth) {
+        layoutWidth = width;
+        fullHeight = 0;
+      }
+      const editing = document.activeElement === el.composerInput;
+      // Track the pre-keyboard height as a fallback for browsers that shrink
+      // the layout and visual viewports together.
+      fullHeight = editing ? Math.max(fullHeight, layoutHeight, height) : Math.max(layoutHeight, height);
+      const threshold = root.dataset.sgKeyboard === "open" ? 80 : 120;
+      if (!editing || !Number.isFinite(height) || height <= 0 || fullHeight - height < threshold) {
+        clearKeyboard();
+        return;
+      }
+
+      root.style.setProperty("--sg-keyboard-height", height + "px");
+      root.style.setProperty("--sg-keyboard-offset", Math.max(0, viewport.offsetTop) + "px");
+      root.dataset.sgKeyboard = "open";
+    }
+
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(sync);
+    }
+
+    viewport.addEventListener("resize", schedule);
+    viewport.addEventListener("scroll", schedule);
+    window.addEventListener("resize", schedule);
+    window.addEventListener("pageshow", schedule);
+    document.addEventListener("focusin", schedule);
+    document.addEventListener("focusout", schedule);
+    sync();
+  }
+
   async function init() {
+    setupComposerViewport();
     syncThemeButtons();
     setupCompanyContextUI();
     renderContextChips();
