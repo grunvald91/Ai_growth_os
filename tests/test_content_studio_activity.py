@@ -679,8 +679,9 @@ def test_task_kind_filter_preserves_query_and_count(owner_studio):
     assert f'/tasks/{post.id}' in page
     assert f'/tasks/{article.id}' not in page
     assert 'name="kind"' in page
-    assert 'value="post" selected' in page
+    assert 'name="kind" value="post" checked' in page
     assert "kind=post" in page
+    assert '<select' not in page.split('<details class="sg-task-filters">', 1)[1].split('</details>', 1)[0]
 
 
 def test_work_query_html_is_escaped_and_time_has_timezone(owner_studio):
@@ -1376,3 +1377,28 @@ def test_work_search_union_deduplicates_and_preserves_filters_and_counts(owner_s
         assert result["total"] == found["counts"][tab]
         assert result["page"] == found["counts"][tab]
         assert len(result["items"]) == 1
+
+
+def test_state_chip_preserves_unfiltered_tab_counts_and_exact_pagination(owner_studio):
+    from app.api.content_studio_activity import work_page
+    _, db, company, other = owner_studio
+    first = Task(product_id=company.id, title="CONTENT: Общее", assigned_agent="content_factory",
+                 status=TaskStatus.FAILED)
+    second = Task(product_id=company.id, title="CONTENT: Общее", assigned_agent="content_factory",
+                  status=TaskStatus.RUNNING)
+    third = Task(product_id=company.id, title="CONTENT: Общее", assigned_agent="content_factory",
+                 status=TaskStatus.FAILED)
+    foreign = Task(product_id=other.id, title="CONTENT: Общее", assigned_agent="content_factory",
+                   status=TaskStatus.FAILED)
+    db.add_all([first, second, third, foreign])
+    db.commit()
+    for query in ("", "Общее"):
+        normal = work_page(db, company.id, query=query)
+        failed = work_page(db, company.id, query=query, state="failed", page_size=1, page=999)
+        assert failed["total"] == 2 and failed["page"] == 2
+        assert failed["counts"] == normal["counts"]
+        assert failed["counts"]["active"] == 1
+        assert failed["items"][0]["id"] in {str(first.id), str(third.id)}
+        empty = work_page(db, company.id, query=query, state="failed", tab="active")
+        assert empty["total"] == 0 and not empty["items"]
+        assert empty["counts"] == normal["counts"]
