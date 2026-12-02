@@ -2509,7 +2509,50 @@
     });
   }
 
+  // Installed Android/iOS webviews can retain a layout viewport taller than
+  // the visible screen. Keep the footer inside the real viewport. Never
+  // interpret pinch zoom or a stale global keyboard flag as an open keyboard.
+  function setupNativeViewport() {
+    const vv = window.visualViewport;
+    const mobile = window.matchMedia("(max-width: 860px)");
+    let frame = 0;
+    let baseline = 0;
+    function sync() {
+      frame = 0;
+      const app = el.app;
+      if (!mobile.matches || !vv || Math.abs(vv.scale - 1) >= 0.02) {
+        app.style.removeProperty("--ai-viewport-height");
+        app.style.removeProperty("--ai-viewport-top");
+        app.classList.remove("is-keyboard-open");
+        baseline = 0;
+        return;
+      }
+      const focus = document.activeElement;
+      const editing = !!focus && !focus.disabled && !focus.readOnly &&
+        (focus.isContentEditable || focus.tagName === "TEXTAREA" ||
+         (focus.tagName === "INPUT" && /^(text|search|email|tel|url|number|password)$/i.test(focus.type)));
+      const height = Math.max(1, Math.round(vv.height));
+      const layoutHeight = document.documentElement.clientHeight || window.innerHeight;
+      if (!editing) baseline = height;
+      const keyboard = editing && Math.max(layoutHeight, baseline) - height > 120;
+      app.style.setProperty("--ai-viewport-height", height + "px");
+      app.style.setProperty("--ai-viewport-top", Math.max(0, Math.round(vv.offsetTop || 0)) + "px");
+      app.classList.toggle("is-keyboard-open", keyboard);
+    }
+    function queue() { if (!frame) frame = requestAnimationFrame(sync); }
+    vv?.addEventListener("resize", queue);
+    vv?.addEventListener("scroll", queue);
+    mobile.addEventListener?.("change", queue);
+    window.addEventListener("resize", queue);
+    window.addEventListener("orientationchange", () => { baseline = 0; queue(); });
+    window.addEventListener("pageshow", queue);
+    document.addEventListener("focusin", queue);
+    document.addEventListener("focusout", queue);
+    sync();
+  }
+
   async function init() {
+    setupNativeViewport();
     syncThemeButtons();
     setupCompanyContextUI();
     renderContextChips();
