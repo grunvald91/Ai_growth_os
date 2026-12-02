@@ -547,6 +547,11 @@ html[data-theme="dark"] .sg-work-board.sg-task-compact .sg-task-filter-actions .
  .sg-work-board.sg-task-compact .sg-work-tabs a{font-size:13px;gap:3px}
  .sg-work-board.sg-task-compact .sg-task-filter-group{margin-top:12px}
 }
+/* Keep the four period choices in one row even with wider Android/Linux
+   fallback font metrics. At 320px they may wrap without clipping. */
+@media(min-width:360px) and (max-width:420px){
+ .sg-work-board.sg-task-compact .sg-task-option:has(input[name="period"]) span{padding-inline:8px}
+}
 @media(max-height:600px){
  .sg-work-board.sg-task-compact .sg-task-filter-panel{max-height:94vh;max-height:94dvh}
  .sg-work-board.sg-task-compact .sg-task-filter-group{margin-top:10px}
@@ -629,7 +634,7 @@ JS = r"""
      if(!modal)document.documentElement.classList.remove('sg-task-sheet-open');
      sheet.style.removeProperty('transform');sheet.style.removeProperty('transition');
      backdrop.style.removeProperty('opacity');backdrop.style.removeProperty('transition');
-     trigger?.focus({preventScroll:true});
+     if(!modal)trigger?.focus({preventScroll:true});
    }
    function closeFilters(velocity=0){
      if(!filters.open||closing)return;
