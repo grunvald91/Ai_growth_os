@@ -1758,7 +1758,9 @@ body[data-growth-design="v4"]:has(.sg-create-screen) .sg-create-scroll {
     scroll-padding-top:calc(60px + env(safe-area-inset-top,0px));
   }
   body[data-growth-design="v4"]:has(.sg-create-screen) .workspace > #main {
-    height:calc(100dvh - 1px - 65px - env(safe-area-inset-top,0px)) !important;
+    height:calc(100dvh - 1px - 65px - env(safe-area-inset-bottom,0px)) !important;
+    scroll-padding-top:calc(70px + env(safe-area-inset-top,0px));
+    scroll-padding-bottom:16px;
     margin-top:0 !important;
     padding-top:0 !important;
   }
