@@ -51,6 +51,7 @@ textarea {
 .ai-app {
   display: grid;
   grid-template-columns: 288px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   height: 100dvh;
   width: 100%;
   overflow: hidden;
@@ -349,7 +350,8 @@ textarea {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  height: 100dvh;
+  min-height: 0;
+  height: 100%;
   background: var(--s-bg);
 }
 
@@ -2238,8 +2240,20 @@ textarea {
   .ai-nav-more-links a { display:flex; align-items:center; min-height:44px; padding:8px 12px;
     border-radius:8px; color:var(--s-text); text-decoration:none; }
   .ai-scroll-bottom { bottom:calc(206px + env(safe-area-inset-bottom,0px)); }
-  html[data-sg-keyboard="open"] .ai-mobile-nav { display:none; }
-  html[data-sg-keyboard="open"] .ai-app,html[data-sg-keyboard="open"] .ai-main {
-    height:var(--sg-keyboard-height,100dvh);
+  /* Use the actual visible viewport, rather than a potentially stale shared
+     keyboard attribute. A fixed outer shell prevents clipped grid children. */
+  .ai-app {
+    position:fixed; inset:0; bottom:auto;
+    top:var(--ai-viewport-top,0px);
+    height:var(--ai-viewport-height,100dvh);
+    min-height:0;
   }
+  .ai-main { height:100%; min-height:0; overflow:hidden; }
+  .ai-mobile-nav { flex-shrink:0; }
+  .ai-app.is-keyboard-open .ai-mobile-nav { display:none; }
+  .ai-app.is-keyboard-open .ai-composer-shell {
+    padding-bottom:max(8px,env(safe-area-inset-bottom,0px));
+  }
+  .ai-model-popover { max-height:min(520px,calc(var(--ai-viewport-height,100dvh) - 76px)); }
+
 }
