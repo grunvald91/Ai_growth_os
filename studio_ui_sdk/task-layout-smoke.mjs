@@ -309,6 +309,33 @@ try{
         await page.mouse.up();
         await page.locator("dialog.sg-task-modal").waitFor({state:"hidden"});
         assert.equal(await page.locator(".sg-task-filters").getAttribute("open"),null);
+        // Exercise actual touch pointer events too, not only a mouse drag.
+        const touch=await page.context().newCDPSession(page);
+        try{
+          await touch.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:1});
+          await filterToggle.click();
+          await page.locator("dialog.sg-task-modal[open]").waitFor();
+          await page.waitForFunction(()=>Math.abs(new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".sg-task-filter-panel")).transform).m42)<1);
+          const t=await handle.boundingBox();
+          const x=Math.round(t.x+t.width/2),y=Math.round(t.y+10);
+          const send=(type,dy=0)=>touch.send("Input.dispatchTouchEvent",{type,touchPoints:type==="touchEnd"||type==="touchCancel"?[]:[{x,y:y+dy,id:1}]});
+          await send("touchStart");
+          await send("touchMove",25);
+          await send("touchMove",70);
+          await page.waitForFunction(()=>new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".sg-task-filter-panel")).transform).m42>55);
+          await send("touchCancel");
+          await page.waitForFunction(()=>Math.abs(new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".sg-task-filter-panel")).transform).m42)<1);
+          assert.equal(await page.locator("dialog.sg-task-modal").isVisible(),true,"cancelled touch must restore the drawer");
+          const sheetHeight=await page.locator(".sg-task-filter-panel").evaluate(el=>el.getBoundingClientRect().height);
+          await send("touchStart");
+          for(const dy of [25,75,150,Math.ceil(sheetHeight*.55)])await send("touchMove",dy);
+          await send("touchEnd");
+          await page.locator("dialog.sg-task-modal").waitFor({state:"hidden"});
+          assert.equal(await page.locator("html.sg-task-sheet-open").count(),0);
+        }finally{
+          await touch.send("Emulation.setTouchEmulationEnabled",{enabled:false});
+          await touch.detach();
+        }
         const row=page.locator(".sg-work-item").last();
         const originalUrl=page.url();
         await row.scrollIntoViewIfNeeded();
