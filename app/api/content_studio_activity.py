@@ -11,6 +11,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
+from zoneinfo import ZoneInfo
 from urllib.parse import urlencode
 import hashlib
 
@@ -859,7 +860,10 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
         iso = item.get("created_at")
         if iso:
             try:
-                created = datetime.fromisoformat(iso).strftime("%d.%m.%Y")
+                created_dt = datetime.fromisoformat(iso)
+                if created_dt.tzinfo is None:
+                    created_dt = created_dt.replace(tzinfo=timezone.utc)
+                created = created_dt.astimezone(ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y, %H:%M МСК")
             except (TypeError, ValueError):
                 pass
         meta = (f'<time datetime="{safe(iso)}">Создано {safe(created)}</time>'
