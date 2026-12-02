@@ -264,13 +264,28 @@ def test_compact_tasks_filters_keep_real_links_and_selected_values(owner_journey
     assert "sg-task-compact" in board.text
     assert '<details class="sg-task-filters">' in board.text
     assert 'name="tab" value="active"' in board.text
-    assert 'value="7" selected' in board.text
-    assert 'value="post" selected' in board.text
+    assert 'name="period" value="7" checked' in board.text
+    assert 'name="kind" value="post" checked' in board.text
     assert 'sg-task-filter-count">2<' in board.text
     assert board.text.count('class="sg-task-chip"') == 3
     assert detail_url in board.text
     assert "sg-work-state-icon" in board.text
     assert "Кофе и &lt;сезон&gt;" in board.text
+    assert '<select' not in board.text.split('<details class="sg-task-filters">', 1)[1].split('</details>', 1)[0]
+    assert 'class="sg-task-filter-backdrop"' in board.text
+    assert 'name="state" value="all" checked' in board.text
+    assert 'name="state" value="queued"' in board.text
+    queued = client.get(base + "/work", params={**params, "state": "queued"})
+    assert queued.status_code == 200 and detail_url in queued.text
+    assert 'name="state" value="queued" checked' in queued.text
+    assert 'sg-task-filter-count">3<' in queued.text
+    assert queued.text.count('class="sg-task-chip"') == 4
+    failed = client.get(base + "/work", params={**params, "state": "failed"})
+    assert failed.status_code == 200 and detail_url not in failed.text
+    assert "По выбранным условиям задания не найдены" in failed.text
+    fragment = client.get(base + "/work", params={**params, "state": "queued", "partial": "1"})
+    assert 'name="state" value="queued" checked' in fragment.text
+    assert detail_url in fragment.text
     assert client.get(base + "/work", params={**params, "q": "несуществующее"}).status_code == 200
     assert not list(db.scalars(select(Publication)))
 
