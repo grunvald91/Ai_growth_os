@@ -443,6 +443,7 @@ main:has(.sg-task-compact) > .topbar{display:none!important}
 .sg-work-board.sg-task-compact .sg-task-filters:not([open]) .sg-task-filter-panel{display:none}
  .sg-work-board.sg-task-compact .sg-task-filter-close{display:grid;place-items:center;width:100%;height:44px;min-height:44px;padding:0;border:0;background:transparent!important;border-radius:8px}
 .sg-work-board.sg-task-compact .sg-task-filter-close span{width:40px;height:4px;border-radius:2px;background:var(--s-line,#dde4f0)}
+html.sg-task-sheet-open{overflow:hidden;overscroll-behavior:none}
 .sg-work-board.sg-task-compact .sg-task-filter-panel h3{font-size:19px;line-height:1.3;font-weight:700;margin:0 0 4px}
 .sg-work-board.sg-task-compact .sg-task-filter-group{border:0;min-width:0;margin:16px 0 0;padding:0}
 .sg-work-board.sg-task-compact .sg-task-filter-group legend{font-size:13px;font-weight:600;color:var(--s-muted,#5b6985);padding:0;margin:0 0 8px}
@@ -454,6 +455,11 @@ main:has(.sg-task-compact) > .topbar{display:none!important}
 .sg-work-board.sg-task-compact .sg-task-option input:focus-visible+span{outline:2px solid var(--s-accent,#2f6df6);outline-offset:2px}
 .sg-work-board.sg-task-compact .sg-task-filter-actions{display:flex;align-items:center;gap:8px;margin-top:14px}
 .sg-work-board.sg-task-compact .sg-task-filter-actions .btn{flex:1;min-height:44px;border-radius:12px}
+.sg-work-board.sg-task-compact .sg-task-filter-actions .sg-task-chip-reset{min-height:44px;padding:0 16px;border-radius:12px;background:var(--s-surface-2,#e9eef7);color:var(--s-text,#0e1a30)}
+.sg-work-board.sg-task-compact .sg-task-search-field:focus-within{outline:2px solid var(--s-accent,#2f6df6);outline-offset:2px}
+.sg-work-board.sg-task-compact .sg-task-option{max-width:100%}
+.sg-work-board.sg-task-compact .sg-task-option span{overflow-wrap:anywhere;max-width:100%}
+
 .sg-work-board.sg-task-compact .sg-work-tabs{gap:18px;margin:6px 0 0;padding:0;scrollbar-width:none;border-bottom:1px solid var(--s-line,#dde4f0)}
 .sg-work-board.sg-task-compact .sg-work-tabs::-webkit-scrollbar{display:none}
 .sg-work-board.sg-task-compact .sg-work-tabs a{height:44px;min-height:44px;display:flex;align-items:center;gap:6px;padding:0;border:0;border-bottom:2px solid transparent;font-size:14px;font-weight:600;white-space:nowrap}
@@ -509,6 +515,7 @@ JS = r"""
    const tabInput=workBoard.querySelector('input[name="tab"]');
    const originalTab=tabInput?.value;
    const radios=Array.from(filters.querySelectorAll('input[type="radio"]'));
+   const sheet=filters.querySelector('.sg-task-filter-panel');
    function restoreFilterDraft(){
      radios.forEach(input=>{input.checked=input.defaultChecked;});
      if(tabInput)tabInput.value=originalTab;
@@ -519,7 +526,9 @@ JS = r"""
      filters.querySelector('summary')?.focus({preventScroll:true});
    }
    filters.addEventListener('toggle',()=>{
+     document.documentElement.classList.toggle('sg-task-sheet-open',filters.open);
      if(!filters.open)restoreFilterDraft();
+     else closeButton?.focus({preventScroll:true});
    });
    filters.querySelector('.sg-task-filter-backdrop')?.addEventListener('click',closeFilters);
    filters.addEventListener('change',event=>{
@@ -549,9 +558,26 @@ JS = r"""
      if(filters.open && event.target instanceof Node && !filters.contains(event.target))closeFilters();
    });
    document.addEventListener('keydown',event=>{
-     if(event.key==='Escape' && filters.open){
+     if(!filters.open)return;
+     if(event.key==='Escape'){
        closeFilters();
+       return;
      }
+     if(event.key!=='Tab'||!sheet)return;
+     // Keep keyboard focus in the modal sheet. Each radio group has one
+     // native tab stop; arrow-key navigation remains handled by the browser.
+     const stops=Array.from(sheet.querySelectorAll('button:not([disabled]),a[href],input[type="radio"]:checked'));
+     if(!stops.length)return;
+     const current=document.activeElement;
+     if(!stops.includes(current)||(event.shiftKey&&current===stops[0])||
+       (!event.shiftKey&&current===stops.at(-1))){
+       event.preventDefault();
+       (event.shiftKey?stops.at(-1):stops[0]).focus({preventScroll:true});
+     }
+   });
+   window.addEventListener('pagehide',()=>{
+     if(filters.open)closeFilters();
+     document.documentElement.classList.remove('sg-task-sheet-open');
    });
  }
  const previewRail=document.querySelector('[data-sg-work-preview]');
