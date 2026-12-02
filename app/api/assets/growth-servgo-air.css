@@ -1721,10 +1721,9 @@ body.home-empty[data-growth-design="v4"] .workspace > #main { min-height: calc(1
     padding-top: calc(85px + env(safe-area-inset-top, 0px)) !important;
   }
 }
-/* True underlay: chat messages and Create content now scroll from the top
-   of the workspace *behind* the separate floating controls. Initial content
-   is padded inside the scrolling surface, so the padding scrolls away.
-   Never restore an opaque/fixed-height top strip or main margin. */
+/* Chat messages retain the true underlay. Create is an editable form:
+   its scroll viewport starts below the floating controls, so fields are never
+   obscured. Keep the shared header transparent and the main position unchanged. */
 body.home-page:not(.home-empty)[data-growth-design="v4"] .workspace > #main {
   box-sizing:border-box;
   height:calc(var(--v4-viewport,100dvh) - 1px - var(--v4-nav,0px)) !important;
@@ -1744,8 +1743,9 @@ body[data-growth-design="v4"]:has(.sg-create-screen) .workspace > #main {
   padding-top:0 !important;
 }
 body[data-growth-design="v4"]:has(.sg-create-screen) .sg-create-scroll {
-  padding-top:87px !important;
-  scroll-padding-top:64px;
+  margin-block-start:75px;
+  padding-top:12px !important;
+  scroll-padding-block:12px 16px;
 }
 @media(max-width:780px) {
   body.home-page:not(.home-empty)[data-growth-design="v4"] .workspace > #main {
@@ -1765,8 +1765,9 @@ body[data-growth-design="v4"]:has(.sg-create-screen) .sg-create-scroll {
     padding-top:0 !important;
   }
   body[data-growth-design="v4"]:has(.sg-create-screen) .sg-create-scroll {
-    padding-top:calc(75px + env(safe-area-inset-top,0px)) !important;
-    scroll-padding-top:calc(60px + env(safe-area-inset-top,0px));
+    margin-block-start:calc(63px + env(safe-area-inset-top,0px));
+    padding-top:12px !important;
+    scroll-padding-block:12px 16px;
   }
   body.home-page.sg-keyboard-open[data-growth-design="v4"] .workspace > #main {
     height:auto !important;
