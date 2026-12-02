@@ -225,8 +225,13 @@ try{
           ": "+JSON.stringify({logo:layout.logo,actions:layout.actions}));
       }
       const filterToggle=page.locator(".sg-task-filters > summary");
+      await filterToggle.scrollIntoViewIfNeeded();
+      const listDocumentTop=()=>page.locator(".sg-work-list .sg-work-item").first().evaluate(el=>el.getBoundingClientRect().top+scrollY);
+      const beforeFilter=await listDocumentTop();
       await filterToggle.click();
       assert.equal(await page.locator(".sg-task-filters").getAttribute("open"),"");
+      assert.ok(Math.abs((await listDocumentTop())-beforeFilter)<=2,
+        "filter disclosure reflows task list "+theme+" "+width);
       for(const control of ["#sg-work-period","#sg-work-kind"]){
         const r=await page.locator(control).boundingBox();
         assert.ok(r && r.x>=-1 && r.x+r.width<=width+1 && r.height>=44,
@@ -235,8 +240,9 @@ try{
       await page.keyboard.press("Escape");
       assert.equal(await page.locator(".sg-task-filters").getAttribute("open"),null);
       assert.equal(await filterToggle.evaluate(el=>el===document.activeElement),true);
-      assert.ok(Math.abs((await page.locator(".sg-work-list .sg-work-item").first().boundingBox()).y-layout.firstRow.y)<=2,
-        "filter disclosure moved task rows");
+      assert.ok(Math.abs((await listDocumentTop())-beforeFilter)<=2,
+        "filter disclosure moved task rows "+theme+" "+width);
+      assert.equal(await page.locator(".sg-task-filter-panel").isVisible(),false);
       assert.equal(await page.locator("[data-sg-task-peek]").count(),0,"compact rows have a single action");
       if(width>1080){
         const row=page.locator(".sg-work-item").first();
