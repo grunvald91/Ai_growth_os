@@ -1736,7 +1736,8 @@
     root.classList.toggle('has-feed', hasMessages);
     // v4's empty-home CSS centers the welcome hero. It must be disabled as
     // soon as a conversation begins, otherwise an empty stripe persists.
-    if (document.body.getAttribute('data-growth-design') === 'v4') {
+    if (document.body.getAttribute('data-growth-design') === 'v4' &&
+        document.body.classList.contains('home-page') && !root.classList.contains('sg-create-dispatch')) {
       document.body.classList.toggle('home-empty', !hasMessages);
     }
   }
