@@ -214,7 +214,7 @@ def test_create_has_bottom_dispatcher_and_real_voice_controls(live):
     assert 'id="sg-create-audience"' in page.text
     assert 'id="sg-create-brief"' in page.text
     assert 'id="sg-create-form"' not in page.text
-    assert '/studio/assets/create-studio.js?v=create-workspace-ux-20261202' in page.text
+    assert '/studio/assets/create-studio.js?v=create-first-paint-20261202-r2' in page.text
     assert '/studio/assets/dispatcher-review.css?v=2' in page.text
     assert page.text.count('/studio/assets/dispatcher.js?v=') == 1
     assert page.text.count('href="/studio/assets/resource-widgets.css') == 1
@@ -250,8 +250,11 @@ def test_create_v4_layout_follows_visible_task_flow(live):
     assert 'id="sg-create-topic-label"' in html
     js = client.get('/studio/assets/create-studio.js').text
     assert "topicLabel.textContent=platformRow.hidden" in js
-    assert 'platformSlot.appendChild(platformRow)' in js
-    assert "chooseFormat('post')" in js
+    assert 'platformSlot.appendChild(platformRow)' not in js
+    assert 'data-create-format="post"' in html
+    assert 'data-sg-format="post" aria-pressed="true"' in html
+    assert '<option value="telegram" selected>Telegram</option>' in html
+    assert html.index('id="sg-create-platform-slot"') < html.index('id="sg-create-platform"') < html.index('id="dp-input"')
     assert "target.scrollIntoView" in js
     assert "sg:dispatcher:response" in js
     assert 'id="sg-create-extra-settings-slot"' in html
@@ -269,12 +272,14 @@ def test_create_v4_layout_follows_visible_task_flow(live):
     assert "summary.textContent=line;" in js
     assert 'id="sg-create-format-options-slot"' in html
     assert 'name="vk_image_enabled"' in html
-    assert "extrasSlot.appendChild(advanced)" in js
-    assert "extrasSlot.appendChild(videoAdvanced)" in js
+    assert "extrasSlot.appendChild(advanced)" not in js
+    assert "extrasSlot.appendChild(videoAdvanced)" not in js
+    assert html.index('id="sg-create-extra-settings-slot"') < html.index('id="sg-create-advanced"') < html.index('id="sg-create-video-advanced"') < html.index('id="dp-send"')
     assert 'id="sg-create-video-advanced" hidden' in html
     assert 'type="checkbox" role="switch" id="sg-create-video-science"' in html
     assert '.sg-create-toggle input' in client.get('/studio/assets/growth-live.css').text
-    assert "formatOptionsSlot.appendChild(row)" in js
+    assert "formatOptionsSlot.appendChild(row)" not in js
+    assert html.index('id="sg-create-format-options-slot"') < html.index('id="sg-create-video-settings"') < html.index('id="dp-input"')
     assert "Math.abs(velocity)>.65" in js
     assert "translate3d(0," in js
     css = client.get('/studio/assets/growth-live.css').text
@@ -298,9 +303,10 @@ def test_create_v4_layout_follows_visible_task_flow(live):
     assert 'id="sg-create-vk-image-slot"' in html
     assert 'id="sg-create-format-help"' in html
     assert 'data-sg-description="' in html
-    assert 'create-workspace-ux-20261202' in html
-    assert 'growth-live.css?v=32-create-workspace-ux' in html
-    assert "vkImageSlot.appendChild(vkReviewTip)" in js
+    assert 'create-first-paint-20261202-r2' in html
+    assert 'growth-live.css?v=33-create-first-paint' in html
+    assert "vkImageSlot.appendChild(vkReviewTip)" not in js
+    assert html.index('id="sg-create-vk-image-slot"') < html.index('id="sg-create-vk-review-tip"') < html.index('id="dp-input"')
     assert "vkImageRow" not in js
     assert "vkImageModel.value" not in js
     assert "event.target instanceof Node && !history.contains(event.target)" not in js
@@ -370,7 +376,7 @@ def test_home_keeps_real_dispatcher_and_voice(live):
     assert page.text.count('id="dp-new"') == 1
     assert 'class="command-topicbar"' in page.text
     assert page.text.index('id="dp-feed"') < page.text.index('id="dp-new"')
-    assert '/studio/assets/growth-live.css?v=32-create-workspace-ux' in page.text
+    assert '/studio/assets/growth-live.css?v=33-create-first-paint' in page.text
     assert '/studio/assets/dispatcher-review.css?v=2' in page.text
     assert '/studio/assets/dispatcher.js?v=ui-sdk-review-20261128-r2' in page.text
     assert page.text.count('href="/studio/assets/resource-widgets.css') == 1
@@ -1382,7 +1388,7 @@ def test_mobile_seo_dashboard_prioritizes_status_and_hides_process_details(live)
     assert 'Запусков пока нет.' in page.text
     assert 'Подключить SEO-завод' in page.text
     assert 'после отдельного серверного выпуска' not in page.text
-    assert '/studio/assets/growth-servgo-air.css?v=22-create-workspace-ux' in page.text
+    assert '/studio/assets/growth-servgo-air.css?v=23-create-first-paint' in page.text
 
 
 def test_notification_bell_is_real_svg_centered_on_every_v4_screen(live):
@@ -1538,7 +1544,7 @@ def test_owner_home_chat_canvas_overrides_later_air_surface_styles():
     assert 'outline:none;' in active
     assert 'outline:1px solid var(--s-accent);' not in active
     assert (ASSETS.parent / "growth_v4.py").read_text(encoding="utf-8").count(
-        "growth-servgo-air.css?v=22-create-workspace-ux"
+        "growth-servgo-air.css?v=23-create-first-paint"
     ) == 1
 
 
@@ -1546,7 +1552,7 @@ def test_v4_header_uses_transparent_shell_and_separate_opaque_controls(live):
     """Every Studio route shares the floating header, including mobile pages."""
     client, _, product = live
     base = f"/studio/products/{product.id}"
-    asset = "/studio/assets/growth-servgo-air.css?v=22-create-workspace-ux"
+    asset = "/studio/assets/growth-servgo-air.css?v=23-create-first-paint"
     for suffix in ("", "/create", "/work", "/materials", "/seo", "/calendar"):
         response = client.get(base + suffix + "?design=v4")
         assert response.status_code == 200, suffix
