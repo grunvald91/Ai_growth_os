@@ -11,6 +11,9 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 
+from app.api.studio_mobile_nav import STUDIO_MOBILE_GROUPS
+
+
 ASSETS = Path(__file__).parent / 'assets'
 
 
@@ -603,16 +606,10 @@ def render_v4(page, request, pid, switch):
     by_key = {r[0]: r for r in links}
     primary_keys = ('home', 'chat', 'create', 'work') if pid else ('companies', 'chat', 'team')
     nav = ''.join(link(by_key[key], True) for key in primary_keys if key in by_key)
-    more_groups = [
-        ('Контент и продвижение', ('calendar','seo','plan','materials','review','channels','campaigns','mail','comments')),
-        ('Аналитика и исследования', ('analytics','intelligence')),
-        ('ИИ-инструменты', ('team','tune','speed')),
-        ('Компания и управление', ('profile','accounts','servgo','logout')),
-    ]
     more_html = ''.join(
         '<section class="sg-v4-more-group"><strong>'+html.escape(title)+'</strong>'
         + ''.join(link(by_key[key]) for key in keys if key in by_key)+'</section>'
-        for title,keys in more_groups
+        for title,keys in STUDIO_MOBILE_GROUPS
     ) if pid else ''.join(link(r) for r in links)
     theme_button = ('<button type="button" class="nav-btn sg-theme-action" data-sg-theme>'
                     + icon('sun') + '<span>Тема оформления</span></button>')

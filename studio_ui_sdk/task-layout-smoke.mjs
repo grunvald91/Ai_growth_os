@@ -40,7 +40,7 @@ const taskMarkup=
   '<input type="hidden" name="tab" value="approval">'+
   '<label for="sg-work-q" class="sg-work-search-label">Поиск</label>'+
   '<div class="sg-task-search-field"><button class="sg-task-search-icon" type="submit" aria-label="Найти">⌕</button>'+
-  '<input id="sg-work-q" placeholder="Поиск по названию или теме" type="search"></div>'+
+  '<input id="sg-work-q" placeholder="Найти задание" type="search"></div>'+
   '<details class="sg-task-filters"><summary aria-label="Дополнительные фильтры">☷ <span class="sg-task-filter-label">Фильтры</span></summary>'+
   '<div class="sg-task-filter-backdrop" aria-hidden="true"></div>'+
   '<div class="sg-task-filter-panel" aria-label="Фильтры"><div class="sg-task-sheet-head"><button type="button" class="sg-task-filter-close" aria-label="Закрыть фильтры"><span></span></button><h3 id="sg-task-filter-title">Фильтры</h3></div><div class="sg-task-sheet-body">'+
