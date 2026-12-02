@@ -21,7 +21,9 @@ def _static_html() -> str:
     html = TEMPLATE.read_text(encoding="utf-8")
     html = re.sub(r'<link\s+rel="stylesheet"[^>]*>', "", html)
     html = re.sub(r'<script\b[^>]*\bsrc="[^"]+"[^>]*></script>', "", html)
-    html = html.replace("__BOOT_CONFIG__", "{}")
+    from app.api.ai_chat import _chat_mobile_nav
+    from uuid import UUID
+    html = html.replace("__BOOT_CONFIG__", "{}").replace("__MOBILE_NAV__", _chat_mobile_nav(UUID(int=1)))
     return html.replace("</head>", (
         "<style>" + TOKENS.read_text(encoding="utf-8") + "</style>"
         "<style>" + STYLES.read_text(encoding="utf-8") + "</style></head>"
@@ -94,6 +96,27 @@ def main() -> None:
                 assert result["contentWidth"]<=width,result
                 assert result["controlHit"],result
                 assert result["composeBottom"]<=801,result
+                # Exercise the actual catalog renderer with deterministic mixed access rows.
+                js = (ROOT / "app/api/ai_chat_assets/ai-chat.js").read_text(encoding="utf-8")
+                renderer = js.split("  function renderCatalog() {", 1)[1].split("  function updateSelectedModelDisplay()", 1)[0]
+                picker = page.evaluate("""(body) => {
+                  const el = {catalogWarning:document.getElementById("catalog-warning"),modelTabs:document.getElementById("model-tabs"),modelList:document.getElementById("model-list")};
+                  const models=[{id:"blocked",name:"Very long model ".repeat(8),provider:"Very long provider ".repeat(8),available:true,access_enabled:false,supports_text:true},{id:"active",name:"Working model",provider:"Provider",available:true,access_enabled:true,supports_text:true},{id:"offline",name:"Offline",provider:"Provider",available:false,access_enabled:true,supports_text:true}];
+                  const state={catalog:{models,split_categories:true},modelTab:"text",selectedModelId:"active"};
+                  const updateSelectedModelDisplay=()=>{},validateComposerCapabilities=()=>{};
+                  eval("function renderCatalog() {"+body+"; renderCatalog();");
+                  const pop=document.getElementById("model-popover");pop.hidden=false;
+                  const r=pop.getBoundingClientRect(),nav=document.querySelector(".ai-mobile-nav"),nr=nav.getBoundingClientRect(),composer=document.querySelector(".ai-composer-shell").getBoundingClientRect();
+                  const buttons=[...el.modelList.querySelectorAll("button")];
+                  return {left:r.left,right:r.right,bottom:r.bottom,first:buttons[0].disabled,remaining:buttons.slice(1).every(b=>b.disabled),scroll:el.modelList.scrollWidth,client:el.modelList.clientWidth,navVisible:getComputedStyle(nav).display!=="none",navTop:nr.top,navBottom:nr.bottom,composerBottom:composer.bottom};
+                }""", renderer)
+                assert not picker["first"] and picker["remaining"],picker
+                assert picker["left"]>=0 and picker["right"]<=width+1 and picker["bottom"]<=801,picker
+                assert picker["scroll"]<=picker["client"]+1,picker
+                assert picker["navVisible"] == (width<=860),picker
+                if width<=860:
+                    assert picker["composerBottom"]<=picker["navTop"]+1 and picker["navBottom"]<=801,picker
+                page.locator("#model-popover").evaluate("(e)=>e.hidden=true")
                 notices = page.evaluate("""() => {
                   const warning=document.getElementById('composer-warning');
                   const voice=document.getElementById('dp-voice-note');

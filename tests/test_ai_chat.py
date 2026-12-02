@@ -233,7 +233,7 @@ def test_chat_page_renders_without_growth_design_wrapper_and_serves_assets(chat_
         assert "Вернуть как сказано" in js.text
         assert "const VOICE_HOLD_START_MS = 120;" in js.text
         assert 'performance.measure("servgo:voice-startup"' in js.text
-        assert 'ai-chat.js?v=10' in page.text
+        assert 'ai-chat.js?v=11' in page.text
 
 
 def test_chat_requires_auth_and_csrf_when_configured(chat_env):
@@ -1051,7 +1051,7 @@ def test_standalone_ai_chat_uses_shared_floating_header_design(chat_env):
     with TestClient(app) as client:
         page=client.get("/studio/chat")
         assert page.status_code == 200
-        assert "ai-chat.css?v=10" in page.text
+        assert "ai-chat.css?v=11" in page.text
         css=client.get("/studio/assets/ai-chat.css")
         assert css.status_code == 200
         source=css.text.split("/* ServGo Studio — unified floating controls for standalone AI Chat.", 1)[1]
@@ -1099,3 +1099,20 @@ def test_selected_economy_model_catalog_and_chat_roundtrip(chat_env, model_id):
         events = client.get(f"/studio/api/ai-chat/requests/{response.json()['request']['id']}/events")
         assert events.status_code == 200
         assert fake.chat_calls[-1]["model"] == model_id
+
+
+def test_standalone_chat_mobile_navigation_is_company_scoped(chat_env):
+    _, _, company, _, _ = chat_env
+    with TestClient(app) as client:
+        page = client.get(f"/studio/chat?product_id={company.id}")
+        assert page.status_code == 200
+        nav = page.text.split('<nav class="ai-mobile-nav"', 1)[1].split("</nav>", 1)[0]
+        base = f"/studio/products/{company.id}"
+        assert f'href="{base}"' in nav
+        assert f'href="/studio/chat?product_id={company.id}" aria-current="page"' in nav
+        assert f'href="{base}/create"' in nav
+        assert f'href="{base}/work"' in nav
+        assert f'href="{base}/calendar"' in nav
+        assert 'id="ai-nav-more"' in nav
+        assert "__MOBILE_NAV__" not in page.text
+        assert "Приложение ServGo" not in nav
