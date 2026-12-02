@@ -515,8 +515,7 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
                 # SEO-factory planning job. It belongs in the article filter.
                 base.append(or_(req_mode, Task.title.ilike("ARTICLE:%"),
                                 Task.title.like("SEO-ARTICLE:%")))
-    if state != "all":
-        base.append(Task.status == TaskStatus(state))
+    state_predicate = Task.status == TaskStatus(state) if state != "all" else true()
     search_ids = None
     if q:
         # SQLite lower()/ILIKE is ASCII-only; use our deterministic
@@ -590,6 +589,10 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
         "ready": Task.status == TaskStatus.COMPLETED,
         "problems": Task.status.in_((TaskStatus.FAILED, TaskStatus.CANCELLED)),
     }
+    # Tab counters ignore the state chip, as in the prototype. The separate
+    # selected_count reflects both the tab and the applied state filter.
+    predicates_for_tab = (predicates[tab],) if predicates[tab] is not None else ()
+    selection = and_(state_predicate, *predicates_for_tab)
     # One aggregate scan instead of five separate count queries per page/poll.
     count_keys = ("all", "active", "approval", "ready", "problems")
     totals_stmt = select(
@@ -599,13 +602,13 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
         func.sum(case((Task.status == TaskStatus.COMPLETED, 1), else_=0)).label("ready_count"),
         func.sum(case((Task.status.in_((TaskStatus.FAILED, TaskStatus.CANCELLED)), 1),
                       else_=0)).label("problems_count"),
+        func.sum(case((selection, 1), else_=0)).label("selected_count"),
     ).select_from(Task)
     priority = case(
         (attention, 0), (active, 1),
         (Task.status == TaskStatus.CANCELLED, 2),
         else_=3,
     ) if tab == "all" else literal(0)
-    predicates_for_tab = (predicates[tab],) if predicates[tab] is not None else ()
     ordering = (priority, Task.created_at.desc(), Task.id.desc()) if tab == "all" else (
         Task.created_at.desc(), Task.id.desc(),
     )
@@ -617,7 +620,7 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
         counts_cte = totals_stmt.join(
             search_ids, search_ids.c.task_id == Task.id,
         ).where(Task.product_id == product_id).cte("work_search_counts")
-        selected_count = counts_cte.c[tab + "_count"]
+        selected_count = counts_cte.c.selected_count
         requested_offset = (page - 1) * page_size
         page_offset = select(case(
             (selected_count > requested_offset, requested_offset),
@@ -632,7 +635,7 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
         ).select_from(Task).join(
             search_ids, search_ids.c.task_id == Task.id,
         ).where(
-            Task.product_id == product_id, *predicates_for_tab,
+            Task.product_id == product_id, selection,
         ).order_by(*ordering).limit(page_size).offset(page_offset).cte("work_search_page")
         rows = db.execute(select(
             *counts_cte.c, Task,
@@ -643,18 +646,18 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
         )).order_by(
             page_ids.c.priority, page_ids.c.created_at.desc(), page_ids.c.task_id.desc(),
         )).all()
-        totals = rows[0][:len(count_keys)]
-        tasks = [row[len(count_keys)] for row in rows if row[len(count_keys)] is not None]
+        totals = rows[0][:len(count_keys) + 1]
+        tasks = [row[len(count_keys) + 1] for row in rows if row[len(count_keys) + 1] is not None]
     else:
         totals = db.execute(totals_stmt.where(*base)).one()
     counts = dict(zip(count_keys, (int(value or 0) for value in totals)))
-    total = counts[tab]
+    total = int(totals[len(count_keys)] or 0)
     max_page = max(1, (total + page_size - 1) // page_size)
     page = min(page, max_page)
     if search_ids is None:
         # No reason to query/hydrate a page when its aggregate is zero.
         tasks = list(db.scalars(select(Task).where(
-            *base, *predicates_for_tab,
+            *base, selection,
         ).order_by(*ordering).limit(page_size).offset((page - 1) * page_size))) if total else []
     return {
         "items": _work_items_for_tasks(db, product_id, tasks),
@@ -867,7 +870,7 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
     if paged:
         visible = list(items)
     else:
-        visible = [item for item in items if (
+        visible = [item for item in items if (state == "all" or item["state"] == state) and (
             tab == "all" or
             (tab == "active" and item["state"] in {"queued", "running"}) or
             (tab == "approval" and (item.get("needs_decision") or item["state"] in {"waiting_approval", "failed"})) or
