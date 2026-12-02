@@ -35,13 +35,13 @@ def _static_html() -> str:
 def _check_mobile_keyboard(browser, html: str) -> None:
     def boot(page) -> None:
         def serve(route) -> None:
-            if route.request.url == "http://studio.test/":
+            if route.request.url == "https://studio.test/":
                 route.fulfill(content_type="text/html; charset=utf-8", body=html)
             else:
                 route.fulfill(json={"specialists": [], "models": [], "conversations": []})
 
-        page.route("http://studio.test/**", serve)
-        page.goto("http://studio.test/")
+        page.route("https://studio.test/**", serve)
+        page.goto("https://studio.test/")
         page.add_script_tag(content=SCRIPT.read_text(encoding="utf-8"))
 
     def viewport(page, height, offset=0, scale=1, signal="resize"):
@@ -67,7 +67,9 @@ def _check_mobile_keyboard(browser, html: str) -> None:
     viewport(page, 480)
     assert nav.is_visible(), "No keyboard without composer focus."
     viewport(page, 800)
-    page.locator("#dp-voice-hitbox").tap()
+    box = field.bounding_box()
+    assert box
+    page.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
     assert field.evaluate("e => e === document.activeElement")
     viewport(page, 730)
     assert nav.is_visible(), "Small browser chrome changes are not a keyboard."
