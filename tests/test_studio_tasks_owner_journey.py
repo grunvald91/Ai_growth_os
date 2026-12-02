@@ -247,3 +247,46 @@ def test_all_remaining_create_formats_have_real_task_and_no_fake_output(
     assert client.get(f"/studio/products/{foreign.id}/tasks/{task.id}").status_code == 404
     assert not list(db.scalars(select(Publication)))
     assert not list(db.scalars(select(Approval)))
+
+
+def test_compact_tasks_filters_keep_real_links_and_selected_values(owner_journey):
+    client, db, company, foreign = owner_journey
+    base = f"/studio/products/{company.id}"
+    created = client.post(base + "/create", data={
+        "format": "post", "channel": "telegram",
+        "topic": "Кофе и <сезон>", "audience": "Покупатели",
+    }, follow_redirects=False)
+    assert created.status_code == 303
+    detail_url = created.headers["location"]
+    params = {"tab": "active", "q": "Кофе", "period": "7", "kind": "post"}
+    board = client.get(base + "/work", params=params)
+    assert board.status_code == 200
+    assert "sg-task-compact" in board.text
+    assert '<details class="sg-task-filters">' in board.text
+    assert 'name="tab" value="active"' in board.text
+    assert 'value="7" selected' in board.text
+    assert 'value="post" selected' in board.text
+    assert 'sg-task-filter-count">2<' in board.text
+    assert board.text.count('class="sg-task-chip"') == 3
+    assert detail_url in board.text
+    assert "sg-work-state-icon" in board.text
+    assert "Кофе и &lt;сезон&gt;" in board.text
+    assert client.get(base + "/work", params={**params, "q": "несуществующее"}).status_code == 200
+    assert not list(db.scalars(select(Publication)))
+
+
+def test_v4_task_detail_has_native_return_and_active_mobile_navigation(owner_journey):
+    client, db, company, foreign = owner_journey
+    base = f"/studio/products/{company.id}"
+    created = client.post(base + "/create", data={
+        "format": "post", "channel": "telegram",
+        "topic": "Мобильный сценарий", "audience": "Покупатели",
+    }, follow_redirects=False)
+    assert created.status_code == 303
+    detail = client.get(created.headers["location"], params={"design": "v4"})
+    assert detail.status_code == 200
+    assert f'class="sg-task-return" href="{base}/work"' in detail.text
+    mobile = detail.text.split('<nav class="mobile-nav"', 1)[1].split('</nav>', 1)[0]
+    assert f'href="{base}/work" aria-current="page"' in mobile
+    assert client.get(base + "/create", params={"design": "v4"}).text.count(
+        'class="sg-task-return"') == 0

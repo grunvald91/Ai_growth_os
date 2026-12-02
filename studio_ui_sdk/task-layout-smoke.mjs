@@ -26,6 +26,7 @@ const statuses=[
 ];
 const card=(state,label,index)=>'<article class="sg-resource-widget" data-sg-resource-widget="task">'+
   '<a class="sg-work-item" href="/studio/products/'+company+'/tasks/'+index+'">'+
+  '<span class="sg-work-state-icon sg-work-icon-'+state+'" aria-hidden="true">◷</span>'+
   '<span class="sg-work-item-head"><span class="sg-work-kind">Бизнес-анализ и рекомендации</span>'+
   '<span class="sg-work-status sg-work-'+state+'">'+label+'</span></span>'+
   '<span class="sg-work-item-main"><b>Разбор вечерних записей, анализ и создание контент-плана для малого бизнеса</b>'+
@@ -33,17 +34,20 @@ const card=(state,label,index)=>'<article class="sg-resource-widget" data-sg-res
   '<span class="sg-work-item-foot"><time datetime="2026-11-22T05:00:00+00:00">Создано 22.11.2026</time>'+
   '<span class="sg-work-open">Открыть →</span></span></a></article>';
 const taskMarkup=
-  '<section class="sg-surface sg-work-board" data-sg-work-board>'+
-  '<div class="sg-work-toolbar"><p>Недавние задания. Активные и требующие внимания — в приоритете.</p>'+
+  '<section class="sg-surface sg-work-board sg-task-compact" data-sg-work-board>'+
+  '<div class="sg-work-toolbar">'+
   '<a class="btn primary" href="/studio/products/'+company+'/create">＋ Создать</a></div>'+
   '<form class="sg-work-search" action="/studio/products/'+company+'/work" role="search">'+
   '<label for="sg-work-q" class="sg-work-search-label">Поиск</label>'+
   '<input id="sg-work-q" placeholder="Название или тема" type="search">'+
-  '<label for="sg-work-period" class="sg-work-search-label">Период</label>'+
+  '<button class="btn sg-task-search-submit" type="submit">Найти</button>'+
+  '<details class="sg-task-filters"><summary aria-label="Дополнительные фильтры">☷ <span class="sg-task-filter-label">Фильтры</span></summary>'+
+  '<div class="sg-task-filter-panel"><button type="button" class="sg-task-filter-close">Закрыть</button><label for="sg-work-period">Период</label>'+
   '<select id="sg-work-period"><option>За всё время</option></select>'+
-  '<label for="sg-work-kind" class="sg-work-search-label">Вид</label>'+
+  '<label for="sg-work-kind">Вид</label>'+
   '<select id="sg-work-kind"><option>Бизнес-анализ</option></select>'+
-  '<button class="btn" type="button">Найти</button></form>'+
+  '<div class="sg-task-filter-actions"><a class="sg-task-chip-reset" href="#">Сбросить</a>'+
+  '<button class="btn primary" type="submit">Показать</button></div></div></details></form>'+
   '<nav class="sg-work-tabs" aria-label="Фильтр заданий">'+
   '<a class="active" aria-current="page" href="#">Внимание <span class="sg-work-tab-count">9</span></a>'+
   '<a href="#">В работе <span class="sg-work-tab-count">15</span></a>'+
@@ -70,7 +74,7 @@ const rail='<aside class="rail" id="rail">'+
   '<div id="sgWorkPreviewDetail" data-sg-preview-detail hidden>'+
   '<span data-sg-preview-kind></span><h3 data-sg-preview-title></h3>'+
   '<span data-sg-preview-status></span><p data-sg-preview-summary></p>'+
-  '<p data-sg-preview-date></p><a class="btn blue" data-sg-preview-link href="#">Открыть задание</a>'+
+  '<p data-sg-preview-date></p><div class="sg-work-preview-extra" hidden></div><a class="btn blue" data-sg-preview-link href="#">Открыть задание</a>'+
   '</div></section></aside>';
 
 function render(theme){
@@ -105,6 +109,7 @@ const server=createServer((req,res)=>{
   if(Object.hasOwn(cssFiles,path))return reply("text/css",cssFiles[path]);
   if(path==="/work.js")return reply("application/javascript",workJs);
   if(path.endsWith("/activity.json"))return reply("application/json",'{"jobs":[],"notices":[]}');
+  if(path.includes("/tasks/"))return reply("text/html",'<html lang="ru"><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/work.css"></head><body>'+notice+'<a class="sg-task-return" href="/studio/products/'+company+'/work">К заданиям</a><section data-sg-task="test"><div class="sg-work-results"><a href="/studio/products/'+company+'/materials/result">Реальный материал</a><a href="https://example.com/">Чужая ссылка</a></div><div class="sg-work-steps"><ol><li><span>Написание текста</span><b>Готово</b></li></ol></div><form><button>Платное действие</button></form></section><script src="/work.js"></script></body></html>');
   return reply("text/html",render(new URL(req.url||"/","http://test").searchParams.get("theme")||"light"));
 });
 await new Promise((resolve,reject)=>{
@@ -143,6 +148,9 @@ try{
           work:rect(".sg-work-board"),toolbar:rect(".sg-work-toolbar"),
           button:rect(".sg-work-toolbar .btn"),period:rect("#sg-work-period"),
           kind:rect("#sg-work-kind"),search:rect("#sg-work-q"),
+          filterToggle:rect(".sg-task-filters > summary"),
+          filterOpen:document.querySelector(".sg-task-filters").open,
+          firstRow:rect(".sg-work-list .sg-work-item"),
           card:rect(".sg-work-item"),header:rect(".topbar"),
           logo:rect(".topbar .crumbs"),actions:rect(".topbar .top-actions"),
           tabScroll:document.querySelector(".sg-work-tabs").scrollWidth >
@@ -187,11 +195,12 @@ try{
       assert.ok(contrast(notices.error.color,notices.error.background)>=4.5);
       assert.ok(layout.pageWidth<=width+1,
         "horizontal overflow "+theme+" "+width+": "+JSON.stringify(layout));
-      for(const key of ["button","card","search","period","kind"]){
+      for(const key of ["button","card","search","filterToggle"]){
         assert.ok(layout[key] && layout[key].x>=-1 && layout[key].right<=width+1,
           "clipped "+key+" at "+theme+" "+width+": "+JSON.stringify(layout[key]));
       }
-      assert.ok(layout.button.height>=44 && layout.search.height>=44,
+      assert.equal(layout.filterOpen,false,"filters closed initially");
+      assert.ok(layout.button.height>=44 && layout.search.height>=44 && layout.filterToggle.height>=44,
         "touch targets too small at "+width);
       for(const [index,pill] of layout.pills.entries()){
         assert.ok(contrast(pill.color,pill.background)>=4.5,
@@ -207,19 +216,66 @@ try{
         "low contrast date "+theme+" "+width);
       assert.ok(contrast(layout.open.color,bg)>=4.5,
         "low contrast card action "+theme+" "+width);
-      assert.ok(contrast(layout.active.color,layout.active.background)>=4.5,
+      const activeBg=layout.active.background==="rgba(0, 0, 0, 0)"?bg:layout.active.background;
+      assert.ok(contrast(layout.active.color,activeBg)>=4.5,
         "low contrast active filter "+theme+" "+width);
       if(width<=780){
         assert.ok(layout.logo.right<=layout.actions.x+1,
           "floating header controls overlap "+theme+" "+width+
           ": "+JSON.stringify({logo:layout.logo,actions:layout.actions}));
       }
-      if(width===320){
-        assert.ok(layout.kind.width>200 && layout.period.width>200,
-          "320px should use single-column full-width filters");
+      const filterToggle=page.locator(".sg-task-filters > summary");
+      await filterToggle.scrollIntoViewIfNeeded();
+      const listDocumentTop=()=>page.locator(".sg-work-list .sg-work-item").first().evaluate(el=>el.getBoundingClientRect().top+scrollY);
+      const beforeFilter=await listDocumentTop();
+      await filterToggle.click();
+      assert.equal(await page.locator(".sg-task-filters").getAttribute("open"),"");
+      assert.ok(Math.abs((await listDocumentTop())-beforeFilter)<=2,
+        "filter disclosure reflows task list "+theme+" "+width);
+      for(const control of ["#sg-work-period","#sg-work-kind"]){
+        const r=await page.locator(control).boundingBox();
+        assert.ok(r && r.x>=-1 && r.x+r.width<=width+1 && r.height>=44,
+          "filter clipped or undersized "+theme+" "+width+" "+control);
       }
-      if(width<=1080){
-        assert.equal(await page.locator("[data-sg-task-peek]").count(),0);
+      await page.keyboard.press("Escape");
+      assert.equal(await page.locator(".sg-task-filters").getAttribute("open"),null);
+      assert.equal(await filterToggle.evaluate(el=>el===document.activeElement),true);
+      assert.ok(Math.abs((await listDocumentTop())-beforeFilter)<=2,
+        "filter disclosure moved task rows "+theme+" "+width);
+      assert.equal(await page.locator(".sg-task-filter-panel").isVisible(),false);
+      assert.equal(await page.locator("[data-sg-task-peek]").count(),0,"compact rows have a single action");
+      if(width>1080){
+        const row=page.locator(".sg-work-item").first();
+        const originalUrl=page.url();
+        await row.click();
+        await page.locator(".sg-work-preview-extra a").first().waitFor();
+        assert.equal(page.url(),originalUrl,"desktop preview keeps task list");
+        assert.equal(await row.getAttribute("aria-current"),"true");
+        assert.match(await page.locator(".sg-work-preview-extra").innerText(),/Реальный материал/);
+        assert.equal(await page.locator(".sg-work-preview-extra a").count(),1);
+        assert.equal(await page.locator(".sg-work-preview-extra form").count(),0);
+        await page.locator(".sg-work-preview-extra summary").click();
+        assert.match(await page.locator(".sg-work-preview-extra details").innerText(),/Написание текста — Готово/);
+        assert.ok((await page.locator("[data-sg-preview-link]").getAttribute("href")).endsWith("/tasks/0"));
+      }
+      if(width===390){
+        await filterToggle.click();
+        await page.locator(".sg-task-filter-close").click();
+        assert.equal(await page.locator(".sg-task-filters").getAttribute("open"),null);
+        const row=page.locator(".sg-work-item").last();
+        const originalUrl=page.url();
+        await row.scrollIntoViewIfNeeded();
+        await row.click();
+        await page.waitForURL("**/tasks/4");
+        const back=page.locator(".sg-task-return");
+        assert.equal(await back.getAttribute("href"),new URL(originalUrl).pathname+new URL(originalUrl).search);
+        const saved=await page.evaluate(key=>JSON.parse(sessionStorage.getItem(key)), "servgo.tasks.return:/studio/products/"+company);
+        assert.equal(saved.task,"/studio/products/"+company+"/tasks/4");
+        await back.click();
+        await page.waitForURL(originalUrl);
+        await page.waitForFunction(()=>document.activeElement?.matches(".sg-work-item"));
+        assert.ok(Math.abs(await page.evaluate(()=>scrollY)-saved.y)<=4,"restore mobile list scroll");
+        assert.ok((await page.locator(":focus").getAttribute("href")).endsWith("/tasks/4"));
       }
       if(width===320||width===1280){
         await page.screenshot({path:resolve("../studio-resource-widgets-tasks-"+theme+"-"+width+".png"),

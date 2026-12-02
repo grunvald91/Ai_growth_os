@@ -11,6 +11,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
+from zoneinfo import ZoneInfo
 from urllib.parse import urlencode
 import hashlib
 
@@ -829,6 +830,11 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
                 return 3
             visible.sort(key=order)
 
+    # Status is always conveyed in words as well as by an icon.
+    status_icons = {
+        "queued": "◷", "running": "◌", "review": "⚑",
+        "done": "✓", "error": "!", "cancelled": "⊘",
+    }
     cards = []
     for item in visible:
         count = item.get("result_count", len(item.get("artifacts") or []))
@@ -854,7 +860,10 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
         iso = item.get("created_at")
         if iso:
             try:
-                created = datetime.fromisoformat(iso).strftime("%d.%m.%Y")
+                created_dt = datetime.fromisoformat(iso)
+                if created_dt.tzinfo is None:
+                    created_dt = created_dt.replace(tzinfo=timezone.utc)
+                created = created_dt.astimezone(ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y, %H:%M МСК")
             except (TypeError, ValueError):
                 pass
         meta = (f'<time datetime="{safe(iso)}">Создано {safe(created)}</time>'
@@ -862,6 +871,8 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
         primary = (
             f'<a class="sg-work-item sg-work-{safe(item["tone"])}"'
             f' href="{work_url(product_id, item)}">'
+            f'<span class="sg-work-state-icon sg-work-icon-{safe(item["tone"])}" aria-hidden="true">'
+            f'{status_icons.get("cancelled" if state == "cancelled" else item["tone"], "◷")}</span>'
             '<span class="sg-work-item-head">'
             f'<span class="sg-work-kind">{safe(item.get("kind_label") or "Задание")}</span>'
             f'<span class="sg-work-status sg-work-{safe(item["tone"])}">'
@@ -893,13 +904,41 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
            if tab == "all" and not q and period == "all" and kind == "all" and not items else '')
         + '</div>'
     )
+    filter_count = int(period != "all") + int(kind != "all")
+    reset_url = f"{base}/work?{safe(urlencode({'tab': tab}))}"
+    chips = []
+    for key, value, label in (
+        ("q", q, q), ("period", period, f"{period} дней"),
+        ("kind", kind, WORK_TYPES.get(kind, kind)),
+    ):
+        if not value or (key != "q" and value == "all"):
+            continue
+        remaining = {"tab": tab, "q": q, "period": period, "kind": kind}
+        remaining.pop(key)
+        chip_url = f"{base}/work?{safe(urlencode(remaining))}"
+        chips.append(f'<a class="sg-task-chip" href="{chip_url}" aria-label="Убрать фильтр: {safe(label)}">'
+                     f'{safe(label)} <span aria-hidden="true">×</span></a>')
+    chips_html = (
+        '<div class="sg-task-chips">' + "".join(chips)
+        + f'<a class="sg-task-chip-reset" href="{reset_url}">Сбросить</a></div>'
+        if chips else ""
+    )
     search_form = (
         f'<form class="sg-work-search" action="{base}/work" method="get" role="search">'
         f'<input type="hidden" name="tab" value="{safe(tab)}">'
         '<label class="sg-work-search-label" for="sg-work-q">Поиск задания</label>'
         f'<input type="search" id="sg-work-q" name="q" maxlength="120"'
         f' placeholder="Название или тема" value="{safe(q)}" enterkeyhint="search">'
-        '<label class="sg-work-search-label" for="sg-work-period">Период</label>'
+        '<button class="btn sg-task-search-submit" type="submit" aria-label="Найти">Найти</button>'
+        '<details class="sg-task-filters">'
+        '<summary aria-label="Дополнительные фильтры">'
+        '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+        ' stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>'
+        '<span class="sg-task-filter-label">Фильтры</span>'
+        + (f'<span class="sg-task-filter-count">{filter_count}</span>' if filter_count else '')
+        + '</summary><div class="sg-task-filter-panel">'
+        '<button class="sg-task-filter-close" type="button" aria-label="Закрыть фильтры">Закрыть <span aria-hidden="true">⌄</span></button>'
+        '<label for="sg-work-period">Период</label>'
         '<select id="sg-work-period" name="period" aria-label="Период заданий">'
         + "".join(
             f'<option value="{value}"{" selected" if period == value else ""}>{label}</option>'
@@ -909,13 +948,15 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
             )
         )
         + '</select>'
-        + '<label class="sg-work-search-label" for="sg-work-kind">Вид задания</label>'
+        + '<label for="sg-work-kind">Вид задания</label>'
         + '<select id="sg-work-kind" name="kind" aria-label="Вид задания">'
         + "".join(
             f'<option value="{value}"{" selected" if kind == value else ""}>{label}</option>'
             for value, label in WORK_TYPES.items()
         )
-        + '</select><button class="btn" type="submit">Найти</button></form>'
+        + '</select><div class="sg-task-filter-actions">'
+        + f'<a class="sg-task-chip-reset" href="{reset_url}">Сбросить</a>'
+        + '<button class="btn primary" type="submit">Показать</button></div></div></details></form>'
     )
     page_count = max(1, ((total or 0) + page_size - 1) // page_size) if paged else 1
     start_at = (page - 1) * page_size + 1 if paged and total else 0
@@ -943,12 +984,11 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
     ).hexdigest()[:20]
     refresh = f' data-sg-refresh-url="{href(tab, page, partial=True)}"' if paged else ""
     return (
-        f'<section class="sg-surface sg-work-board" aria-label="Список заданий"'
+        f'<section class="sg-surface sg-work-board sg-task-compact" aria-label="Список заданий"'
         f' data-sg-work-board data-sg-list-signature="{signature}"{refresh}>'
         '<div class="sg-work-toolbar">'
-        '<p>Недавние задания. Активные и требующие внимания — в приоритете.</p>'
         f'<a class="btn primary" href="{base}/create">＋ Создать</a></div>'
-        + search_form + selector
+        + search_form + selector + chips_html
         + '<button type="button" class="sg-work-update" data-sg-work-update hidden>'
         'Есть обновления. Показать</button>'
         + '<div class="sg-work-list">'
@@ -1169,7 +1209,7 @@ def task_detail_html(product_id: UUID, task: Task, runs: list[AgentRun],
         + safe(owner_failure_reason(runs)) + '</p>'
         if key == "failed" else ""
     )
-    refresh = ('<p class="sg-work-refresh" role="status">Состояние обновляется каждые 15 секунд. '
+    refresh = ('<p class="sg-work-refresh" role="status">Состояние обновляется каждые 20 секунд. '
                'Эту страницу можно закрыть и вернуться позже.</p>'
                if key in {"queued", "running"} else "")
     creative_resume = task.assigned_agent == "content_creative"

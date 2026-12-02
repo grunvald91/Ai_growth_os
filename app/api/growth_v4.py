@@ -370,6 +370,8 @@ def render_v4(page, request, pid, switch):
     doc = Document(template)
     base = f'/studio/products/{pid}' if pid else '/studio'
     current = request.url.path
+    task_detail_route = bool(pid and re.fullmatch(
+        re.escape(base) + r'/(?:tasks|whiteboard)/[0-9a-fA-F-]{36}', current))
     home = bool(pid and current == base and original.find(cls='dp-home'))
     links = [('home','Главная',base,'home'),('create','Создать',base+'/create','plus'),
              ('work','Задания',base+'/work','clock'),('calendar','Календарь',base+'/calendar','calendar'),
@@ -398,6 +400,8 @@ def render_v4(page, request, pid, switch):
     def link(row, mobile=False):
         key,label,href,glyph = row
         active = current == href.split('?')[0] and ('?' not in href or str(request.url.query) == href.split('?')[1])
+        if key == 'work' and task_detail_route:
+            active = True
         mail_gate = ' data-sg-owner-mail hidden style="display:none"' if key == 'mail' else ''
         return (f'<a{mail_gate} class="{"active" if active else ""} {"" if mobile else "nav-btn"}" '
                 f'href="{html.escape(href,quote=True)}"'+(' aria-current="page"' if active else '')+
@@ -496,6 +500,12 @@ def render_v4(page, request, pid, switch):
     if pid and current == base+'/materials':
         content = content.replace('class="material-grid route-material-grid"', 'class="materials-grid"')
         content = content.replace('class="material-card"', 'class="material-card surface animate-in"')
+    if task_detail_route:
+        # A regular link remains usable when JavaScript/storage is disabled.
+        content = (
+            f'<a class="sg-task-return" href="{base}/work">'
+            '<span aria-hidden="true">←</span> К заданиям</a>' + content
+        )
     # One real notification widget shared by mobile and desktop, before scripts run.
     from app.api.content_studio_activity import notice_html
     from app.api.content_studio_work_ui import CSS as notice_css, JS as notice_js
@@ -519,7 +529,7 @@ def render_v4(page, request, pid, switch):
             '<div class="rail-head"><h2>Задание</h2><span>Быстрый просмотр</span></div>'
             '<section class="sg-work-preview" data-sg-work-preview aria-label="Быстрый просмотр задания">'
             '<p class="sg-work-preview-hint" data-sg-preview-hint>'
-            'Нажмите «Просмотр» в карточке, чтобы увидеть её подробности здесь.</p>'
+            'Выберите задание в списке — здесь появятся результат и ход выполнения.</p>'
             '<span class="sg-work-preview-announcement" data-sg-preview-announcement '
             'role="status" aria-live="polite" aria-atomic="true"></span>'
             '<div class="sg-work-preview-detail" id="sgWorkPreviewDetail" data-sg-preview-detail hidden>'
@@ -528,6 +538,7 @@ def render_v4(page, request, pid, switch):
             '<span class="sg-work-preview-status" data-sg-preview-status></span>'
             '<p data-sg-preview-summary></p>'
             '<p class="sg-work-preview-date" data-sg-preview-date></p>'
+            '<div class="sg-work-preview-extra" aria-live="polite" hidden></div>'
             f'<a class="btn blue" data-sg-preview-link href="{base}/work">'
             'Открыть задание</a></div></section>'
         )
