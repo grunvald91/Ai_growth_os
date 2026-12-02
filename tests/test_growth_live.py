@@ -1565,7 +1565,10 @@ def test_v4_header_uses_transparent_shell_and_separate_opaque_controls(live):
     assert 'pointer-events: none;' in floating
     assert 'padding-top: 104px !important;' in floating
     assert 'padding-top: calc(85px + env(safe-area-inset-top, 0px)) !important;' in floating
-    assert 'height:calc(100dvh - 1px - 65px - env(safe-area-inset-top,0px)) !important;' in floating
+    # Create subtracts the navigation inset at the bottom, not the top overlay.
+    assert 'height:calc(100dvh - 1px - 65px - env(safe-area-inset-bottom,0px)) !important;' in floating
+    assert 'scroll-padding-top:calc(70px + env(safe-area-inset-top,0px));' in floating
+    assert 'scroll-padding-bottom:16px;' in floating
     assert 'margin-top:0 !important;' in floating
     assert 'padding-top:83px !important;' in floating
     assert 'padding-top:87px !important;' in floating
