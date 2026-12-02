@@ -452,7 +452,7 @@ html.sg-task-sheet-open{overflow:hidden;overscroll-behavior:none}
 .sg-work-board.sg-task-compact .sg-task-option{position:relative;display:inline-flex;flex:none;align-items:center;cursor:pointer;min-width:0;margin:0;font:inherit}
 .sg-work-board.sg-task-compact .sg-task-option input[type=radio]{position:absolute!important;width:1px!important;height:1px!important;min-width:0!important;min-height:0!important;margin:0!important;padding:0!important;opacity:0!important;clip-path:inset(50%);overflow:hidden}
 .sg-work-board.sg-task-compact .sg-task-option span{display:flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border:0;border-radius:12px;background:var(--s-surface-2,#e9eef7);color:var(--s-text,#0e1a30);font-size:14px;font-weight:400;line-height:1.3}
-.sg-work-board.sg-task-compact .sg-task-option input:checked+span{background:var(--s-accent,#2f6df6);color:var(--s-accent-ink,#fff);font-weight:600}
+.sg-work-board.sg-task-compact .sg-task-option input:checked+span{background:var(--s-accent-press,#2f6df6);color:var(--s-accent-ink,#fff);font-weight:600}
 .sg-work-board.sg-task-compact .sg-task-option input:focus-visible+span{outline:2px solid var(--s-accent,#2f6df6);outline-offset:2px}
 .sg-work-board.sg-task-compact .sg-task-filter-actions{display:flex;align-items:center;gap:8px;margin-top:14px}
 .sg-work-board.sg-task-compact .sg-task-filter-actions .btn{flex:1;min-height:44px;border-radius:12px}
@@ -483,6 +483,7 @@ html.sg-task-sheet-open{overflow:hidden;overscroll-behavior:none}
 .sg-work-board.sg-task-compact .sg-task-filter-actions .btn.primary{background:var(--s-accent-press,#2f6df6);color:var(--s-accent-ink,#fff)}
 html[data-theme="dark"] .sg-work-board.sg-task-compact{--s-accent-ink:#0b1424}
 html[data-theme="dark"] .sg-work-board.sg-task-compact .sg-work-toolbar .btn,
+html[data-theme="dark"] .sg-work-board.sg-task-compact .sg-task-option input:checked+span,
 html[data-theme="dark"] .sg-work-board.sg-task-compact .sg-task-filter-actions .btn.primary{background:var(--s-accent,#7aabff)}
 
 .sg-work-board.sg-task-compact .sg-work-icon-running svg{animation:sg-task-spin 1.1s linear infinite}
