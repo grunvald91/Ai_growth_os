@@ -74,7 +74,7 @@ const rail='<aside class="rail" id="rail">'+
   '<div id="sgWorkPreviewDetail" data-sg-preview-detail hidden>'+
   '<span data-sg-preview-kind></span><h3 data-sg-preview-title></h3>'+
   '<span data-sg-preview-status></span><p data-sg-preview-summary></p>'+
-  '<p data-sg-preview-date></p><a class="btn blue" data-sg-preview-link href="#">Открыть задание</a>'+
+  '<p data-sg-preview-date></p><div class="sg-work-preview-extra" hidden></div><a class="btn blue" data-sg-preview-link href="#">Открыть задание</a>'+
   '</div></section></aside>';
 
 function render(theme){
@@ -109,6 +109,7 @@ const server=createServer((req,res)=>{
   if(Object.hasOwn(cssFiles,path))return reply("text/css",cssFiles[path]);
   if(path==="/work.js")return reply("application/javascript",workJs);
   if(path.endsWith("/activity.json"))return reply("application/json",'{"jobs":[],"notices":[]}');
+  if(path.includes("/tasks/"))return reply("text/html",'<section data-sg-task="test"><div class="sg-work-results"><a href="/studio/products/'+company+'/materials/result">Реальный материал</a><a href="https://example.com/">Чужая ссылка</a></div><div class="sg-work-steps"><ol><li><span>Написание текста</span><b>Готово</b></li></ol></div><form><button>Платное действие</button></form></section>');
   return reply("text/html",render(new URL(req.url||"/","http://test").searchParams.get("theme")||"light"));
 });
 await new Promise((resolve,reject)=>{
@@ -236,8 +237,20 @@ try{
       assert.equal(await filterToggle.evaluate(el=>el===document.activeElement),true);
       assert.ok(Math.abs((await page.locator(".sg-work-list .sg-work-item").boundingBox()).y-layout.firstRow.y)<=2,
         "filter disclosure moved task rows");
-      if(width<=1080){
-        assert.equal(await page.locator("[data-sg-task-peek]").count(),0);
+      assert.equal(await page.locator("[data-sg-task-peek]").count(),0,"compact rows have a single action");
+      if(width>1080){
+        const row=page.locator(".sg-work-item").first();
+        const originalUrl=page.url();
+        await row.click();
+        await page.locator(".sg-work-preview-extra a").first().waitFor();
+        assert.equal(page.url(),originalUrl,"desktop preview keeps task list");
+        assert.equal(await row.getAttribute("aria-current"),"true");
+        assert.match(await page.locator(".sg-work-preview-extra").innerText(),/Реальный материал/);
+        assert.equal(await page.locator(".sg-work-preview-extra a").count(),1);
+        assert.equal(await page.locator(".sg-work-preview-extra form").count(),0);
+        await page.locator(".sg-work-preview-extra summary").click();
+        assert.match(await page.locator(".sg-work-preview-extra details").innerText(),/Написание текста — Готово/);
+        assert.ok((await page.locator("[data-sg-preview-link]").getAttribute("href")).endsWith("/tasks/0"));
       }
       if(width===320||width===1280){
         await page.screenshot({path:resolve("../studio-resource-widgets-tasks-"+theme+"-"+width+".png"),
