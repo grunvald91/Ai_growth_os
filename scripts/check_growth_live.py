@@ -660,7 +660,7 @@ def main():
                         legacy_requests.append(request.url)
                 page.on('request', observe_tasks_request)
                 try:
-                    for width in (320, 390, 1440):
+                    for width in (320, 360, 390, 1440):
                         page.set_viewport_size({'width':width,'height':844})
                         page.goto(base+'/work?tab=active&q='+quote('Тест реальной очереди'))
                         page.wait_for_load_state('networkidle')
@@ -680,17 +680,37 @@ def main():
                             board.locator('.sg-task-filters summary').click()
                             sheet = board.locator('.sg-task-filter-panel')
                             expect(sheet).to_be_visible()
+                            expect(board.locator('dialog.sg-task-modal[open]')).to_be_visible()
+                            page.wait_for_function("""() => {
+                                const s=document.querySelector('.sg-task-filter-panel');
+                                return Math.abs(new DOMMatrixReadOnly(getComputedStyle(s).transform).m42)<1;
+                            }""")
                             expect(sheet.locator('select')).to_have_count(0)
+                            geometry = sheet.evaluate("""el => {
+                                const rect=n=>{const r=n.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,height:r.height}};
+                                const options=[...el.querySelectorAll('.sg-task-option span')].map(n=>({ ...rect(n),font:getComputedStyle(n).fontSize }));
+                                const period=[...el.querySelectorAll('label:has(input[name=period]) span')].map(rect);
+                                return {sheet:rect(el),head:rect(el.querySelector('.sg-task-sheet-head')),handle:rect(el.querySelector('.sg-task-filter-close span')),
+                                        footer:rect(el.querySelector('.sg-task-filter-actions')),options,period,viewport:innerHeight,width:innerWidth};
+                            }""")
+                            assert geometry['sheet']['y'] >= -1, geometry
+                            assert geometry['head']['y'] >= geometry['sheet']['y'] - 1, geometry
+                            assert geometry['handle']['height'] == 4, geometry
+                            assert geometry['footer']['bottom'] <= geometry['viewport'] + 1, geometry
+                            assert all(39 <= opt['height'] <= 41 and opt['font'] == '14px' for opt in geometry['options']), geometry
+                            assert all(opt['x'] >= -1 and opt['right'] <= width + 1 for opt in geometry['options']), geometry
+                            if width >= 360:
+                                assert len({round(opt['y']) for opt in geometry['period']}) == 1, geometry
                             expect(sheet.locator('fieldset')).to_have_count(3)
                             expect(board.locator('.sg-task-filter-backdrop')).to_be_visible()
                             video = sheet.locator('label:has(input[name="kind"][value="video"]) span')
                             video.click()
                             expect(sheet.locator('input[name="kind"][value="video"]')).to_be_checked()
-                            page.screenshot(path=str(screenshot_dir/f'tasks-original-sheet-{theme}-{width}.png'),animations='disabled')
+                            page.screenshot(path=str(screenshot_dir/f'tasks-reference-sheet-{theme}-{width}.png'),animations='disabled')
                             page.keyboard.press('Escape')
                             expect(sheet).not_to_be_visible()
                             expect(sheet.locator('input[name="kind"][value="all"]')).to_be_checked()
-                            page.screenshot(path=str(screenshot_dir/f'tasks-original-list-{theme}-{width}.png'),animations='disabled')
+                            page.screenshot(path=str(screenshot_dir/f'tasks-reference-list-{theme}-{width}.png'),animations='disabled')
                         board.locator('.sg-task-filters summary').click()
                         sheet = board.locator('.sg-task-filter-panel')
                         sheet.locator('label:has(input[name="state"][value="queued"]) span').click()
