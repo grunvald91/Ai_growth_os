@@ -138,8 +138,11 @@ document.addEventListener('pointerdown',e=>{
    if(button.textContent!==short)button.textContent=short;
   })}
   new MutationObserver(compactHints).observe(hints,{childList:true,subtree:true});compactHints();
-  const sync=()=>{const has=root.classList.contains('has-feed');body.classList.toggle('home-empty',!has)};
-  new MutationObserver(sync).observe(root,{attributes:true,attributeFilter:['class']});sync();
+  // Create reuses the dispatcher but must never receive the home-only shell state.
+  if(body.classList.contains('home-page') && !root.classList.contains('sg-create-dispatch')){
+   const sync=()=>{const has=root.classList.contains('has-feed');body.classList.toggle('home-empty',!has)};
+   new MutationObserver(sync).observe(root,{attributes:true,attributeFilter:['class']});sync();
+  }
   const commands={seo_factory:'Запусти SEO-завод для моей компании',campaign:'Помоги спланировать маркетинговую кампанию: цель, аудитория, каналы и показатели'};
   const command=new URLSearchParams(location.search).get('command');
   if(commands[command]){const input=document.getElementById('dp-input');input.value=commands[command];input.dispatchEvent(new Event('input',{bubbles:true}));input.focus()}

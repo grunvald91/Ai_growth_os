@@ -242,8 +242,48 @@ def main():
                 page.emulate_media(reduced_motion='reduce')
                 assert page.locator('.animate-in').first.evaluate("e=>getComputedStyle(e).animationName") == 'none'
                 page.emulate_media(reduced_motion='no-preference')
-                page.goto(base+'/create')
                 page.set_viewport_size({'width':390,'height':844})
+                # Simulate a delayed/unavailable initializer: the first rendered
+                # form must have the same field parents and selected defaults.
+                delayed_scripts = ("**/studio/assets/create-studio.js?*", "**/studio/assets/dispatcher.js?*", "**/studio/assets/growth-live.js?*")
+                for pattern in delayed_scripts:
+                    page.route(pattern, lambda route: route.abort())
+                page.goto(base+'/create')
+                snapshot = """() => ({
+                  parents: Object.fromEntries(['sg-create-platform-row','sg-create-video-settings',
+                    'sg-create-advanced','sg-create-video-advanced','sg-create-vk-review-tip',
+                    'sg-create-suggestions'].map(id=>[id,document.getElementById(id).parentElement.id])),
+                  shell:document.body.classList.contains('home-empty'),
+                  mainBounds:(()=>{const r=document.querySelector('#main').getBoundingClientRect();return [Math.round(r.top),Math.round(r.bottom)]})(),
+                  scrollBounds:(()=>{const r=document.querySelector('.sg-create-scroll').getBoundingClientRect();return [Math.round(r.top),Math.round(r.bottom)]})(),
+                  format:document.querySelector('.sg-create-dispatch').dataset.createFormat,
+                  selected:document.querySelector('[data-sg-format][aria-pressed="true"]')?.dataset.sgFormat,
+                  platform:document.querySelector('#sg-create-platform').value,
+                  summary:document.querySelector('#sg-create-review-summary').textContent.trim()
+                })"""
+                before = page.evaluate(snapshot)
+                assert not before['shell'], before
+                assert before['mainBounds'][1] <= 780, before
+                assert before['format'] == before['selected'] == 'post', before
+                assert before['platform'] == 'telegram', before
+                assert before['parents']['sg-create-platform-row'] == 'sg-create-platform-slot', before
+                assert before['parents']['sg-create-advanced'] == 'sg-create-extra-settings-slot', before
+                expect(page.locator('#dp-input')).to_be_visible()
+                expect(page.locator('#sg-create-platform')).to_be_visible()
+                page.screenshot(path='/tmp/growth-v4-create-layout-first-paint.png')
+                for pattern in delayed_scripts:
+                    page.unroute(pattern)
+                page.reload()
+                after = page.evaluate(snapshot)
+                assert after == before, (before,after)
+                # No home-only state on Create after format changes or feed updates.
+                page.evaluate("""() => {
+                  const root=document.querySelector('.sg-create-dispatch');
+                  root.classList.add('has-feed');
+                  root.classList.remove('has-feed');
+                }""")
+                assert not page.locator('body').evaluate("e=>e.classList.contains('home-empty')")
+                page.screenshot(path='/tmp/growth-v4-create-layout-initialized.png')
                 # The Create editor is task-first, including on a narrow screen.
                 for width in (320, 390, 768, 1440):
                     page.set_viewport_size({'width':width,'height':844})
