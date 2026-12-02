@@ -1443,3 +1443,13 @@ body[data-growth-design="v4"] .sg-create-screen :is(.sg-create-format-options,.s
   body[data-growth-design="v4"] .sg-create-screen .sg-create-toggle input {appearance:auto;flex:0 0 22px;width:22px;height:22px;}
   body[data-growth-design="v4"] .sg-create-screen .sg-create-toggle input::before {display:none;}
 }
+
+/* Create's optional text fields are ordinary form controls, not voice
+   composer textareas. Match their placeholder, text and focus in either theme. */
+body[data-growth-design="v4"] .sg-create-screen .sg-create-setting textarea {
+  min-height:76px;max-height:none;text-align:start!important;
+  font-size:1rem!important;line-height:1.45;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-setting textarea::placeholder {
+  text-align:start;font-size:inherit;font-weight:400;
+}
