@@ -1024,16 +1024,16 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
         '<span class="sg-task-filter-label">Фильтры</span>'
         + (f'<span class="sg-task-filter-count">{filter_count}</span>' if filter_count else '')
         + '</summary><div class="sg-task-filter-backdrop" aria-hidden="true"></div>'
-        '<div class="sg-task-filter-panel" role="dialog" aria-label="Фильтры">'
-        '<button class="sg-task-filter-close" type="button" aria-label="Закрыть фильтры"><span aria-hidden="true"></span></button>'
-        '<h3>Фильтры</h3>'
+        '<div class="sg-task-filter-panel" aria-label="Фильтры">'
+        '<div class="sg-task-sheet-head"><button class="sg-task-filter-close" type="button" aria-label="Закрыть фильтры"><span aria-hidden="true"></span></button>'
+        '<h3 id="sg-task-filter-title">Фильтры</h3></div><div class="sg-task-sheet-body">'
         + filter_group("kind", "Вид задания",
                        [(v, {"all": "Все", "creative": "Изображения"}.get(v, label))
                         for v, label in WORK_TYPES.items()], kind)
         + filter_group("period", "Период", (("all", "Всё время"), ("7", "7 дней"),
                        ("30", "30 дней"), ("90", "90 дней")), period)
         + filter_group("state", "Состояние", WORK_STATES.items(), state)
-        + '<div class="sg-task-filter-actions">'
+        + '</div><div class="sg-task-filter-actions">'
         + f'<a class="sg-task-chip-reset" href="{reset_url}">Сбросить</a>'
         + '<button class="btn primary" type="submit">Показать</button></div></div></details></form>'
     )
