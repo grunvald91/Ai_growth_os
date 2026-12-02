@@ -56,7 +56,7 @@ from app.models.domain import Product
 from app.voice.dictionary import SLUG as VOICE_PROJECT_SLUG
 
 ASSETS = Path(__file__).parent / "ai_chat_assets"
-ASSET_VERSION = "11"
+ASSET_VERSION = "12"
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
 
@@ -214,6 +214,10 @@ def _chat_mobile_nav(product_id: UUID | None) -> str:
     extras.append(("В админку ServGo", "https://servgo.ru/admin"))
     links = "".join(f'<a href="{html.escape(href, quote=True)}">{html.escape(label)}</a>'
                     for label, href in extras)
+    # The canonical shared runtime opens the dialog; the account link is a
+    # real fallback if an older worker or a legacy Growth origin is in use.
+    links += ('<a href="https://servgo.ru/account" data-servgo-pwa-settings>'
+              'Установка и обновления</a>')
     return ('<nav class="ai-mobile-nav" aria-label="Быстрая навигация">' + items
             + '<details id="ai-nav-more"><summary>' + icon("more") + '<span>Ещё</span></summary>'
             + '<div class="ai-nav-more-links">' + links + '</div></details></nav>')
