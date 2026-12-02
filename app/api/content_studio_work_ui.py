@@ -453,7 +453,7 @@ main:has(.sg-task-compact),main:has(.sg-task-compact)>.route-content{min-width:0
 .sg-work-board.sg-task-compact .sg-task-filters:not([open]) .sg-task-filter-panel{display:none}
  .sg-work-board.sg-task-compact .sg-task-filter-close{display:grid;place-items:center;width:100%;height:44px;min-height:44px;padding:0;border:0;background:transparent!important;border-radius:8px}
 .sg-work-board.sg-task-compact .sg-task-filter-close span{width:40px;height:4px;border-radius:2px;background:var(--s-line,#dde4f0)}
-html.sg-task-sheet-open{overflow:hidden;overscroll-behavior:none}
+html.sg-task-sheet-open{overflow:hidden;overscroll-behavior:none;scrollbar-gutter:stable}
 .sg-work-board.sg-task-compact .sg-task-filter-panel h3{font-size:19px;line-height:1.3;font-weight:700;margin:0 0 4px}
 .sg-work-board.sg-task-compact .sg-task-filter-group{border:0;min-width:0;margin:16px 0 0;padding:0}
 .sg-work-board.sg-task-compact .sg-task-filter-group legend{font-size:13px;font-weight:600;color:var(--s-muted,#5b6985);padding:0;margin:0 0 8px}
@@ -550,7 +550,9 @@ html[data-theme="dark"] .sg-work-board.sg-task-compact .sg-task-filter-actions .
 /* Keep the four period choices in one row even with wider Android/Linux
    fallback font metrics. At 320px they may wrap without clipping. */
 @media(min-width:360px) and (max-width:420px){
- .sg-work-board.sg-task-compact .sg-task-option:has(input[name="period"]) span{padding-inline:8px}
+ .sg-work-board.sg-task-compact .sg-task-option span{padding-inline:8px}
+ .sg-work-board.sg-task-compact .sg-task-filter-group:has(input[name="period"]) .sg-task-options{gap:6px}
+ .sg-work-board.sg-task-compact .sg-task-option:has(input[name="period"]) span{padding-inline:5px}
 }
 @media(max-height:600px){
  .sg-work-board.sg-task-compact .sg-task-filter-panel{max-height:94vh;max-height:94dvh}
@@ -631,15 +633,18 @@ JS = r"""
      clearMotion();closing=false;drag=null;restoreFilterDraft();
      if(modal?.open)modal.close();
      filters.open=false;
-     if(!modal)document.documentElement.classList.remove('sg-task-sheet-open');
+     document.documentElement.classList.remove('sg-task-sheet-open');
      sheet.style.removeProperty('transform');sheet.style.removeProperty('transition');
      backdrop.style.removeProperty('opacity');backdrop.style.removeProperty('transition');
-     if(!modal)trigger?.focus({preventScroll:true});
+     trigger?.focus({preventScroll:true});
    }
    function closeFilters(velocity=0){
      if(!filters.open||closing)return;
+     const start=offset();
      clearMotion();closing=true;drag=null;
-     const duration=reduce.matches?0:Math.min(320,Math.max(160,(height()-Math.max(0,offset()))/Math.max(1.5,velocity)));
+     move(start);
+     sheet.getBoundingClientRect();
+     const duration=reduce.matches?0:Math.min(320,Math.max(160,(height()-Math.max(0,start))/Math.max(1.5,velocity)));
      if(!duration){finishClose();return;}
      move(height()+2,duration);
      timer=setTimeout(finishClose,duration+30);
@@ -648,11 +653,12 @@ JS = r"""
      clearMotion();closing=false;drag=null;ignoreClick=false;
      filters.open=true;
      if(modal&&!modal.open){trigger?.focus({preventScroll:true});modal.showModal();}
-     if(!modal)document.documentElement.classList.add('sg-task-sheet-open');
+     document.documentElement.classList.add('sg-task-sheet-open');
+     closeButton?.focus({preventScroll:true});
      move(height()+2);
      // Commit the starting transform before the interruptible CSS transition.
      sheet.getBoundingClientRect();
-     frame=requestAnimationFrame(()=>move(0,reduce.matches?0:500));
+     frame=requestAnimationFrame(()=>{frame=0;move(0,reduce.matches?0:500);});
    }
    trigger?.addEventListener('click',event=>{
      event.preventDefault();
@@ -669,8 +675,9 @@ JS = r"""
      }
    });
    if(closeButton){
-     closeButton.addEventListener('click',()=>{
-       if(ignoreClick){ignoreClick=false;return;}
+     closeButton.addEventListener('click',event=>{
+       if(ignoreClick&&event.detail>0){ignoreClick=false;return;}
+       ignoreClick=false;
        closeFilters();
      });
      closeButton.addEventListener('pointerdown',event=>{
@@ -697,7 +704,7 @@ JS = r"""
        const d=drag;drag=null;
        const y=offset();
        const velocity=event.timeStamp-d.lastT>100?0:d.velocity;
-       ignoreClick=d.moved;
+       ignoreClick=!cancelled&&d.moved;
        if(!cancelled&&d.moved&&
           (y>height()*.4||(y>12&&velocity>.5))){
          closeFilters(velocity);
