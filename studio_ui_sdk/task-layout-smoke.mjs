@@ -248,10 +248,16 @@ try{
         "low contrast selected filter "+theme+" "+width);
       for(const control of [".sg-task-option:has(input[name=period]) span",".sg-task-option:has(input[name=kind]) span",".sg-task-option:has(input[name=state]) span"]){
         const r=await page.locator(control).first().boundingBox();
-        assert.ok(r && r.x>=-1 && r.x+r.width<=width+1 && r.height>=40 && r.height<=41,
-          "filter clipped or larger than reference "+theme+" "+width+" "+control);
+        assert.ok(r && r.x>=-1 && r.x+r.width<=width+1 && Math.abs(r.height-40)<0.6,
+          "filter clipped or larger than reference "+theme+" "+width+" "+control+" "+JSON.stringify(r));
       }
       assert.equal(await page.locator("dialog.sg-task-modal").evaluate(el=>el.matches(":modal")),true);
+      assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).overflowY),"hidden");
+      const scrollBefore=await page.evaluate(()=>scrollY);
+      await page.mouse.move(2,2);
+      await page.mouse.wheel(0,200);
+      await page.waitForTimeout(70);
+      assert.equal(await page.evaluate(()=>scrollY),scrollBefore,"background must not scroll under modal");
       await page.locator(".sg-task-filter-close").focus();
       await page.keyboard.press("Tab");
       assert.equal(await page.locator("dialog.sg-task-modal").evaluate(el=>el.contains(document.activeElement)),true);
@@ -265,6 +271,7 @@ try{
       assert.ok(Math.abs((await listDocumentTop())-beforeFilter)<=2,
         "filter disclosure moved task rows "+theme+" "+width);
       assert.equal(await page.locator(".sg-task-filter-panel").isVisible(),false);
+      assert.equal(await page.locator("html.sg-task-sheet-open").count(),0,"unlock document on close");
       assert.equal(await page.locator("[data-sg-task-peek]").count(),0,"compact rows have a single action");
       if(width>1080){
         const row=page.locator(".sg-work-item").first();
