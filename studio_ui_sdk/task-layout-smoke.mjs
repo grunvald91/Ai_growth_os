@@ -244,6 +244,12 @@ try{
       const selectedStyle=await page.locator(".sg-task-option:has(input:checked) span").first().evaluate(el=>{
         const s=getComputedStyle(el);return {color:s.color,background:s.backgroundColor};
       });
+      const hitboxes=await page.locator(".sg-task-option span").evaluateAll(nodes=>nodes.map(el=>{
+        const r=el.getBoundingClientRect(),p=getComputedStyle(el,"::before");
+        return {width:r.width-(parseFloat(p.left)||0)-(parseFloat(p.right)||0),
+          height:r.height-(parseFloat(p.top)||0)-(parseFloat(p.bottom)||0)};
+      }));
+      assert.ok(hitboxes.every(r=>r.width>=43.5&&r.height>=43.5),"44px minimum hit area "+JSON.stringify(hitboxes));
       assert.ok(contrast(selectedStyle.color,selectedStyle.background)>=4.5,
         "low contrast selected filter "+theme+" "+width);
       for(const control of [".sg-task-option:has(input[name=period]) span",".sg-task-option:has(input[name=kind]) span",".sg-task-option:has(input[name=state]) span"]){
@@ -332,6 +338,53 @@ try{
           await send("touchEnd");
           await page.locator("dialog.sg-task-modal").waitFor({state:"hidden"});
           assert.equal(await page.locator("html.sg-task-sheet-open").count(),0);
+          // Catch a closing drawer while it is still visible. A new drag
+          // must begin at its current position instead of its original origin.
+          await filterToggle.click();
+          await page.locator("dialog.sg-task-modal[open]").waitFor();
+          await page.waitForFunction(()=>Math.abs(new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".sg-task-filter-panel")).transform).m42)<1);
+          const grab=await handle.boundingBox();
+          const gx=Math.round(grab.x+grab.width/2),gy=Math.round(grab.y+10);
+          const sendAt=(type,y)=>touch.send("Input.dispatchTouchEvent",{type,touchPoints:type==="touchEnd"||type==="touchCancel"?[]:[{x:gx,y,id:1}]});
+          await sendAt("touchStart",gy);
+          await sendAt("touchMove",gy+40);
+          await sendAt("touchMove",gy+85);
+          await sendAt("touchEnd",gy+85);
+          await page.waitForFunction(()=>{
+            const el=document.querySelector(".sg-task-filter-panel");
+            const y=new DOMMatrixReadOnly(getComputedStyle(el).transform).m42;
+            return y>90&&y<el.offsetHeight*.8;
+          });
+          // Dispatch the next pointer in one browser turn, while the spring
+          // is active, to avoid a remote round-trip racing the moving handle.
+          const interrupted=await page.evaluate(()=>{
+            const h=document.querySelector(".sg-task-filter-close"),s=document.querySelector(".sg-task-filter-panel");
+            const r=h.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+10;
+            const offset=()=>new DOMMatrixReadOnly(getComputedStyle(s).transform).m42;
+            const before=offset();
+            // The browser's previous real touch sequence has ended.
+            const event=(type,dy)=>new PointerEvent(type,{bubbles:true,pointerId:999,pointerType:"mouse",isPrimary:true,button:0,clientX:x,clientY:y+dy});
+            // Synthetic events do not own an active platform pointer, so
+            // pointer capture is unnecessary for this synchronous probe.
+            const capture=h.setPointerCapture;
+            h.setPointerCapture=()=>{};
+            try{
+              h.dispatchEvent(event("pointerdown",0));
+              const caught=offset();
+              h.dispatchEvent(event("pointermove",-60));
+              const moved=offset();
+              h.dispatchEvent(event("pointercancel",-60));
+              return {before,caught,moved};
+            }finally{h.setPointerCapture=capture;}
+          });
+          assert.ok(Math.abs(interrupted.before-interrupted.caught)<2,"catch must not jump "+JSON.stringify(interrupted));
+          assert.ok(Math.abs(interrupted.caught-interrupted.moved-60)<2,"caught sheet must track finger");
+          await page.waitForFunction(()=>Math.abs(new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".sg-task-filter-panel")).transform).m42)<1);
+          assert.equal(await page.locator("dialog.sg-task-modal").isVisible(),true);
+          await page.emulateMedia({reducedMotion:"reduce"});
+          await page.keyboard.press("Escape");
+          await page.locator("dialog.sg-task-modal").waitFor({state:"hidden"});
+          await page.emulateMedia({reducedMotion:"no-preference"});
         }finally{
           await touch.send("Emulation.setTouchEmulationEnabled",{enabled:false});
           await touch.detach();
