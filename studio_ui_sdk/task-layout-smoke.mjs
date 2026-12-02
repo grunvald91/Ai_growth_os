@@ -154,6 +154,7 @@ try{
           logo:rect(".topbar .crumbs"),actions:rect(".topbar .top-actions"),
           tabScroll:document.querySelector(".sg-work-tabs").scrollWidth >
             document.querySelector(".sg-work-tabs").clientWidth,
+          heading:css(".sg-work-toolbar h1"),
           active:css(".sg-work-tabs a.active"),
           summary:css(".sg-work-summary"),
           date:css(".sg-work-item-foot"),
@@ -199,6 +200,8 @@ try{
         "touch targets too small at "+width);
       const bg=layout.cardColor.background==="rgba(0, 0, 0, 0)"?
         (theme==="dark"?"rgb(23, 34, 55)":"rgb(255, 255, 255)"):layout.cardColor.background;
+      assert.ok(contrast(layout.heading.color,bg)>=4.5,
+        "low contrast Tasks heading "+theme+" "+width);
       assert.ok(contrast(layout.summary.color,bg)>=4.5,
         "low contrast summary "+theme+" "+width);
       assert.ok(contrast(layout.date.color,bg)>=4.5,
@@ -221,11 +224,21 @@ try{
         "filter disclosure reflows task list "+theme+" "+width);
       assert.equal(await page.locator(".sg-task-filter-panel select").count(),0);
       assert.equal(await page.locator(".sg-task-filter-backdrop").isVisible(),true);
+      const selectedStyle=await page.locator(".sg-task-option:has(input:checked) span").first().evaluate(el=>{
+        const s=getComputedStyle(el);return {color:s.color,background:s.backgroundColor};
+      });
+      assert.ok(contrast(selectedStyle.color,selectedStyle.background)>=4.5,
+        "low contrast selected filter "+theme+" "+width);
       for(const control of [".sg-task-option:has(input[name=period]) span",".sg-task-option:has(input[name=kind]) span",".sg-task-option:has(input[name=state]) span"]){
         const r=await page.locator(control).first().boundingBox();
         assert.ok(r && r.x>=-1 && r.x+r.width<=width+1 && r.height>=44,
           "filter clipped or undersized "+theme+" "+width+" "+control);
       }
+      await page.locator(".sg-task-filter-close").focus();
+      await page.keyboard.press("Shift+Tab");
+      assert.equal(await page.locator(".sg-task-filter-actions button").evaluate(el=>el===document.activeElement),true);
+      await page.keyboard.press("Tab");
+      assert.equal(await page.locator(".sg-task-filter-close").evaluate(el=>el===document.activeElement),true);
       await page.locator(".sg-task-option:has(input[value=failed]) span").click();
       assert.equal(await page.locator("input[name=state][value=failed]").isChecked(),true);
       await page.keyboard.press("Escape");
