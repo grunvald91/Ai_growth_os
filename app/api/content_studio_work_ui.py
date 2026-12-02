@@ -338,6 +338,56 @@ CSS = r"""
 @media(prefers-reduced-motion:reduce){
   .sg-work-board .sg-work-item{transition:none}
 }
+
+/* Approved Tasks prototype: scoped to the real task board, not the global shell.
+   Existing routes, pagination, status labels and confirmation forms are retained. */
+.sg-task-compact.sg-work-board{background:transparent;border:0;box-shadow:none;padding:0}
+.sg-task-compact .sg-work-toolbar{justify-content:flex-end;margin-bottom:8px}
+.sg-task-compact .sg-work-toolbar .btn{width:auto;border-radius:14px}
+.sg-task-compact .sg-work-search{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;margin-bottom:6px}
+.sg-task-compact .sg-work-search input[type="search"]{grid-column:auto;border:1px solid var(--s-line,#DDE5EE);border-radius:14px;background:var(--s-surface-2,#F4F7FB)}
+.sg-task-compact .sg-work-search .sg-task-search-submit{grid-column:auto;border-radius:14px;padding:8px 12px}
+.sg-task-compact .sg-task-filters{margin:0;min-width:0}
+.sg-task-compact .sg-task-filters>summary{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;min-width:44px;padding:8px 10px;box-sizing:border-box;cursor:pointer;list-style:none;border-radius:14px;background:var(--s-surface-2,#F4F7FB);color:var(--s-text,#263D56);font-size:13px;font-weight:600}
+.sg-task-compact .sg-task-filters>summary::-webkit-details-marker{display:none}
+.sg-task-compact .sg-task-filters>summary:focus-visible,.sg-task-compact .sg-task-chips a:focus-visible{outline:2px solid var(--s-accent,#2F5BEB);outline-offset:2px}
+.sg-task-compact .sg-task-filter-count{font-variant-numeric:tabular-nums;color:var(--s-accent,#2F5BEB)}
+.sg-task-compact .sg-task-filter-panel{position:absolute;z-index:65;right:0;top:calc(100% + 6px);width:min(330px,100%);box-sizing:border-box;display:grid;gap:8px;padding:16px;border:1px solid var(--s-line,#DDE5EE);border-radius:16px;background:var(--s-surface,#fff);color:var(--s-text,#263D56);box-shadow:0 12px 30px rgba(13,27,42,.16)}
+.sg-task-compact .sg-task-filter-panel label{font-size:13px;font-weight:600}
+.sg-task-compact .sg-task-filter-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
+.sg-task-compact .sg-task-chip-reset{display:inline-flex;align-items:center;min-height:44px;color:var(--s-accent,#2F5BEB);font-weight:600;text-decoration:none}
+.sg-task-compact .sg-task-chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 8px;align-items:center}
+.sg-task-compact .sg-task-chip{display:inline-flex;align-items:center;gap:6px;min-height:44px;max-width:100%;padding:6px 10px;border-radius:14px;background:var(--s-surface-2,#F4F7FB);color:var(--s-text,#263D56);font-size:13px;text-decoration:none;overflow-wrap:anywhere}
+.sg-task-compact .sg-work-tabs{gap:12px;padding:0;margin:0 0 8px;border-bottom:1px solid var(--s-line,#DFE7F0)}
+.sg-task-compact .sg-work-tabs a{background:transparent;border:0;border-bottom:2px solid transparent;border-radius:0;padding:10px 4px;color:var(--s-text-muted,#587085)}
+.sg-task-compact .sg-work-tabs a.active{background:transparent;color:var(--s-text,#263D56);border-bottom-color:var(--s-accent,#2F5BEB)}
+.sg-task-compact .sg-work-list{gap:0}
+.sg-task-compact .sg-work-list .sg-resource-widget{border:0;border-bottom:1px solid var(--s-line,#DFE7F0);border-radius:0;background:transparent;box-shadow:none}
+.sg-task-compact .sg-work-item{display:grid;grid-template-columns:24px minmax(0,1fr);column-gap:12px;row-gap:3px;min-height:0;padding:12px 8px;border-radius:12px}
+.sg-task-compact .sg-work-state-icon{grid-column:1;grid-row:1 / 4;align-self:start;display:grid;place-items:center;width:22px;height:22px;font-size:20px;line-height:1;font-weight:600;color:var(--s-text-muted,#587085)}
+.sg-task-compact .sg-work-icon-running{color:var(--s-accent,#2F5BEB)}
+.sg-task-compact .sg-work-icon-review{color:var(--s-warning,#9B651B)}
+.sg-task-compact .sg-work-icon-done{color:var(--s-success,#227351)}
+.sg-task-compact .sg-work-icon-error{color:var(--s-danger,#A83D4A)}
+.sg-task-compact .sg-work-item-head,.sg-task-compact .sg-work-item-main,.sg-task-compact .sg-work-item-foot{grid-column:2;min-width:0;margin:0}
+.sg-task-compact .sg-work-item-head{align-items:center;gap:6px}
+.sg-task-compact .sg-work-status{padding:3px 6px;font-size:11px;max-width:65%}
+.sg-task-compact .sg-work-item-main b{font-size:15px;line-height:1.4}
+.sg-task-compact .sg-work-summary{font-size:13px;line-height:1.45}
+.sg-task-compact .sg-work-item-foot{font-size:12px}
+.sg-task-compact .sg-work-open{display:none}
+.sg-task-compact .sg-has-task-peek .sg-work-item-foot{min-height:44px;padding-right:98px}
+.sg-task-compact .sg-task-peek-action{bottom:8px;right:8px}
+.sg-task-compact .sg-resource-widget:has([data-sg-task-peek][aria-pressed="true"]){background:var(--s-surface-2,#F4F7FB)}
+@media(max-width:1080px){.sg-task-compact .sg-has-task-peek .sg-work-item-foot{min-height:0;padding-right:0}}
+@media(max-width:660px){.sg-task-compact .sg-task-filter-label{display:none}
+ .sg-task-compact .sg-task-filters>summary{padding:8px}
+ .sg-task-compact .sg-work-item{padding:12px 5px;column-gap:8px}
+ .sg-task-compact .sg-work-item-main b{font-size:15px}
+ .sg-task-compact .sg-work-toolbar{flex-direction:row;align-items:center}
+ .sg-task-compact .sg-task-filter-panel{position:fixed;top:auto;bottom:calc(env(safe-area-inset-bottom,0px) + 72px);left:12px;right:12px;width:auto;max-height:65vh;overflow:auto}
+}
+
 """
 JS = r"""
 (function(){
@@ -365,6 +415,18 @@ JS = r"""
  const workList=document.querySelector('.sg-work-list');
  const workBoard=document.querySelector('[data-sg-work-board]');
  const updateButton=workBoard?.querySelector('[data-sg-work-update]');
+ const filters=workBoard?.querySelector('.sg-task-filters');
+ if(filters){
+   document.addEventListener('pointerdown',event=>{
+     if(filters.open && event.target instanceof Node && !filters.contains(event.target))filters.open=false;
+   });
+   document.addEventListener('keydown',event=>{
+     if(event.key==='Escape' && filters.open){
+       filters.open=false;
+       filters.querySelector('summary')?.focus();
+     }
+   });
+ }
  const previewRail=document.querySelector('[data-sg-work-preview]');
  const previewMq=window.matchMedia('(min-width:1081px)');
  let selectedPreviewHref='';
@@ -374,10 +436,10 @@ JS = r"""
  const readAll=widget.querySelector('[data-sg-read-all]');
  let ongoing=false;
  function localizeWorkTimes(root){
-   const formatter=new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short'});
+   const formatter=new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'});
    root.querySelectorAll('time[datetime]').forEach(el=>{
      const value=new Date(el.getAttribute('datetime'));
-     if(Number.isFinite(value.getTime()))el.textContent='Создано '+formatter.format(value);
+     if(Number.isFinite(value.getTime()))el.textContent='Создано '+formatter.format(value)+' МСК';
    });
  }
  // Contextual desktop preview uses existing, server-escaped cards.
