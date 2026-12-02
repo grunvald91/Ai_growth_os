@@ -388,6 +388,49 @@ def main():
                     page.locator('#sg-create-platform').select_option('telegram')
                 page.evaluate("()=>window.ServGoTheme.setPreference('light')")
                 page.set_viewport_size({'width':390,'height':844})
+                # Every format uses the same composer and responsive layout, in both themes.
+                for theme in ('light', 'dark'):
+                    page.evaluate("(theme)=>window.ServGoTheme.setPreference(theme)", theme)
+                    for width in (320, 390, 768, 1440):
+                        page.set_viewport_size({'width':width,'height':844})
+                        for kind in ('post','story','static_image','short_video','whiteboard','package'):
+                            page.locator(f'[data-sg-format="{kind}"]').click()
+                            expect(page.locator('#dp-input')).to_be_visible()
+                            expect(page.locator('#dp-send')).to_be_visible()
+                            expect(page.locator('[data-sg-format][aria-pressed="true"]')).to_have_count(1)
+                            expect(page.locator('#sg-create-video-advanced')).to_be_visible() if kind == 'whiteboard' else expect(page.locator('#sg-create-video-advanced')).to_be_hidden()
+                            assert page.evaluate("""() => {
+                              const screen=document.querySelector('.sg-create-screen');
+                              const form=document.querySelector('#dp-form');
+                              return document.documentElement.scrollWidth<=innerWidth+1 &&
+                                screen.scrollWidth<=screen.clientWidth+1 &&
+                                form.querySelectorAll('button[type="submit"]').length===1 &&
+                                document.querySelectorAll('#dp-input').length===1;
+                            }"""), (theme,width,kind)
+                            if kind == 'whiteboard':
+                                advanced=page.locator('#sg-create-video-advanced')
+                                if not advanced.evaluate('e=>e.open'):
+                                    advanced.locator('summary').click()
+                                toggle=page.locator('#sg-create-video-science')
+                                expect(toggle).to_be_visible()
+                                assert toggle.evaluate("""e=>{
+                                  const box=e.getBoundingClientRect(), row=e.closest('label').getBoundingClientRect();
+                                  return box.width>=22 && box.width<=48 && box.height<=30 &&
+                                    row.height>=44 && box.right<=row.right+1;
+                                }"""), (theme,width)
+                                toggle.check()
+                                expect(toggle).to_be_checked()
+                                toggle.uncheck()
+                                advanced.locator('summary').click()
+                            if kind in ('story','static_image'):
+                                expect(page.locator('#sg-create-model-row')).to_be_visible()
+                            if kind == 'story':
+                                expect(page.locator('#sg-create-count-row')).to_be_visible()
+                            if kind == 'static_image':
+                                expect(page.locator('#sg-create-aspect-row')).to_be_visible()
+                        page.locator('[data-sg-format="post"]').click()
+                page.evaluate("()=>window.ServGoTheme.setPreference('light')")
+                page.set_viewport_size({'width':390,'height':844})
                 # Format-specific controls must be next to the relevant action.
                 page.locator('#sg-create-platform').select_option('vk')
                 expect(page.locator('#sg-create-vk-image-primary')).to_be_visible()
@@ -470,6 +513,7 @@ def main():
                 grip = page.locator('#sg-create-video-grip')
                 expect(settings).to_have_attribute('open', '')
                 page.locator('#sg-create-video-length').select_option('60')
+                page.locator('#sg-create-video-advanced summary').click()
                 expect(page.locator('#sg-create-video-image')).to_have_value('gemini-3.1-flash-image')
                 page.locator('#sg-create-video-image').select_option('gpt-image-2.5-sunburst')
                 expect(grip).to_contain_text('GPT Image')
