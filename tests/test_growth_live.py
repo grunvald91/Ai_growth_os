@@ -386,7 +386,7 @@ def test_home_keeps_real_dispatcher_and_voice(live):
     assert '/studio/assets/dispatcher.js?v=ui-sdk-create-first-paint-20261202-r3' in page.text
     assert page.text.count('href="/studio/assets/resource-widgets.css') == 1
     assert page.text.count('src="/studio/assets/resource-widgets.js') == 1
-    assert '/studio/assets/growth-live.js?v=15-create-first-paint' in page.text
+    assert '/studio/assets/growth-live.js?v=16-task-board-authority' in page.text
     # A video is a creation format, not a standalone main-menu section.
     nav = page.text.split('<nav class="mobile-nav"', 1)[1].split('</nav>', 1)[0]
     assert 'Простое видео' not in nav
@@ -1655,3 +1655,16 @@ def test_v4_owner_mail_nav_is_hidden_until_canonical_permission(live):
     assert '(await response.json()).allowed !== true' in script.text
     assert "localStorage.getItem('token') !== token" in script.text
     assert 'link.hidden = false' in script.text
+
+
+def test_live_script_cannot_replace_the_authoritative_task_board(live):
+    client, _, product = live
+    page = client.get(f"/studio/products/{product.id}/work?design=v4")
+    assert 'sg-task-compact' in page.text
+    assert '/studio/assets/growth-live.js?v=16-task-board-authority' in page.text
+    script = client.get('/studio/assets/growth-live.js?v=16-task-board-authority')
+    assert script.status_code == 200
+    assert '/v4/data' not in script.text
+    assert 'v4-records' not in script.text
+    assert 'board-card' not in script.text
+    assert 'original.hidden' not in script.text
