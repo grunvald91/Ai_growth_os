@@ -1402,3 +1402,23 @@ def test_state_chip_preserves_unfiltered_tab_counts_and_exact_pagination(owner_s
         empty = work_page(db, company.id, query=query, state="failed", tab="active")
         assert empty["total"] == 0 and not empty["items"]
         assert empty["counts"] == normal["counts"]
+
+
+def test_state_decision_includes_finished_worker_with_pending_material(owner_studio):
+    from app.api.content_studio_activity import work_page
+    _, db, company, other = owner_studio
+    task = Task(product_id=company.id, title="CONTENT: Материал на проверку",
+                assigned_agent="content_factory", status=TaskStatus.COMPLETED)
+    foreign = Task(product_id=other.id, title="CONTENT: Материал на проверку",
+                   assigned_agent="content_factory", status=TaskStatus.COMPLETED)
+    db.add_all([task, foreign])
+    db.flush()
+    for item in (task, foreign):
+        db.add(Artifact(product_id=item.product_id, task_id=item.id, kind="channel_text",
+                        title="На проверку", status="awaiting_approval", content="{}"))
+    db.commit()
+    for query in ("", "Материал"):
+        result = work_page(db, company.id, state="waiting_approval", query=query)
+        assert result["total"] == 1
+        assert result["items"][0]["id"] == str(task.id)
+        assert result["items"][0]["needs_decision"]
