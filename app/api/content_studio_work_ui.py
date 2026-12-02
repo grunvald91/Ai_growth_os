@@ -425,6 +425,7 @@ body[data-growth-design="v4"] .sg-task-compact.sg-work-board .sg-work-tabs a.act
 /* Original approved HTML prototype: its search, row, and bottom-sheet
    geometry, scoped to Tasks. Keep the platform-wide company/navigation shell. */
 main:has(.sg-task-compact) > .v4-module-head,
+main:has(.sg-task-compact) > .route-page-head,
 main:has(.sg-task-compact) > .topbar{display:none!important}
 .sg-work-board.sg-task-compact .sg-work-toolbar{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;margin:0 0 8px;padding:0}
 .sg-work-board.sg-task-compact .sg-work-toolbar h1{font-size:26px;line-height:1.2;font-weight:700;letter-spacing:-.025em;margin:0;flex:1}
@@ -440,7 +441,7 @@ main:has(.sg-task-compact) > .topbar{display:none!important}
 .sg-work-board.sg-task-compact .sg-task-filters:not([open]) .sg-task-filter-backdrop{display:none}
 .sg-work-board.sg-task-compact .sg-task-filter-panel{position:fixed;inset:auto 0 0;z-index:191;display:block;width:min(520px,100%);max-width:100%;margin:auto;box-sizing:border-box;max-height:85vh;max-height:85dvh;overflow-y:auto;overscroll-behavior:contain;border:0;border-radius:24px 24px 0 0;padding:10px 16px calc(env(safe-area-inset-bottom,0px) + 16px);background:var(--s-surface,#fff);color:var(--s-text,#0e1a30);box-shadow:none}
 .sg-work-board.sg-task-compact .sg-task-filters:not([open]) .sg-task-filter-panel{display:none}
-.sg-work-board.sg-task-compact .sg-task-filter-close{display:grid;place-items:center;width:100%;height:28px;min-height:28px;padding:0;border:0;background:transparent!important;border-radius:8px}
+ .sg-work-board.sg-task-compact .sg-task-filter-close{display:grid;place-items:center;width:100%;height:44px;min-height:44px;padding:0;border:0;background:transparent!important;border-radius:8px}
 .sg-work-board.sg-task-compact .sg-task-filter-close span{width:40px;height:4px;border-radius:2px;background:var(--s-line,#dde4f0)}
 .sg-work-board.sg-task-compact .sg-task-filter-panel h3{font-size:19px;line-height:1.3;font-weight:700;margin:0 0 4px}
 .sg-work-board.sg-task-compact .sg-task-filter-group{border:0;min-width:0;margin:16px 0 0;padding:0}
@@ -470,6 +471,10 @@ main:has(.sg-task-compact) > .topbar{display:none!important}
 .sg-work-board.sg-task-compact .sg-work-running .sg-work-summary{color:var(--s-accent,#2f6df6)}
 .sg-work-board.sg-task-compact .sg-task-a11y-status{position:absolute!important;width:1px!important;height:1px!important;min-height:0!important;padding:0!important;margin:0!important;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .sg-work-board.sg-task-compact .sg-work-item-foot time{font-size:11px}
+.sg-work-board.sg-task-compact .sg-work-icon-running svg{animation:sg-task-spin 1.1s linear infinite}
+@keyframes sg-task-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.sg-work-board.sg-task-compact .sg-work-icon-running svg{animation:none}}
+
 
 """
 JS = r"""
@@ -501,10 +506,21 @@ JS = r"""
  const filters=workBoard?.querySelector('.sg-task-filters');
  if(filters){
    const closeButton=filters.querySelector('.sg-task-filter-close');
+   const tabInput=workBoard.querySelector('input[name="tab"]');
+   const originalTab=tabInput?.value;
+   const radios=Array.from(filters.querySelectorAll('input[type="radio"]'));
+   function restoreFilterDraft(){
+     radios.forEach(input=>{input.checked=input.defaultChecked;});
+     if(tabInput)tabInput.value=originalTab;
+   }
    function closeFilters(){
+     restoreFilterDraft();
      filters.open=false;
      filters.querySelector('summary')?.focus({preventScroll:true});
    }
+   filters.addEventListener('toggle',()=>{
+     if(!filters.open)restoreFilterDraft();
+   });
    filters.querySelector('.sg-task-filter-backdrop')?.addEventListener('click',closeFilters);
    filters.addEventListener('change',event=>{
      if(event.target instanceof HTMLInputElement && event.target.name==='state'){
@@ -530,7 +546,7 @@ JS = r"""
      });
    }
    document.addEventListener('pointerdown',event=>{
-     if(filters.open && event.target instanceof Node && !filters.contains(event.target))filters.open=false;
+     if(filters.open && event.target instanceof Node && !filters.contains(event.target))closeFilters();
    });
    document.addEventListener('keydown',event=>{
      if(event.key==='Escape' && filters.open){
