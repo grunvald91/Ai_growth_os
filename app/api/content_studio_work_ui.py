@@ -354,6 +354,16 @@ CSS = r"""
 .sg-task-compact .sg-task-filter-count{font-variant-numeric:tabular-nums;color:var(--s-accent,#2F5BEB)}
 .sg-task-compact .sg-task-filter-panel{position:absolute;z-index:65;right:0;top:calc(100% + 6px);width:min(330px,100%);box-sizing:border-box;display:grid;gap:8px;padding:16px;border:1px solid var(--s-line,#DDE5EE);border-radius:16px;background:var(--s-surface,#fff);color:var(--s-text,#263D56);box-shadow:0 12px 30px rgba(13,27,42,.16)}
 .sg-task-compact .sg-task-filter-panel label{font-size:13px;font-weight:600}
+.sg-task-filter-close{display:flex;align-items:center;justify-content:center;min-height:44px;width:100%;border:0;border-radius:12px;background:var(--s-surface-2,#F4F7FB);color:var(--s-text,#263D56);font:inherit;font-weight:600;cursor:pointer;touch-action:none}
+.sg-task-filter-close:focus-visible,.sg-task-return:focus-visible{outline:2px solid var(--s-accent,#2F5BEB);outline-offset:2px}
+.sg-task-return{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:8px 12px;margin:0 0 8px;border-radius:12px;color:var(--s-accent-press,var(--s-accent,#2F5BEB));font-weight:600;text-decoration:none}
+.sg-task-return span{font-size:20px;line-height:1}
+@media(max-width:780px){
+ .sg-task-return{margin:0 0 8px;padding-inline:0}
+ .sg-work-detail{min-width:0}
+ .sg-work-detail .sg-work-result{min-height:44px}
+}
+
 .sg-task-compact .sg-task-filter-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
 .sg-task-compact .sg-task-chip-reset{display:inline-flex;align-items:center;min-height:44px;color:var(--s-accent,#2F5BEB);font-weight:600;text-decoration:none}
 .sg-task-compact .sg-task-chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 8px;align-items:center}
@@ -428,19 +438,101 @@ JS = r"""
  const updateButton=workBoard?.querySelector('[data-sg-work-update]');
  const filters=workBoard?.querySelector('.sg-task-filters');
  if(filters){
+   const closeButton=filters.querySelector('.sg-task-filter-close');
+   function closeFilters(){
+     filters.open=false;
+     filters.querySelector('summary')?.focus({preventScroll:true});
+   }
+   if(closeButton){
+     closeButton.addEventListener('click',closeFilters);
+     // A dedicated handle avoids taking over scrolling or gestures in inputs.
+     let drag=null;
+     closeButton.addEventListener('pointerdown',event=>{
+       if(event.pointerType!=='touch'||!event.isPrimary)return;
+       drag={id:event.pointerId,x:event.clientX,y:event.clientY};
+       closeButton.setPointerCapture?.(event.pointerId);
+     });
+     closeButton.addEventListener('pointercancel',()=>{drag=null;});
+     closeButton.addEventListener('pointerup',event=>{
+       if(!drag||drag.id!==event.pointerId)return;
+       const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
+       drag=null;
+       if(dy>=72&&dy>Math.abs(dx)*1.5)closeFilters();
+     });
+   }
    document.addEventListener('pointerdown',event=>{
      if(filters.open && event.target instanceof Node && !filters.contains(event.target))filters.open=false;
    });
    document.addEventListener('keydown',event=>{
      if(event.key==='Escape' && filters.open){
-       filters.open=false;
-       filters.querySelector('summary')?.focus();
+       closeFilters();
      }
    });
  }
  const previewRail=document.querySelector('[data-sg-work-preview]');
  const previewMq=window.matchMedia('(min-width:1081px)');
  const compactBoard=Boolean(workBoard?.classList.contains('sg-task-compact'));
+ // Native mobile task navigation preserves the exact list URL, filters and
+ // scroll/focus. Store no task content; storage failures fall back to links.
+ const returnLink=document.querySelector('.sg-task-return');
+ const taskPath=location.pathname;
+ const boardRoot=workBoard?taskPath.replace(/\/work$/,''):
+   taskPath.replace(/\/(?:tasks|whiteboard)\/[^/]+$/,'');
+ const returnKey='servgo.tasks.return:'+boardRoot;
+ function loadReturn(){
+   try{
+     const value=JSON.parse(sessionStorage.getItem(returnKey)||'null');
+     if(!value||Date.now()-value.at>30*60*1000||typeof value.url!=='string'||
+       typeof value.task!=='string'||!Number.isFinite(value.y))return null;
+     const listUrl=new URL(value.url,location.origin),jobUrl=new URL(value.task,location.origin);
+     if(listUrl.origin!==location.origin||listUrl.pathname!==boardRoot+'/work'||
+       jobUrl.origin!==location.origin||!jobUrl.pathname.startsWith(boardRoot+'/'))return null;
+     return value;
+   }catch(_){return null;}
+ }
+ function storeReturn(value){
+   try{sessionStorage.setItem(returnKey,JSON.stringify(value));}catch(_){}
+ }
+ if(compactBoard){
+   workBoard.addEventListener('click',event=>{
+     if(previewMq.matches||event.defaultPrevented||event.button!==0||
+       event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
+     const link=event.target instanceof Element?event.target.closest('a.sg-work-item[href]'):null;
+     const verified=link&&previewAnchor(link.closest('.sg-resource-widget'));
+     if(!verified)return;
+     storeReturn({url:location.pathname+location.search,task:verified.url.pathname,
+       y:Math.max(0,window.scrollY),at:Date.now(),returning:false});
+   });
+   window.addEventListener('pageshow',event=>{
+     const saved=loadReturn();
+     const navigation=performance.getEntriesByType('navigation')[0];
+     if(!saved||saved.url!==location.pathname+location.search||
+       !(event.persisted||navigation?.type==='back_forward'||saved.returning))return;
+     try{sessionStorage.removeItem(returnKey);}catch(_){}
+     // Leave native bfcache scroll restoration intact; use explicit restore
+     // for normal loads and focus the original task without moving the page.
+     requestAnimationFrame(()=>requestAnimationFrame(()=>{
+       const link=Array.from(workBoard.querySelectorAll('a.sg-work-item[href]'))
+         .find(a=>new URL(a.href,location.origin).pathname===saved.task);
+       link?.focus({preventScroll:true});
+       if(!event.persisted)window.scrollTo({top:saved.y,behavior:'instant'});
+     }));
+   });
+ }
+ if(returnLink){
+   const saved=loadReturn();
+   if(saved&&saved.task===taskPath){
+     returnLink.href=saved.url;
+     returnLink.addEventListener('click',event=>{
+       if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||
+         event.altKey||event.shiftKey)return;
+       storeReturn({...saved,returning:true});
+       if(document.referrer===new URL(saved.url,location.origin).href&&history.length>1){
+         event.preventDefault();history.back();
+       }
+     });
+   }
+ }
  let selectedPreviewHref='';
  let previewRequest=null;
  let previewVersion=0;
