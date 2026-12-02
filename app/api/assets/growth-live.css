@@ -1436,7 +1436,8 @@ body[data-growth-design="v4"] .sg-create-screen :is(.sg-create-format-options,.s
   .sg-create-screen .sg-create-vk-image-choice {grid-template-columns:minmax(0,1fr);}
 }
 @media (prefers-reduced-motion:reduce) {
-  body[data-growth-design="v4"] .sg-create-screen :is(.sg-create-toggle input::before,.sg-create-advanced>summary::after,.sg-create-extra>summary::after,.sg-create-timing>summary::after) {transition:none;}
+  body[data-growth-design="v4"] .sg-create-screen .sg-create-toggle input::before,
+  body[data-growth-design="v4"] .sg-create-screen :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing)>summary::after {transition:none;}
 }
 @media (forced-colors:active) {
   body[data-growth-design="v4"] .sg-create-screen .sg-create-toggle input {appearance:auto;flex:0 0 22px;width:22px;height:22px;}
