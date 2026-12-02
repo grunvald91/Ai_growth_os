@@ -1,7 +1,7 @@
 /* Live bindings only. The preview's local/demo action handlers are not loaded. */
 (function(){
  'use strict';
- const body=document.body, main=document.getElementById('main');
+ const body=document.body;
  const themeApi=window.ServGoTheme;
  const themeControls=document.querySelectorAll('[data-sg-theme],#themeTop');
  const themeNames={light:'Светлая',dark:'Тёмная',system:'Как в системе'};
@@ -147,44 +147,6 @@ document.addEventListener('pointerdown',e=>{
   const command=new URLSearchParams(location.search).get('command');
   if(commands[command]){const input=document.getElementById('dp-input');input.value=commands[command];input.dispatchEvent(new Event('input',{bubbles:true}));input.focus()}
  }
- const suffix=base?location.pathname.slice(base.length):'';
- const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- const glyph=n=>'<svg class="icon"><use href="#i-'+n+'"/></svg>';
- // Internal worker identifiers belong in diagnostics, not in a business owner's cards.
- const workerLabels={whiteboard_renderer:'Простое видео',company_intake:'Профиль компании',
-  distribution:'Публикация',seo_factory:'SEO-завод',content_factory:'Создание контента',
-  critic:'Проверка качества',research:'Аналитика'};
- const friendlyWorker=value=>workerLabels[String(value||'').toLowerCase()]||
-  (/^[a-z0-9_-]+$/.test(String(value||''))?'ИИ-команда':String(value||'ИИ-команда'));
- const friendlyTaskTitle=t=>{
-  const title=String(t.title||'Задание');
-  if(/^WHITEBOARD-JOB:\s*[a-f0-9-]{6,}$/i.test(title))
-   return String(t.detail||'Создание простого видео').replace(/^Рисованное видео:/i,'Простое видео:');
-  if(/^Request approval to publish own-site SEO article/i.test(title))
-   return 'Подтвердить публикацию SEO-статьи';
-  return title;
- };
- const friendlyTaskDetail=t=>{
-  const detail=String(t.detail||'');
-  if(/^Human-approval request only:/i.test(detail))
-   return 'Предложение на согласование. Проверьте наличие готового материала и дальнейшие действия.';
-  return detail.replace(/^Рисованное видео:/i,'Простое видео:');
- };
- if(base&&suffix==='/work'){
-  const original=main.querySelector('.route-content');
-  const view=document.createElement('section');view.className='v4-records';view.setAttribute('aria-live','polite');view.innerHTML='<p class="v4-loading">Загружаем данные компании…</p>';
-  // Keep original filters and server-side controls available until data succeeds.
-  original.before(view);
-  fetch(base+'/v4/data',{headers:{Accept:'application/json'},credentials:'same-origin'}).then(async r=>{if(!r.ok)throw Error();return r.json()}).then(data=>{
-   if(suffix==='/work'){
-    const labels={queued:'Запланировано',running:'В процессе',waiting_approval:'Ждут решения',completed:'Готово',failed:'Нужны действия',cancelled:'Отменено'};
-    view.innerHTML='<div class="board animate-in">'+Object.entries(labels).map(([status,label])=>{
-     const rows=data.tasks.filter(t=>t.status===status);
-     return '<section class="board-col"><div class="board-header"><b>'+label+'</b><span>'+rows.length+'</span></div>'+rows.map(t=>'<a class="board-card" href="'+base+'/tasks/'+encodeURIComponent(t.id)+'"><span class="chip '+(status==='waiting_approval'?'amber':'blue')+'">'+esc(friendlyWorker(t.group))+'</span><div style="margin-top:10px"><b>'+esc(friendlyTaskTitle(t))+'</b><p>'+esc(friendlyTaskDetail(t).slice(0,200))+'</p></div><span class="link">Открыть '+glyph('arrow')+'</span></a>').join('')+(rows.length?'':'<div class="empty"><p>Нет заданий</p></div>')+'</section>';
-    }).join('')+'</div>';
-   }
-   original.hidden=true;
-   const details=document.createElement('details');details.className='mt14';const summary=document.createElement('summary');summary.textContent='Полный список, поиск и фильтры (карточки: последние 200)';details.append(summary);original.before(details);details.append(original);original.hidden=false;
-  }).catch(()=>{view.innerHTML='<p class="v4-error" role="alert">Не удалось загрузить карточки. Ниже доступен рабочий список. <button type="button" class="link" onclick="location.reload()">Повторить</button></p>'});
- }
+ // The server-rendered Tasks board is authoritative. Its own resource-widget
+ // script refreshes the filtered list and maintains desktop/mobile navigation.
 })();
