@@ -83,7 +83,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
     }
     cards = ''.join(
         f'<button type="button" class="sg-create-format" data-sg-format="{key}" '
-        f'aria-pressed="false" data-sg-description="{html.escape(description,quote=True)}">'
+        f'aria-pressed="{str(key == "post").lower()}" data-sg-description="{html.escape(description,quote=True)}">'
         f'<span>{html.escape(label)}</span>'
         f'<small>{html.escape(summaries[key])}</small></button>'
         for key, label, description in formats
@@ -102,12 +102,17 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
         for label, href, description in tools
     )
     # V4 has one command path; classic Studio keeps the legacy /create POST.
-    advanced = '''
-      <div id="sg-create-settings" class="sg-create-settings">
-        <label class="sg-create-setting" id="sg-create-platform-row" hidden>
+    # Render the final form order on the server. JavaScript changes only state,
+    # never the parent of an input after the user has seen the form.
+    platform = '''
+        <label class="sg-create-setting" id="sg-create-platform-row">
           <span>Площадка</span>
-          <select id="sg-create-platform" name="platform" form="dp-form" aria-label="Площадка"></select>
+          <select id="sg-create-platform" name="platform" form="dp-form" aria-label="Площадка">
+              <option value="telegram" selected>Telegram</option><option value="vk">ВКонтакте</option><option value="dzen">Дзен</option><option value="vc_ru">vc.ru</option><option value="tenchat">TenChat</option>
+            </select>
         </label>
+    '''
+    duration = '''
         <details id="sg-create-video-settings" open hidden>
           <summary id="sg-create-video-grip" class="sg-create-video-grip"><span>Настройки видео</span><small id="sg-create-video-summary"></small></summary>
           <div class="sg-create-video-fields">
@@ -118,7 +123,9 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
           </label>
           </div>
         </details>
-          <details class="sg-create-advanced" id="sg-create-video-advanced" hidden>
+    '''
+    video_advanced = '''
+        <details class="sg-create-advanced" id="sg-create-video-advanced" hidden>
             <summary>Дополнительные настройки видео</summary>
             <div class="sg-create-video-advanced-fields">
           <label class="sg-create-setting"><span>Модель рисунков</span>
@@ -153,6 +160,8 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
             <label class="sg-create-setting"><span>Материалы для проверки фактов</span><textarea id="sg-create-video-references" maxlength="6000" rows="2"></textarea></label>
             </div>
           </details>
+    '''
+    count = '''
         <label class="sg-create-setting" id="sg-create-count-row" hidden>
           <span>Количество экранов Stories</span>
           <select id="sg-create-count" name="frame_count" form="dp-form" aria-label="Количество экранов">
@@ -160,6 +169,8 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
             ''' + ''.join(f'<option value="{n}">{n}</option>' for n in range(3, 11)) + '''
           </select>
         </label>
+    '''
+    aspect = '''
         <label class="sg-create-setting" id="sg-create-aspect-row" hidden>
           <span>Пропорции изображения</span>
           <select id="sg-create-aspect" name="aspect_ratio" form="dp-form" aria-label="Пропорции изображения">
@@ -170,11 +181,15 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
             <option value="16:9">16:9 · горизонтальный</option>
           </select>
         </label>
+    '''
+    vk_tip = '''
         <p class="sg-create-tip" id="sg-create-vk-review-tip" hidden>
           После генерации визуальный критик проверит картинку и текст поста.
           Мелкие недочёты допускаются; серьёзные несоответствия блокируют изображение.
           Предусмотрено два платных API-вызова: генерация и проверка, без автоматической перерисовки.
         </p>
+    '''
+    vk_ratio = '''
         <label class="sg-create-setting" id="sg-create-vk-ratio-row" hidden>
           <span>Формат картинки для ВКонтакте</span>
           <select id="sg-create-vk-image-ratio" name="vk_image_ratio" form="dp-form" aria-label="Формат иллюстрации VK">
@@ -182,7 +197,11 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
             <option value="1:1">1:1 · квадрат 1080×1080</option>
           </select>
         </label>
+    '''
+    story_ratio = '''
         <p id="sg-create-story-ratio" class="sg-create-tip" hidden>Stories · вертикальные 9:16</p>
+    '''
+    model = '''
         <label class="sg-create-setting" id="sg-create-model-row" hidden>
           <span>Генерация изображений</span>
           <select id="sg-create-image-model" name="image_model" form="dp-form" aria-label="Модель изображений">
@@ -191,6 +210,8 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
             <option value="openai">ChatGPT Image</option>
           </select>
         </label>
+    '''
+    advanced = '''
         <label class="sg-create-setting">
           <span>Аудитория <small>· необязательно</small></span>
           <input id="sg-create-audience" name="audience" form="dp-form" maxlength="300" placeholder="Для кого готовим материал?">
@@ -202,7 +223,6 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
         </label>
         <p class="sg-create-tip">Параметры попадут в карточку диспетчера.
           Работа начнётся только после вашего подтверждения.</p>
-      </div>
     '''
     return f'''
     <section class="sg-create-screen">
@@ -215,7 +235,6 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
           </div>
         </header>
         <div class="sg-create-info-panel" id="sg-create-info-panel" role="note" hidden></div>
-        <div class="sg-create-suggestions" id="sg-create-suggestions" hidden></div>
         <div class="sg-create-layout">
           <div class="sg-create-main">
             {warning}
@@ -224,7 +243,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
             <div class="sg-create-format-actions">
               <details class="sg-create-format-more">
                 <summary>Что входит?</summary>
-                <p class="sg-create-format-help" id="sg-create-format-help"></p>
+                <p class="sg-create-format-help" id="sg-create-format-help">{html.escape(formats[0][2])}</p>
               </details>
               <div class="sg-create-seo-link sg-create-seo-link-main">
                 <a href="{base}/seo" aria-label="Нужна SEO-статья? Открыть SEO-завод">SEO-статья →</a>
@@ -232,9 +251,9 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
             </div>
             <div class="sg-create-primary-platform" id="sg-create-primary-platform">
               <div class="sg-create-label">2. Площадка</div>
-              <div id="sg-create-platform-slot"></div>
+              <div id="sg-create-platform-slot">{platform}</div>
               <div class="sg-create-platform-state" id="sg-create-platform-state">
-                <span id="sg-create-platform-status">Черновик доступен без подключения.</span>
+                <span id="sg-create-platform-status">Статус публикации неизвестен · черновик доступен.</span>
                 <a href="{base}/channels">Настроить публикацию</a>
               </div>
             </div>
@@ -250,20 +269,20 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
                 Модель изображения
                 <select id="sg-create-vk-model-choice" name="vk_image_model" form="dp-form" aria-label="Модель изображения к посту">
                   <option value="auto">Автоматически</option>
-                  <option value="none" hidden>Без изображения</option>
+                  <option value="none" hidden selected>Без изображения</option>
                   <option value="gemini">Gemini</option>
                   <option value="openai">ChatGPT Image</option>
                 </select>
               </label>
-              <div id="sg-create-vk-image-slot"></div>
+              <div id="sg-create-vk-image-slot">{vk_tip}</div>
             </div>
             <div id="sg-create-format-options" class="sg-create-format-options" hidden>
               <div class="sg-create-label">Параметры материала</div>
-              <div id="sg-create-format-options-slot"></div>
+              <div id="sg-create-format-options-slot">{duration}{count}{model}{aspect}{vk_ratio}{story_ratio}</div>
             </div>
             <label class="sg-create-label sg-create-topic-label" id="sg-create-topic-label" for="dp-input">3. О чём материал?</label>
         <div class="sg-create-context" id="sg-create-context" aria-live="polite"></div>
-        <section class="dp-home sg-create-dispatch" data-create-format=""
+        <section class="dp-home sg-create-dispatch" data-create-format="post"
           data-api="{base}/dispatch" data-voice-url="/studio/voice/dictate"
           data-voice-preview-url="/studio/voice/preview" data-voice-max="{int(voice_max)}"
           data-voice-project="{html.escape(voice_project,quote=True)}"
@@ -300,8 +319,16 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
               <div class="sg-create-suggest-row">
                 <button type="button" data-sg-suggest>✦ Предложить тему</button>
               </div>
-              <div id="sg-create-extra-settings-slot" class="sg-create-extra-settings-slot"></div>
-              <div class="sg-create-review-summary" id="sg-create-review-summary" role="note"></div>
+              <div class="sg-create-suggestions" id="sg-create-suggestions" hidden></div>
+              <div id="sg-create-extra-settings-slot" class="sg-create-extra-settings-slot">
+                <details class="sg-create-advanced" id="sg-create-advanced">
+                  <summary>Дополнительные пожелания</summary>
+                  <p class="sg-create-tip">Если важно, укажите аудиторию и требования к материалу. Можно оставить поля пустыми.</p>
+                  <div id="sg-create-settings" class="sg-create-settings">{advanced}</div>
+                </details>
+                {video_advanced}
+              </div>
+              <div class="sg-create-review-summary" id="sg-create-review-summary" role="note">Пост · Telegram</div>
               <button class="dp-send command-go" id="dp-send" type="submit"
                 aria-label="Проверить задание">Проверить задание <span aria-hidden="true">→</span></button>
             </form>
@@ -319,11 +346,6 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
               <p>После проверки параметров подтвердите запуск. Материал появится в заданиях, а публикация выполняется отдельно.</p>
               <a class="sg-create-work-link" href="{base}/work">Открыть задания →</a>
             </div>
-            <details class="sg-create-advanced" id="sg-create-advanced">
-          <summary>Дополнительные пожелания</summary>
-          <p class="sg-create-tip">Если важно, укажите аудиторию и требования к материалу. Можно оставить поля пустыми.</p>
-          {advanced}
-        </details>
         <details class="sg-create-timing" id="sg-create-timing">
           <summary>Сколько занимает создание?</summary>
           <p>Зависит от формата, выбранной модели и количества материалов.
@@ -647,7 +669,7 @@ def render_v4(page, request, pid, switch):
     if home:
         extras = re.sub(r'(/studio/assets/dispatcher\.js\?v=)[^"&]+', r'\g<1>ui-sdk-review-20261128-r2', extras)
     if pid and current == base+'/create':
-        extras += '<script src="/studio/assets/create-studio.js?v=create-workspace-ux-20261202"></script>'
+        extras += '<script src="/studio/assets/create-studio.js?v=create-first-paint-20261202-r2"></script>'
         extras += '<script src="/studio/assets/dispatcher.js?v=ui-sdk-review-20261128-r2"></script>'
     if pid and (home or current == base+'/create'):
         if '/studio/assets/resource-widgets.js' not in extras:
@@ -691,10 +713,10 @@ def render_v4(page, request, pid, switch):
     extras += '<script src="/studio/assets/servgo-organisations.js?v=3"></script>'
     extras += '<script src="/studio/assets/growth-daily.js?v=4"></script>'
     template = template.replace('</head>', (
-        '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=32-create-workspace-ux">'
+        '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=33-create-first-paint">'
         '<link rel="stylesheet" href="/studio/assets/servgo-air-tokens.css?v=1">'
         '<style>html[data-theme]{background:var(--s-bg)}</style>'
-        '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=22-create-workspace-ux">'
+        '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=23-create-first-paint">'
         '</head>'
     ))
     template = template.replace('</body>', extras+'<script src="/studio/assets/growth-live.js?v=14"></script></body>')
