@@ -13,6 +13,10 @@ _INCLUDED = frozenset({
     "deepseek-chat", "deepseek-v4.1-flash",
     "gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1-nano",
     "gpt-5-mini", "gpt-5-nano", "gpt-image-1-mini",
+    # Exact IDs verified in the authenticated production /models inventory
+    # (run 46747319215) and public ClaudeHub economy rates on 2026-12-02.
+    # Two existing entries above plus these five give seven distinct families.
+    "minimax-m3", "kimi-2.7", "gemini-flash-3.8", "grok-4.7", "gpt-6-luna",
 })
 _PROVIDER_FAMILIES = {
     "anthropic": ("claude-",),
@@ -20,6 +24,7 @@ _PROVIDER_FAMILIES = {
     "openai": ("gpt-", "chatgpt-", "dall-e-", "o1", "o3", "o4"),
     "deepseek": ("deepseek-",),
     "xai": ("grok-",),
+    # Newly approved gateway IDs are exact, unprefixed IDs; no new alias families.
 }
 
 

@@ -475,6 +475,8 @@ def _family_label(model_id: str) -> str:
         return "Anthropic Claude"
     if lower.startswith("kimi"):
         return "Moonshot Kimi"
+    if lower.startswith("minimax-"):
+        return "MiniMax"
     if lower.startswith("deepseek"):
         return "DeepSeek"
     if lower.startswith("grok"):
@@ -491,7 +493,9 @@ def _family_label(model_id: str) -> str:
 def _display_name(model_id: str) -> str:
     if model_id in CONFIRMED_MODEL_CAPABILITIES:
         return CONFIRMED_MODEL_CAPABILITIES[model_id].name
-    return model_id
+    # Friendly names are presentation only, not capability verification.
+    return {"minimax-m3": "MiniMax M3", "gemini-flash-3.8": "Gemini Flash 3.8",
+            "gpt-6-luna": "GPT-6 Luna"}.get(model_id, model_id)
 
 
 def resolve_model_capabilities(

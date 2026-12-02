@@ -76,7 +76,13 @@ def test_daily_drawer_and_compact_navigation_use_v4_real_routes(live):
     assert '/studio/assets/growth-daily.css?v=6' in page.text
     assert 'id="sgOrgMenu" hidden' in page.text
     nav = page.text.split('<nav class="mobile-nav"', 1)[1].split('</nav>', 1)[0]
-    assert nav.index(">Календарь</span>") < nav.index(">Ещё</span>")
+    chat_href = f'href="/studio/chat?product_id={product.id}"'
+    assert nav.index(chat_href) < nav.index(">Ещё</span>")
+    assert nav.count(chat_href) == 1
+    assert nav.index(">Ещё</span>") < nav.index(">Календарь</span>")
+    desktop = page.text.split('id="leftNav"', 1)[1].split("</nav>", 1)[0]
+    assert desktop.index(">Главная</span>") < desktop.index(chat_href)
+    assert desktop.index(chat_href) < desktop.index(">Создать</span>")
     assert nav.index("SEO-завод") < nav.index("Контент-план")
     assert nav.index("Контент-план") < nav.index("Библиотека")
     assert "Простое видео" not in nav
