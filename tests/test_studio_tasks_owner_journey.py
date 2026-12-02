@@ -273,3 +273,20 @@ def test_compact_tasks_filters_keep_real_links_and_selected_values(owner_journey
     assert "Кофе и &lt;сезон&gt;" in board.text
     assert client.get(base + "/work", params={**params, "q": "несуществующее"}).status_code == 200
     assert not list(db.scalars(select(Publication)))
+
+
+def test_v4_task_detail_has_native_return_and_active_mobile_navigation(owner_journey):
+    client, db, company, foreign = owner_journey
+    base = f"/studio/products/{company.id}"
+    created = client.post(base + "/create", data={
+        "format": "post", "channel": "telegram",
+        "topic": "Мобильный сценарий", "audience": "Покупатели",
+    }, follow_redirects=False)
+    assert created.status_code == 303
+    detail = client.get(created.headers["location"], params={"design": "v4"})
+    assert detail.status_code == 200
+    assert f'class="sg-task-return" href="{base}/work"' in detail.text
+    mobile = detail.text.split('<nav class="mobile-nav"', 1)[1].split('</nav>', 1)[0]
+    assert f'href="{base}/work" aria-current="page"' in mobile
+    assert client.get(base + "/create", params={"design": "v4"}).text.count(
+        'class="sg-task-return"') == 0
