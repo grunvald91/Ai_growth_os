@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -651,9 +652,33 @@ def main():
                 assert len(list(db.scalars(select(Task)))) == 1
                 page.goto(page.url.split('?')[0]+'?design=v4')
                 expect(page.locator('.topbar')).to_be_visible()
-                page.goto(base+'/work')
-                expect(page.locator('.v4-records .board-card')).to_have_count(1)
-                expect(page.locator('.v4-records .board-card')).to_contain_text('Тест реальной очереди')
+                # Real route, real scripts: never replace the server's task
+                # board with the deprecated unfiltered async board.
+                legacy_requests = []
+                def observe_tasks_request(request):
+                    if '/v4/data' in request.url:
+                        legacy_requests.append(request.url)
+                page.on('request', observe_tasks_request)
+                try:
+                    for width in (320, 390, 1440):
+                        page.set_viewport_size({'width':width,'height':844})
+                        page.goto(base+'/work?tab=active&q='+quote('Тест реальной очереди'))
+                        page.wait_for_load_state('networkidle')
+                        board = page.locator('.sg-task-compact[data-sg-work-board]')
+                        expect(board).to_be_visible()
+                        expect(board.locator('.sg-work-item')).to_have_count(1)
+                        expect(board.locator('.sg-work-item')).to_contain_text('Тест реальной очереди')
+                        expect(board.locator('input[name="q"]')).to_have_value('Тест реальной очереди')
+                        expect(board.locator('.sg-task-filters summary')).to_be_visible()
+                        expect(page.locator('.v4-records,.board-card')).to_have_count(0)
+                        assert board.evaluate("(el)=>!el.closest('details')"), 'task board must not be collapsed'
+                        page.reload()
+                        page.wait_for_load_state('networkidle')
+                        expect(board).to_be_visible()
+                        expect(board.locator('.sg-work-item')).to_have_count(1)
+                    assert not legacy_requests, 'obsolete tasks data request'
+                finally:
+                    page.remove_listener('request', observe_tasks_request)
                 page.goto(base)
                 # Deterministic dispatcher chip uses the real authenticated endpoint.
                 chip = page.get_by_role('button', name='Что в работе', exact=True)
