@@ -42,7 +42,7 @@ const taskMarkup=
   '<input id="sg-work-q" placeholder="Название или тема" type="search">'+
   '<button class="btn sg-task-search-submit" type="submit">Найти</button>'+
   '<details class="sg-task-filters"><summary aria-label="Дополнительные фильтры">☷ <span class="sg-task-filter-label">Фильтры</span></summary>'+
-  '<div class="sg-task-filter-panel"><label for="sg-work-period">Период</label>'+
+  '<div class="sg-task-filter-panel"><button type="button" class="sg-task-filter-close">Закрыть</button><label for="sg-work-period">Период</label>'+
   '<select id="sg-work-period"><option>За всё время</option></select>'+
   '<label for="sg-work-kind">Вид</label>'+
   '<select id="sg-work-kind"><option>Бизнес-анализ</option></select>'+
@@ -109,7 +109,7 @@ const server=createServer((req,res)=>{
   if(Object.hasOwn(cssFiles,path))return reply("text/css",cssFiles[path]);
   if(path==="/work.js")return reply("application/javascript",workJs);
   if(path.endsWith("/activity.json"))return reply("application/json",'{"jobs":[],"notices":[]}');
-  if(path.includes("/tasks/"))return reply("text/html",'<section data-sg-task="test"><div class="sg-work-results"><a href="/studio/products/'+company+'/materials/result">Реальный материал</a><a href="https://example.com/">Чужая ссылка</a></div><div class="sg-work-steps"><ol><li><span>Написание текста</span><b>Готово</b></li></ol></div><form><button>Платное действие</button></form></section>');
+  if(path.includes("/tasks/"))return reply("text/html",'<html lang="ru"><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/work.css"></head><body>'+notice+'<a class="sg-task-return" href="/studio/products/'+company+'/work">К заданиям</a><section data-sg-task="test"><div class="sg-work-results"><a href="/studio/products/'+company+'/materials/result">Реальный материал</a><a href="https://example.com/">Чужая ссылка</a></div><div class="sg-work-steps"><ol><li><span>Написание текста</span><b>Готово</b></li></ol></div><form><button>Платное действие</button></form></section><script src="/work.js"></script></body></html>');
   return reply("text/html",render(new URL(req.url||"/","http://test").searchParams.get("theme")||"light"));
 });
 await new Promise((resolve,reject)=>{
@@ -251,6 +251,25 @@ try{
         await page.locator(".sg-work-preview-extra summary").click();
         assert.match(await page.locator(".sg-work-preview-extra details").innerText(),/Написание текста — Готово/);
         assert.ok((await page.locator("[data-sg-preview-link]").getAttribute("href")).endsWith("/tasks/0"));
+      }
+      if(width===390){
+        await filterToggle.click();
+        await page.locator(".sg-task-filter-close").click();
+        assert.equal(await page.locator(".sg-task-filters").getAttribute("open"),null);
+        const row=page.locator(".sg-work-item").last();
+        const originalUrl=page.url();
+        await row.scrollIntoViewIfNeeded();
+        await row.click();
+        await page.waitForURL("**/tasks/4");
+        const back=page.locator(".sg-task-return");
+        assert.equal(await back.getAttribute("href"),new URL(originalUrl).pathname+new URL(originalUrl).search);
+        const saved=await page.evaluate(key=>JSON.parse(sessionStorage.getItem(key)), "servgo.tasks.return:/studio/products/"+company);
+        assert.equal(saved.task,"/studio/products/"+company+"/tasks/4");
+        await back.click();
+        await page.waitForURL(originalUrl);
+        await page.waitForFunction(()=>document.activeElement?.matches(".sg-work-item"));
+        assert.ok(Math.abs(await page.evaluate(()=>scrollY)-saved.y)<=4,"restore mobile list scroll");
+        assert.ok((await page.locator(":focus").getAttribute("href")).endsWith("/tasks/4"));
       }
       if(width===320||width===1280){
         await page.screenshot({path:resolve("../studio-resource-widgets-tasks-"+theme+"-"+width+".png"),
