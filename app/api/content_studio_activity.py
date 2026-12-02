@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from urllib.parse import urlencode
 import hashlib
 
-from sqlalchemy import case, exists, func, or_, select
+from sqlalchemy import and_, case, exists, func, literal, or_, select, true
 from sqlalchemy.orm import Session, defer, load_only
 
 from app.models.domain import AgentRun, Artifact, ArtifactStatus, Task, TaskStatus
@@ -585,46 +585,71 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
         "problems": Task.status.in_((TaskStatus.FAILED, TaskStatus.CANCELLED)),
     }
     # One aggregate scan instead of five separate count queries per page/poll.
+    count_keys = ("all", "active", "approval", "ready", "problems")
     totals_stmt = select(
-        func.count(Task.id),
-        func.sum(case((active, 1), else_=0)),
-        func.sum(case((attention, 1), else_=0)),
-        func.sum(case((Task.status == TaskStatus.COMPLETED, 1), else_=0)),
+        func.count(Task.id).label("all_count"),
+        func.sum(case((active, 1), else_=0)).label("active_count"),
+        func.sum(case((attention, 1), else_=0)).label("approval_count"),
+        func.sum(case((Task.status == TaskStatus.COMPLETED, 1), else_=0)).label("ready_count"),
         func.sum(case((Task.status.in_((TaskStatus.FAILED, TaskStatus.CANCELLED)), 1),
-                      else_=0)),
+                      else_=0)).label("problems_count"),
     ).select_from(Task)
+    priority = case(
+        (attention, 0), (active, 1),
+        (Task.status == TaskStatus.CANCELLED, 2),
+        else_=3,
+    ) if tab == "all" else literal(0)
+    predicates_for_tab = (predicates[tab],) if predicates[tab] is not None else ()
+    ordering = (priority, Task.created_at.desc(), Task.id.desc()) if tab == "all" else (
+        Task.created_at.desc(), Task.id.desc(),
+    )
     if search_ids is not None:
-        totals_stmt = totals_stmt.join(search_ids, search_ids.c.task_id == Task.id)
-    totals = db.execute(totals_stmt.where(*base)).one()
-    counts = dict(zip(("all", "active", "approval", "ready", "problems"),
-                      (int(value or 0) for value in totals)))
+        # Keep the text search, counters and bounded page in one SQL statement.
+        # PostgreSQL materializes matching IDs once, even for a successful
+        # search. The aggregate also supplies the clamped last-page offset.
+        # LEFT JOIN preserves the exact counters when the chosen tab is empty.
+        counts_cte = totals_stmt.join(
+            search_ids, search_ids.c.task_id == Task.id,
+        ).where(Task.product_id == product_id).cte("work_search_counts")
+        selected_count = counts_cte.c[tab + "_count"]
+        requested_offset = (page - 1) * page_size
+        page_offset = select(case(
+            (selected_count > requested_offset, requested_offset),
+            (selected_count > 0,
+             (selected_count - 1) - (selected_count - 1) % page_size),
+            else_=0,
+        )).scalar_subquery()
+        page_ids = select(
+            Task.id.label("task_id"),
+            Task.created_at.label("created_at"),
+            priority.label("priority"),
+        ).select_from(Task).join(
+            search_ids, search_ids.c.task_id == Task.id,
+        ).where(
+            Task.product_id == product_id, *predicates_for_tab,
+        ).order_by(*ordering).limit(page_size).offset(page_offset).cte("work_search_page")
+        rows = db.execute(select(
+            *counts_cte.c, Task,
+        ).select_from(counts_cte).outerjoin(
+            page_ids, true(),
+        ).outerjoin(Task, and_(
+            Task.id == page_ids.c.task_id, Task.product_id == product_id,
+        )).order_by(
+            page_ids.c.priority, page_ids.c.created_at.desc(), page_ids.c.task_id.desc(),
+        )).all()
+        totals = rows[0][:len(count_keys)]
+        tasks = [row[len(count_keys)] for row in rows if row[len(count_keys)] is not None]
+    else:
+        totals = db.execute(totals_stmt.where(*base)).one()
+    counts = dict(zip(count_keys, (int(value or 0) for value in totals)))
     total = counts[tab]
     max_page = max(1, (total + page_size - 1) // page_size)
     page = min(page, max_page)
-    # A zero count already proves the selected tab is empty. Do not scan
-    # large request texts a second time, nor hydrate an empty task page.
-    if not total:
-        return {
-            "items": [], "total": 0, "counts": counts, "page": page,
-            "page_size": page_size, "q": q, "tab": tab, "period": period,
-            "kind": kind,
-        }
-    stmt = select(Task)
-    if search_ids is not None:
-        stmt = stmt.join(search_ids, search_ids.c.task_id == Task.id)
-    stmt = stmt.where(
-        *base, *((predicates[tab],) if predicates[tab] is not None else ()),
-    )
-    if tab == "all":
-        priority = case(
-            (attention, 0), (active, 1),
-            (Task.status == TaskStatus.CANCELLED, 2),
-            else_=3,
-        )
-        stmt = stmt.order_by(priority, Task.created_at.desc(), Task.id.desc())
-    else:
-        stmt = stmt.order_by(Task.created_at.desc(), Task.id.desc())
-    tasks = list(db.scalars(stmt.limit(page_size).offset((page - 1) * page_size)))
+    if search_ids is None:
+        # No reason to query/hydrate a page when its aggregate is zero.
+        tasks = list(db.scalars(select(Task).where(
+            *base, *predicates_for_tab,
+        ).order_by(*ordering).limit(page_size).offset((page - 1) * page_size))) if total else []
     return {
         "items": _work_items_for_tasks(db, product_id, tasks),
         "total": total, "counts": counts, "page": page,
