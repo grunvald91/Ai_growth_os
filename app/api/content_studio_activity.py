@@ -933,6 +933,7 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
         '<span class="sg-task-filter-label">Фильтры</span>'
         + (f'<span class="sg-task-filter-count">{filter_count}</span>' if filter_count else '')
         + '</summary><div class="sg-task-filter-panel">'
+        '<button class="sg-task-filter-close" type="button" aria-label="Закрыть фильтры">Закрыть <span aria-hidden="true">⌄</span></button>'
         '<label for="sg-work-period">Период</label>'
         '<select id="sg-work-period" name="period" aria-label="Период заданий">'
         + "".join(
