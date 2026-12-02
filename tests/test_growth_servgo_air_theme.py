@@ -238,7 +238,7 @@ def test_dispatcher_review_cards_keep_video_subjects_and_material_status_separat
     ):
         assert fragment in adapter, fragment
     assert 'growth-servgo-air.css?v=24-create-shell-isolation' in v4
-    assert 'create-studio.js?v=create-first-paint-20261202-r2' in v4
+    assert 'create-studio.js?v=create-topic-first-20261202-r3' in v4
 
 
 def test_system_notices_keep_block_messages_separate_from_inline_badges():

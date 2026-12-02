@@ -304,9 +304,9 @@ def main():
                         availableWidth:document.querySelector('.sg-create-scroll').clientWidth,
                         pageOverflow:document.documentElement.scrollWidth>innerWidth};
                     }""")
-                    assert geometry['format']['bottom'] < geometry['platform']['top'], geometry
-                    assert geometry['platform']['bottom'] < geometry['input']['top'], geometry
-                    assert geometry['input']['bottom'] <= geometry['send']['bottom'], geometry
+                    assert geometry['format']['bottom'] < geometry['input']['top'], geometry
+                    assert geometry['input']['bottom'] < geometry['platform']['top'], geometry
+                    assert geometry['platform']['bottom'] <= geometry['send']['top'], geometry
                     # A topic field should not occupy a chat-sized card.
                     composer=page.evaluate("""() => {
                       const form=document.querySelector('#dp-form');
@@ -443,7 +443,15 @@ def main():
                             assert page.evaluate("""() => {
                               const screen=document.querySelector('.sg-create-screen');
                               const form=document.querySelector('#dp-form');
-                              return document.documentElement.scrollWidth<=innerWidth+1 &&
+                              const input=document.querySelector('#dp-input');
+                              const inputRect=input.getBoundingClientRect();
+                              const optionIds=['sg-create-primary-platform','sg-create-vk-image-primary',
+                                'sg-create-format-options','sg-create-extra-settings-slot'];
+                              const optionsBelowTopic=optionIds.every(id=>{
+                                const element=document.getElementById(id);
+                                return element.hidden || element.getBoundingClientRect().top>=inputRect.bottom;
+                              });
+                              return optionsBelowTopic && document.documentElement.scrollWidth<=innerWidth+1 &&
                                 screen.scrollWidth<=screen.clientWidth+1 &&
                                 form.querySelectorAll('button[type="submit"]').length===1 &&
                                 document.querySelectorAll('#dp-input').length===1;
@@ -575,7 +583,7 @@ def main():
                 expect(page.locator('#sg-create-topic-label')).to_have_text('2. О чём материал?')
                 expect(page.locator('#sg-create-advanced')).to_be_hidden()
                 page.locator('[data-sg-format="post"]').click()
-                expect(page.locator('#sg-create-topic-label')).to_have_text('3. О чём материал?')
+                expect(page.locator('#sg-create-topic-label')).to_have_text('2. О чём материал?')
                 expect(page.locator('#sg-create-primary-platform')).to_be_visible()
                 expect(page.locator('#sg-create-history')).to_have_count(0)
                 page.locator('[data-sg-format="whiteboard"]').click()

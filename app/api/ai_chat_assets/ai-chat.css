@@ -2239,6 +2239,10 @@ textarea {
     border-radius:8px; color:var(--s-text); text-decoration:none; }
   .ai-scroll-bottom { bottom:calc(206px + env(safe-area-inset-bottom,0px)); }
   html[data-sg-keyboard="open"] .ai-mobile-nav { display:none; }
+  html[data-sg-keyboard="open"] .ai-app {
+    position:relative;
+    top:var(--sg-keyboard-offset,0px);
+  }
   html[data-sg-keyboard="open"] .ai-app,html[data-sg-keyboard="open"] .ai-main {
     height:var(--sg-keyboard-height,100dvh);
   }
