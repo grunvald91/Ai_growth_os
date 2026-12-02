@@ -418,8 +418,10 @@ body[data-growth-design="v4"] .sg-task-compact.sg-work-board .sg-work-tabs a.act
 @media(max-width:780px){
  .sg-task-compact .sg-task-filter-panel{position:fixed;top:auto;bottom:calc(env(safe-area-inset-bottom,0px) + 72px);left:12px;right:12px;width:auto;max-height:65vh;max-height:65dvh;overflow:auto;overscroll-behavior:contain}
 }
-@media(hover:none){
+@media(hover:none),(pointer:coarse){
  .sg-task-compact .sg-work-item:hover:not([aria-current="true"]){background:transparent}
+ .sg-work-board.sg-task-compact .btn:hover{transform:none}
+ body[data-growth-design="v4"] .sg-task-compact .sg-work-tabs a:hover:not(.active){background:transparent;color:var(--s-muted,#587085)}
 }
 
 /* Original approved HTML prototype: its search, row, and bottom-sheet
@@ -517,7 +519,8 @@ html[data-theme="dark"] .sg-work-board.sg-task-compact .sg-task-filter-actions .
 .sg-work-board.sg-task-compact .sg-work-kind,.sg-work-board.sg-task-compact .sg-work-item-foot time{font:400 12px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:normal}
 .sg-work-board.sg-task-compact .sg-work-item-main b{font:600 15px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:normal}
 .sg-work-board.sg-task-compact .sg-work-summary{font:400 13px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:normal}
-.sg-work-board.sg-task-compact .sg-work-update{width:max-content;max-width:100%;margin:8px auto;min-height:40px;padding:0 16px;border:0;border-radius:20px;background:var(--s-accent-press,#2f6df6);color:var(--s-accent-ink,#fff);font:600 14px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.sg-work-board.sg-task-compact .sg-work-update{position:relative;width:max-content;max-width:100%;margin:8px auto;min-height:40px;padding:0 16px;border:0;border-radius:20px;background:var(--s-accent-press,#2f6df6);color:var(--s-accent-ink,#fff);font:600 14px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.sg-work-board.sg-task-compact .sg-work-update::before{content:"";position:absolute;inset:-2px 0}
 .sg-work-board.sg-task-compact .sg-work-update[hidden]{display:none}
 .sg-work-board.sg-task-compact dialog.sg-task-modal{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;box-sizing:border-box;margin:0;padding:0;border:0;border-radius:0;background:transparent;overflow:hidden;overscroll-behavior:contain;box-shadow:none}
 .sg-work-board.sg-task-compact dialog.sg-task-modal:not([open]){display:none}
@@ -534,7 +537,7 @@ html[data-theme="dark"] .sg-work-board.sg-task-compact .sg-task-filter-actions .
 .sg-work-board.sg-task-compact .sg-task-filter-group legend{padding:0;margin:0 0 8px;font:600 13px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:normal}
 .sg-work-board.sg-task-compact .sg-task-options{gap:8px;align-items:start}
 .sg-work-board.sg-task-compact .sg-task-option{position:relative;flex:0 0 auto;display:inline-flex;min-height:0;min-width:0;max-width:100%;margin:0;padding:0;border:0;background:transparent}
-.sg-work-board.sg-task-compact .sg-task-option span{position:relative;display:flex;align-items:center;justify-content:center;box-sizing:border-box;height:40px;min-height:40px;max-width:100%;padding:0 clamp(10px,3.3vw,14px);border:0;border-radius:12px;font:400 14px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:normal;white-space:nowrap;overflow-wrap:normal}
+.sg-work-board.sg-task-compact .sg-task-option span{position:relative;display:flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:44px;height:40px;min-height:40px;max-width:100%;padding:0 clamp(10px,3.3vw,14px);border:0;border-radius:12px;font:400 14px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:normal;white-space:nowrap;overflow-wrap:normal}
 .sg-work-board.sg-task-compact .sg-task-option span::before{content:"";position:absolute;inset:-2px 0}
 .sg-work-board.sg-task-compact .sg-task-option input:checked+span{font-weight:600}
 .sg-work-board.sg-task-compact .sg-task-filter-actions{flex:none;gap:8px;margin:14px 0 0}
@@ -607,8 +610,12 @@ JS = r"""
      sheet.removeAttribute('role');
    }
    const reduce=matchMedia('(prefers-reduced-motion: reduce)');
-   let timer=0, frame=0, drag=null, ignoreClick=false, closing=false;
-   const height=()=>Math.max(1,sheet?.getBoundingClientRect().height||1);
+   let timer=0, frame=0, drag=null, ignoreClick=false, closing=false, sheetHeight=1;
+   const height=()=>sheetHeight;
+   function measure(){sheetHeight=Math.max(1,sheet.offsetHeight);}
+   // Cache geometry outside pointermove and animation frames.
+   const observer=typeof ResizeObserver==='function'?new ResizeObserver(measure):null;
+   observer?.observe(sheet);
    const curve='cubic-bezier(0.32, 0.72, 0, 1)';
    function restoreFilterDraft(){
      radios.forEach(input=>{input.checked=input.defaultChecked;});
@@ -629,6 +636,32 @@ JS = r"""
      sheet.style.transform='translate3d(0,'+y+'px,0)';
      backdrop.style.opacity=String(1-Math.max(0,Math.min(1,y/height())));
    }
+   // Exact damped oscillator, in seconds and px/s. No Euler integration or
+   // layout measurement per frame, and one position drives both surfaces.
+   // Slightly underdamped on snap-back; no bounce on button-triggered motion.
+   function settle(target,velocity,onDone){
+     const start=offset();
+     clearMotion();
+     move(start);
+     if(reduce.matches){move(target);onDone?.();return;}
+     const damping=.72, frequency=27;
+     const decay=damping*frequency, wd=frequency*Math.sqrt(1-damping*damping);
+     const a=start-target, b=(velocity+decay*a)/wd;
+     const began=performance.now();
+     const tick=now=>{
+       const t=Math.max(0,(now-began)/1000);
+       const cos=Math.cos(wd*t), sin=Math.sin(wd*t);
+       const e=Math.exp(-decay*t);
+       const displacement=e*(a*cos+b*sin);
+       const speed=e*((-a*wd*sin+b*wd*cos)-decay*(a*cos+b*sin));
+       if((Math.abs(displacement)<.5&&Math.abs(speed)<8)||t>=.65){
+         frame=0;move(target);onDone?.();return;
+       }
+       move(target+displacement);
+       frame=requestAnimationFrame(tick);
+     };
+     frame=requestAnimationFrame(tick);
+   }
    function finishClose(){
      clearMotion();closing=false;drag=null;restoreFilterDraft();
      if(modal?.open)modal.close();
@@ -638,16 +671,18 @@ JS = r"""
      backdrop.style.removeProperty('opacity');backdrop.style.removeProperty('transition');
      trigger?.focus({preventScroll:true});
    }
-   function closeFilters(velocity=0){
+   function closeFilters(velocity=null){
      if(!filters.open||closing)return;
      const start=offset();
      clearMotion();closing=true;drag=null;
+     measure();
+     if(reduce.matches){finishClose();return;}
+     if(velocity!==null){settle(height()+2,velocity,finishClose);return;}
      move(start);
      sheet.getBoundingClientRect();
-     const duration=reduce.matches?0:Math.min(320,Math.max(160,(height()-Math.max(0,start))/Math.max(1.5,velocity)));
-     if(!duration){finishClose();return;}
-     move(height()+2,duration);
-     timer=setTimeout(finishClose,duration+30);
+     // Button/backdrop/Escape have no spring bounce; use the sheet curve.
+     move(height()+2,500);
+     timer=setTimeout(finishClose,530);
    }
    function openFilters(){
      clearMotion();closing=false;drag=null;ignoreClick=false;
@@ -655,6 +690,7 @@ JS = r"""
      if(modal&&!modal.open){trigger?.focus({preventScroll:true});modal.showModal();}
      document.documentElement.classList.add('sg-task-sheet-open');
      closeButton?.focus({preventScroll:true});
+     measure();
      move(height()+2);
      // Commit the starting transform before the interruptible CSS transition.
      sheet.getBoundingClientRect();
@@ -684,31 +720,35 @@ JS = r"""
        if(!event.isPrimary||event.button!==0||!filters.open)return;
        const start=offset();
        clearMotion();closing=false;
+       measure();
        move(start);
        ignoreClick=false;
        drag={id:event.pointerId,x:event.clientX,y:event.clientY,start,
-         lastY:event.clientY,lastT:event.timeStamp,velocity:0,moved:false};
+         samples:[{y:event.clientY,t:event.timeStamp}],moved:false};
        closeButton.setPointerCapture?.(event.pointerId);
      });
      closeButton.addEventListener('pointermove',event=>{
        if(!drag||drag.id!==event.pointerId)return;
        const dy=event.clientY-drag.y;
        if(Math.abs(dy)>5)drag.moved=true;
-       const dt=event.timeStamp-drag.lastT;
-       if(dt>0){drag.velocity=(event.clientY-drag.lastY)/dt;drag.lastY=event.clientY;drag.lastT=event.timeStamp;}
-       const y=drag.start+dy;
-       move(y<0?y*.2:Math.min(height()+2,y));
+       drag.samples.push({y:event.clientY,t:event.timeStamp});
+       while(drag.samples.length>2&&drag.samples[0].t<event.timeStamp-80)drag.samples.shift();
+       const y=drag.start+dy, limit=height();
+       move(y<0?y*.2:y>limit?limit+(y-limit)*.2:y);
      });
      function release(event,cancelled){
        if(!drag||drag.id!==event.pointerId)return;
        const d=drag;drag=null;
        const y=offset();
-       const velocity=event.timeStamp-d.lastT>100?0:d.velocity;
+       const last=d.samples.at(-1),first=d.samples[0];
+       const elapsed=last.t-first.t;
+       const velocity=cancelled||event.timeStamp-last.t>100||elapsed<=0?0:
+         Math.max(-4000,Math.min(4000,(last.y-first.y)*1000/elapsed));
        ignoreClick=!cancelled&&d.moved;
-       if(!cancelled&&d.moved&&
-          (y>height()*.4||(y>12&&velocity>.5))){
+       if(!cancelled&&d.moved&&velocity>=-500&&
+          (y>height()*.4||(y>12&&velocity>500))){
          closeFilters(velocity);
-       }else move(0,reduce.matches?0:220);
+       }else settle(0,velocity);
      }
      closeButton.addEventListener('pointerup',event=>release(event,false));
      closeButton.addEventListener('pointercancel',event=>release(event,true));
