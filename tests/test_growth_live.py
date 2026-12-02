@@ -1571,7 +1571,9 @@ def test_v4_header_uses_transparent_shell_and_separate_opaque_controls(live):
     assert 'scroll-padding-bottom:16px;' in floating
     assert 'margin-top:0 !important;' in floating
     assert 'padding-top:83px !important;' in floating
-    assert 'padding-top:87px !important;' in floating
+    assert 'margin-block-start:75px;' in floating
+    assert 'margin-block-start:calc(63px + env(safe-area-inset-top,0px));' in floating
+    assert 'scroll-padding-block:12px 16px;' in floating
     assert 'padding-top:calc(71px + env(safe-area-inset-top,0px)) !important;' in floating
     assert 'padding-top:0 !important;' in floating
     assert 'body.home-page.sg-keyboard-open[data-growth-design="v4"]' in floating
