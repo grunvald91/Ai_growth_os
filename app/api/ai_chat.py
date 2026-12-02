@@ -56,7 +56,7 @@ from app.models.domain import Product
 from app.voice.dictionary import SLUG as VOICE_PROJECT_SLUG
 
 ASSETS = Path(__file__).parent / "ai_chat_assets"
-ASSET_VERSION = "10"
+ASSET_VERSION = "11"
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
 
@@ -177,6 +177,48 @@ def _company_context_payload(db: Session, settings: Settings, product_id: UUID |
     }
 
 
+def _chat_mobile_nav(product_id: UUID | None) -> str:
+    """Standalone chat shares Studio's primary destinations, not its page shell."""
+    base = f"/studio/products/{product_id}" if product_id else "/studio"
+    chat = f"/studio/chat?product_id={product_id}" if product_id else "/studio/chat"
+    glyphs = {
+        "home": '<path d="m3 10 9-7 9 7v10H3z"/><path d="M9 20v-6h6v6"/>',
+        "chat": '<path d="M20 11a8 8 0 0 1-8 8H4l2-4a8 8 0 1 1 14-4z"/>',
+        "create": '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+        "work": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+        "team": '<circle cx="12" cy="8" r="3"/><path d="M5 20v-2a7 7 0 0 1 14 0v2"/>',
+        "more": '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+    }
+    def icon(key: str) -> str:
+        return ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+                'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" '
+                'aria-hidden="true">' + glyphs[key] + '</svg>')
+    def item(key: str, label: str, href: str) -> str:
+        active = ' aria-current="page"' if key == "chat" else ""
+        return (f'<a href="{html.escape(href, quote=True)}"{active}>'
+                + icon(key) + f'<span>{html.escape(label)}</span></a>')
+    items = item("home", "Главная" if product_id else "Компании", base) + item("chat", "ИИ-чат", chat)
+    if product_id:
+        items += item("create", "Создать", base + "/create") + item("work", "Задания", base + "/work")
+        extras = [("Календарь", base + "/calendar"), ("SEO-завод", base + "/seo"),
+                  ("Контент-план", base + "/plan"), ("Библиотека", base + "/materials"),
+                  ("Каналы и публикации", base + "/channels"), ("Кампании", base + "/campaigns"),
+                  ("Согласование", base + "/review"), ("Результаты", base + "/analytics"),
+                  ("Комментарии", base + "/comments"), ("Профиль компании", base + "/profile"),
+                  ("Аккаунты", base + "/accounts"), ("Бизнес-разведка", f"/intelligence?product_id={product_id}"),
+                  ("ИИ-команда", "/studio/team"), ("Настройка агентов", "/studio/tune"),
+                  ("Все компании", "/studio?choose=1")]
+    else:
+        items += item("team", "ИИ-команда", "/studio/team")
+        extras = [("Все компании", "/studio?choose=1")]
+    extras.append(("В админку ServGo", "https://servgo.ru/admin"))
+    links = "".join(f'<a href="{html.escape(href, quote=True)}">{html.escape(label)}</a>'
+                    for label, href in extras)
+    return ('<nav class="ai-mobile-nav" aria-label="Быстрая навигация">' + items
+            + '<details id="ai-nav-more"><summary>' + icon("more") + '<span>Ещё</span></summary>'
+            + '<div class="ai-nav-more-links">' + links + '</div></details></nav>')
+
+
 @router.get("/studio/chat", response_class=HTMLResponse)
 def ai_chat_page(
     request: Request,
@@ -213,7 +255,7 @@ def ai_chat_page(
         "__BOOT_CONFIG__", boot_json
     ).replace(
         "__STUDIO_HOME__", html.escape(boot_config["studioHome"], quote=True)
-    )
+    ).replace("__MOBILE_NAV__", _chat_mobile_nav(resolved_pid))
     response = HTMLResponse(page)
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
