@@ -12,7 +12,11 @@ def test_notifications_close_on_outside_pointer_and_escape_without_preventing_ac
     assert "widget.open=false" in NOTIFICATIONS_JS
     assert "if(event.key==='Escape' && widget.open)" in NOTIFICATIONS_JS
     assert "widget.querySelector('summary')?.focus()" in NOTIFICATIONS_JS
-    assert "event.preventDefault()" not in NOTIFICATIONS_JS
+    # The shared script now also handles intentional task navigation. Only
+    # the notification dismissal handlers must never swallow outside actions.
+    dismiss_handlers = NOTIFICATIONS_JS.split("const endpoint=widget.getAttribute", 1)[0]
+    assert "event.preventDefault()" not in dismiss_handlers
+    assert "event.stopPropagation()" not in dismiss_handlers
 
 
 def test_v4_mobile_more_and_search_dismiss_on_outside_pointer():
