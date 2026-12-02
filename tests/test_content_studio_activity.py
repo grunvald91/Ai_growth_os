@@ -1302,6 +1302,60 @@ def test_search_artifact_text_is_uncorrelated_and_tenant_scoped(owner_studio):
     assert theirs["total"] == 1 and theirs["items"][0]["id"] == str(foreign.id)
     assert absent["total"] == 0
     assert statements
-    assert all("tasks.id in (select artifacts.task_id" in statement
-               for statement in statements)
+    assert all("union select" in statement for statement in statements)
+    assert all("join work_search_ids" in statement for statement in statements)
     assert all("artifacts.product_id" in statement for statement in statements)
+    # Two searches with a hit each execute counts and page queries; a miss
+    # executes only the aggregate. No redundant second scan for an empty page.
+    assert len(statements) == 5
+
+
+def test_work_search_union_deduplicates_and_preserves_filters_and_counts(owner_studio):
+    from app.api.content_studio_activity import work_page
+    from datetime import datetime, timedelta, timezone
+    _, db, company, other = owner_studio
+    matching = Task(product_id=company.id, title="POST: Общая тема",
+                    assigned_agent="content_factory", status=TaskStatus.COMPLETED)
+    request_only = Task(product_id=company.id, title="CONTENT: без темы",
+                        assigned_agent="content_factory", status=TaskStatus.RUNNING)
+    description_only = Task(product_id=company.id, title="CONTENT: другое",
+                            description="Общая тема", assigned_agent="content_factory",
+                            status=TaskStatus.FAILED)
+    old = Task(product_id=company.id, title="POST: Общая тема",
+               assigned_agent="content_factory", status=TaskStatus.COMPLETED,
+               created_at=datetime.now(timezone.utc) - timedelta(days=120))
+    hidden = Task(product_id=company.id, title="POST: Общая тема",
+                  assigned_agent="internal_agent", status=TaskStatus.RUNNING)
+    foreign = Task(product_id=other.id, title="POST: Общая тема",
+                   assigned_agent="content_factory", status=TaskStatus.RUNNING)
+    db.add_all([matching, request_only, description_only, old, hidden, foreign])
+    db.flush()
+    for task in (matching, matching, request_only, old, foreign):
+        db.add(Artifact(product_id=task.product_id, task_id=task.id,
+                        kind="content_request", title="Запрос",
+                        content=json.dumps({"mode": "post", "topic": "Общая тема"},
+                                           ensure_ascii=False)))
+    db.add(Artifact(product_id=company.id, task_id=matching.id,
+                    kind="channel_text", title="Результат",
+                    status="awaiting_approval", content="{}"))
+    # Malformed cross-tenant artifact links must not widen search visibility.
+    db.add(Artifact(product_id=other.id, task_id=description_only.id,
+                    kind="content_request", title="Чужой запрос",
+                    content='{"mode":"post","topic":"чужой уникальный текст"}'))
+    db.commit()
+
+    found = work_page(db, company.id, query="ОБЩАЯ ТЕМА", period="30")
+    assert found["total"] == 3
+    assert found["counts"] == {"all": 3, "active": 1, "approval": 2,
+                               "ready": 1, "problems": 1}
+    assert {row["id"] for row in found["items"]} == {
+        str(matching.id), str(request_only.id), str(description_only.id)}
+    filtered = work_page(db, company.id, query="общая тема", period="30", kind="post")
+    assert filtered["total"] == 2
+    assert {row["id"] for row in filtered["items"]} == {
+        str(matching.id), str(request_only.id)}
+    empty = work_page(db, company.id, query="общая тема", period="30",
+                      kind="post", tab="problems", page=9)
+    assert empty["total"] == 0 and empty["items"] == [] and empty["page"] == 1
+    assert empty["counts"]["all"] == 2
+    assert work_page(db, company.id, query="чужой уникальный текст")["total"] == 0
