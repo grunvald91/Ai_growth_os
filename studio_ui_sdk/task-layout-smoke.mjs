@@ -175,7 +175,18 @@ try{
         const result={warning:read(wrapper.children[0]),error:read(wrapper.children[1]),
           hidden:read(wrapper.children[2]),badge:read(wrapper.children[3]),
           title:read(wrapper.querySelector("strong")),
-          pageWidth:document.documentElement.scrollWidth};
+          pageWidth:document.documentElement.scrollWidth,
+          overflowing:[...document.querySelectorAll("body *")].filter(el=>{
+            if(!el.getClientRects().length)return false;
+            const r=el.getBoundingClientRect();
+            // The tabs intentionally scroll internally. Report only
+            // descendants escaping the viewport outside that scrollport.
+            return !el.closest(".sg-work-tabs") && (r.right>innerWidth+1 || r.left< -1);
+          }).slice(0,20).map(el=>{
+            const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+            return {tag:el.tagName,cls:el.getAttribute("class"),left:r.left,right:r.right,width:r.width,
+              scrollWidth:el.scrollWidth,minWidth:s.minWidth,position:s.position};
+          })};
         wrapper.remove();
         return result;
       });
@@ -186,11 +197,15 @@ try{
       assert.equal(notices.hidden.display,"none");
       assert.equal(notices.badge.radius,"999px");
       assert.ok(notices.warning.scroll<=notices.warning.width+1);
-      assert.ok(notices.pageWidth<=width+1);
+      if(notices.pageWidth>width+1||layout.pageWidth>width+1){
+        await page.screenshot({path:"../studio-resource-widgets-overflow-"+theme+"-"+width+".png",animations:"disabled",fullPage:true});
+      }
+      assert.ok(notices.pageWidth<=width+1,
+        "document overflow with long notice "+theme+" "+width+": "+JSON.stringify({layout,notices}));
       assert.ok(contrast(notices.warning.color,notices.warning.background)>=4.5);
       assert.ok(contrast(notices.error.color,notices.error.background)>=4.5);
       assert.ok(layout.pageWidth<=width+1,
-        "horizontal overflow "+theme+" "+width+": "+JSON.stringify(layout));
+        "horizontal overflow "+theme+" "+width+": "+JSON.stringify({layout,overflowing:notices.overflowing}));
       for(const key of ["button","card","search","filterToggle"]){
         assert.ok(layout[key] && layout[key].x>=-1 && layout[key].right<=width+1,
           "clipped "+key+" at "+theme+" "+width+": "+JSON.stringify(layout[key]));
