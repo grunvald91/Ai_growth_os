@@ -341,7 +341,14 @@ CSS = r"""
 
 /* Approved Tasks prototype: scoped to the real task board, not the global shell.
    Existing routes, pagination, status labels and confirmation forms are retained. */
-.sg-task-compact.sg-work-board{background:transparent;border:0;box-shadow:none;padding:0}
+.sg-task-compact.sg-work-board,
+body[data-growth-design="v4"] .route-content .sg-task-compact.sg-work-board{background:transparent;border:0;box-shadow:none;padding:0}
+body[data-growth-design="v4"] .sg-task-compact.sg-work-board .sg-work-tabs a.active{
+  background:transparent;color:var(--s-text);border-color:transparent;border-bottom-color:var(--s-accent)
+}
+@media(min-width:1440px){
+  body[data-growth-design="v4"] .shell:has(.sg-task-compact){--asidew:380px}
+}
 .sg-task-compact .sg-work-toolbar{justify-content:flex-end;margin-bottom:8px}
 .sg-task-compact .sg-work-toolbar .btn{width:auto;border-radius:14px}
 .sg-task-compact .sg-work-search{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;margin-bottom:6px}
@@ -562,7 +569,8 @@ JS = r"""
    if(!a)return null;
    const url=new URL(a.getAttribute('href'),window.location.origin);
    const root=window.location.pathname.replace(/\/work$/, '')+'/';
-   if(url.origin!==window.location.origin||!url.pathname.startsWith(root))return null;
+   if(url.origin!==window.location.origin||!url.pathname.startsWith(root)||
+      !/^(?:tasks|whiteboard)\/[^/]+$/.test(url.pathname.slice(root.length)))return null;
    return {a,url};
  }
  function resetTaskPreview(){
