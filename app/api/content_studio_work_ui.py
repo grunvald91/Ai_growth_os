@@ -501,6 +501,57 @@ html[data-theme="dark"] .sg-work-board.sg-task-compact .sg-task-filter-actions .
 @media(prefers-reduced-motion:reduce){.sg-work-board.sg-task-compact .sg-work-icon-running svg{animation:none}}
 
 
+/* Tasks HTML reference: preserve visual dimensions instead of increasing
+   button size to enlarge the touch target. All selectors are route scoped. */
+.sg-work-board.sg-task-compact{ -webkit-text-size-adjust:100%;text-size-adjust:100%;font:15px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.sg-work-board.sg-task-compact .sg-work-toolbar h1{font:700 26px/1.2 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:-.025em}
+.sg-work-board.sg-task-compact .sg-work-toolbar .btn{font:600 15px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;gap:6px}
+.sg-work-board.sg-task-compact .sg-task-search-field{padding:0 12px;gap:8px}
+.sg-work-board.sg-task-compact .sg-task-search-icon{width:20px;position:relative;flex:0 0 20px}
+.sg-work-board.sg-task-compact .sg-task-search-icon::before{content:"";position:absolute;inset:0 -12px}
+.sg-work-board.sg-task-compact .sg-task-search-field input[type=search]{padding:0;letter-spacing:normal}
+.sg-work-board.sg-task-compact .sg-work-tabs{gap:clamp(8px,3vw,18px)}
+.sg-work-board.sg-task-compact .sg-work-tabs a{gap:4px;font:600 14px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:normal}
+.sg-work-board.sg-task-compact .sg-work-tabs .sg-work-tab-count{font:600 12px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.sg-work-board.sg-task-compact .sg-work-item{padding:14px 8px;column-gap:12px;row-gap:0}
+.sg-work-board.sg-task-compact .sg-work-kind,.sg-work-board.sg-task-compact .sg-work-item-foot time{font:400 12px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:normal}
+.sg-work-board.sg-task-compact .sg-work-item-main b{font:600 15px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:normal}
+.sg-work-board.sg-task-compact .sg-work-summary{font:400 13px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:normal}
+.sg-work-board.sg-task-compact .sg-work-update{width:max-content;max-width:100%;margin:8px auto;min-height:40px;padding:0 16px;border:0;border-radius:20px;background:var(--s-accent-press,#2f6df6);color:var(--s-accent-ink,#fff);font:600 14px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.sg-work-board.sg-task-compact .sg-work-update[hidden]{display:none}
+.sg-work-board.sg-task-compact dialog.sg-task-modal{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;box-sizing:border-box;margin:0;padding:0;border:0;border-radius:0;background:transparent;overflow:hidden;overscroll-behavior:contain;box-shadow:none}
+.sg-work-board.sg-task-compact dialog.sg-task-modal:not([open]){display:none}
+.sg-work-board.sg-task-compact dialog.sg-task-modal[open]{display:block}
+.sg-work-board.sg-task-compact dialog.sg-task-modal::backdrop{background:transparent;overflow:hidden;overscroll-behavior:contain}
+.sg-work-board.sg-task-compact .sg-task-filter-backdrop{touch-action:none;overscroll-behavior:contain}
+.sg-work-board.sg-task-compact .sg-task-filter-panel{display:flex;flex-direction:column;max-height:85vh;max-height:85dvh;overflow:hidden;padding:0 16px calc(env(safe-area-inset-bottom,0px) + 16px);font:15px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;letter-spacing:normal;isolation:isolate}
+.sg-work-board.sg-task-compact .sg-task-sheet-head{position:relative;flex:none;padding:26px 0 4px;touch-action:pan-x}
+.sg-work-board.sg-task-compact .sg-task-filter-close{position:absolute;inset:0 0 auto;display:flex;justify-content:center;align-items:flex-start;height:44px;min-height:44px;padding:10px 0 0;touch-action:pan-x;z-index:1}
+.sg-work-board.sg-task-compact .sg-task-filter-close span{display:block;width:40px;height:4px;min-height:0;padding:0;margin:0;background:var(--s-line-2,#dde4f0)}
+.sg-work-board.sg-task-compact .sg-task-filter-panel h3{margin:0;font:700 19px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--s-text,#0e1a30);pointer-events:none}
+.sg-work-board.sg-task-compact .sg-task-sheet-body{flex:1 1 auto;min-height:0;min-width:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:0 0 4px}
+.sg-work-board.sg-task-compact .sg-task-filter-group{margin:16px 0 0;padding:0;border:0;min-width:0}
+.sg-work-board.sg-task-compact .sg-task-filter-group legend{padding:0;margin:0 0 8px;font:600 13px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:normal}
+.sg-work-board.sg-task-compact .sg-task-options{gap:8px;align-items:start}
+.sg-work-board.sg-task-compact .sg-task-option{position:relative;flex:0 0 auto;display:inline-flex;min-height:0;min-width:0;max-width:100%;margin:0;padding:0;border:0;background:transparent}
+.sg-work-board.sg-task-compact .sg-task-option span{position:relative;display:flex;align-items:center;justify-content:center;box-sizing:border-box;height:40px;min-height:40px;max-width:100%;padding:0 clamp(10px,3.3vw,14px);border:0;border-radius:12px;font:400 14px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:normal;white-space:nowrap;overflow-wrap:normal}
+.sg-work-board.sg-task-compact .sg-task-option span::before{content:"";position:absolute;inset:-2px 0}
+.sg-work-board.sg-task-compact .sg-task-option input:checked+span{font-weight:600}
+.sg-work-board.sg-task-compact .sg-task-filter-actions{flex:none;gap:8px;margin:14px 0 0}
+.sg-work-board.sg-task-compact .sg-task-filter-actions :is(.btn,.sg-task-chip-reset){box-sizing:border-box;height:44px;min-height:44px;padding:0 16px;font:600 15px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;border-radius:12px}
+.sg-work-board.sg-task-compact .sg-task-filter-actions .btn{min-width:0}
+@media(max-width:380px){
+ .sg-work-board.sg-task-compact .sg-task-options{gap:8px}
+ .sg-work-board.sg-task-compact .sg-task-option span{padding-inline:10px}
+ .sg-work-board.sg-task-compact .sg-work-tabs{gap:10px}
+ .sg-work-board.sg-task-compact .sg-work-tabs a{font-size:13px;gap:3px}
+ .sg-work-board.sg-task-compact .sg-task-filter-group{margin-top:12px}
+}
+@media(max-height:600px){
+ .sg-work-board.sg-task-compact .sg-task-filter-panel{max-height:94vh;max-height:94dvh}
+ .sg-work-board.sg-task-compact .sg-task-filter-group{margin-top:10px}
+}
+
 """
 JS = r"""
 (function(){
@@ -530,73 +581,134 @@ JS = r"""
  const updateButton=workBoard?.querySelector('[data-sg-work-update]');
  const filters=workBoard?.querySelector('.sg-task-filters');
  if(filters){
+   const trigger=filters.querySelector('summary');
    const closeButton=filters.querySelector('.sg-task-filter-close');
    const tabInput=workBoard.querySelector('input[name="tab"]');
    const originalTab=tabInput?.value;
    const radios=Array.from(filters.querySelectorAll('input[type="radio"]'));
    const sheet=filters.querySelector('.sg-task-filter-panel');
+   const backdrop=filters.querySelector('.sg-task-filter-backdrop');
+   // The disclosure remains usable without JavaScript. Enhance it to a
+   // native modal in modern browsers (top layer, inert background, focus).
+   let modal=null;
+   if(sheet&&backdrop&&typeof HTMLDialogElement!=='undefined'&&typeof HTMLDialogElement.prototype.showModal==='function'){
+     modal=document.createElement('dialog');
+     modal.className='sg-task-modal';
+     modal.setAttribute('aria-labelledby','sg-task-filter-title');
+     filters.append(modal);
+     modal.append(backdrop,sheet);
+     sheet.removeAttribute('role');
+   }
+   const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+   let timer=0, frame=0, drag=null, ignoreClick=false, closing=false;
+   const height=()=>Math.max(1,sheet?.getBoundingClientRect().height||1);
+   const curve='cubic-bezier(0.32, 0.72, 0, 1)';
    function restoreFilterDraft(){
      radios.forEach(input=>{input.checked=input.defaultChecked;});
      if(tabInput)tabInput.value=originalTab;
    }
-   function closeFilters(){
-     restoreFilterDraft();
-     filters.open=false;
-     filters.querySelector('summary')?.focus({preventScroll:true});
+   function clearMotion(){
+     clearTimeout(timer);cancelAnimationFrame(frame);timer=frame=0;
    }
-   filters.addEventListener('toggle',()=>{
-     document.documentElement.classList.toggle('sg-task-sheet-open',filters.open);
-     if(!filters.open){restoreFilterDraft();sheet?.removeAttribute('aria-modal');}
-     else{sheet?.setAttribute('aria-modal','true');closeButton?.focus({preventScroll:true});}
+   function offset(){
+     const transform=getComputedStyle(sheet).transform;
+     return transform==='none'?0:new DOMMatrixReadOnly(transform).m42;
+   }
+   function move(y,duration=0){
+     if(!sheet||!backdrop)return;
+     // No transition in the track phase; update the element itself.
+     sheet.style.transition=duration?'transform '+duration+'ms '+curve:'none';
+     backdrop.style.transition=duration?'opacity '+duration+'ms '+curve:'none';
+     sheet.style.transform='translate3d(0,'+y+'px,0)';
+     backdrop.style.opacity=String(1-Math.max(0,Math.min(1,y/height())));
+   }
+   function finishClose(){
+     clearMotion();closing=false;drag=null;restoreFilterDraft();
+     if(modal?.open)modal.close();
+     filters.open=false;
+     if(!modal)document.documentElement.classList.remove('sg-task-sheet-open');
+     sheet.style.removeProperty('transform');sheet.style.removeProperty('transition');
+     backdrop.style.removeProperty('opacity');backdrop.style.removeProperty('transition');
+     trigger?.focus({preventScroll:true});
+   }
+   function closeFilters(velocity=0){
+     if(!filters.open||closing)return;
+     clearMotion();closing=true;drag=null;
+     const duration=reduce.matches?0:Math.min(320,Math.max(160,(height()-Math.max(0,offset()))/Math.max(1.5,velocity)));
+     if(!duration){finishClose();return;}
+     move(height()+2,duration);
+     timer=setTimeout(finishClose,duration+30);
+   }
+   function openFilters(){
+     clearMotion();closing=false;drag=null;ignoreClick=false;
+     filters.open=true;
+     if(modal&&!modal.open){trigger?.focus({preventScroll:true});modal.showModal();}
+     if(!modal)document.documentElement.classList.add('sg-task-sheet-open');
+     move(height()+2);
+     // Commit the starting transform before the interruptible CSS transition.
+     sheet.getBoundingClientRect();
+     frame=requestAnimationFrame(()=>move(0,reduce.matches?0:500));
+   }
+   trigger?.addEventListener('click',event=>{
+     event.preventDefault();
+     if(filters.open)closeFilters();else openFilters();
    });
-   filters.querySelector('.sg-task-filter-backdrop')?.addEventListener('click',closeFilters);
+   modal?.addEventListener('cancel',event=>{event.preventDefault();closeFilters();});
+   modal?.addEventListener('close',()=>{
+     if(filters.open)finishClose();
+   });
+   backdrop?.addEventListener('click',()=>closeFilters());
    filters.addEventListener('change',event=>{
-     if(event.target instanceof HTMLInputElement && event.target.name==='state'){
-       const tabInput=workBoard.querySelector('input[name="tab"]');
-       if(tabInput && event.target.value!=='all')tabInput.value='all';
+     if(event.target instanceof HTMLInputElement && event.target.name==='state'&&tabInput){
+       tabInput.value=event.target.value==='all'?originalTab:'all';
      }
    });
    if(closeButton){
-     closeButton.addEventListener('click',closeFilters);
-     // A dedicated handle avoids taking over scrolling or gestures in inputs.
-     let drag=null;
+     closeButton.addEventListener('click',()=>{
+       if(ignoreClick){ignoreClick=false;return;}
+       closeFilters();
+     });
      closeButton.addEventListener('pointerdown',event=>{
-       if(event.pointerType!=='touch'||!event.isPrimary)return;
-       drag={id:event.pointerId,x:event.clientX,y:event.clientY};
+       if(!event.isPrimary||event.button!==0||!filters.open)return;
+       const start=offset();
+       clearMotion();closing=false;
+       move(start);
+       ignoreClick=false;
+       drag={id:event.pointerId,x:event.clientX,y:event.clientY,start,
+         lastY:event.clientY,lastT:event.timeStamp,velocity:0,moved:false};
        closeButton.setPointerCapture?.(event.pointerId);
      });
-     closeButton.addEventListener('pointercancel',()=>{drag=null;});
-     closeButton.addEventListener('pointerup',event=>{
+     closeButton.addEventListener('pointermove',event=>{
        if(!drag||drag.id!==event.pointerId)return;
-       const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
-       drag=null;
-       if(dy>=72&&dy>Math.abs(dx)*1.5)closeFilters();
+       const dy=event.clientY-drag.y;
+       if(Math.abs(dy)>5)drag.moved=true;
+       const dt=event.timeStamp-drag.lastT;
+       if(dt>0){drag.velocity=(event.clientY-drag.lastY)/dt;drag.lastY=event.clientY;drag.lastT=event.timeStamp;}
+       const y=drag.start+dy;
+       move(y<0?y*.2:Math.min(height()+2,y));
+     });
+     function release(event,cancelled){
+       if(!drag||drag.id!==event.pointerId)return;
+       const d=drag;drag=null;
+       const y=offset();
+       const velocity=event.timeStamp-d.lastT>100?0:d.velocity;
+       ignoreClick=d.moved;
+       if(!cancelled&&d.moved&&
+          (y>height()*.4||(y>12&&velocity>.5))){
+         closeFilters(velocity);
+       }else move(0,reduce.matches?0:220);
+     }
+     closeButton.addEventListener('pointerup',event=>release(event,false));
+     closeButton.addEventListener('pointercancel',event=>release(event,true));
+     closeButton.addEventListener('lostpointercapture',event=>release(event,true));
+   }
+   if(!modal){
+     document.addEventListener('keydown',event=>{
+       if(filters.open&&event.key==='Escape')closeFilters();
      });
    }
-   document.addEventListener('pointerdown',event=>{
-     if(filters.open && event.target instanceof Node && !filters.contains(event.target))closeFilters();
-   });
-   document.addEventListener('keydown',event=>{
-     if(!filters.open)return;
-     if(event.key==='Escape'){
-       closeFilters();
-       return;
-     }
-     if(event.key!=='Tab'||!sheet)return;
-     // Keep keyboard focus in the modal sheet. Each radio group has one
-     // native tab stop; arrow-key navigation remains handled by the browser.
-     const stops=Array.from(sheet.querySelectorAll('button:not([disabled]),a[href],input[type="radio"]:checked'));
-     if(!stops.length)return;
-     const current=document.activeElement;
-     if(!stops.includes(current)||(event.shiftKey&&current===stops[0])||
-       (!event.shiftKey&&current===stops.at(-1))){
-       event.preventDefault();
-       (event.shiftKey?stops.at(-1):stops[0]).focus({preventScroll:true});
-     }
-   });
    window.addEventListener('pagehide',()=>{
-     if(filters.open)closeFilters();
-     document.documentElement.classList.remove('sg-task-sheet-open');
+     if(filters.open)finishClose();
    });
  }
  const previewRail=document.querySelector('[data-sg-work-preview]');
