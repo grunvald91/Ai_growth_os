@@ -455,6 +455,9 @@ def _work_items_for_tasks(db: Session, product_id: UUID, tasks: list[Task]) -> l
 
 WORK_PAGE_SIZE = 20
 WORK_PERIODS = {"all": None, "7": 7, "30": 30, "90": 90}
+WORK_STATES = {"all": "Любое", "queued": "В очереди", "running": "Выполняется",
+               "waiting_approval": "Нужно решение", "completed": "Подготовлено",
+               "failed": "Ошибка", "cancelled": "Отменено"}
 WORK_TYPES = {
     "all": "Все виды", "post": "Посты", "article": "Статьи",
     "creative": "Креативы", "video": "Видео",
@@ -465,7 +468,7 @@ WORK_TYPES = {
 
 def work_page(db: Session, product_id: UUID, *, tab: str = "all",
               query: str = "", period: str = "all", kind: str = "all",
-              page: int = 1,
+              state: str = "all", page: int = 1,
               page_size: int = WORK_PAGE_SIZE) -> dict:
     """Tenant-scoped SQL filtering/counting before pagination.
 
@@ -476,6 +479,7 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
     period = period if period in WORK_PERIODS else "all"
     q = " ".join(str(query or "").split())[:120]
     kind = kind if kind in WORK_TYPES else "all"
+    state = state if state in WORK_STATES else "all"
     page = max(1, min(int(page), 100_000))
     page_size = max(1, min(int(page_size), 60))
     base = [Task.product_id == product_id, Task.assigned_agent.in_(WORK_AGENTS)]
@@ -572,10 +576,17 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
         Artifact.kind.in_(RESULT_KINDS),
         Artifact.status == ArtifactStatus.AWAITING_APPROVAL,
     ))
-    attention_parts = [Task.status.in_((TaskStatus.WAITING_APPROVAL, TaskStatus.FAILED)), pending]
+    decision_parts = [Task.status == TaskStatus.WAITING_APPROVAL, pending]
     if draft_plans:
-        attention_parts.append(Task.id.in_(draft_plans))
-    attention = or_(*attention_parts)
+        decision_parts.append(Task.id.in_(draft_plans))
+    decision = or_(*decision_parts)
+    attention = or_(Task.status == TaskStatus.FAILED, decision)
+    # "Нужно решение" includes prepared materials awaiting owner approval,
+    # not just the worker's raw waiting_approval state.
+    state_predicate = (
+        decision if state == "waiting_approval" else
+        Task.status == TaskStatus(state) if state != "all" else true()
+    )
     active = Task.status.in_((TaskStatus.QUEUED, TaskStatus.RUNNING))
     predicates = {
         "all": None,
@@ -584,6 +595,10 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
         "ready": Task.status == TaskStatus.COMPLETED,
         "problems": Task.status.in_((TaskStatus.FAILED, TaskStatus.CANCELLED)),
     }
+    # Tab counters ignore the state chip, as in the prototype. The separate
+    # selected_count reflects both the tab and the applied state filter.
+    predicates_for_tab = (predicates[tab],) if predicates[tab] is not None else ()
+    selection = and_(state_predicate, *predicates_for_tab)
     # One aggregate scan instead of five separate count queries per page/poll.
     count_keys = ("all", "active", "approval", "ready", "problems")
     totals_stmt = select(
@@ -593,13 +608,13 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
         func.sum(case((Task.status == TaskStatus.COMPLETED, 1), else_=0)).label("ready_count"),
         func.sum(case((Task.status.in_((TaskStatus.FAILED, TaskStatus.CANCELLED)), 1),
                       else_=0)).label("problems_count"),
+        func.sum(case((selection, 1), else_=0)).label("selected_count"),
     ).select_from(Task)
     priority = case(
         (attention, 0), (active, 1),
         (Task.status == TaskStatus.CANCELLED, 2),
         else_=3,
     ) if tab == "all" else literal(0)
-    predicates_for_tab = (predicates[tab],) if predicates[tab] is not None else ()
     ordering = (priority, Task.created_at.desc(), Task.id.desc()) if tab == "all" else (
         Task.created_at.desc(), Task.id.desc(),
     )
@@ -611,7 +626,7 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
         counts_cte = totals_stmt.join(
             search_ids, search_ids.c.task_id == Task.id,
         ).where(Task.product_id == product_id).cte("work_search_counts")
-        selected_count = counts_cte.c[tab + "_count"]
+        selected_count = counts_cte.c.selected_count
         requested_offset = (page - 1) * page_size
         page_offset = select(case(
             (selected_count > requested_offset, requested_offset),
@@ -626,7 +641,7 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
         ).select_from(Task).join(
             search_ids, search_ids.c.task_id == Task.id,
         ).where(
-            Task.product_id == product_id, *predicates_for_tab,
+            Task.product_id == product_id, selection,
         ).order_by(*ordering).limit(page_size).offset(page_offset).cte("work_search_page")
         rows = db.execute(select(
             *counts_cte.c, Task,
@@ -637,24 +652,24 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
         )).order_by(
             page_ids.c.priority, page_ids.c.created_at.desc(), page_ids.c.task_id.desc(),
         )).all()
-        totals = rows[0][:len(count_keys)]
-        tasks = [row[len(count_keys)] for row in rows if row[len(count_keys)] is not None]
+        totals = rows[0][:len(count_keys) + 1]
+        tasks = [row[len(count_keys) + 1] for row in rows if row[len(count_keys) + 1] is not None]
     else:
         totals = db.execute(totals_stmt.where(*base)).one()
     counts = dict(zip(count_keys, (int(value or 0) for value in totals)))
-    total = counts[tab]
+    total = int(totals[len(count_keys)] or 0)
     max_page = max(1, (total + page_size - 1) // page_size)
     page = min(page, max_page)
     if search_ids is None:
         # No reason to query/hydrate a page when its aggregate is zero.
         tasks = list(db.scalars(select(Task).where(
-            *base, *predicates_for_tab,
+            *base, selection,
         ).order_by(*ordering).limit(page_size).offset((page - 1) * page_size))) if total else []
     return {
         "items": _work_items_for_tasks(db, product_id, tasks),
         "total": total, "counts": counts, "page": page,
         "page_size": page_size, "q": q, "tab": tab, "period": period,
-        "kind": kind,
+        "kind": kind, "state": state,
     }
 
 
@@ -814,7 +829,7 @@ def work_url(product_id: UUID, item: dict) -> str:
 
 def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
                   q: str = "", period: str = "all", kind: str = "all",
-                  page: int = 1, total: int | None = None, page_size: int = WORK_PAGE_SIZE,
+                  state: str = "all", page: int = 1, total: int | None = None, page_size: int = WORK_PAGE_SIZE,
                   counts: dict | None = None) -> str:
     """Native navigation + compact responsive cards; supports server-side pages.
 
@@ -825,10 +840,14 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
     paged = total is not None
     tabs = (
         ("approval", "Внимание"), ("active", "В работе"),
-        ("ready", "Готово"), ("all", "Все"), ("problems", "Ошибки"),
+        ("ready", "Готово"), ("all", "Все"),
     )
 
-    def href(next_tab: str, next_page: int = 1, *, partial: bool = False) -> str:
+    # Keep old bookmarked problems route available without adding a fifth tab.
+    if tab == "problems":
+        tabs += (("problems", "Ошибки"),)
+
+    def href(next_tab: str, next_page: int = 1, *, partial: bool = False, keep_state: bool = True) -> str:
         params = {"tab": next_tab}
         if q:
             params["q"] = q
@@ -836,6 +855,8 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
             params["period"] = period
         if kind != "all":
             params["kind"] = kind
+        if state != "all" and keep_state:
+            params["state"] = state
         if next_page > 1:
             params["page"] = str(next_page)
         if partial:
@@ -843,7 +864,7 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
         return f"{base}/work?{safe(urlencode(params))}"
 
     selector = '<nav class="sg-work-tabs" aria-label="Фильтр заданий">' + "".join(
-        f'<a href="{href(name)}"'
+        f'<a href="{href(name, keep_state=False)}"'
         f' class="{"active" if name == tab else ""}"'
         f'{" aria-current=page" if name == tab else ""}>'
         f'{label}'
@@ -856,6 +877,9 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
         visible = list(items)
     else:
         visible = [item for item in items if (
+            state == "all" or item["state"] == state or
+            (state == "waiting_approval" and item.get("needs_decision"))
+        ) and (
             tab == "all" or
             (tab == "active" and item["state"] in {"queued", "running"}) or
             (tab == "approval" and (item.get("needs_decision") or item["state"] in {"waiting_approval", "failed"})) or
@@ -875,28 +899,32 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
 
     # Status is always conveyed in words as well as by an icon.
     status_icons = {
-        "queued": "◷", "running": "◌", "review": "⚑",
-        "done": "✓", "error": "!", "cancelled": "⊘",
+        "queued": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+        "running": '<path d="M21 12a9 9 0 1 1-6.2-8.6"/>',
+        "review": '<path d="M5 21V4h11l-2 4 2 4H5"/>',
+        "done": '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 3 3 5-6"/>',
+        "error": '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17.5v.01"/>',
+        "cancelled": '<circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/>',
     }
     cards = []
     for item in visible:
         count = item.get("result_count", len(item.get("artifacts") or []))
-        state = item["state"]
+        task_state = item["state"]
         summary = item.get("display_summary") or (
-            item.get("current_stage") if state == "running" else None
+            item.get("current_stage") if task_state == "running" else None
         )
         if item.get("agent") == "whiteboard_renderer":
             stage = ANIMATOR_PHASES.get(str(item.get("animator_stage")))
             if stage:
                 summary = stage
-        if item.get("needs_decision") and state == "completed":
+        if item.get("needs_decision") and task_state == "completed":
             summary = "Материал подготовлен — требуется решение"
         if not summary:
             summary = (
                 f"Подготовлено материалов: {count}. Публикация отдельно."
-                if state == "completed" and count else
+                if task_state == "completed" and count else
                 "Задание завершено, но готовый результат не найден."
-                if state == "completed" else
+                if task_state == "completed" else
                 item.get("description") or "Подробности доступны в задании."
             )
         created = ""
@@ -909,22 +937,23 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
                 created = created_dt.astimezone(ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y, %H:%M МСК")
             except (TypeError, ValueError):
                 pass
-        meta = (f'<time datetime="{safe(iso)}">Создано {safe(created)}</time>'
+        meta = (f'<time datetime="{safe(iso)}">{safe(created)}</time>'
                 if created else "")
+        icon_key = "cancelled" if item["state"] == "cancelled" else item["tone"]
+        icon_markup = status_icons.get(icon_key, status_icons["queued"])
         primary = (
             f'<a class="sg-work-item sg-work-{safe(item["tone"])}"'
             f' href="{work_url(product_id, item)}">'
             f'<span class="sg-work-state-icon sg-work-icon-{safe(item["tone"])}" aria-hidden="true">'
-            f'{status_icons.get("cancelled" if state == "cancelled" else item["tone"], "◷")}</span>'
+            '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+            f' stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{icon_markup}</svg></span>'
             '<span class="sg-work-item-head">'
             f'<span class="sg-work-kind">{safe(item.get("kind_label") or "Задание")}</span>'
-            f'<span class="sg-work-status sg-work-{safe(item["tone"])}">'
-            f'{safe(item["label"])}</span></span>'
+            f'<span class="sg-work-item-foot">{meta}</span></span>'
             f'<span class="sg-work-item-main"><b>{safe(item["title"])}</b>'
-            f'<span class="sg-work-summary">{safe(summary)}</span></span>'
-            f'<span class="sg-work-item-foot">{meta}'
-            '<span class="sg-work-open">Открыть <span aria-hidden="true">→</span></span>'
-            '</span></a>'
+            f'<span class="sg-work-status sg-task-a11y-status sg-work-{safe(item["tone"])}">'
+            f'{safe(item["label"])}</span>'
+            f'<span class="sg-work-summary">{safe(summary)}</span></span></a>'
         )
         cards.append(resource_widget(
             kind="task", primary_html=primary, description="", detail_label=None,
@@ -938,25 +967,26 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
     }
     empty_message = (
         "По выбранным условиям задания не найдены. Измените поиск или фильтры."
-        if q or period != "all" or kind != "all" else messages.get(tab, messages["all"])
+        if q or period != "all" or kind != "all" or state != "all" else messages.get(tab, messages["all"])
     )
     empty = (
         '<div class="sg-work-empty" role="status">'
         f'<p>{safe(empty_message)}</p>'
         + (f'<a class="btn primary" href="{base}/create">Создать материал</a>'
-           if tab == "all" and not q and period == "all" and kind == "all" and not items else '')
+           if tab == "all" and not q and period == "all" and kind == "all" and state == "all" and not items else '')
         + '</div>'
     )
-    filter_count = int(period != "all") + int(kind != "all")
+    filter_count = int(period != "all") + int(kind != "all") + int(state != "all")
     reset_url = f"{base}/work?{safe(urlencode({'tab': tab}))}"
     chips = []
     for key, value, label in (
         ("q", q, q), ("period", period, f"{period} дней"),
         ("kind", kind, WORK_TYPES.get(kind, kind)),
+        ("state", state, WORK_STATES.get(state, state)),
     ):
         if not value or (key != "q" and value == "all"):
             continue
-        remaining = {"tab": tab, "q": q, "period": period, "kind": kind}
+        remaining = {"tab": tab, "q": q, "period": period, "kind": kind, "state": state}
         remaining.pop(key)
         chip_url = f"{base}/work?{safe(urlencode(remaining))}"
         chips.append(f'<a class="sg-task-chip" href="{chip_url}" aria-label="Убрать фильтр: {safe(label)}">'
@@ -966,38 +996,44 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
         + f'<a class="sg-task-chip-reset" href="{reset_url}">Сбросить</a></div>'
         if chips else ""
     )
+    def filter_group(name, label, options, selected):
+        return (
+            f'<fieldset class="sg-task-filter-group"><legend>{safe(label)}</legend>'
+            '<div class="sg-task-options">'
+            + "".join(
+                f'<label class="sg-task-option"><input type="radio" name="{name}"'
+                f' value="{safe(value)}"{" checked" if selected == value else ""}>'
+                f'<span>{safe(text)}</span></label>' for value, text in options
+            ) + '</div></fieldset>'
+        )
+
     search_form = (
-        f'<form class="sg-work-search" action="{base}/work" method="get" role="search">'
+        f'<form class="sg-work-search sg-task-prototype-search" action="{base}/work" method="get" role="search">'
         f'<input type="hidden" name="tab" value="{safe(tab)}">'
         '<label class="sg-work-search-label" for="sg-work-q">Поиск задания</label>'
+        '<div class="sg-task-search-field">'
+        '<button class="sg-task-search-icon" type="submit" aria-label="Найти">'
+        '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+        ' stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg></button>'
         f'<input type="search" id="sg-work-q" name="q" maxlength="120"'
-        f' placeholder="Название или тема" value="{safe(q)}" enterkeyhint="search">'
-        '<button class="btn sg-task-search-submit" type="submit" aria-label="Найти">Найти</button>'
+        f' placeholder="Поиск по названию или теме" value="{safe(q)}" enterkeyhint="search"></div>'
         '<details class="sg-task-filters">'
         '<summary aria-label="Дополнительные фильтры">'
         '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
         ' stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>'
         '<span class="sg-task-filter-label">Фильтры</span>'
         + (f'<span class="sg-task-filter-count">{filter_count}</span>' if filter_count else '')
-        + '</summary><div class="sg-task-filter-panel">'
-        '<button class="sg-task-filter-close" type="button" aria-label="Закрыть фильтры">Закрыть <span aria-hidden="true">⌄</span></button>'
-        '<label for="sg-work-period">Период</label>'
-        '<select id="sg-work-period" name="period" aria-label="Период заданий">'
-        + "".join(
-            f'<option value="{value}"{" selected" if period == value else ""}>{label}</option>'
-            for value, label in (
-                ("all", "За всё время"), ("7", "7 дней"),
-                ("30", "30 дней"), ("90", "90 дней"),
-            )
-        )
-        + '</select>'
-        + '<label for="sg-work-kind">Вид задания</label>'
-        + '<select id="sg-work-kind" name="kind" aria-label="Вид задания">'
-        + "".join(
-            f'<option value="{value}"{" selected" if kind == value else ""}>{label}</option>'
-            for value, label in WORK_TYPES.items()
-        )
-        + '</select><div class="sg-task-filter-actions">'
+        + '</summary><div class="sg-task-filter-backdrop" aria-hidden="true"></div>'
+        '<div class="sg-task-filter-panel" role="dialog" aria-label="Фильтры">'
+        '<button class="sg-task-filter-close" type="button" aria-label="Закрыть фильтры"><span aria-hidden="true"></span></button>'
+        '<h3>Фильтры</h3>'
+        + filter_group("kind", "Вид задания",
+                       [(v, {"all": "Все", "creative": "Изображения"}.get(v, label))
+                        for v, label in WORK_TYPES.items()], kind)
+        + filter_group("period", "Период", (("all", "Всё время"), ("7", "7 дней"),
+                       ("30", "30 дней"), ("90", "90 дней")), period)
+        + filter_group("state", "Состояние", WORK_STATES.items(), state)
+        + '<div class="sg-task-filter-actions">'
         + f'<a class="sg-task-chip-reset" href="{reset_url}">Сбросить</a>'
         + '<button class="btn primary" type="submit">Показать</button></div></div></details></form>'
     )
@@ -1029,7 +1065,7 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
     return (
         f'<section class="sg-surface sg-work-board sg-task-compact" aria-label="Список заданий"'
         f' data-sg-work-board data-sg-list-signature="{signature}"{refresh}>'
-        '<div class="sg-work-toolbar">'
+        '<div class="sg-work-toolbar"><h1>Задания</h1>'
         f'<a class="btn primary" href="{base}/create">＋ Создать</a></div>'
         + search_form + selector + chips_html
         + '<button type="button" class="sg-work-update" data-sg-work-update hidden>'

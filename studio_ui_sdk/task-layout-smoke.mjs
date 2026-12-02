@@ -25,35 +25,35 @@ const statuses=[
   ["error","Ошибка"],
 ];
 const card=(state,label,index)=>'<article class="sg-resource-widget" data-sg-resource-widget="task">'+
-  '<a class="sg-work-item" href="/studio/products/'+company+'/tasks/'+index+'">'+
+  '<a class="sg-work-item sg-work-'+state+'" href="/studio/products/'+company+'/tasks/'+index+'">'+
   '<span class="sg-work-state-icon sg-work-icon-'+state+'" aria-hidden="true">◷</span>'+
   '<span class="sg-work-item-head"><span class="sg-work-kind">Бизнес-анализ и рекомендации</span>'+
-  '<span class="sg-work-status sg-work-'+state+'">'+label+'</span></span>'+
+  '<span class="sg-work-item-foot"><time datetime="2026-11-22T05:00:00+00:00">22.11.2026</time></span></span>'+
   '<span class="sg-work-item-main"><b>Разбор вечерних записей, анализ и создание контент-плана для малого бизнеса</b>'+
-  '<span class="sg-work-summary">Результат: планирование и рекомендации для владельца, без выдуманных публикаций</span></span>'+
-  '<span class="sg-work-item-foot"><time datetime="2026-11-22T05:00:00+00:00">Создано 22.11.2026</time>'+
-  '<span class="sg-work-open">Открыть →</span></span></a></article>';
+  '<span class="sg-work-status sg-task-a11y-status sg-work-'+state+'">'+label+'</span>'+
+  '<span class="sg-work-summary">Результат: планирование и рекомендации для владельца, без выдуманных публикаций</span></span></a></article>';
 const taskMarkup=
   '<section class="sg-surface sg-work-board sg-task-compact" data-sg-work-board>'+
-  '<div class="sg-work-toolbar">'+
+  '<div class="sg-work-toolbar"><h1>Задания</h1>'+
   '<a class="btn primary" href="/studio/products/'+company+'/create">＋ Создать</a></div>'+
-  '<form class="sg-work-search" action="/studio/products/'+company+'/work" role="search">'+
+  '<form class="sg-work-search sg-task-prototype-search" action="/studio/products/'+company+'/work" role="search">'+
+  '<input type="hidden" name="tab" value="approval">'+
   '<label for="sg-work-q" class="sg-work-search-label">Поиск</label>'+
-  '<input id="sg-work-q" placeholder="Название или тема" type="search">'+
-  '<button class="btn sg-task-search-submit" type="submit">Найти</button>'+
+  '<div class="sg-task-search-field"><button class="sg-task-search-icon" type="submit" aria-label="Найти">⌕</button>'+
+  '<input id="sg-work-q" placeholder="Поиск по названию или теме" type="search"></div>'+
   '<details class="sg-task-filters"><summary aria-label="Дополнительные фильтры">☷ <span class="sg-task-filter-label">Фильтры</span></summary>'+
-  '<div class="sg-task-filter-panel"><button type="button" class="sg-task-filter-close">Закрыть</button><label for="sg-work-period">Период</label>'+
-  '<select id="sg-work-period"><option>За всё время</option></select>'+
-  '<label for="sg-work-kind">Вид</label>'+
-  '<select id="sg-work-kind"><option>Бизнес-анализ</option></select>'+
+  '<div class="sg-task-filter-backdrop" aria-hidden="true"></div>'+
+  '<div class="sg-task-filter-panel" role="dialog" aria-label="Фильтры"><button type="button" class="sg-task-filter-close" aria-label="Закрыть фильтры"><span></span></button><h3>Фильтры</h3>'+
+  '<fieldset class="sg-task-filter-group"><legend>Вид задания</legend><div class="sg-task-options"><label class="sg-task-option"><input type="radio" name="kind" value="all" checked><span>Все</span></label><label class="sg-task-option"><input type="radio" name="kind" value="business"><span>Бизнес-анализ</span></label></div></fieldset>'+
+  '<fieldset class="sg-task-filter-group"><legend>Период</legend><div class="sg-task-options"><label class="sg-task-option"><input type="radio" name="period" value="all" checked><span>Всё время</span></label><label class="sg-task-option"><input type="radio" name="period" value="7"><span>7 дней</span></label></div></fieldset>'+
+  '<fieldset class="sg-task-filter-group"><legend>Состояние</legend><div class="sg-task-options"><label class="sg-task-option"><input type="radio" name="state" value="all" checked><span>Любое</span></label><label class="sg-task-option"><input type="radio" name="state" value="failed"><span>Ошибка</span></label></div></fieldset>'+
   '<div class="sg-task-filter-actions"><a class="sg-task-chip-reset" href="#">Сбросить</a>'+
   '<button class="btn primary" type="submit">Показать</button></div></div></details></form>'+
   '<nav class="sg-work-tabs" aria-label="Фильтр заданий">'+
   '<a class="active" aria-current="page" href="#">Внимание <span class="sg-work-tab-count">9</span></a>'+
   '<a href="#">В работе <span class="sg-work-tab-count">15</span></a>'+
   '<a href="#">Готово <span class="sg-work-tab-count">32</span></a>'+
-  '<a href="#">Все <span class="sg-work-tab-count">105</span></a>'+
-  '<a href="#">Ошибки <span class="sg-work-tab-count">2</span></a></nav>'+
+  '<a href="#">Все <span class="sg-work-tab-count">105</span></a></nav>'+
   '<button type="button" class="sg-work-update" data-sg-work-update hidden>Есть обновления. Показать</button>'+
   '<div class="sg-work-list">'+statuses.map((s,i)=>card(s[0],s[1],i)).join("")+'</div>'+
   '<nav class="sg-work-pagination" aria-label="Страницы заданий">'+
@@ -146,8 +146,7 @@ try{
         return {
           width:innerWidth,pageWidth:document.documentElement.scrollWidth,
           work:rect(".sg-work-board"),toolbar:rect(".sg-work-toolbar"),
-          button:rect(".sg-work-toolbar .btn"),period:rect("#sg-work-period"),
-          kind:rect("#sg-work-kind"),search:rect("#sg-work-q"),
+          button:rect(".sg-work-toolbar .btn"),search:rect("#sg-work-q"),
           filterToggle:rect(".sg-task-filters > summary"),
           filterOpen:document.querySelector(".sg-task-filters").open,
           firstRow:rect(".sg-work-list .sg-work-item"),
@@ -155,11 +154,8 @@ try{
           logo:rect(".topbar .crumbs"),actions:rect(".topbar .top-actions"),
           tabScroll:document.querySelector(".sg-work-tabs").scrollWidth >
             document.querySelector(".sg-work-tabs").clientWidth,
-          pills:[...document.querySelectorAll(".sg-work-item-head .sg-work-status")].map(el=>{
-            const s=getComputedStyle(el);return {color:s.color,background:s.backgroundColor};
-          }),
+          heading:css(".sg-work-toolbar h1"),
           active:css(".sg-work-tabs a.active"),
-          open:css(".sg-work-open"),
           summary:css(".sg-work-summary"),
           date:css(".sg-work-item-foot"),
           cardColor:css(".sg-work-item"),
@@ -179,7 +175,18 @@ try{
         const result={warning:read(wrapper.children[0]),error:read(wrapper.children[1]),
           hidden:read(wrapper.children[2]),badge:read(wrapper.children[3]),
           title:read(wrapper.querySelector("strong")),
-          pageWidth:document.documentElement.scrollWidth};
+          pageWidth:document.documentElement.scrollWidth,
+          overflowing:[...document.querySelectorAll("body *")].filter(el=>{
+            if(!el.getClientRects().length)return false;
+            const r=el.getBoundingClientRect();
+            // The tabs intentionally scroll internally. Report only
+            // descendants escaping the viewport outside that scrollport.
+            return !el.closest(".sg-work-tabs") && (r.right>innerWidth+1 || r.left< -1);
+          }).slice(0,20).map(el=>{
+            const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+            return {tag:el.tagName,cls:el.getAttribute("class"),left:r.left,right:r.right,width:r.width,
+              scrollWidth:el.scrollWidth,minWidth:s.minWidth,position:s.position};
+          })};
         wrapper.remove();
         return result;
       });
@@ -190,11 +197,15 @@ try{
       assert.equal(notices.hidden.display,"none");
       assert.equal(notices.badge.radius,"999px");
       assert.ok(notices.warning.scroll<=notices.warning.width+1);
-      assert.ok(notices.pageWidth<=width+1);
+      if(notices.pageWidth>width+1||layout.pageWidth>width+1){
+        await page.screenshot({path:"../studio-resource-widgets-overflow-"+theme+"-"+width+".png",animations:"disabled",fullPage:true});
+      }
+      assert.ok(notices.pageWidth<=width+1,
+        "document overflow with long notice "+theme+" "+width+": "+JSON.stringify({layout,notices}));
       assert.ok(contrast(notices.warning.color,notices.warning.background)>=4.5);
       assert.ok(contrast(notices.error.color,notices.error.background)>=4.5);
       assert.ok(layout.pageWidth<=width+1,
-        "horizontal overflow "+theme+" "+width+": "+JSON.stringify(layout));
+        "horizontal overflow "+theme+" "+width+": "+JSON.stringify({layout,overflowing:notices.overflowing}));
       for(const key of ["button","card","search","filterToggle"]){
         assert.ok(layout[key] && layout[key].x>=-1 && layout[key].right<=width+1,
           "clipped "+key+" at "+theme+" "+width+": "+JSON.stringify(layout[key]));
@@ -202,20 +213,14 @@ try{
       assert.equal(layout.filterOpen,false,"filters closed initially");
       assert.ok(layout.button.height>=44 && layout.search.height>=44 && layout.filterToggle.height>=44,
         "touch targets too small at "+width);
-      for(const [index,pill] of layout.pills.entries()){
-        assert.ok(contrast(pill.color,pill.background)>=4.5,
-          "low contrast status "+index+" "+theme+" "+width+": "+
-          contrast(pill.color,pill.background).toFixed(2)+
-          " "+JSON.stringify(pill));
-      }
       const bg=layout.cardColor.background==="rgba(0, 0, 0, 0)"?
         (theme==="dark"?"rgb(23, 34, 55)":"rgb(255, 255, 255)"):layout.cardColor.background;
+      assert.ok(contrast(layout.heading.color,bg)>=4.5,
+        "low contrast Tasks heading "+theme+" "+width);
       assert.ok(contrast(layout.summary.color,bg)>=4.5,
         "low contrast summary "+theme+" "+width);
       assert.ok(contrast(layout.date.color,bg)>=4.5,
         "low contrast date "+theme+" "+width);
-      assert.ok(contrast(layout.open.color,bg)>=4.5,
-        "low contrast card action "+theme+" "+width);
       const activeBg=layout.active.background==="rgba(0, 0, 0, 0)"?bg:layout.active.background;
       assert.ok(contrast(layout.active.color,activeBg)>=4.5,
         "low contrast active filter "+theme+" "+width);
@@ -232,12 +237,27 @@ try{
       assert.equal(await page.locator(".sg-task-filters").getAttribute("open"),"");
       assert.ok(Math.abs((await listDocumentTop())-beforeFilter)<=2,
         "filter disclosure reflows task list "+theme+" "+width);
-      for(const control of ["#sg-work-period","#sg-work-kind"]){
-        const r=await page.locator(control).boundingBox();
+      assert.equal(await page.locator(".sg-task-filter-panel select").count(),0);
+      assert.equal(await page.locator(".sg-task-filter-backdrop").isVisible(),true);
+      const selectedStyle=await page.locator(".sg-task-option:has(input:checked) span").first().evaluate(el=>{
+        const s=getComputedStyle(el);return {color:s.color,background:s.backgroundColor};
+      });
+      assert.ok(contrast(selectedStyle.color,selectedStyle.background)>=4.5,
+        "low contrast selected filter "+theme+" "+width);
+      for(const control of [".sg-task-option:has(input[name=period]) span",".sg-task-option:has(input[name=kind]) span",".sg-task-option:has(input[name=state]) span"]){
+        const r=await page.locator(control).first().boundingBox();
         assert.ok(r && r.x>=-1 && r.x+r.width<=width+1 && r.height>=44,
           "filter clipped or undersized "+theme+" "+width+" "+control);
       }
+      await page.locator(".sg-task-filter-close").focus();
+      await page.keyboard.press("Shift+Tab");
+      assert.equal(await page.locator(".sg-task-filter-actions button").evaluate(el=>el===document.activeElement),true);
+      await page.keyboard.press("Tab");
+      assert.equal(await page.locator(".sg-task-filter-close").evaluate(el=>el===document.activeElement),true);
+      await page.locator(".sg-task-option:has(input[value=failed]) span").click();
+      assert.equal(await page.locator("input[name=state][value=failed]").isChecked(),true);
       await page.keyboard.press("Escape");
+      assert.equal(await page.locator("input[name=state][value=all]").isChecked(),true);
       assert.equal(await page.locator(".sg-task-filters").getAttribute("open"),null);
       assert.equal(await filterToggle.evaluate(el=>el===document.activeElement),true);
       assert.ok(Math.abs((await listDocumentTop())-beforeFilter)<=2,

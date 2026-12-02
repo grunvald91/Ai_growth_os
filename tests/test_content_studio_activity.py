@@ -679,8 +679,9 @@ def test_task_kind_filter_preserves_query_and_count(owner_studio):
     assert f'/tasks/{post.id}' in page
     assert f'/tasks/{article.id}' not in page
     assert 'name="kind"' in page
-    assert 'value="post" selected' in page
+    assert 'name="kind" value="post" checked' in page
     assert "kind=post" in page
+    assert '<select' not in page.split('<details class="sg-task-filters">', 1)[1].split('</details>', 1)[0]
 
 
 def test_work_query_html_is_escaped_and_time_has_timezone(owner_studio):
@@ -774,8 +775,43 @@ def test_seo_running_stage_is_actual_and_no_fake_approval(owner_studio):
     assert row["state"] == "running" and row["needs_decision"] is False
     assert "seo:" in row["stage_signature"]
     html = client.get(f"/studio/products/{company.id}/work?kind=seo").text
-    assert "Составление контент-плана" in html
-    assert "Нужно решение" not in html
+    # Inspect the actual task row, not the filter sheet: the latter
+    # legitimately includes a "Нужно решение" option for other tasks.
+    from html.parser import HTMLParser
+
+    class TaskRowParser(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.in_row = False
+            self.rows = []
+            self.parts = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "a":
+                attrs = dict(attrs)
+                self.in_row = (
+                    "sg-work-item" in attrs.get("class", "").split()
+                    and attrs.get("href") == f"/studio/products/{company.id}/tasks/{job.id}"
+                )
+                if self.in_row:
+                    self.parts = []
+
+        def handle_data(self, data):
+            if self.in_row:
+                self.parts.append(data)
+
+        def handle_endtag(self, tag):
+            if tag == "a" and self.in_row:
+                self.rows.append(" ".join(self.parts))
+                self.in_row = False
+
+    parser = TaskRowParser()
+    parser.feed(html)
+    assert len(parser.rows) == 1
+    assert "Составление контент-плана" in parser.rows[0]
+    assert row["label"] in parser.rows[0]
+    assert "Нужно решение" not in parser.rows[0]
+    assert work_page(db, company.id, kind="seo", state="waiting_approval")["total"] == 0
 
 
 def test_business_analysis_is_in_work_list_with_existing_real_detail(owner_studio):
@@ -1376,3 +1412,48 @@ def test_work_search_union_deduplicates_and_preserves_filters_and_counts(owner_s
         assert result["total"] == found["counts"][tab]
         assert result["page"] == found["counts"][tab]
         assert len(result["items"]) == 1
+
+
+def test_state_chip_preserves_unfiltered_tab_counts_and_exact_pagination(owner_studio):
+    from app.api.content_studio_activity import work_page
+    _, db, company, other = owner_studio
+    first = Task(product_id=company.id, title="CONTENT: Общее", assigned_agent="content_factory",
+                 status=TaskStatus.FAILED)
+    second = Task(product_id=company.id, title="CONTENT: Общее", assigned_agent="content_factory",
+                  status=TaskStatus.RUNNING)
+    third = Task(product_id=company.id, title="CONTENT: Общее", assigned_agent="content_factory",
+                 status=TaskStatus.FAILED)
+    foreign = Task(product_id=other.id, title="CONTENT: Общее", assigned_agent="content_factory",
+                   status=TaskStatus.FAILED)
+    db.add_all([first, second, third, foreign])
+    db.commit()
+    for query in ("", "Общее"):
+        normal = work_page(db, company.id, query=query)
+        failed = work_page(db, company.id, query=query, state="failed", page_size=1, page=999)
+        assert failed["total"] == 2 and failed["page"] == 2
+        assert failed["counts"] == normal["counts"]
+        assert failed["counts"]["active"] == 1
+        assert failed["items"][0]["id"] in {str(first.id), str(third.id)}
+        empty = work_page(db, company.id, query=query, state="failed", tab="active")
+        assert empty["total"] == 0 and not empty["items"]
+        assert empty["counts"] == normal["counts"]
+
+
+def test_state_decision_includes_finished_worker_with_pending_material(owner_studio):
+    from app.api.content_studio_activity import work_page
+    _, db, company, other = owner_studio
+    task = Task(product_id=company.id, title="CONTENT: Материал на проверку",
+                assigned_agent="content_factory", status=TaskStatus.COMPLETED)
+    foreign = Task(product_id=other.id, title="CONTENT: Материал на проверку",
+                   assigned_agent="content_factory", status=TaskStatus.COMPLETED)
+    db.add_all([task, foreign])
+    db.flush()
+    for item in (task, foreign):
+        db.add(Artifact(product_id=item.product_id, task_id=item.id, kind="channel_text",
+                        title="На проверку", status="awaiting_approval", content="{}"))
+    db.commit()
+    for query in ("", "Материал"):
+        result = work_page(db, company.id, state="waiting_approval", query=query)
+        assert result["total"] == 1
+        assert result["items"][0]["id"] == str(task.id)
+        assert result["items"][0]["needs_decision"]
