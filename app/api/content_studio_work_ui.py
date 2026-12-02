@@ -378,7 +378,18 @@ CSS = r"""
 .sg-task-compact .sg-work-open{display:none}
 .sg-task-compact .sg-has-task-peek .sg-work-item-foot{min-height:44px;padding-right:98px}
 .sg-task-compact .sg-task-peek-action{bottom:8px;right:8px}
-.sg-task-compact .sg-resource-widget:has([data-sg-task-peek][aria-pressed="true"]){background:var(--s-surface-2,#F4F7FB)}
+.sg-task-compact .sg-resource-widget:has(.sg-task-peek-action[aria-pressed="true"]),
+.sg-task-compact .sg-resource-widget:has(.sg-work-item[aria-current="true"]){background:var(--s-surface-2,#F4F7FB)}
+.sg-work-preview-extra{display:grid;gap:12px;min-width:0}
+.sg-work-preview-extra[hidden]{display:none}
+.sg-work-preview-extra h4{font-size:13px;font-weight:650;margin:0 0 6px}
+.sg-work-preview-extra ul{display:grid;gap:5px;list-style:none;padding:0;margin:0}
+.sg-work-preview-extra li{padding:7px 9px;border-radius:8px;background:var(--s-surface-2,#F4F7FB);font-size:13px;overflow-wrap:anywhere}
+.sg-work-preview-extra li a{display:block;color:var(--s-accent-press,var(--s-accent,#2F5BEB));text-decoration:none;padding:5px 0}
+.sg-work-preview-extra details>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-size:13px;font-weight:600}
+.sg-work-preview-extra .sg-preview-error{border-inline-start:3px solid var(--s-danger,#A83D4A);padding:10px;background:var(--s-surface-2,#F4F7FB);border-radius:8px}
+.sg-work-preview-extra .sg-preview-result-empty{font-size:13px}
+.sg-work-preview-extra li a:focus-visible,.sg-work-preview-extra summary:focus-visible{outline:2px solid var(--s-accent,#2F5BEB);outline-offset:2px}
 @media(max-width:1080px){.sg-task-compact .sg-has-task-peek .sg-work-item-foot{min-height:0;padding-right:0}}
 @media(max-width:660px){.sg-task-compact .sg-task-filter-label{display:none}
  .sg-task-compact .sg-task-filters>summary{padding:8px}
@@ -429,7 +440,10 @@ JS = r"""
  }
  const previewRail=document.querySelector('[data-sg-work-preview]');
  const previewMq=window.matchMedia('(min-width:1081px)');
+ const compactBoard=Boolean(workBoard?.classList.contains('sg-task-compact'));
  let selectedPreviewHref='';
+ let previewRequest=null;
+ let previewVersion=0;
  let pendingBoard=null;
  let lastSignature=null;
  let shown=[];
@@ -442,8 +456,8 @@ JS = r"""
      if(Number.isFinite(value.getTime()))el.textContent='Создано '+formatter.format(value)+' МСК';
    });
  }
- // Contextual desktop preview uses existing, server-escaped cards.
- // It never steals the main card link or sends a new API request.
+ // Compact desktop rows select a read-only detail preview; native links
+ // remain available without JavaScript, on mobile, or with modifier keys.
  function previewAnchor(node){
    const a=node?.querySelector('a.sg-work-item[href]');
    if(!a)return null;
@@ -454,6 +468,12 @@ JS = r"""
  }
  function resetTaskPreview(){
    selectedPreviewHref='';
+   previewVersion++;
+   previewRequest?.abort();
+   previewRequest=null;
+   workBoard?.querySelectorAll('.sg-work-item[aria-current]').forEach(a=>a.removeAttribute('aria-current'));
+   const extra=previewRail?.querySelector('.sg-work-preview-extra');
+   if(extra){extra.replaceChildren();extra.hidden=true;}
    if(!previewRail)return;
    const hint=previewRail.querySelector('[data-sg-preview-hint]');
    const detail=previewRail.querySelector('[data-sg-preview-detail]');
@@ -463,6 +483,76 @@ JS = r"""
    if(announcement)announcement.textContent='';
    workBoard?.querySelectorAll('[data-sg-task-peek]').forEach(b=>
      b.setAttribute('aria-pressed','false'));
+ }
+ function renderPreviewExtra(url){
+   const extra=previewRail?.querySelector('.sg-work-preview-extra');
+   if(!extra)return;
+   previewRequest?.abort();
+   const controller=new AbortController();
+   previewRequest=controller;
+   const version=++previewVersion;
+   extra.hidden=false;
+   const message=document.createElement('p');
+   message.textContent='Загрузка подробностей…';
+   extra.replaceChildren(message);
+   fetch(url.pathname+url.search,{credentials:'same-origin',cache:'no-store',signal:controller.signal,
+     headers:{Accept:'text/html'}}).then(async response=>{
+     if(!response.ok||!response.headers.get('content-type')?.includes('text/html'))throw Error('preview');
+     const finalUrl=new URL(response.url||url.href,location.origin);
+     const companyRoot=location.pathname.replace(/\\/work$/, '')+'/';
+     if(finalUrl.origin!==location.origin||!finalUrl.pathname.startsWith(companyRoot))throw Error('preview');
+     const parsed=new DOMParser().parseFromString(await response.text(),'text/html');
+     if(version!==previewVersion||controller.signal.aborted)return;
+     // Copy only text and verified same-company links. Never inject server HTML,
+     // forms, scripts or paid/destructive controls into a preview.
+     const source=parsed.querySelector('section[data-sg-task]');
+     const output=document.createDocumentFragment();
+     const failure=source?.querySelector('.sg-work-failure,.sg-seo-task-error');
+     if(failure){
+       const p=document.createElement('p');p.className='sg-preview-error';
+       p.textContent=failure.textContent.trim();output.append(p);
+     }
+     const results=source?.querySelector('.sg-work-results');
+     if(results){
+       const section=document.createElement('section');
+       const heading=document.createElement('h4');heading.textContent='Результаты';section.append(heading);
+       const ul=document.createElement('ul');
+       for(const entry of results.querySelectorAll('a[href]')){
+         const target=new URL(entry.getAttribute('href'),finalUrl);
+         if(target.origin!==location.origin||!target.pathname.startsWith(companyRoot))continue;
+         const li=document.createElement('li'),a=document.createElement('a');
+         a.href=target.pathname+target.search;a.textContent=entry.textContent.trim();
+         li.append(a);ul.append(li);
+       }
+       if(ul.childElementCount)section.append(ul);
+       else{
+         const p=document.createElement('p');p.className='sg-preview-result-empty';
+         p.textContent=results.querySelector('p')?.textContent?.trim()||'Подробные результаты доступны в задании.';
+         section.append(p);
+       }
+       output.append(section);
+     }
+     const steps=source?.querySelector('.sg-work-steps');
+     if(steps){
+       const disclosure=document.createElement('details'),summary=document.createElement('summary');
+       summary.textContent='Ход выполнения';disclosure.append(summary);
+       const ul=document.createElement('ul');
+       for(const step of steps.querySelectorAll('li')){
+         const li=document.createElement('li');
+         li.textContent=Array.from(step.children).map(x=>x.textContent.trim()).filter(Boolean).join(' — ')||step.textContent.trim();
+         ul.append(li);
+       }
+       if(ul.childElementCount){disclosure.append(ul);disclosure.open=!results?.querySelector('a[href]');output.append(disclosure);}
+     }
+     if(!output.childNodes.length){
+       message.textContent='Полные сведения доступны на странице задания.';
+       extra.replaceChildren(message);
+     }else extra.replaceChildren(output);
+   }).catch(error=>{
+     if(controller.signal.aborted||version!==previewVersion)return;
+     message.textContent='Не удалось загрузить подробности. Откройте задание.';
+     extra.replaceChildren(message);
+   });
  }
  function showTaskPreview(row){
    if(!previewRail||!previewMq.matches)return;
@@ -493,7 +583,13 @@ JS = r"""
    if(announcement)announcement.textContent=
      'Выбрано задание: '+values['[data-sg-preview-title]']+
      '. Статус: '+values['[data-sg-preview-status]'];
+   const changed=selectedPreviewHref!==a.getAttribute('href');
    selectedPreviewHref=a.getAttribute('href');
+   if(compactBoard){
+     workBoard.querySelectorAll('.sg-work-item[aria-current]').forEach(link=>link.removeAttribute('aria-current'));
+     a.setAttribute('aria-current','true');
+     if(changed||!previewRequest)renderPreviewExtra(url);
+   }
    workBoard?.querySelectorAll('[data-sg-task-peek]').forEach(b=>{
      const target=previewAnchor(b.closest('.sg-resource-widget'));
      b.setAttribute('aria-pressed',String(
@@ -501,7 +597,7 @@ JS = r"""
    });
  }
  function installPreviewButtons(root){
-   if(!previewRail||!previewMq.matches||!root)return;
+   if(!previewRail||!previewMq.matches||!root||compactBoard)return;
    root.querySelectorAll('.sg-resource-widget[data-sg-resource-widget="task"]').forEach(row=>{
      if(row.querySelector('[data-sg-task-peek]')||!previewAnchor(row))return;
      const button=document.createElement('button');
@@ -523,10 +619,20 @@ JS = r"""
        event.target.closest('[data-sg-task-peek]'):null;
      if(button&&workBoard.contains(button)){
        showTaskPreview(button.closest('.sg-resource-widget'));
+       return;
+     }
+     const link=event.target instanceof Element?event.target.closest('a.sg-work-item[href]'):null;
+     if(compactBoard&&previewMq.matches&&link&&workBoard.contains(link)&&
+       !event.defaultPrevented&&event.button===0&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){
+       const row=link.closest('.sg-resource-widget');
+       if(!previewAnchor(row))return;
+       event.preventDefault();
+       showTaskPreview(row);
      }
    });
    previewMq.addEventListener('change',()=>{
      if(previewMq.matches)installPreviewButtons(workBoard);
+     else if(compactBoard)resetTaskPreview();
    });
    installPreviewButtons(workBoard);
  }
@@ -553,7 +659,10 @@ JS = r"""
    if(selectedPreviewHref){
      const match=Array.from(previous.querySelectorAll('.sg-work-item[href]'))
        .find(a=>a.getAttribute('href')===selectedPreviewHref);
-     if(match)showTaskPreview(match.closest('.sg-resource-widget'));
+     if(match){
+       if(compactBoard)previewRequest=null;
+       showTaskPreview(match.closest('.sg-resource-widget'));
+     }
      else resetTaskPreview();
    }
    const oldPages=workBoard.querySelector('.sg-work-pagination');
