@@ -775,8 +775,43 @@ def test_seo_running_stage_is_actual_and_no_fake_approval(owner_studio):
     assert row["state"] == "running" and row["needs_decision"] is False
     assert "seo:" in row["stage_signature"]
     html = client.get(f"/studio/products/{company.id}/work?kind=seo").text
-    assert "Составление контент-плана" in html
-    assert "Нужно решение" not in html
+    # Inspect the actual task row, not the filter sheet: the latter
+    # legitimately includes a "Нужно решение" option for other tasks.
+    from html.parser import HTMLParser
+
+    class TaskRowParser(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.in_row = False
+            self.rows = []
+            self.parts = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "a":
+                attrs = dict(attrs)
+                self.in_row = (
+                    "sg-work-item" in attrs.get("class", "").split()
+                    and attrs.get("href") == f"/studio/products/{company.id}/tasks/{job.id}"
+                )
+                if self.in_row:
+                    self.parts = []
+
+        def handle_data(self, data):
+            if self.in_row:
+                self.parts.append(data)
+
+        def handle_endtag(self, tag):
+            if tag == "a" and self.in_row:
+                self.rows.append(" ".join(self.parts))
+                self.in_row = False
+
+    parser = TaskRowParser()
+    parser.feed(html)
+    assert len(parser.rows) == 1
+    assert "Составление контент-плана" in parser.rows[0]
+    assert row["label"] in parser.rows[0]
+    assert "Нужно решение" not in parser.rows[0]
+    assert work_page(db, company.id, kind="seo", state="waiting_approval")["total"] == 0
 
 
 def test_business_analysis_is_in_work_list_with_existing_real_detail(owner_studio):
