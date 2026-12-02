@@ -22,6 +22,7 @@
   const videoSettings=document.getElementById('sg-create-video-settings');
   const extrasSlot=document.getElementById('sg-create-extra-settings-slot');
   const advanced=document.getElementById('sg-create-advanced');
+  const videoAdvanced=document.getElementById('sg-create-video-advanced');
   // The image generation/critic cost note must accompany the visible VK option.
   if(vkImageSlot && vkReviewTip)vkImageSlot.appendChild(vkReviewTip);
   const aspectRow=document.getElementById('sg-create-aspect-row');
@@ -34,6 +35,7 @@
     });
   }
   if(extrasSlot && advanced)extrasSlot.appendChild(advanced);
+  if(extrasSlot && videoAdvanced)extrasSlot.appendChild(videoAdvanced);
   // The destination platform belongs next to the selected format, not in advanced settings.
   const platformSlot=document.getElementById('sg-create-platform-slot');
   if(platformSlot && platformRow)platformSlot.appendChild(platformRow);
@@ -78,24 +80,40 @@
   }).then(data=>{savedConnections=data;refreshPlatformStatus();})
     .catch(()=>refreshPlatformStatus());
 
-  function info(title,detail){
+  let infoTrigger=null;
+  function dismissInfo(restoreFocus=false){
+    panel.hidden=true;
+    if(infoTrigger){
+      infoTrigger.setAttribute('aria-expanded','false');
+      if(restoreFocus)infoTrigger.focus();
+      infoTrigger=null;
+    }
+  }
+  function info(title,detail,trigger){
+    if(!panel.hidden && infoTrigger===trigger){dismissInfo(true);return;}
+    dismissInfo();
+    infoTrigger=trigger;
+    trigger.setAttribute('aria-expanded','true');
+    const anchor=trigger.closest('.sg-create-tool,.sg-create-intro');
+    if(anchor)anchor.after(panel);
     panel.replaceChildren();
     const row=document.createElement('div');row.className='sg-create-info-heading';
     const heading=document.createElement('strong');heading.textContent=title;
     const close=document.createElement('button');close.type='button';close.textContent='×';
-    close.setAttribute('aria-label','Закрыть описание');close.onclick=()=>{panel.hidden=true;};
+    close.setAttribute('aria-label','Закрыть описание');close.onclick=()=>dismissInfo(true);
     row.append(heading,close);
     const text=document.createElement('p');text.textContent=detail;
     panel.append(row,text);panel.hidden=false;
+    panel.scrollIntoView({block:'nearest',inline:'nearest',behavior:'auto'});
   }
   screen.querySelectorAll('[data-sg-info]').forEach(button=>{
-    button.addEventListener('click',()=>info(button.dataset.sgInfo,button.dataset.sgDescription));
+    button.addEventListener('click',()=>info(button.dataset.sgInfo,button.dataset.sgDescription,button));
   });
-  screen.querySelector('[data-sg-about]').addEventListener('click',()=>{
+  screen.querySelector('[data-sg-about]').addEventListener('click',event=>{
     info('Как работает ИИ-команда',
       'Мы используем подтверждённый профиль вашей компании и доступные исследования аудитории, '+
       'затем стратег формирует подход, специалисты готовят материал, а проверка ищет проблемы качества. '+
-      'Готовый результат появляется в заданиях для вашего просмотра. Публикация — отдельное действие.');
+      'Готовый результат появляется в заданиях для вашего просмотра. Публикация — отдельное действие.',event.currentTarget);
   });
   function imageEnabled(){
     const checked=screen.querySelector('[name="vk_image_enabled"]:checked');
@@ -113,7 +131,9 @@
     if(key==='post' && platform.value==='vk'){
       line+=imageEnabled()?' · с иллюстрацией':' · только текст';
     }
-    if(key==='story' && count.value)line+=' · '+count.value+' экранов';
+    if(key==='story')line+=count.value?' · '+count.value+' экранов':' · число экранов автоматически';
+    if(key==='static_image' && aspect.value)line+=' · '+aspect.value;
+    if(key==='whiteboard')line+=' · '+document.getElementById('sg-create-video-length').value+' с';
     summary.textContent=line;
   }
   let lastVkModel='auto';
@@ -147,6 +167,7 @@
   vkImageRadios.forEach(radio=>radio.addEventListener('change',syncVkImage));
   if(vkModelChoice)vkModelChoice.addEventListener('change',syncVkImage);
   if(count)count.addEventListener('change',updateSummary);
+  if(aspect)aspect.addEventListener('change',updateSummary);
   platform.addEventListener('change',()=>{syncVkImage();refreshPlatformStatus();});
 
   function chooseFormat(key){
@@ -194,6 +215,11 @@
       ? 'Готовое видео MP4. Платный запуск — только после подтверждения.'
       : '';
     if(advanced) advanced.hidden=key==='whiteboard';
+    if(videoAdvanced) videoAdvanced.hidden=key!=='whiteboard';
+    const examples={post:'Например: зачем бизнесу CRM?',story:'Например: 5 советов для клиентов',
+      static_image:'Например: баннер о новой услуге',short_video:'Например: знакомство с продуктом',
+      whiteboard:'Например: как работает онлайн-запись',package:'Например: запуск новой услуги'};
+    composer.placeholder=examples[key] || examples.post;
 
   }
   screen.querySelectorAll('[data-sg-format]').forEach(button=>{
@@ -249,7 +275,7 @@
   document.addEventListener('pointerdown',event=>{
     if(!(event.target instanceof Element))return;
     if(!panel.hidden && !panel.contains(event.target) &&
-       !event.target.closest('[data-sg-info],[data-sg-about]'))panel.hidden=true;
+       !event.target.closest('[data-sg-info],[data-sg-about]'))dismissInfo();
     if(!topics.hidden && !topics.contains(event.target) &&
        !event.target.closest('[data-sg-suggest]')){
       topics.hidden=true;
@@ -268,7 +294,7 @@
     videoSummary.textContent=videoLength.value+' с · '+(videoImage.value==='gpt-image-2.5-sunburst'?'GPT Image':'Gemini')+' · '+
       (({gemini_ru:'Авто',speechify:'Speechify · Егор',fish:'Fish Audio',grok:'Grok Voice'})[videoProfile.value]||'Озвучка сервера');
   }
-  videoLength.addEventListener('change',updateVideoSummary);
+  videoLength.addEventListener('change',()=>{updateVideoSummary();updateSummary();});
   videoProfile.addEventListener('change',updateVideoSummary);
   videoImage.addEventListener('change',updateVideoSummary);
   updateVideoSummary();
@@ -301,6 +327,8 @@
     gesture=null;resetGrip();
   });
   grip.addEventListener('pointercancel',()=>{gesture=null;resetGrip();});
+  grip.addEventListener('lostpointercapture',()=>{if(gesture){gesture=null;resetGrip();}});
+  screen.addEventListener('keydown',event=>{if(event.key==='Escape'&&!panel.hidden){event.preventDefault();dismissInfo(true);}});
   grip.addEventListener('click',event=>{
     if(event.detail!==0 && performance.now()<suppressClickUntil)event.preventDefault();
   });
