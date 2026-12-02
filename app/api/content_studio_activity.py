@@ -511,6 +511,7 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
                 # SEO-factory planning job. It belongs in the article filter.
                 base.append(or_(req_mode, Task.title.ilike("ARTICLE:%"),
                                 Task.title.like("SEO-ARTICLE:%")))
+    search_ids = None
     if q:
         # SQLite lower()/ILIKE is ASCII-only; use our deterministic
         # sg_casefold() on SQLite so mixed-case Russian searches work.
@@ -525,27 +526,30 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
                 return func.sg_casefold(column).like(pattern, escape="\\")
             return column.ilike(pattern, escape="\\")
 
-        # Materialize tenant-scoped matching task IDs once per search.
-        # A correlated EXISTS would scan each task's JSON artifacts repeatedly
-        # while calculating status counters and then fetching the page.
-        # IN (SELECT ...) retains historical full-text search semantics and
-        # lets PostgreSQL/SQLite build a single semi-join over matching artifacts.
-        request_match = Task.id.in_(select(Artifact.task_id).where(
+        # Do not put an artifact IN-subquery beneath an OR on tasks: when
+        # PostgreSQL cannot use a hashed subplan it may repeatedly scan the
+        # same artifact relation. Use independent set-producing branches and
+        # a relational join instead. UNION deduplicates tasks matching both
+        # branches or multiple historical request artifacts.
+        task_matches = select(Task.id.label("task_id")).where(
+            *base, or_(text_matches(Task.title), text_matches(Task.description)),
+        )
+        artifact_matches = select(Artifact.task_id.label("task_id")).join(
+            Task, Task.id == Artifact.task_id,
+        ).where(
+            *base,
             Artifact.product_id == product_id,
             Artifact.task_id.is_not(None),
-            # Planning and business-review tasks carry user topics in their
-            # own artifacts, not in content/creative/edit requests.
             Artifact.kind.in_((
                 "content_request", "creative_request", "edit_request",
                 "seo_factory_request", "business_review",
             )),
             text_matches(Artifact.content),
-        ))
-        base.append(or_(
-            text_matches(Task.title),
-            text_matches(Task.description),
-            request_match,
-        ))
+        )
+        search_ids = task_matches.union(artifact_matches).cte("work_search_ids")
+        if not sqlite_search and db.get_bind().dialect.name == "postgresql":
+            # Fence the two independent scans from repeated outer evaluation.
+            search_ids = search_ids.prefix_with("MATERIALIZED", dialect="postgresql")
     # The latest draft editorial plan is a real user decision even when the
     # Artifact status field is not awaiting_approval.
     plan_candidates = list(db.scalars(select(Artifact).where(
@@ -581,20 +585,34 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
         "problems": Task.status.in_((TaskStatus.FAILED, TaskStatus.CANCELLED)),
     }
     # One aggregate scan instead of five separate count queries per page/poll.
-    totals = db.execute(select(
+    totals_stmt = select(
         func.count(Task.id),
         func.sum(case((active, 1), else_=0)),
         func.sum(case((attention, 1), else_=0)),
         func.sum(case((Task.status == TaskStatus.COMPLETED, 1), else_=0)),
         func.sum(case((Task.status.in_((TaskStatus.FAILED, TaskStatus.CANCELLED)), 1),
                       else_=0)),
-    ).where(*base)).one()
+    ).select_from(Task)
+    if search_ids is not None:
+        totals_stmt = totals_stmt.join(search_ids, search_ids.c.task_id == Task.id)
+    totals = db.execute(totals_stmt.where(*base)).one()
     counts = dict(zip(("all", "active", "approval", "ready", "problems"),
                       (int(value or 0) for value in totals)))
     total = counts[tab]
     max_page = max(1, (total + page_size - 1) // page_size)
     page = min(page, max_page)
-    stmt = select(Task).where(
+    # A zero count already proves the selected tab is empty. Do not scan
+    # large request texts a second time, nor hydrate an empty task page.
+    if not total:
+        return {
+            "items": [], "total": 0, "counts": counts, "page": page,
+            "page_size": page_size, "q": q, "tab": tab, "period": period,
+            "kind": kind,
+        }
+    stmt = select(Task)
+    if search_ids is not None:
+        stmt = stmt.join(search_ids, search_ids.c.task_id == Task.id)
+    stmt = stmt.where(
         *base, *((predicates[tab],) if predicates[tab] is not None else ()),
     )
     if tab == "all":
