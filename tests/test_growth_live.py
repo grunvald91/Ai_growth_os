@@ -80,6 +80,9 @@ def test_daily_drawer_and_compact_navigation_use_v4_real_routes(live):
     assert nav.index(chat_href) < nav.index(">Ещё</span>")
     assert nav.count(chat_href) == 1
     assert nav.index(">Ещё</span>") < nav.index(">Календарь</span>")
+    assert nav.index(">Ещё</span>") < nav.index("Установка и обновления")
+    assert 'href="https://servgo.ru/account" data-servgo-pwa-settings' in nav
+    assert "Приложение ServGo" not in nav
     desktop = page.text.split('id="leftNav"', 1)[1].split("</nav>", 1)[0]
     assert desktop.index(">Главная</span>") < desktop.index(chat_href)
     assert desktop.index(chat_href) < desktop.index(">Создать</span>")
