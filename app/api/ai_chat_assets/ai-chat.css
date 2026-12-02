@@ -2235,6 +2235,7 @@ textarea {
     padding:8px; background:var(--s-surface); border:1px solid var(--s-line-2);
     border-radius:14px; box-shadow:var(--sh-pop);
   }
+  .ai-nav-more-group strong { display:block; padding:8px 12px 4px; font-size:12px; color:var(--s-text-2); }
   .ai-nav-more-links a { display:flex; align-items:center; min-height:44px; padding:8px 12px;
     border-radius:8px; color:var(--s-text); text-decoration:none; }
   .ai-scroll-bottom { bottom:calc(206px + env(safe-area-inset-bottom,0px)); }

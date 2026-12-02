@@ -53,10 +53,11 @@ from app.core.config import Settings, get_settings
 from app.db.session import get_db
 from app.llm.model_catalog import ai_chat_catalog
 from app.models.domain import Product
+from app.api.studio_mobile_nav import STUDIO_MOBILE_GROUPS
 from app.voice.dictionary import SLUG as VOICE_PROJECT_SLUG
 
 ASSETS = Path(__file__).parent / "ai_chat_assets"
-ASSET_VERSION = "12"
+ASSET_VERSION = "13"
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
 
@@ -200,20 +201,37 @@ def _chat_mobile_nav(product_id: UUID | None) -> str:
     items = item("home", "Главная" if product_id else "Компании", base) + item("chat", "ИИ-чат", chat)
     if product_id:
         items += item("create", "Создать", base + "/create") + item("work", "Задания", base + "/work")
-        extras = [("Календарь", base + "/calendar"), ("SEO-завод", base + "/seo"),
-                  ("Контент-план", base + "/plan"), ("Библиотека", base + "/materials"),
-                  ("Каналы и публикации", base + "/channels"), ("Кампании", base + "/campaigns"),
-                  ("Согласование", base + "/review"), ("Результаты", base + "/analytics"),
-                  ("Комментарии", base + "/comments"), ("Профиль компании", base + "/profile"),
-                  ("Аккаунты", base + "/accounts"), ("Бизнес-разведка", f"/intelligence?product_id={product_id}"),
-                  ("ИИ-команда", "/studio/team"), ("Настройка агентов", "/studio/tune"),
-                  ("Все компании", "/studio?choose=1")]
+        destinations = {
+            "calendar": ("Календарь", base + "/calendar"),
+            "seo": ("SEO-завод", base + "/seo"),
+            "plan": ("Контент-план", base + "/plan"),
+            "materials": ("Библиотека", base + "/materials"),
+            "review": ("Согласование", base + "/review"),
+            "channels": ("Каналы и публикации", base + "/channels"),
+            "campaigns": ("Кампании", base + "/campaigns"),
+            "comments": ("Комментарии", base + "/comments"),
+            "analytics": ("Результаты", base + "/analytics"),
+            "intelligence": ("Бизнес-разведка", f"/intelligence?product_id={product_id}"),
+            "team": ("ИИ-команда", "/studio/team"),
+            "tune": ("Настройка агентов", "/studio/tune"),
+            "speed": ("Скорость ИИ-моделей", base + "/speed"),
+            "profile": ("Профиль компании", base + "/profile"),
+            "brand": ("Фирменный стиль", base + "/brand-kit"),
+            "accounts": ("Аккаунты", base + "/accounts"),
+            "switch": ("Все компании", "/studio?choose=1"),
+            "servgo": ("В админку ServGo", "https://servgo.ru/admin"),
+        }
+        groups = ((title, [destinations[key] for key in keys if key in destinations])
+                  for title, keys in STUDIO_MOBILE_GROUPS)
     else:
         items += item("team", "ИИ-команда", "/studio/team")
-        extras = [("Все компании", "/studio?choose=1")]
-    extras.append(("В админку ServGo", "https://servgo.ru/admin"))
-    links = "".join(f'<a href="{html.escape(href, quote=True)}">{html.escape(label)}</a>'
-                    for label, href in extras)
+        groups = ((None, [("Все компании", "/studio?choose=1"), ("В админку ServGo", "https://servgo.ru/admin")]),)
+    links = ""
+    for title, section_links in groups:
+        rows = "".join(f'<a href="{html.escape(href, quote=True)}">{html.escape(label)}</a>'
+                       for label, href in section_links)
+        links += (f'<section class="ai-nav-more-group"><strong>{html.escape(title)}</strong>{rows}</section>'
+                  if title else rows)
     return ('<nav class="ai-mobile-nav" aria-label="Быстрая навигация">' + items
             + '<details id="ai-nav-more"><summary>' + icon("more") + '<span>Ещё</span></summary>'
             + '<div class="ai-nav-more-links">' + links + '</div></details></nav>')

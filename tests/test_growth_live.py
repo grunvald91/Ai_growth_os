@@ -64,6 +64,29 @@ def test_switch_both_ways_preserves_query_and_real_forms(live):
 
 
 
+def test_studio_and_chat_share_mobile_menu_order_without_owner_mail(live):
+    from app.api.growth_v4 import Document
+
+    client, _, product = live
+    base = f"/studio/products/{product.id}"
+    studio = Document(client.get(base + "/work?design=v4").text)
+    chat = Document(client.get(f"/studio/chat?product_id={product.id}").text)
+    menus = [
+        Document(studio.outer(studio.find(cls="v4-more"))),
+        Document(chat.outer(chat.find(cls="ai-nav-more-links"))),
+    ]
+    hrefs = []
+    for menu in menus:
+        links = sorted((element for element in menu.elements if element[0] == "a"), key=lambda el: el[2])
+        company_links = [element[1]["href"] for element in links if element[1].get("href", "").startswith(base)]
+        hrefs.append(company_links)
+    assert hrefs[0] == hrefs[1]
+    assert f"{base}/brand-kit" in hrefs[0]
+    assert f"{base}/speed" in hrefs[0]
+    assert '/workspace/mail' not in menus[1].source
+    assert 'placeholder="Найти задание"' in studio.source
+
+
 def test_daily_drawer_and_compact_navigation_use_v4_real_routes(live):
     client, _, product = live
     base = f"/studio/products/{product.id}"
