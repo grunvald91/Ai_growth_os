@@ -502,7 +502,7 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
                     Artifact.content.like(f'%"mode": "{kind}"%'),
                     Artifact.content.like(f'%"mode":"{kind}"%'),
                 ),
-            ))
+            ).correlate(Task))
             base.append(Task.assigned_agent == "content_factory")
             if kind == "post":
                 base.append(or_(req_mode, Task.title.ilike("POST:%")))
