@@ -235,7 +235,7 @@ try{
       await page.keyboard.press("Escape");
       assert.equal(await page.locator(".sg-task-filters").getAttribute("open"),null);
       assert.equal(await filterToggle.evaluate(el=>el===document.activeElement),true);
-      assert.ok(Math.abs((await page.locator(".sg-work-list .sg-work-item").boundingBox()).y-layout.firstRow.y)<=2,
+      assert.ok(Math.abs((await page.locator(".sg-work-list .sg-work-item").first().boundingBox()).y-layout.firstRow.y)<=2,
         "filter disclosure moved task rows");
       assert.equal(await page.locator("[data-sg-task-peek]").count(),0,"compact rows have a single action");
       if(width>1080){
