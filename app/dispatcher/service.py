@@ -31,7 +31,7 @@ from app.dispatcher.policy import Cost, Verdict, verdict
 from app.dispatcher.readers import snapshot
 from app.dispatcher.seo_articles import SEO_CONFIRM_ACTIONS, recent_seo_choices, seo_recovery_chip
 from app.dispatcher.registry import CAPABILITIES
-from app.dispatcher.admin_surface import BOOKING_CAPABILITIES, booking_model_context, booking_user_message, restrict_decision, scoped_blocks
+from app.dispatcher.admin_surface import BOOKING_CAPABILITIES, booking_model_context, booking_user_message, restrict_decision, scoped_blocks, ScheduleDecision
 from app.llm.costing import usage_cost_details
 from app.llm.lenient import relax
 from app.llm.schemas import LLMMessage, LLMRequest
@@ -47,6 +47,7 @@ _logger = logging.getLogger(__name__)
 DECISION_TIMEOUT_SECONDS = 45
 # Static output schema, copied per request so a provider cannot mutate the template.
 _DECISION_SCHEMA = DispatcherDecision.model_json_schema()
+_SCHEDULE_DECISION_SCHEMA = ScheduleDecision.model_json_schema()
 # The model sees only the latest messages of the thread (owner's decision, 22.10.2026); the whole
 # thread stays stored and visible on the page.
 HISTORY_FOR_MODEL = 20
@@ -328,21 +329,27 @@ async def ask_model(db: Session, llm: LLMService, settings, ctx: Context, histor
                     "specialist_catalog": specialist_catalog()}, text)))],
             model=(settings.dispatcher_llm_model if settings.llm_provider == "xai" else settings.llm_model),
             max_tokens=900,
-            response_schema=deepcopy(_DECISION_SCHEMA),
+            response_schema=deepcopy(_SCHEDULE_DECISION_SCHEMA if surface_context is not None else _DECISION_SCHEMA),
             metadata={"team_role": "dispatcher", "task_type": "dispatcher", "reasoning_effort": "low"},
         )
         reply = await asyncio.wait_for(llm.generate(request, on_observed=observed), timeout=min(12, DECISION_TIMEOUT_SECONDS) if recovery else DECISION_TIMEOUT_SECONDS)
         data = json.loads(reply.content)
         if isinstance(data, str):
             data = json.loads(data)
-        return DispatcherDecision.model_validate(relax(DispatcherDecision, data)), (seen[-1] if seen else reply.model)
+        decision = (ScheduleDecision.model_validate(data).dispatcher_decision() if surface_context is not None
+                    else DispatcherDecision.model_validate(relax(DispatcherDecision, data)))
+        return decision, (seen[-1] if seen else reply.model)
     except (asyncio.TimeoutError, ValueError, ValidationError, TypeError):
         db.rollback()
-        _logger.warning("dispatcher_decision_failed", exc_info=True)
+        _logger.warning("dispatcher_decision_failed surface=%s model=%s",
+                        "admin_schedule" if ctx.admin_schedule is not None else "studio",
+                        seen[-1] if seen else settings.dispatcher_llm_model, exc_info=True)
         return None, (seen[-1] if seen else None)
     except Exception:  # A provider outage must never break the page; the owner still gets chips and links.
         db.rollback()
-        _logger.warning("dispatcher_provider_failed", exc_info=True)
+        _logger.warning("dispatcher_provider_failed surface=%s model=%s",
+                        "admin_schedule" if ctx.admin_schedule is not None else "studio",
+                        seen[-1] if seen else settings.dispatcher_llm_model, exc_info=True)
         return None, (seen[-1] if seen else None)
 
 
