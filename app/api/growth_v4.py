@@ -519,7 +519,7 @@ def render_v4(page, request, pid, switch):
             '<div class="rail-head"><h2>Задание</h2><span>Быстрый просмотр</span></div>'
             '<section class="sg-work-preview" data-sg-work-preview aria-label="Быстрый просмотр задания">'
             '<p class="sg-work-preview-hint" data-sg-preview-hint>'
-            'Нажмите «Просмотр» в карточке, чтобы увидеть её подробности здесь.</p>'
+            'Выберите задание в списке — здесь появятся результат и ход выполнения.</p>'
             '<span class="sg-work-preview-announcement" data-sg-preview-announcement '
             'role="status" aria-live="polite" aria-atomic="true"></span>'
             '<div class="sg-work-preview-detail" id="sgWorkPreviewDetail" data-sg-preview-detail hidden>'
@@ -528,6 +528,7 @@ def render_v4(page, request, pid, switch):
             '<span class="sg-work-preview-status" data-sg-preview-status></span>'
             '<p data-sg-preview-summary></p>'
             '<p class="sg-work-preview-date" data-sg-preview-date></p>'
+            '<div class="sg-work-preview-extra" aria-live="polite" hidden></div>'
             f'<a class="btn blue" data-sg-preview-link href="{base}/work">'
             'Открыть задание</a></div></section>'
         )
