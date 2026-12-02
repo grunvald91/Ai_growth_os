@@ -147,6 +147,46 @@ def main() -> None:
                 if width in (320,390,861,1440):
                     page.screenshot(path=str(CAPTURES/f"ai-chat-header-{width}-{mode}.png"),
                                     animations="disabled")
+        # Installed Android-like viewport, actual layout and real viewport
+        # controller with a controlled occlusion fixture; no real OS keyboard.
+        native = browser.new_context(viewport={"width":360,"height":780}, is_mobile=True, has_touch=True)
+        native.add_init_script("""() => {
+          const match=window.matchMedia.bind(window);
+          window.matchMedia=q=>q==="(display-mode: standalone)"?{matches:true}:match(q);
+          const vv=new EventTarget();
+          Object.assign(vv,{height:780,offsetTop:0,scale:1});
+          Object.defineProperty(window,"visualViewport",{value:vv});
+          window.testViewport=vv;
+        }""")
+        phone=native.new_page()
+        # Navigate so the init script runs, then serve the actual template.
+        phone.route("https://servgo.test/studio/chat",lambda route:route.fulfill(status=200,content_type="text/html; charset=utf-8",body=html))
+        phone.goto("https://servgo.test/studio/chat")
+        phone.evaluate("""() => {
+          document.documentElement.dataset.pwaMode="installed";
+          document.documentElement.dataset.sgKeyboard="open";
+        }""")
+        js=(ROOT / "app/api/ai_chat_assets/ai-chat.js").read_text(encoding="utf-8")
+        viewport=js.split("  function setupNativeViewport() {",1)[1].split("  async function init()",1)[0]
+        phone.evaluate("""body=>{ const el={app:document.getElementById("app")}; eval("function setupNativeViewport(){"+body+"; setupNativeViewport();"); }""",viewport)
+        nav=phone.locator(".ai-mobile-nav")
+        assert nav.is_visible()
+        assert nav.bounding_box()["y"]+nav.bounding_box()["height"]<=781
+        assert phone.locator(".ai-composer-shell").bounding_box()["y"]+phone.locator(".ai-composer-shell").bounding_box()["height"]<=nav.bounding_box()["y"]+1
+        phone.locator("#ai-nav-more summary").click()
+        assert phone.get_by_role("link",name="Установка и обновления").last.is_visible()
+        phone.locator("#ai-nav-more summary").click()
+        phone.locator("#composer-input").focus()
+        phone.evaluate("testViewport.height=460;testViewport.dispatchEvent(new Event('resize'))")
+        phone.wait_for_function("document.getElementById('app').classList.contains('is-keyboard-open')")
+        assert not nav.is_visible()
+        assert phone.locator(".ai-main").bounding_box()["height"]<=461
+        phone.evaluate("testViewport.height=780;testViewport.dispatchEvent(new Event('resize'))")
+        phone.wait_for_function("!document.getElementById('app').classList.contains('is-keyboard-open')")
+        assert nav.is_visible()
+        phone.locator("#composer-input").blur()
+        phone.screenshot(path=str(CAPTURES/"ai-chat-installed-360.png"),animations="disabled")
+        native.close()
         browser.close()
     print("PASS standalone AI Chat: floating translucent controls and scroll-under on "
           "8 phone/tablet/desktop widths, both themes; no horizontal overflow")
