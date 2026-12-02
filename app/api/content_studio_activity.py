@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from urllib.parse import urlencode
 import hashlib
 
-from sqlalchemy import case, exists, func, or_, select
+from sqlalchemy import and_, case, exists, func, literal, or_, select, true
 from sqlalchemy.orm import Session, defer, load_only
 
 from app.models.domain import AgentRun, Artifact, ArtifactStatus, Task, TaskStatus
@@ -502,7 +502,7 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
                     Artifact.content.like(f'%"mode": "{kind}"%'),
                     Artifact.content.like(f'%"mode":"{kind}"%'),
                 ),
-            ))
+            ).correlate(Task))
             base.append(Task.assigned_agent == "content_factory")
             if kind == "post":
                 base.append(or_(req_mode, Task.title.ilike("POST:%")))
@@ -511,6 +511,7 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
                 # SEO-factory planning job. It belongs in the article filter.
                 base.append(or_(req_mode, Task.title.ilike("ARTICLE:%"),
                                 Task.title.like("SEO-ARTICLE:%")))
+    search_ids = None
     if q:
         # SQLite lower()/ILIKE is ASCII-only; use our deterministic
         # sg_casefold() on SQLite so mixed-case Russian searches work.
@@ -525,27 +526,30 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
                 return func.sg_casefold(column).like(pattern, escape="\\")
             return column.ilike(pattern, escape="\\")
 
-        # Materialize tenant-scoped matching task IDs once per search.
-        # A correlated EXISTS would scan each task's JSON artifacts repeatedly
-        # while calculating status counters and then fetching the page.
-        # IN (SELECT ...) retains historical full-text search semantics and
-        # lets PostgreSQL/SQLite build a single semi-join over matching artifacts.
-        request_match = Task.id.in_(select(Artifact.task_id).where(
+        # Do not put an artifact IN-subquery beneath an OR on tasks: when
+        # PostgreSQL cannot use a hashed subplan it may repeatedly scan the
+        # same artifact relation. Use independent set-producing branches and
+        # a relational join instead. UNION deduplicates tasks matching both
+        # branches or multiple historical request artifacts.
+        task_matches = select(Task.id.label("task_id")).where(
+            *base, or_(text_matches(Task.title), text_matches(Task.description)),
+        )
+        artifact_matches = select(Artifact.task_id.label("task_id")).join(
+            Task, Task.id == Artifact.task_id,
+        ).where(
+            *base,
             Artifact.product_id == product_id,
             Artifact.task_id.is_not(None),
-            # Planning and business-review tasks carry user topics in their
-            # own artifacts, not in content/creative/edit requests.
             Artifact.kind.in_((
                 "content_request", "creative_request", "edit_request",
                 "seo_factory_request", "business_review",
             )),
             text_matches(Artifact.content),
-        ))
-        base.append(or_(
-            text_matches(Task.title),
-            text_matches(Task.description),
-            request_match,
-        ))
+        )
+        search_ids = task_matches.union(artifact_matches).cte("work_search_ids")
+        if not sqlite_search and db.get_bind().dialect.name == "postgresql":
+            # Fence the two independent scans from repeated outer evaluation.
+            search_ids = search_ids.prefix_with("MATERIALIZED", dialect="postgresql")
     # The latest draft editorial plan is a real user decision even when the
     # Artifact status field is not awaiting_approval.
     plan_candidates = list(db.scalars(select(Artifact).where(
@@ -581,32 +585,71 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
         "problems": Task.status.in_((TaskStatus.FAILED, TaskStatus.CANCELLED)),
     }
     # One aggregate scan instead of five separate count queries per page/poll.
-    totals = db.execute(select(
-        func.count(Task.id),
-        func.sum(case((active, 1), else_=0)),
-        func.sum(case((attention, 1), else_=0)),
-        func.sum(case((Task.status == TaskStatus.COMPLETED, 1), else_=0)),
+    count_keys = ("all", "active", "approval", "ready", "problems")
+    totals_stmt = select(
+        func.count(Task.id).label("all_count"),
+        func.sum(case((active, 1), else_=0)).label("active_count"),
+        func.sum(case((attention, 1), else_=0)).label("approval_count"),
+        func.sum(case((Task.status == TaskStatus.COMPLETED, 1), else_=0)).label("ready_count"),
         func.sum(case((Task.status.in_((TaskStatus.FAILED, TaskStatus.CANCELLED)), 1),
-                      else_=0)),
-    ).where(*base)).one()
-    counts = dict(zip(("all", "active", "approval", "ready", "problems"),
-                      (int(value or 0) for value in totals)))
+                      else_=0)).label("problems_count"),
+    ).select_from(Task)
+    priority = case(
+        (attention, 0), (active, 1),
+        (Task.status == TaskStatus.CANCELLED, 2),
+        else_=3,
+    ) if tab == "all" else literal(0)
+    predicates_for_tab = (predicates[tab],) if predicates[tab] is not None else ()
+    ordering = (priority, Task.created_at.desc(), Task.id.desc()) if tab == "all" else (
+        Task.created_at.desc(), Task.id.desc(),
+    )
+    if search_ids is not None:
+        # Keep the text search, counters and bounded page in one SQL statement.
+        # PostgreSQL materializes matching IDs once, even for a successful
+        # search. The aggregate also supplies the clamped last-page offset.
+        # LEFT JOIN preserves the exact counters when the chosen tab is empty.
+        counts_cte = totals_stmt.join(
+            search_ids, search_ids.c.task_id == Task.id,
+        ).where(Task.product_id == product_id).cte("work_search_counts")
+        selected_count = counts_cte.c[tab + "_count"]
+        requested_offset = (page - 1) * page_size
+        page_offset = select(case(
+            (selected_count > requested_offset, requested_offset),
+            (selected_count > 0,
+             (selected_count - 1) - (selected_count - 1) % page_size),
+            else_=0,
+        )).scalar_subquery()
+        page_ids = select(
+            Task.id.label("task_id"),
+            Task.created_at.label("created_at"),
+            priority.label("priority"),
+        ).select_from(Task).join(
+            search_ids, search_ids.c.task_id == Task.id,
+        ).where(
+            Task.product_id == product_id, *predicates_for_tab,
+        ).order_by(*ordering).limit(page_size).offset(page_offset).cte("work_search_page")
+        rows = db.execute(select(
+            *counts_cte.c, Task,
+        ).select_from(counts_cte).outerjoin(
+            page_ids, true(),
+        ).outerjoin(Task, and_(
+            Task.id == page_ids.c.task_id, Task.product_id == product_id,
+        )).order_by(
+            page_ids.c.priority, page_ids.c.created_at.desc(), page_ids.c.task_id.desc(),
+        )).all()
+        totals = rows[0][:len(count_keys)]
+        tasks = [row[len(count_keys)] for row in rows if row[len(count_keys)] is not None]
+    else:
+        totals = db.execute(totals_stmt.where(*base)).one()
+    counts = dict(zip(count_keys, (int(value or 0) for value in totals)))
     total = counts[tab]
     max_page = max(1, (total + page_size - 1) // page_size)
     page = min(page, max_page)
-    stmt = select(Task).where(
-        *base, *((predicates[tab],) if predicates[tab] is not None else ()),
-    )
-    if tab == "all":
-        priority = case(
-            (attention, 0), (active, 1),
-            (Task.status == TaskStatus.CANCELLED, 2),
-            else_=3,
-        )
-        stmt = stmt.order_by(priority, Task.created_at.desc(), Task.id.desc())
-    else:
-        stmt = stmt.order_by(Task.created_at.desc(), Task.id.desc())
-    tasks = list(db.scalars(stmt.limit(page_size).offset((page - 1) * page_size)))
+    if search_ids is None:
+        # No reason to query/hydrate a page when its aggregate is zero.
+        tasks = list(db.scalars(select(Task).where(
+            *base, *predicates_for_tab,
+        ).order_by(*ordering).limit(page_size).offset((page - 1) * page_size))) if total else []
     return {
         "items": _work_items_for_tasks(db, product_id, tasks),
         "total": total, "counts": counts, "page": page,
