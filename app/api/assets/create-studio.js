@@ -10,7 +10,6 @@
   const platformRow=document.getElementById('sg-create-platform-row');
   const countRow=document.getElementById('sg-create-count-row');
   const modelRow=document.getElementById('sg-create-model-row');
-  const vkImageSlot=document.getElementById('sg-create-vk-image-slot');
   const vkRatioRow=document.getElementById('sg-create-vk-ratio-row');
   const vkReviewTip=document.getElementById('sg-create-vk-review-tip');
   const vkImageRadios=screen.querySelectorAll('[name="vk_image_enabled"]');
@@ -18,27 +17,12 @@
   const vkModelChoiceRow=document.getElementById('sg-create-vk-model-choice-row');
   const summary=document.getElementById('sg-create-review-summary');
   const formatOptions=document.getElementById('sg-create-format-options');
-  const formatOptionsSlot=document.getElementById('sg-create-format-options-slot');
   const videoSettings=document.getElementById('sg-create-video-settings');
-  const extrasSlot=document.getElementById('sg-create-extra-settings-slot');
   const advanced=document.getElementById('sg-create-advanced');
   const videoAdvanced=document.getElementById('sg-create-video-advanced');
-  // The image generation/critic cost note must accompany the visible VK option.
-  if(vkImageSlot && vkReviewTip)vkImageSlot.appendChild(vkReviewTip);
   const aspectRow=document.getElementById('sg-create-aspect-row');
   const storyRatio=document.getElementById('sg-create-story-ratio');
-  // All format-affecting controls precede the topic and submit button on
-  // narrow screens. Optional wishes stay in the same form, before submit.
-  if(formatOptionsSlot){
-    [videoSettings,countRow,modelRow,aspectRow,vkRatioRow,storyRatio].forEach(row=>{
-      if(row)formatOptionsSlot.appendChild(row);
-    });
-  }
-  if(extrasSlot && advanced)extrasSlot.appendChild(advanced);
-  if(extrasSlot && videoAdvanced)extrasSlot.appendChild(videoAdvanced);
-  // The destination platform belongs next to the selected format, not in advanced settings.
-  const platformSlot=document.getElementById('sg-create-platform-slot');
-  if(platformSlot && platformRow)platformSlot.appendChild(platformRow);
+  // The server already rendered every field in its final location.
   const aspect=document.getElementById('sg-create-aspect');
   const channels={
     post:[['telegram','Telegram'],['vk','ВКонтакте'],['dzen','Дзен'],['vc_ru','vc.ru'],['tenchat','TenChat']],
@@ -56,10 +40,6 @@
     if(topicRequest)topicRequest.abort();
     topicRequest=null;
   }
-  const suggestRow=screen.querySelector('.sg-create-suggest-row');
-  // Both controls and their help now live next to the editor in source order.
-  // Suggestions are inserted in the same place so Tab order matches layout.
-  if(suggestRow && topics)suggestRow.after(topics);
   const base=root.getAttribute('data-api').replace(/\/dispatch$/, '');
   const platformStatus=document.getElementById('sg-create-platform-status');
   let savedConnections=null;
@@ -225,8 +205,8 @@
   screen.querySelectorAll('[data-sg-format]').forEach(button=>{
     button.addEventListener('click',()=>chooseFormat(button.dataset.sgFormat));
   });
-  // Make the normal path immediately understandable without a preliminary click.
-  chooseFormat('post');
+  // The default post is already fully rendered on the server.
+  syncVkImage();
   screen.querySelector('[data-sg-suggest]').addEventListener('click',async()=>{
     cancelTopicRequest();
     const controller=new AbortController();
