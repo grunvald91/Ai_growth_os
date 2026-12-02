@@ -1696,7 +1696,7 @@ body[data-growth-design="v4"] .topbar :is(
 /* Preserve the original first-content baseline while allowing scrolling behind
    the overlay. This padding belongs to the page, not the topbar. */
 body[data-growth-design="v4"] .workspace > #main { padding-top: 104px !important; }
-body.home-empty[data-growth-design="v4"] .workspace > #main { min-height: calc(100dvh - 1px); }
+body.home-page.home-empty[data-growth-design="v4"] .workspace > #main { min-height: calc(100dvh - 1px); }
 @media(max-width:1260px) and (min-width:781px) {
   body[data-growth-design="v4"] .workspace > #main { padding-top: 99px !important; }
 }
@@ -1738,6 +1738,7 @@ body.home-page:not(.home-empty)[data-growth-design="v4"] .dp-home.has-feed .dp-f
 }
 body[data-growth-design="v4"]:has(.sg-create-screen) .workspace > #main {
   box-sizing:border-box;
+  min-height:0 !important;
   height:calc(100dvh - 1px) !important;
   margin-top:0 !important;
   padding-top:0 !important;
