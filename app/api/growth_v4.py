@@ -96,7 +96,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
     ]
     tool_rows = ''.join(
         f'<div class="sg-create-tool"><a href="{html.escape(href, quote=True)}">{html.escape(label)}</a>'
-        f'<button type="button" class="sg-create-info" data-sg-info="{html.escape(label)}" '
+        f'<button type="button" class="sg-create-info" aria-controls="sg-create-info-panel" aria-expanded="false" data-sg-info="{html.escape(label)}" '
         f'data-sg-description="{html.escape(description,quote=True)}" '
         f'aria-label="Об инструменте {html.escape(label)}">i</button></div>'
         for label, href, description in tools
@@ -116,6 +116,11 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
               <option value="30">30 секунд · 3 сцены</option><option value="60">60 секунд · 6 сцен</option>
             </select>
           </label>
+          </div>
+        </details>
+          <details class="sg-create-advanced" id="sg-create-video-advanced" hidden>
+            <summary>Дополнительные настройки видео</summary>
+            <div class="sg-create-video-advanced-fields">
           <label class="sg-create-setting"><span>Модель рисунков</span>
             <select id="sg-create-video-image" form="dp-form">
               <option value="gemini-3.1-flash-image">Gemini 3.1 Flash Image · ClaudeHub</option>
@@ -131,13 +136,13 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
               <option value="configured">Модель и голос из настроек сервера</option>
             </select>
           </label>
-          <details class="sg-create-advanced">
-            <summary>Дополнительные настройки видео</summary>
+
             <label class="sg-create-setting"><span>Проверка рисунков</span>
               <select id="sg-create-video-review"><option value="off">Без критика</option><option value="once">Один проход критика</option></select>
             </label>
-            <label class="sg-create-setting"><span><input type="checkbox" id="sg-create-video-science" value="scientific"> Научное подтверждение</span>
-              <small>По желанию: поиск источников и проверка фактов</small>
+            <label class="sg-create-setting sg-create-toggle">
+              <span class="sg-create-toggle-copy"><span>Научное подтверждение</span><small>Поиск источников и проверка фактов</small></span>
+              <input type="checkbox" role="switch" id="sg-create-video-science" value="scientific">
             </label>
             <label class="sg-create-setting"><span>Лимит API-вызовов</span>
               <select id="sg-create-video-budget"><option value="auto">Минимальный</option><option value="robust">До 5 дополнительных</option><option value="19">19</option><option value="25">25</option><option value="34">34</option><option value="45">45</option></select>
@@ -146,9 +151,8 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
             <label class="sg-create-setting"><span>Готовый сценарий</span><textarea id="sg-create-video-script" maxlength="12000" rows="3"></textarea></label>
             <label class="sg-create-setting"><span>Дополнительная информация</span><textarea id="sg-create-video-notes" maxlength="6000" rows="2"></textarea></label>
             <label class="sg-create-setting"><span>Материалы для проверки фактов</span><textarea id="sg-create-video-references" maxlength="6000" rows="2"></textarea></label>
+            </div>
           </details>
-          </div>
-        </details>
         <label class="sg-create-setting" id="sg-create-count-row" hidden>
           <span>Количество экранов Stories</span>
           <select id="sg-create-count" name="frame_count" form="dp-form" aria-label="Количество экранов">
@@ -207,7 +211,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
           <h1>Создать материал</h1>
           <p>Выберите формат, площадку и тему. Подготовку и проверку выполнит ИИ-команда.</p>
           <div class="sg-create-intro-links">
-            <button type="button" data-sg-about>Как это работает <span aria-hidden="true">ⓘ</span></button>
+            <button type="button" data-sg-about aria-controls="sg-create-info-panel" aria-expanded="false">Как это работает <span aria-hidden="true">ⓘ</span></button>
           </div>
         </header>
         <div class="sg-create-info-panel" id="sg-create-info-panel" role="note" hidden></div>
@@ -393,6 +397,12 @@ def render_v4(page, request, pid, switch):
                  ('chat','ИИ-чат','/studio/chat','message'),
                  ('team','ИИ-команда','/studio/team','user')]
 
+    # Keep the existing scoped AI Chat link near the top of desktop navigation.
+    chat = next((row for row in links if row[0] == 'chat'), None)
+    if chat is not None:
+        links = [row for row in links if row[0] != 'chat']
+        links.insert(1, chat)
+
     # The Mail workspace is platform-owner-only, not a tenant permission.
     # The canonical ServGo API verifies the browser's bearer before showing it.
     links.append(('mail', 'Почта', '/workspace/mail', 'mail'))
@@ -568,16 +578,13 @@ def render_v4(page, request, pid, switch):
         '<head><meta name="theme-color" content="#ffffff">'
         '<script src="/studio/assets/servgo-air-theme.js?v=1"></script>'
     ), 1)
-    nav = ''.join(link(r,True) for r in links[:3])
-    if pid:
-        calendar = next((r for r in links if r[0] == 'calendar'), None)
-        if calendar:
-            nav += link(calendar, True)
     by_key = {r[0]: r for r in links}
+    primary_keys = ('home', 'chat', 'create', 'work') if pid else ('companies', 'chat', 'team')
+    nav = ''.join(link(by_key[key], True) for key in primary_keys if key in by_key)
     more_groups = [
-        ('Контент и продвижение', ('seo','plan','materials','channels','campaigns','mail','comments')),
+        ('Контент и продвижение', ('calendar','seo','plan','materials','channels','campaigns','mail','comments')),
         ('Аналитика и исследования', ('analytics','intelligence')),
-        ('ИИ-инструменты', ('chat','team','tune','speed')),
+        ('ИИ-инструменты', ('team','tune','speed')),
         ('Компания и управление', ('profile','accounts','servgo','logout')),
     ]
     more_html = ''.join(
@@ -640,7 +647,7 @@ def render_v4(page, request, pid, switch):
     if home:
         extras = re.sub(r'(/studio/assets/dispatcher\.js\?v=)[^"&]+', r'\g<1>ui-sdk-review-20261128-r2', extras)
     if pid and current == base+'/create':
-        extras += '<script src="/studio/assets/create-studio.js?v=video-dynamic-forms-20261125"></script>'
+        extras += '<script src="/studio/assets/create-studio.js?v=create-workspace-ux-20261202"></script>'
         extras += '<script src="/studio/assets/dispatcher.js?v=ui-sdk-review-20261128-r2"></script>'
     if pid and (home or current == base+'/create'):
         if '/studio/assets/resource-widgets.js' not in extras:
@@ -684,10 +691,10 @@ def render_v4(page, request, pid, switch):
     extras += '<script src="/studio/assets/servgo-organisations.js?v=3"></script>'
     extras += '<script src="/studio/assets/growth-daily.js?v=4"></script>'
     template = template.replace('</head>', (
-        '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=31-create-video-controls">'
+        '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=32-create-workspace-ux">'
         '<link rel="stylesheet" href="/studio/assets/servgo-air-tokens.css?v=1">'
         '<style>html[data-theme]{background:var(--s-bg)}</style>'
-        '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=21-system-notices">'
+        '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=22-create-workspace-ux">'
         '</head>'
     ))
     template = template.replace('</body>', extras+'<script src="/studio/assets/growth-live.js?v=14"></script></body>')

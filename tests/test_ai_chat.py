@@ -913,13 +913,23 @@ def test_chat_paid_model_access_is_server_enforced(chat_env):
     from app.ai_chat.model_access import model_access
     db, _, company, _, fake = chat_env
     for expensive in ("claude-sonnet-5-5", "anthropic/claude-opus-4-6",
-                      "openai/gpt-5", "gpt-4.1", "grok-4.7", "gemini-2.5-pro"):
+                      "openai/gpt-5", "gpt-4.1", "grok-4", "gemini-2.5-pro"):
         assert model_access(expensive).status == "paid"
         assert model_access(expensive).enabled is False
     for cheap in ("claude-haiku-5-5", "gemini-3.1-flash", "deepseek-chat"):
         assert model_access(cheap).enabled is True
     assert model_access("kimi-k3").status == "review"
-    assert model_access("gemini-3.8-flash").status == "review"
+    for cheap in ("deepseek-v4.1-flash", "claude-haiku-5-5", "minimax-m3",
+                  "kimi-2.7", "gemini-flash-3.8", "grok-4.7", "gpt-6-luna"):
+        assert model_access(cheap).enabled is True
+    for omitted in ("deepseek-v4-flash", "deepseek-v4.1-flash-1017",
+                    "gemini-3.7-flash", "gemini-3.8-flash", "glm-5.3-flash",
+                    "gpt-5.4", "grok-4.6", "minimax-m3.1-flash"):
+        assert model_access(omitted).enabled is False
+    assert model_access("gemini-3.9-flash").status == "review"
+    assert model_access("glm-5.3-flash-uncensored").enabled is False
+    assert model_access("deepseek-v4.1-flash-uncensored").enabled is False
+    assert model_access("unknown/gpt-6-luna").enabled is False
     assert model_access("claude-haiku-6").status == "review"
     assert model_access("strange/gpt-4o-mini").status == "review"
     assert model_access("unknown/another/gpt-4o-mini").enabled is False
@@ -1053,3 +1063,39 @@ def test_standalone_ai_chat_uses_shared_floating_header_design(chat_env):
         assert "padding-top:84px;" in source
         assert "padding-top:73px;" in source
         assert "scroll-padding-top:58px;" in source
+
+
+@pytest.mark.parametrize("model_id", [
+    "deepseek-v4.1-flash", "claude-haiku-5-5", "minimax-m3",
+    "kimi-2.7", "gemini-flash-3.8", "grok-4.7", "gpt-6-luna",
+])
+def test_selected_economy_model_catalog_and_chat_roundtrip(chat_env, model_id):
+    _, _, company, _, fake = chat_env
+    # Reproduce exact authenticated catalog IDs, not inferred aliases.
+    ids = ["deepseek-v4.1-flash", "claude-haiku-5-5", "minimax-m3",
+           "kimi-2.7", "gemini-flash-3.8", "grok-4.7", "gpt-6-luna",
+           "grok-4.6", "gpt-5.4", "claude-opus-4-6"]
+    app.dependency_overrides[get_catalog_transport] = lambda: httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"data": [{"id": mid} for mid in ids]})
+    )
+    with TestClient(app) as client:
+        catalog = client.get("/studio/api/ai-chat/models").json()
+        enabled = {m["id"] for m in catalog["models"]
+                   if m["available"] and m["access_enabled"] and m["supports_text"]}
+        assert enabled == set(ids[:7])
+        row = next(m for m in catalog["models"] if m["id"] == model_id)
+        if model_id in {"minimax-m3", "gemini-flash-3.8", "gpt-6-luna"}:
+            assert row["verified"] is False
+            assert row["supports_vision"] is False
+            assert row["supports_image_generation"] is False
+        conv = client.post("/studio/api/ai-chat/conversations",
+                           json={"product_id": str(company.id)})
+        assert conv.status_code == 201
+        response = client.post(
+            f"/studio/api/ai-chat/conversations/{conv.json()['id']}/messages",
+            json={"mode": "text", "content": "Привет", "model_id": model_id},
+        )
+        assert response.status_code == 201
+        events = client.get(f"/studio/api/ai-chat/requests/{response.json()['request']['id']}/events")
+        assert events.status_code == 200
+        assert fake.chat_calls[-1]["model"] == model_id

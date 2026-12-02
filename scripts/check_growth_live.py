@@ -103,7 +103,7 @@ def main():
                                          parseFloat(getComputedStyle(document.querySelector('.dp-feed')).paddingTop)>=70;
                                        if (create) return main.getBoundingClientRect().top<=3 &&
                                          pad<2 &&
-                                         parseFloat(getComputedStyle(document.querySelector('.sg-create-scroll')).paddingTop)>=70;
+                                         document.querySelector('.sg-create-scroll').getBoundingClientRect().top>=Math.max(left.bottom,right.bottom)-1;
                                        return pad>=62;
                                      })() &&
                                      surface.backgroundColor!=='rgba(0, 0, 0, 0)' &&
@@ -141,11 +141,11 @@ def main():
                                   const main=document.querySelector('#main').getBoundingClientRect();
                                   const scroll=document.querySelector('.sg-create-scroll');
                                   const first=scroll.firstElementChild?.getBoundingClientRect();
-                                  return main.top<=3 && viewport.top<15 &&
-                                    viewport.top<buttons.bottom &&
-                                    parseFloat(getComputedStyle(scroll).paddingTop)>=70 &&
-                                    (first===undefined || first.top>=buttons.bottom-1);
-                                }"""), (width,theme,'create-underlay')
+                                  const logo=document.querySelector('.topbar .crumbs').getBoundingClientRect();
+                                  const controlsBottom=Math.max(logo.bottom,buttons.bottom);
+                                  return main.top<=3 && viewport.top>=controlsBottom-1 &&
+                                    (first===undefined || first.top>=viewport.top);
+                                }"""), (width,theme,'create-clear-scroll-viewport')
                             if suffix == '':
                                 page.evaluate("""() => {
                                   document.body.classList.remove('home-empty');
@@ -388,6 +388,78 @@ def main():
                     page.locator('#sg-create-platform').select_option('telegram')
                 page.evaluate("()=>window.ServGoTheme.setPreference('light')")
                 page.set_viewport_size({'width':390,'height':844})
+                # Every format uses the same composer and responsive layout, in both themes.
+                for theme in ('light', 'dark'):
+                    page.evaluate("(theme)=>window.ServGoTheme.setPreference(theme)", theme)
+                    for width in (320, 390, 768, 1440):
+                        page.set_viewport_size({'width':width,'height':844})
+                        for kind in ('post','story','static_image','short_video','whiteboard','package'):
+                            page.locator(f'[data-sg-format="{kind}"]').click()
+                            expect(page.locator('#dp-input')).to_be_visible()
+                            expect(page.locator('#dp-send')).to_be_visible()
+                            expect(page.locator('[data-sg-format][aria-pressed="true"]')).to_have_count(1)
+                            expect(page.locator('#sg-create-video-advanced')).to_be_visible() if kind == 'whiteboard' else expect(page.locator('#sg-create-video-advanced')).to_be_hidden()
+                            assert page.evaluate("""() => {
+                              const screen=document.querySelector('.sg-create-screen');
+                              const form=document.querySelector('#dp-form');
+                              return document.documentElement.scrollWidth<=innerWidth+1 &&
+                                screen.scrollWidth<=screen.clientWidth+1 &&
+                                form.querySelectorAll('button[type="submit"]').length===1 &&
+                                document.querySelectorAll('#dp-input').length===1;
+                            }"""), (theme,width,kind)
+                            # Trial checks actual clickability without dispatching a request.
+                            page.locator('#dp-send').evaluate("e=>e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})")
+                            page.locator('#dp-send').click(trial=True)
+                            assert page.evaluate("""() => {
+                              const action=document.querySelector('#dp-send').getBoundingClientRect();
+                              const scroll=document.querySelector('.sg-create-scroll').getBoundingClientRect();
+                              return action.top>=scroll.top-1 && action.bottom<=scroll.bottom+1;
+                            }"""), (theme,width,kind,'action-fully-visible')
+                            if width in (390, 1440):
+                                page.locator('[data-sg-format="post"]').scroll_into_view_if_needed()
+                                page.screenshot(path=f'/tmp/growth-v4-create-layout-{kind}-{theme}-{width}-top.png')
+                                page.locator('#dp-send').scroll_into_view_if_needed()
+                                page.screenshot(path=f'/tmp/growth-v4-create-layout-{kind}-{theme}-{width}-action.png')
+                            if kind == 'whiteboard':
+                                advanced=page.locator('#sg-create-video-advanced')
+                                if not advanced.evaluate('e=>e.open'):
+                                    advanced.locator('summary').click()
+                                toggle=page.locator('#sg-create-video-science')
+                                expect(toggle).to_be_visible()
+                                assert toggle.evaluate("""e=>{
+                                  const box=e.getBoundingClientRect(), row=e.closest('label').getBoundingClientRect();
+                                  return box.width>=22 && box.width<=48 && box.height<=30 &&
+                                    row.height>=44 && box.right<=row.right+1;
+                                }"""), (theme,width)
+                                toggle.check()
+                                expect(toggle).to_be_checked()
+                                toggle.uncheck()
+                                if width in (390, 1440):
+                                    toggle.scroll_into_view_if_needed()
+                                    page.screenshot(path=f'/tmp/growth-v4-create-layout-{kind}-{theme}-{width}-settings.png')
+                                advanced.locator('summary').click()
+                            elif width in (390, 1440):
+                                common=page.locator('#sg-create-advanced')
+                                if not common.evaluate('e=>e.open'):
+                                    common.locator('summary').click()
+                                page.locator('#sg-create-audience').scroll_into_view_if_needed()
+                                assert page.locator('#sg-create-brief').evaluate("""e=>{
+                                  const style=getComputedStyle(e), placeholder=getComputedStyle(e,'::placeholder');
+                                  return ['left','start'].includes(style.textAlign) &&
+                                    ['left','start'].includes(placeholder.textAlign) &&
+                                    parseFloat(style.fontSize)>=16;
+                                }"""), (theme,width,kind,'brief-alignment')
+                                page.screenshot(path=f'/tmp/growth-v4-create-layout-{kind}-{theme}-{width}-settings.png')
+                                common.locator('summary').click()
+                            if kind in ('story','static_image'):
+                                expect(page.locator('#sg-create-model-row')).to_be_visible()
+                            if kind == 'story':
+                                expect(page.locator('#sg-create-count-row')).to_be_visible()
+                            if kind == 'static_image':
+                                expect(page.locator('#sg-create-aspect-row')).to_be_visible()
+                        page.locator('[data-sg-format="post"]').click()
+                page.evaluate("()=>window.ServGoTheme.setPreference('light')")
+                page.set_viewport_size({'width':390,'height':844})
                 # Format-specific controls must be next to the relevant action.
                 page.locator('#sg-create-platform').select_option('vk')
                 expect(page.locator('#sg-create-vk-image-primary')).to_be_visible()
@@ -470,6 +542,7 @@ def main():
                 grip = page.locator('#sg-create-video-grip')
                 expect(settings).to_have_attribute('open', '')
                 page.locator('#sg-create-video-length').select_option('60')
+                page.locator('#sg-create-video-advanced summary').click()
                 expect(page.locator('#sg-create-video-image')).to_have_value('gemini-3.1-flash-image')
                 page.locator('#sg-create-video-image').select_option('gpt-image-2.5-sunburst')
                 expect(grip).to_contain_text('GPT Image')
