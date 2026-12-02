@@ -455,8 +455,8 @@ def _work_items_for_tasks(db: Session, product_id: UUID, tasks: list[Task]) -> l
 
 WORK_PAGE_SIZE = 20
 WORK_PERIODS = {"all": None, "7": 7, "30": 30, "90": 90}
-WORK_STATES = {"all": "Любое", "queued": "В очереди", "running": "В работе",
-               "waiting_approval": "Нужно подтверждение", "completed": "Готово",
+WORK_STATES = {"all": "Любое", "queued": "В очереди", "running": "Выполняется",
+               "waiting_approval": "Нужно решение", "completed": "Подготовлено",
                "failed": "Ошибка", "cancelled": "Отменено"}
 WORK_TYPES = {
     "all": "Все виды", "post": "Посты", "article": "Статьи",
@@ -515,7 +515,6 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
                 # SEO-factory planning job. It belongs in the article filter.
                 base.append(or_(req_mode, Task.title.ilike("ARTICLE:%"),
                                 Task.title.like("SEO-ARTICLE:%")))
-    state_predicate = Task.status == TaskStatus(state) if state != "all" else true()
     search_ids = None
     if q:
         # SQLite lower()/ILIKE is ASCII-only; use our deterministic
@@ -577,10 +576,17 @@ def work_page(db: Session, product_id: UUID, *, tab: str = "all",
         Artifact.kind.in_(RESULT_KINDS),
         Artifact.status == ArtifactStatus.AWAITING_APPROVAL,
     ))
-    attention_parts = [Task.status.in_((TaskStatus.WAITING_APPROVAL, TaskStatus.FAILED)), pending]
+    decision_parts = [Task.status == TaskStatus.WAITING_APPROVAL, pending]
     if draft_plans:
-        attention_parts.append(Task.id.in_(draft_plans))
-    attention = or_(*attention_parts)
+        decision_parts.append(Task.id.in_(draft_plans))
+    decision = or_(*decision_parts)
+    attention = or_(Task.status == TaskStatus.FAILED, decision)
+    # "Нужно решение" includes prepared materials awaiting owner approval,
+    # not just the worker's raw waiting_approval state.
+    state_predicate = (
+        decision if state == "waiting_approval" else
+        Task.status == TaskStatus(state) if state != "all" else true()
+    )
     active = Task.status.in_((TaskStatus.QUEUED, TaskStatus.RUNNING))
     predicates = {
         "all": None,
@@ -870,7 +876,10 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
     if paged:
         visible = list(items)
     else:
-        visible = [item for item in items if (state == "all" or item["state"] == state) and (
+        visible = [item for item in items if (
+            state == "all" or item["state"] == state or
+            (state == "waiting_approval" and item.get("needs_decision"))
+        ) and (
             tab == "all" or
             (tab == "active" and item["state"] in {"queued", "running"}) or
             (tab == "approval" and (item.get("needs_decision") or item["state"] in {"waiting_approval", "failed"})) or
@@ -1019,7 +1028,8 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
         '<button class="sg-task-filter-close" type="button" aria-label="Закрыть фильтры"><span aria-hidden="true"></span></button>'
         '<h3>Фильтры</h3>'
         + filter_group("kind", "Вид задания",
-                       [(v, "Все" if v == "all" else label) for v, label in WORK_TYPES.items()], kind)
+                       [(v, {"all": "Все", "creative": "Изображения"}.get(v, label))
+                        for v, label in WORK_TYPES.items()], kind)
         + filter_group("period", "Период", (("all", "Всё время"), ("7", "7 дней"),
                        ("30", "30 дней"), ("90", "90 дней")), period)
         + filter_group("state", "Состояние", WORK_STATES.items(), state)
