@@ -655,7 +655,7 @@ JS = r"""
    });
    modal?.addEventListener('cancel',event=>{event.preventDefault();closeFilters();});
    modal?.addEventListener('close',()=>{
-     if(filters.open)finishClose();
+     if(filters.open&&!modal.open)finishClose();
    });
    backdrop?.addEventListener('click',()=>closeFilters());
    filters.addEventListener('change',event=>{
@@ -785,10 +785,23 @@ JS = r"""
  const readAll=widget.querySelector('[data-sg-read-all]');
  let ongoing=false;
  function localizeWorkTimes(root){
-   const formatter=new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'});
+   const fmt=options=>new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',...options});
+   const full=fmt({dateStyle:'short',timeStyle:'short'});
+   const day=fmt({year:'numeric',month:'numeric',day:'numeric'});
+   const hm=fmt({hour:'2-digit',minute:'2-digit'});
+   const short=fmt({day:'numeric',month:'short'});
+   const now=new Date();
    root.querySelectorAll('time[datetime]').forEach(el=>{
      const value=new Date(el.getAttribute('datetime'));
-     if(Number.isFinite(value.getTime()))el.textContent=formatter.format(value)+' МСК';
+     if(!Number.isFinite(value.getTime()))return;
+     const exact=full.format(value)+' МСК';
+     el.title=exact;
+     if(!el.closest('.sg-task-compact')){el.textContent=exact;return;}
+     const age=now.getTime()-value.getTime();
+     el.textContent=age>=0&&age<3600000?Math.max(1,Math.round(age/60000))+' мин назад':
+       day.format(value)===day.format(now)?'Сегодня, '+hm.format(value):
+       short.format(value)+', '+hm.format(value);
+     el.setAttribute('aria-label',exact);
    });
  }
  // Compact desktop rows select a read-only detail preview; native links
