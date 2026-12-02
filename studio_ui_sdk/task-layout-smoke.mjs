@@ -43,11 +43,11 @@ const taskMarkup=
   '<input id="sg-work-q" placeholder="Поиск по названию или теме" type="search"></div>'+
   '<details class="sg-task-filters"><summary aria-label="Дополнительные фильтры">☷ <span class="sg-task-filter-label">Фильтры</span></summary>'+
   '<div class="sg-task-filter-backdrop" aria-hidden="true"></div>'+
-  '<div class="sg-task-filter-panel" role="dialog" aria-label="Фильтры"><button type="button" class="sg-task-filter-close" aria-label="Закрыть фильтры"><span></span></button><h3>Фильтры</h3>'+
+  '<div class="sg-task-filter-panel" aria-label="Фильтры"><div class="sg-task-sheet-head"><button type="button" class="sg-task-filter-close" aria-label="Закрыть фильтры"><span></span></button><h3 id="sg-task-filter-title">Фильтры</h3></div><div class="sg-task-sheet-body">'+
   '<fieldset class="sg-task-filter-group"><legend>Вид задания</legend><div class="sg-task-options"><label class="sg-task-option"><input type="radio" name="kind" value="all" checked><span>Все</span></label><label class="sg-task-option"><input type="radio" name="kind" value="business"><span>Бизнес-анализ</span></label></div></fieldset>'+
   '<fieldset class="sg-task-filter-group"><legend>Период</legend><div class="sg-task-options"><label class="sg-task-option"><input type="radio" name="period" value="all" checked><span>Всё время</span></label><label class="sg-task-option"><input type="radio" name="period" value="7"><span>7 дней</span></label></div></fieldset>'+
   '<fieldset class="sg-task-filter-group"><legend>Состояние</legend><div class="sg-task-options"><label class="sg-task-option"><input type="radio" name="state" value="all" checked><span>Любое</span></label><label class="sg-task-option"><input type="radio" name="state" value="failed"><span>Ошибка</span></label></div></fieldset>'+
-  '<div class="sg-task-filter-actions"><a class="sg-task-chip-reset" href="#">Сбросить</a>'+
+  '</div><div class="sg-task-filter-actions"><a class="sg-task-chip-reset" href="#">Сбросить</a>'+
   '<button class="btn primary" type="submit">Показать</button></div></div></details></form>'+
   '<nav class="sg-work-tabs" aria-label="Фильтр заданий">'+
   '<a class="active" aria-current="page" href="#">Внимание <span class="sg-work-tab-count">9</span></a>'+
@@ -234,6 +234,8 @@ try{
       const listDocumentTop=()=>page.locator(".sg-work-list .sg-work-item").first().evaluate(el=>el.getBoundingClientRect().top+scrollY);
       const beforeFilter=await listDocumentTop();
       await filterToggle.click();
+      await page.locator("dialog.sg-task-modal[open]").waitFor();
+      await page.waitForFunction(()=>Math.abs(new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".sg-task-filter-panel")).transform).m42)<1);
       assert.equal(await page.locator(".sg-task-filters").getAttribute("open"),"");
       assert.ok(Math.abs((await listDocumentTop())-beforeFilter)<=2,
         "filter disclosure reflows task list "+theme+" "+width);
@@ -242,27 +244,40 @@ try{
       const selectedStyle=await page.locator(".sg-task-option:has(input:checked) span").first().evaluate(el=>{
         const s=getComputedStyle(el);return {color:s.color,background:s.backgroundColor};
       });
+      const hitboxes=await page.locator(".sg-task-option span").evaluateAll(nodes=>nodes.map(el=>{
+        const r=el.getBoundingClientRect(),p=getComputedStyle(el,"::before");
+        return {width:r.width-(parseFloat(p.left)||0)-(parseFloat(p.right)||0),
+          height:r.height-(parseFloat(p.top)||0)-(parseFloat(p.bottom)||0)};
+      }));
+      assert.ok(hitboxes.every(r=>r.width>=43.5&&r.height>=43.5),"44px minimum hit area "+JSON.stringify(hitboxes));
       assert.ok(contrast(selectedStyle.color,selectedStyle.background)>=4.5,
         "low contrast selected filter "+theme+" "+width);
       for(const control of [".sg-task-option:has(input[name=period]) span",".sg-task-option:has(input[name=kind]) span",".sg-task-option:has(input[name=state]) span"]){
         const r=await page.locator(control).first().boundingBox();
-        assert.ok(r && r.x>=-1 && r.x+r.width<=width+1 && r.height>=44,
-          "filter clipped or undersized "+theme+" "+width+" "+control);
+        assert.ok(r && r.x>=-1 && r.x+r.width<=width+1 && Math.abs(r.height-40)<0.6,
+          "filter clipped or larger than reference "+theme+" "+width+" "+control+" "+JSON.stringify(r));
       }
+      assert.equal(await page.locator("dialog.sg-task-modal").evaluate(el=>el.matches(":modal")),true);
+      assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).overflowY),"hidden");
+      const scrollBefore=await page.evaluate(()=>scrollY);
+      await page.mouse.move(2,2);
+      await page.mouse.wheel(0,200);
+      await page.waitForTimeout(70);
+      assert.equal(await page.evaluate(()=>scrollY),scrollBefore,"background must not scroll under modal");
       await page.locator(".sg-task-filter-close").focus();
-      await page.keyboard.press("Shift+Tab");
-      assert.equal(await page.locator(".sg-task-filter-actions button").evaluate(el=>el===document.activeElement),true);
       await page.keyboard.press("Tab");
-      assert.equal(await page.locator(".sg-task-filter-close").evaluate(el=>el===document.activeElement),true);
+      assert.equal(await page.locator("dialog.sg-task-modal").evaluate(el=>el.contains(document.activeElement)),true);
       await page.locator(".sg-task-option:has(input[value=failed]) span").click();
       assert.equal(await page.locator("input[name=state][value=failed]").isChecked(),true);
       await page.keyboard.press("Escape");
+      await page.locator("dialog.sg-task-modal").waitFor({state:"hidden"});
       assert.equal(await page.locator("input[name=state][value=all]").isChecked(),true);
       assert.equal(await page.locator(".sg-task-filters").getAttribute("open"),null);
       assert.equal(await filterToggle.evaluate(el=>el===document.activeElement),true);
       assert.ok(Math.abs((await listDocumentTop())-beforeFilter)<=2,
         "filter disclosure moved task rows "+theme+" "+width);
       assert.equal(await page.locator(".sg-task-filter-panel").isVisible(),false);
+      assert.equal(await page.locator("html.sg-task-sheet-open").count(),0,"unlock document on close");
       assert.equal(await page.locator("[data-sg-task-peek]").count(),0,"compact rows have a single action");
       if(width>1080){
         const row=page.locator(".sg-work-item").first();
@@ -280,8 +295,102 @@ try{
       }
       if(width===390){
         await filterToggle.click();
-        await page.locator(".sg-task-filter-close").click();
+        const handle=page.locator(".sg-task-filter-close");
+        await handle.waitFor();
+        await page.waitForFunction(()=>Math.abs(new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".sg-task-filter-panel")).transform).m42)<1);
+        let r=await handle.boundingBox();
+        await page.mouse.move(r.x+r.width/2,r.y+10);
+        await page.mouse.down();
+        await page.mouse.move(r.x+r.width/2,r.y+55,{steps:5});
+        const motion=await page.locator(".sg-task-filter-panel").evaluate(el=>new DOMMatrixReadOnly(getComputedStyle(el).transform).m42);
+        assert.ok(motion>=40&&motion<=50,"sheet must track pointer, got "+motion);
+        await page.waitForTimeout(140);
+        await page.mouse.up();
+        await page.waitForFunction(()=>Math.abs(new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".sg-task-filter-panel")).transform).m42)<1);
+        assert.equal(await page.locator("dialog.sg-task-modal").isVisible(),true,"slow short drag snaps back");
+        r=await handle.boundingBox();
+        await page.mouse.move(r.x+r.width/2,r.y+10);
+        await page.mouse.down();
+        await page.mouse.move(r.x+r.width/2,r.y+260,{steps:5});
+        await page.mouse.up();
+        await page.locator("dialog.sg-task-modal").waitFor({state:"hidden"});
         assert.equal(await page.locator(".sg-task-filters").getAttribute("open"),null);
+        // Exercise actual touch pointer events too, not only a mouse drag.
+        const touch=await page.context().newCDPSession(page);
+        try{
+          await touch.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:1});
+          await filterToggle.click();
+          await page.locator("dialog.sg-task-modal[open]").waitFor();
+          await page.waitForFunction(()=>Math.abs(new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".sg-task-filter-panel")).transform).m42)<1);
+          const t=await handle.boundingBox();
+          const x=Math.round(t.x+t.width/2),y=Math.round(t.y+10);
+          const send=(type,dy=0)=>touch.send("Input.dispatchTouchEvent",{type,touchPoints:type==="touchEnd"||type==="touchCancel"?[]:[{x,y:y+dy,id:1}]});
+          await send("touchStart");
+          await send("touchMove",25);
+          await send("touchMove",70);
+          await page.waitForFunction(()=>new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".sg-task-filter-panel")).transform).m42>55);
+          await send("touchCancel");
+          await page.waitForFunction(()=>Math.abs(new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".sg-task-filter-panel")).transform).m42)<1);
+          assert.equal(await page.locator("dialog.sg-task-modal").isVisible(),true,"cancelled touch must restore the drawer");
+          const sheetHeight=await page.locator(".sg-task-filter-panel").evaluate(el=>el.getBoundingClientRect().height);
+          await send("touchStart");
+          for(const dy of [25,75,150,Math.ceil(sheetHeight*.55)])await send("touchMove",dy);
+          await send("touchEnd");
+          await page.locator("dialog.sg-task-modal").waitFor({state:"hidden"});
+          assert.equal(await page.locator("html.sg-task-sheet-open").count(),0);
+          // Catch a closing drawer while it is still visible. A new drag
+          // must begin at its current position instead of its original origin.
+          await filterToggle.click();
+          await page.locator("dialog.sg-task-modal[open]").waitFor();
+          await page.waitForFunction(()=>Math.abs(new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".sg-task-filter-panel")).transform).m42)<1);
+          // Real touch drag/cancel/dismiss was exercised above. For the
+          // velocity and interruption probe use a controlled event clock,
+          // without network timing affecting the release velocity.
+          const interrupted=await page.evaluate(async()=>{
+            const h=document.querySelector(".sg-task-filter-close"),s=document.querySelector(".sg-task-filter-panel");
+            const offset=()=>new DOMMatrixReadOnly(getComputedStyle(s).transform).m42;
+            const r=h.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+10;
+            const startTime=performance.now();
+            const event=(type,id,cy,t)=>{
+              const e=new PointerEvent(type,{bubbles:true,pointerId:id,pointerType:"touch",isPrimary:true,button:0,clientX:x,clientY:cy});
+              Object.defineProperty(e,"timeStamp",{value:t});
+              return e;
+            };
+            const capture=h.setPointerCapture;
+            h.setPointerCapture=()=>{};
+            try{
+              h.dispatchEvent(event("pointerdown",998,y,startTime));
+              h.dispatchEvent(event("pointermove",998,y+30,startTime+15));
+              h.dispatchEvent(event("pointermove",998,y+65,startTime+30));
+              h.dispatchEvent(event("pointerup",998,y+65,startTime+31));
+              // Distance is below the 40% threshold. Only release velocity
+              // should start dismissal. Wait for motion beyond the finger.
+              const deadline=performance.now()+250;
+              while(offset()<95&&performance.now()<deadline)
+                await new Promise(resolve=>requestAnimationFrame(resolve));
+              const before=offset();
+              if(before<95||!s.closest("dialog").open)throw Error("short fast flick failed: "+before);
+              const cy=h.getBoundingClientRect().y+10,t=performance.now();
+              h.dispatchEvent(event("pointerdown",999,cy,t));
+              const caught=offset();
+              h.dispatchEvent(event("pointermove",999,cy-60,t+16));
+              const moved=offset();
+              h.dispatchEvent(event("pointercancel",999,cy-60,t+17));
+              return {before,caught,moved};
+            }finally{h.setPointerCapture=capture;}
+          });
+          assert.ok(Math.abs(interrupted.before-interrupted.caught)<2,"catch must not jump "+JSON.stringify(interrupted));
+          assert.ok(Math.abs(interrupted.caught-interrupted.moved-60)<2,"caught sheet must track finger");
+          await page.waitForFunction(()=>Math.abs(new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".sg-task-filter-panel")).transform).m42)<1);
+          assert.equal(await page.locator("dialog.sg-task-modal").isVisible(),true);
+          await page.emulateMedia({reducedMotion:"reduce"});
+          await page.keyboard.press("Escape");
+          await page.locator("dialog.sg-task-modal").waitFor({state:"hidden"});
+          await page.emulateMedia({reducedMotion:"no-preference"});
+        }finally{
+          await touch.send("Emulation.setTouchEmulationEnabled",{enabled:false});
+          await touch.detach();
+        }
         const row=page.locator(".sg-work-item").last();
         const originalUrl=page.url();
         await row.scrollIntoViewIfNeeded();

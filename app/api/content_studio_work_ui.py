@@ -418,8 +418,10 @@ body[data-growth-design="v4"] .sg-task-compact.sg-work-board .sg-work-tabs a.act
 @media(max-width:780px){
  .sg-task-compact .sg-task-filter-panel{position:fixed;top:auto;bottom:calc(env(safe-area-inset-bottom,0px) + 72px);left:12px;right:12px;width:auto;max-height:65vh;max-height:65dvh;overflow:auto;overscroll-behavior:contain}
 }
-@media(hover:none){
+@media(hover:none),(pointer:coarse){
  .sg-task-compact .sg-work-item:hover:not([aria-current="true"]){background:transparent}
+ .sg-work-board.sg-task-compact .btn:hover{transform:none}
+ body[data-growth-design="v4"] .sg-task-compact .sg-work-tabs a:hover:not(.active){background:transparent;color:var(--s-muted,#587085)}
 }
 
 /* Original approved HTML prototype: its search, row, and bottom-sheet
@@ -453,7 +455,7 @@ main:has(.sg-task-compact),main:has(.sg-task-compact)>.route-content{min-width:0
 .sg-work-board.sg-task-compact .sg-task-filters:not([open]) .sg-task-filter-panel{display:none}
  .sg-work-board.sg-task-compact .sg-task-filter-close{display:grid;place-items:center;width:100%;height:44px;min-height:44px;padding:0;border:0;background:transparent!important;border-radius:8px}
 .sg-work-board.sg-task-compact .sg-task-filter-close span{width:40px;height:4px;border-radius:2px;background:var(--s-line,#dde4f0)}
-html.sg-task-sheet-open{overflow:hidden;overscroll-behavior:none}
+html.sg-task-sheet-open{overflow:hidden;overscroll-behavior:none;scrollbar-gutter:stable}
 .sg-work-board.sg-task-compact .sg-task-filter-panel h3{font-size:19px;line-height:1.3;font-weight:700;margin:0 0 4px}
 .sg-work-board.sg-task-compact .sg-task-filter-group{border:0;min-width:0;margin:16px 0 0;padding:0}
 .sg-work-board.sg-task-compact .sg-task-filter-group legend{font-size:13px;font-weight:600;color:var(--s-muted,#5b6985);padding:0;margin:0 0 8px}
@@ -501,6 +503,65 @@ html[data-theme="dark"] .sg-work-board.sg-task-compact .sg-task-filter-actions .
 @media(prefers-reduced-motion:reduce){.sg-work-board.sg-task-compact .sg-work-icon-running svg{animation:none}}
 
 
+/* Tasks HTML reference: preserve visual dimensions instead of increasing
+   button size to enlarge the touch target. All selectors are route scoped. */
+.sg-work-board.sg-task-compact{ -webkit-text-size-adjust:100%;text-size-adjust:100%;font:15px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.sg-work-board.sg-task-compact .sg-work-toolbar h1{font:700 26px/1.2 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:-.025em}
+.sg-work-board.sg-task-compact .sg-work-toolbar .btn{font:600 15px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;gap:6px}
+.sg-work-board.sg-task-compact .sg-task-search-field{padding:0 12px;gap:8px}
+.sg-work-board.sg-task-compact .sg-task-search-icon{width:20px;position:relative;flex:0 0 20px}
+.sg-work-board.sg-task-compact .sg-task-search-icon::before{content:"";position:absolute;inset:0 -12px}
+.sg-work-board.sg-task-compact .sg-task-search-field input[type=search]{padding:0;letter-spacing:normal}
+.sg-work-board.sg-task-compact .sg-work-tabs{gap:clamp(8px,3vw,18px)}
+.sg-work-board.sg-task-compact .sg-work-tabs a{gap:4px;font:600 14px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:normal}
+.sg-work-board.sg-task-compact .sg-work-tabs .sg-work-tab-count{font:600 12px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.sg-work-board.sg-task-compact .sg-work-item{padding:14px 8px;column-gap:12px;row-gap:0}
+.sg-work-board.sg-task-compact .sg-work-kind,.sg-work-board.sg-task-compact .sg-work-item-foot time{font:400 12px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:normal}
+.sg-work-board.sg-task-compact .sg-work-item-main b{font:600 15px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:normal}
+.sg-work-board.sg-task-compact .sg-work-summary{font:400 13px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:normal}
+.sg-work-board.sg-task-compact .sg-work-update{position:relative;width:max-content;max-width:100%;margin:8px auto;min-height:40px;padding:0 16px;border:0;border-radius:20px;background:var(--s-accent-press,#2f6df6);color:var(--s-accent-ink,#fff);font:600 14px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.sg-work-board.sg-task-compact .sg-work-update::before{content:"";position:absolute;inset:-2px 0}
+.sg-work-board.sg-task-compact .sg-work-update[hidden]{display:none}
+.sg-work-board.sg-task-compact dialog.sg-task-modal{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;box-sizing:border-box;margin:0;padding:0;border:0;border-radius:0;background:transparent;overflow:hidden;overscroll-behavior:contain;box-shadow:none}
+.sg-work-board.sg-task-compact dialog.sg-task-modal:not([open]){display:none}
+.sg-work-board.sg-task-compact dialog.sg-task-modal[open]{display:block}
+.sg-work-board.sg-task-compact dialog.sg-task-modal::backdrop{background:transparent;overflow:hidden;overscroll-behavior:contain}
+.sg-work-board.sg-task-compact .sg-task-filter-backdrop{touch-action:none;overscroll-behavior:contain}
+.sg-work-board.sg-task-compact .sg-task-filter-panel{display:flex;flex-direction:column;max-height:85vh;max-height:85dvh;overflow:hidden;padding:0 16px calc(env(safe-area-inset-bottom,0px) + 16px);font:15px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;letter-spacing:normal;isolation:isolate}
+.sg-work-board.sg-task-compact .sg-task-sheet-head{position:relative;flex:none;padding:26px 0 4px;touch-action:pan-x}
+.sg-work-board.sg-task-compact .sg-task-filter-close{position:absolute;inset:0 0 auto;display:flex;justify-content:center;align-items:flex-start;height:44px;min-height:44px;padding:10px 0 0;touch-action:pan-x;z-index:1}
+.sg-work-board.sg-task-compact .sg-task-filter-close span{display:block;width:40px;height:4px;min-height:0;padding:0;margin:0;background:var(--s-line-2,#dde4f0)}
+.sg-work-board.sg-task-compact .sg-task-filter-panel h3{margin:0;font:700 19px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--s-text,#0e1a30);pointer-events:none}
+.sg-work-board.sg-task-compact .sg-task-sheet-body{flex:1 1 auto;min-height:0;min-width:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:0 0 4px}
+.sg-work-board.sg-task-compact .sg-task-filter-group{margin:16px 0 0;padding:0;border:0;min-width:0}
+.sg-work-board.sg-task-compact .sg-task-filter-group legend{padding:0;margin:0 0 8px;font:600 13px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:normal}
+.sg-work-board.sg-task-compact .sg-task-options{gap:8px;align-items:start}
+.sg-work-board.sg-task-compact .sg-task-option{position:relative;flex:0 0 auto;display:inline-flex;min-height:0;min-width:0;max-width:100%;margin:0;padding:0;border:0;background:transparent}
+.sg-work-board.sg-task-compact .sg-task-option span{position:relative;display:flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:44px;height:40px;min-height:40px;max-width:100%;padding:0 clamp(10px,3.3vw,14px);border:0;border-radius:12px;font:400 14px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:normal;white-space:nowrap;overflow-wrap:normal}
+.sg-work-board.sg-task-compact .sg-task-option span::before{content:"";position:absolute;inset:-2px 0}
+.sg-work-board.sg-task-compact .sg-task-option input:checked+span{font-weight:600}
+.sg-work-board.sg-task-compact .sg-task-filter-actions{flex:none;gap:8px;margin:14px 0 0}
+.sg-work-board.sg-task-compact .sg-task-filter-actions :is(.btn,.sg-task-chip-reset){box-sizing:border-box;height:44px;min-height:44px;padding:0 16px;font:600 15px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;border-radius:12px}
+.sg-work-board.sg-task-compact .sg-task-filter-actions .btn{min-width:0}
+@media(max-width:380px){
+ .sg-work-board.sg-task-compact .sg-task-options{gap:8px}
+ .sg-work-board.sg-task-compact .sg-task-option span{padding-inline:10px}
+ .sg-work-board.sg-task-compact .sg-work-tabs{gap:10px}
+ .sg-work-board.sg-task-compact .sg-work-tabs a{font-size:13px;gap:3px}
+ .sg-work-board.sg-task-compact .sg-task-filter-group{margin-top:12px}
+}
+/* Keep the four period choices in one row even with wider Android/Linux
+   fallback font metrics. At 320px they may wrap without clipping. */
+@media(min-width:360px) and (max-width:420px){
+ .sg-work-board.sg-task-compact .sg-task-option span{padding-inline:8px}
+ .sg-work-board.sg-task-compact .sg-task-filter-group:has(input[name="period"]) .sg-task-options{gap:6px}
+ .sg-work-board.sg-task-compact .sg-task-option:has(input[name="period"]) span{padding-inline:5px}
+}
+@media(max-height:600px){
+ .sg-work-board.sg-task-compact .sg-task-filter-panel{max-height:94vh;max-height:94dvh}
+ .sg-work-board.sg-task-compact .sg-task-filter-group{margin-top:10px}
+}
+
 """
 JS = r"""
 (function(){
@@ -530,73 +591,176 @@ JS = r"""
  const updateButton=workBoard?.querySelector('[data-sg-work-update]');
  const filters=workBoard?.querySelector('.sg-task-filters');
  if(filters){
+   const trigger=filters.querySelector('summary');
    const closeButton=filters.querySelector('.sg-task-filter-close');
    const tabInput=workBoard.querySelector('input[name="tab"]');
    const originalTab=tabInput?.value;
    const radios=Array.from(filters.querySelectorAll('input[type="radio"]'));
    const sheet=filters.querySelector('.sg-task-filter-panel');
+   const backdrop=filters.querySelector('.sg-task-filter-backdrop');
+   // The disclosure remains usable without JavaScript. Enhance it to a
+   // native modal in modern browsers (top layer, inert background, focus).
+   let modal=null;
+   if(sheet&&backdrop&&typeof HTMLDialogElement!=='undefined'&&typeof HTMLDialogElement.prototype.showModal==='function'){
+     modal=document.createElement('dialog');
+     modal.className='sg-task-modal';
+     modal.setAttribute('aria-labelledby','sg-task-filter-title');
+     filters.append(modal);
+     modal.append(backdrop,sheet);
+     sheet.removeAttribute('role');
+   }
+   const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+   let timer=0, frame=0, drag=null, ignoreClick=false, closing=false, sheetHeight=1;
+   const height=()=>sheetHeight;
+   function measure(){sheetHeight=Math.max(1,sheet.offsetHeight);}
+   // Cache geometry outside pointermove and animation frames.
+   const observer=typeof ResizeObserver==='function'?new ResizeObserver(measure):null;
+   observer?.observe(sheet);
+   const curve='cubic-bezier(0.32, 0.72, 0, 1)';
    function restoreFilterDraft(){
      radios.forEach(input=>{input.checked=input.defaultChecked;});
      if(tabInput)tabInput.value=originalTab;
    }
-   function closeFilters(){
-     restoreFilterDraft();
-     filters.open=false;
-     filters.querySelector('summary')?.focus({preventScroll:true});
+   function clearMotion(){
+     clearTimeout(timer);cancelAnimationFrame(frame);timer=frame=0;
    }
-   filters.addEventListener('toggle',()=>{
-     document.documentElement.classList.toggle('sg-task-sheet-open',filters.open);
-     if(!filters.open){restoreFilterDraft();sheet?.removeAttribute('aria-modal');}
-     else{sheet?.setAttribute('aria-modal','true');closeButton?.focus({preventScroll:true});}
+   function offset(){
+     const transform=getComputedStyle(sheet).transform;
+     return transform==='none'?0:new DOMMatrixReadOnly(transform).m42;
+   }
+   function move(y,duration=0){
+     if(!sheet||!backdrop)return;
+     // No transition in the track phase; update the element itself.
+     sheet.style.transition=duration?'transform '+duration+'ms '+curve:'none';
+     backdrop.style.transition=duration?'opacity '+duration+'ms '+curve:'none';
+     sheet.style.transform='translate3d(0,'+y+'px,0)';
+     backdrop.style.opacity=String(1-Math.max(0,Math.min(1,y/height())));
+   }
+   // Exact damped oscillator, in seconds and px/s. No Euler integration or
+   // layout measurement per frame, and one position drives both surfaces.
+   // Slightly underdamped on snap-back; no bounce on button-triggered motion.
+   function settle(target,velocity,onDone){
+     const start=offset();
+     clearMotion();
+     move(start);
+     if(reduce.matches){move(target);onDone?.();return;}
+     const damping=.72, frequency=27;
+     const decay=damping*frequency, wd=frequency*Math.sqrt(1-damping*damping);
+     const a=start-target, b=(velocity+decay*a)/wd;
+     const began=performance.now();
+     const tick=now=>{
+       const t=Math.max(0,(now-began)/1000);
+       const cos=Math.cos(wd*t), sin=Math.sin(wd*t);
+       const e=Math.exp(-decay*t);
+       const displacement=e*(a*cos+b*sin);
+       const speed=e*((-a*wd*sin+b*wd*cos)-decay*(a*cos+b*sin));
+       if((Math.abs(displacement)<.5&&Math.abs(speed)<8)||t>=.65){
+         frame=0;move(target);onDone?.();return;
+       }
+       move(target+displacement);
+       frame=requestAnimationFrame(tick);
+     };
+     frame=requestAnimationFrame(tick);
+   }
+   function finishClose(){
+     clearMotion();closing=false;drag=null;restoreFilterDraft();
+     if(modal?.open)modal.close();
+     filters.open=false;
+     document.documentElement.classList.remove('sg-task-sheet-open');
+     sheet.style.removeProperty('transform');sheet.style.removeProperty('transition');
+     backdrop.style.removeProperty('opacity');backdrop.style.removeProperty('transition');
+     trigger?.focus({preventScroll:true});
+   }
+   function closeFilters(velocity=null){
+     if(!filters.open||closing)return;
+     const start=offset();
+     clearMotion();closing=true;drag=null;
+     measure();
+     if(reduce.matches){finishClose();return;}
+     if(velocity!==null){settle(height()+2,velocity,finishClose);return;}
+     move(start);
+     sheet.getBoundingClientRect();
+     // Button/backdrop/Escape have no spring bounce; use the sheet curve.
+     move(height()+2,500);
+     timer=setTimeout(finishClose,530);
+   }
+   function openFilters(){
+     clearMotion();closing=false;drag=null;ignoreClick=false;
+     filters.open=true;
+     if(modal&&!modal.open){trigger?.focus({preventScroll:true});modal.showModal();}
+     document.documentElement.classList.add('sg-task-sheet-open');
+     closeButton?.focus({preventScroll:true});
+     measure();
+     move(height()+2);
+     // Commit the starting transform before the interruptible CSS transition.
+     sheet.getBoundingClientRect();
+     frame=requestAnimationFrame(()=>{frame=0;move(0,reduce.matches?0:500);});
+   }
+   trigger?.addEventListener('click',event=>{
+     event.preventDefault();
+     if(filters.open)closeFilters();else openFilters();
    });
-   filters.querySelector('.sg-task-filter-backdrop')?.addEventListener('click',closeFilters);
+   modal?.addEventListener('cancel',event=>{event.preventDefault();closeFilters();});
+   modal?.addEventListener('close',()=>{
+     if(filters.open&&!modal.open)finishClose();
+   });
+   backdrop?.addEventListener('click',()=>closeFilters());
    filters.addEventListener('change',event=>{
-     if(event.target instanceof HTMLInputElement && event.target.name==='state'){
-       const tabInput=workBoard.querySelector('input[name="tab"]');
-       if(tabInput && event.target.value!=='all')tabInput.value='all';
+     if(event.target instanceof HTMLInputElement && event.target.name==='state'&&tabInput){
+       tabInput.value=event.target.value==='all'?originalTab:'all';
      }
    });
    if(closeButton){
-     closeButton.addEventListener('click',closeFilters);
-     // A dedicated handle avoids taking over scrolling or gestures in inputs.
-     let drag=null;
+     closeButton.addEventListener('click',event=>{
+       if(ignoreClick&&event.detail>0){ignoreClick=false;return;}
+       ignoreClick=false;
+       closeFilters();
+     });
      closeButton.addEventListener('pointerdown',event=>{
-       if(event.pointerType!=='touch'||!event.isPrimary)return;
-       drag={id:event.pointerId,x:event.clientX,y:event.clientY};
+       if(!event.isPrimary||event.button!==0||!filters.open)return;
+       const start=offset();
+       clearMotion();closing=false;
+       measure();
+       move(start);
+       ignoreClick=false;
+       drag={id:event.pointerId,x:event.clientX,y:event.clientY,start,
+         samples:[{y:event.clientY,t:event.timeStamp}],moved:false};
        closeButton.setPointerCapture?.(event.pointerId);
      });
-     closeButton.addEventListener('pointercancel',()=>{drag=null;});
-     closeButton.addEventListener('pointerup',event=>{
+     closeButton.addEventListener('pointermove',event=>{
        if(!drag||drag.id!==event.pointerId)return;
-       const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
-       drag=null;
-       if(dy>=72&&dy>Math.abs(dx)*1.5)closeFilters();
+       const dy=event.clientY-drag.y;
+       if(Math.abs(dy)>5)drag.moved=true;
+       drag.samples.push({y:event.clientY,t:event.timeStamp});
+       while(drag.samples.length>2&&drag.samples[0].t<event.timeStamp-80)drag.samples.shift();
+       const y=drag.start+dy, limit=height();
+       move(y<0?y*.2:y>limit?limit+(y-limit)*.2:y);
+     });
+     function release(event,cancelled){
+       if(!drag||drag.id!==event.pointerId)return;
+       const d=drag;drag=null;
+       const y=offset();
+       const last=d.samples.at(-1),first=d.samples[0];
+       const elapsed=last.t-first.t;
+       const velocity=cancelled||event.timeStamp-last.t>100||elapsed<=0?0:
+         Math.max(-4000,Math.min(4000,(last.y-first.y)*1000/elapsed));
+       ignoreClick=!cancelled&&d.moved;
+       if(!cancelled&&d.moved&&velocity>=-500&&
+          (y>height()*.4||(y>12&&velocity>500))){
+         closeFilters(velocity);
+       }else settle(0,velocity);
+     }
+     closeButton.addEventListener('pointerup',event=>release(event,false));
+     closeButton.addEventListener('pointercancel',event=>release(event,true));
+     closeButton.addEventListener('lostpointercapture',event=>release(event,true));
+   }
+   if(!modal){
+     document.addEventListener('keydown',event=>{
+       if(filters.open&&event.key==='Escape')closeFilters();
      });
    }
-   document.addEventListener('pointerdown',event=>{
-     if(filters.open && event.target instanceof Node && !filters.contains(event.target))closeFilters();
-   });
-   document.addEventListener('keydown',event=>{
-     if(!filters.open)return;
-     if(event.key==='Escape'){
-       closeFilters();
-       return;
-     }
-     if(event.key!=='Tab'||!sheet)return;
-     // Keep keyboard focus in the modal sheet. Each radio group has one
-     // native tab stop; arrow-key navigation remains handled by the browser.
-     const stops=Array.from(sheet.querySelectorAll('button:not([disabled]),a[href],input[type="radio"]:checked'));
-     if(!stops.length)return;
-     const current=document.activeElement;
-     if(!stops.includes(current)||(event.shiftKey&&current===stops[0])||
-       (!event.shiftKey&&current===stops.at(-1))){
-       event.preventDefault();
-       (event.shiftKey?stops.at(-1):stops[0]).focus({preventScroll:true});
-     }
-   });
    window.addEventListener('pagehide',()=>{
-     if(filters.open)closeFilters();
-     document.documentElement.classList.remove('sg-task-sheet-open');
+     if(filters.open)finishClose();
    });
  }
  const previewRail=document.querySelector('[data-sg-work-preview]');
@@ -673,10 +837,23 @@ JS = r"""
  const readAll=widget.querySelector('[data-sg-read-all]');
  let ongoing=false;
  function localizeWorkTimes(root){
-   const formatter=new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'});
+   const fmt=options=>new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',...options});
+   const full=fmt({dateStyle:'short',timeStyle:'short'});
+   const day=fmt({year:'numeric',month:'numeric',day:'numeric'});
+   const hm=fmt({hour:'2-digit',minute:'2-digit'});
+   const short=fmt({day:'numeric',month:'short'});
+   const now=new Date();
    root.querySelectorAll('time[datetime]').forEach(el=>{
      const value=new Date(el.getAttribute('datetime'));
-     if(Number.isFinite(value.getTime()))el.textContent=formatter.format(value)+' МСК';
+     if(!Number.isFinite(value.getTime()))return;
+     const exact=full.format(value)+' МСК';
+     el.title=exact;
+     if(!el.closest('.sg-task-compact')){el.textContent=exact;return;}
+     const age=now.getTime()-value.getTime();
+     el.textContent=age>=0&&age<3600000?Math.max(1,Math.round(age/60000))+' мин назад':
+       day.format(value)===day.format(now)?'Сегодня, '+hm.format(value):
+       short.format(value)+', '+hm.format(value);
+     el.setAttribute('aria-label',exact);
    });
  }
  // Compact desktop rows select a read-only detail preview; native links
