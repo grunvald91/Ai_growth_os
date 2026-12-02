@@ -343,37 +343,39 @@ try{
           await filterToggle.click();
           await page.locator("dialog.sg-task-modal[open]").waitFor();
           await page.waitForFunction(()=>Math.abs(new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".sg-task-filter-panel")).transform).m42)<1);
-          const grab=await handle.boundingBox();
-          const gx=Math.round(grab.x+grab.width/2),gy=Math.round(grab.y+10);
-          const sendAt=(type,y)=>touch.send("Input.dispatchTouchEvent",{type,touchPoints:type==="touchEnd"||type==="touchCancel"?[]:[{x:gx,y,id:1}]});
-          await sendAt("touchStart",gy);
-          await sendAt("touchMove",gy+40);
-          await sendAt("touchMove",gy+85);
-          await sendAt("touchEnd",gy+85);
-          await page.waitForFunction(()=>{
-            const el=document.querySelector(".sg-task-filter-panel");
-            const y=new DOMMatrixReadOnly(getComputedStyle(el).transform).m42;
-            return y>90&&y<el.offsetHeight*.8;
-          });
-          // Dispatch the next pointer in one browser turn, while the spring
-          // is active, to avoid a remote round-trip racing the moving handle.
-          const interrupted=await page.evaluate(()=>{
+          // Real touch drag/cancel/dismiss was exercised above. For the
+          // velocity and interruption probe use a controlled event clock,
+          // without network timing affecting the release velocity.
+          const interrupted=await page.evaluate(async()=>{
             const h=document.querySelector(".sg-task-filter-close"),s=document.querySelector(".sg-task-filter-panel");
-            const r=h.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+10;
             const offset=()=>new DOMMatrixReadOnly(getComputedStyle(s).transform).m42;
-            const before=offset();
-            // The browser's previous real touch sequence has ended.
-            const event=(type,dy)=>new PointerEvent(type,{bubbles:true,pointerId:999,pointerType:"mouse",isPrimary:true,button:0,clientX:x,clientY:y+dy});
-            // Synthetic events do not own an active platform pointer, so
-            // pointer capture is unnecessary for this synchronous probe.
+            const r=h.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+10;
+            const startTime=performance.now();
+            const event=(type,id,cy,t)=>{
+              const e=new PointerEvent(type,{bubbles:true,pointerId:id,pointerType:"touch",isPrimary:true,button:0,clientX:x,clientY:cy});
+              Object.defineProperty(e,"timeStamp",{value:t});
+              return e;
+            };
             const capture=h.setPointerCapture;
             h.setPointerCapture=()=>{};
             try{
-              h.dispatchEvent(event("pointerdown",0));
+              h.dispatchEvent(event("pointerdown",998,y,startTime));
+              h.dispatchEvent(event("pointermove",998,y+30,startTime+15));
+              h.dispatchEvent(event("pointermove",998,y+65,startTime+30));
+              h.dispatchEvent(event("pointerup",998,y+65,startTime+31));
+              // Distance is below the 40% threshold. Only release velocity
+              // should start dismissal. Wait for motion beyond the finger.
+              const deadline=performance.now()+250;
+              while(offset()<95&&performance.now()<deadline)
+                await new Promise(resolve=>requestAnimationFrame(resolve));
+              const before=offset();
+              if(before<95||!s.closest("dialog").open)throw Error("short fast flick failed: "+before);
+              const cy=h.getBoundingClientRect().y+10,t=performance.now();
+              h.dispatchEvent(event("pointerdown",999,cy,t));
               const caught=offset();
-              h.dispatchEvent(event("pointermove",-60));
+              h.dispatchEvent(event("pointermove",999,cy-60,t+16));
               const moved=offset();
-              h.dispatchEvent(event("pointercancel",-60));
+              h.dispatchEvent(event("pointercancel",999,cy-60,t+17));
               return {before,caught,moved};
             }finally{h.setPointerCapture=capture;}
           });
