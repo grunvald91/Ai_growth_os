@@ -103,7 +103,7 @@ def main():
                                          parseFloat(getComputedStyle(document.querySelector('.dp-feed')).paddingTop)>=70;
                                        if (create) return main.getBoundingClientRect().top<=3 &&
                                          pad<2 &&
-                                         parseFloat(getComputedStyle(document.querySelector('.sg-create-scroll')).paddingTop)>=70;
+                                         document.querySelector('.sg-create-scroll').getBoundingClientRect().top>=Math.max(left.bottom,right.bottom)-1;
                                        return pad>=62;
                                      })() &&
                                      surface.backgroundColor!=='rgba(0, 0, 0, 0)' &&
@@ -141,11 +141,11 @@ def main():
                                   const main=document.querySelector('#main').getBoundingClientRect();
                                   const scroll=document.querySelector('.sg-create-scroll');
                                   const first=scroll.firstElementChild?.getBoundingClientRect();
-                                  return main.top<=3 && viewport.top<15 &&
-                                    viewport.top<buttons.bottom &&
-                                    parseFloat(getComputedStyle(scroll).paddingTop)>=70 &&
-                                    (first===undefined || first.top>=buttons.bottom-1);
-                                }"""), (width,theme,'create-underlay')
+                                  const logo=document.querySelector('.topbar .crumbs').getBoundingClientRect();
+                                  const controlsBottom=Math.max(logo.bottom,buttons.bottom);
+                                  return main.top<=3 && viewport.top>=controlsBottom-1 &&
+                                    (first===undefined || first.top>=viewport.top);
+                                }"""), (width,theme,'create-clear-scroll-viewport')
                             if suffix == '':
                                 page.evaluate("""() => {
                                   document.body.classList.remove('home-empty');
@@ -408,7 +408,13 @@ def main():
                                 document.querySelectorAll('#dp-input').length===1;
                             }"""), (theme,width,kind)
                             # Trial checks actual clickability without dispatching a request.
+                            page.locator('#dp-send').evaluate("e=>e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})")
                             page.locator('#dp-send').click(trial=True)
+                            assert page.evaluate("""() => {
+                              const action=document.querySelector('#dp-send').getBoundingClientRect();
+                              const scroll=document.querySelector('.sg-create-scroll').getBoundingClientRect();
+                              return action.top>=scroll.top-1 && action.bottom<=scroll.bottom+1;
+                            }"""), (theme,width,kind,'action-fully-visible')
                             if width in (390, 1440):
                                 page.locator('[data-sg-format="post"]').scroll_into_view_if_needed()
                                 page.screenshot(path=f'/tmp/growth-v4-create-layout-{kind}-{theme}-{width}-top.png')
@@ -437,6 +443,12 @@ def main():
                                 if not common.evaluate('e=>e.open'):
                                     common.locator('summary').click()
                                 page.locator('#sg-create-audience').scroll_into_view_if_needed()
+                                assert page.locator('#sg-create-brief').evaluate("""e=>{
+                                  const style=getComputedStyle(e), placeholder=getComputedStyle(e,'::placeholder');
+                                  return ['left','start'].includes(style.textAlign) &&
+                                    ['left','start'].includes(placeholder.textAlign) &&
+                                    parseFloat(style.fontSize)>=16;
+                                }"""), (theme,width,kind,'brief-alignment')
                                 page.screenshot(path=f'/tmp/growth-v4-create-layout-{kind}-{theme}-{width}-settings.png')
                                 common.locator('summary').click()
                             if kind in ('story','static_image'):
