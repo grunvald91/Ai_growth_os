@@ -83,3 +83,50 @@ async def test_schedule_surface_scope_and_shared_dispatcher(db, monkeypatch):
     with pytest.raises(HTTPException) as denied:
         await api.context(db, settings, body)
     assert denied.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_real_schedule_decision_contract(db, monkeypatch):
+    """Exercise ask_model itself, not a monkeypatched dispatcher decision."""
+    from types import SimpleNamespace
+    import json
+    from app.dispatcher.admin_surface import ScheduleDecision
+
+    product = Product(name="Schedule", slug="schedule-contract")
+    db.add(product)
+    db.commit()
+    ctx = Context(db=db, product=product, settings=Settings(_env_file=None),
+                  account="admin-schedule:7:17:test", admin_schedule={"selected_date": None, "employee_id": None})
+    captured = []
+    class FakeLLM:
+        async def generate(self, request, **kwargs):
+            captured.append(request)
+            return SimpleNamespace(model="fixture", content=json.dumps({
+                "intent": "execute", "capability": "find_booking_options",
+                "params": [{"name": "resource_query", "value": "Алексей"},
+                           {"name": "relative_day", "value": "tomorrow"},
+                           {"name": "desired_time", "value": "12:00"}],
+                "confidence": 0.99, "reply_text": ""
+            }))
+    monkeypatch.setattr(service, "record_llm_cost", lambda *a, **k: None)
+    decision, model = await service.ask_model(db, FakeLLM(), ctx.settings, ctx, [],
+        "К Алексею завтра в двенадцать")
+    assert model == "fixture"
+    assert decision.capability == "find_booking_options"
+    assert decision.params == {"resource_query": "Алексей", "relative_day": "tomorrow", "desired_time": "12:00"}
+    schema = captured[0].response_schema
+    assert schema == ScheduleDecision.model_json_schema()
+    assert schema["additionalProperties"] is False
+    assert set(schema["required"]) == set(schema["properties"])
+    assert "specialist_reads" not in schema["properties"]
+    assert schema["$defs"]["ScheduleParameter"]["additionalProperties"] is False
+    assert set(schema["$defs"]["ScheduleParameter"]["required"]) == {"name", "value"}
+
+
+def test_schedule_rejects_duplicate_params():
+    from app.dispatcher.admin_surface import ScheduleDecision
+    response = ScheduleDecision(intent="execute", capability="find_booking_options",
+        params=[{"name":"resource_id","value":"1"}, {"name":"resource_id","value":"2"}],
+        confidence=1, reply_text="")
+    with pytest.raises(ValueError, match="Duplicate"):
+        response.dispatcher_decision()
