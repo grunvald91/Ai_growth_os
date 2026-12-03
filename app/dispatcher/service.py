@@ -984,6 +984,14 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
                     outcome, confirmation, capability_id = await act(ctx, decision.capability, decision.params)
                 reply_text, spoken = outcome.text, outcome.spoken or outcome.text
                 blocks = outcome.blocks
+                if (ctx.admin_schedule is not None and capability_id == "create_booking"
+                        and confirmation is None and not outcome.ok):
+                    # Preview is read-only. Keep the last server-produced draft when
+                    # the slot/price changed; do not retain its stale approval action.
+                    latest = next((m for m in reversed(history) if m.role == "assistant"), None)
+                    prior = next((b for b in (latest.blocks or []) if b.get("type") == "admin_booking_draft"), None) if latest else None
+                    if prior and all(prior["params"].get(k) == v for k, v in decision.params.items()):
+                        blocks = [*blocks, {**prior, "availability": "unknown", "suggested_times": []}]
                 # Keep validated alternatives when the chosen action cannot run.
                 # They are opt-in chips, not additional executed operations.
                 chips = [] if confirmation else (chips or FOLLOW_UP)
