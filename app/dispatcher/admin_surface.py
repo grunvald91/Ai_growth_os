@@ -27,16 +27,42 @@ class ScheduleParameter(BaseModel):
 
 class ScheduleDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    intent: Literal["execute", "clarify", "edit_card"]
+    intent: Literal["execute", "clarify", "edit_card", "edit_draft"]
     capability: str | None
     params: list[ScheduleParameter]
     confidence: float = Field(ge=0, le=1)
     reply_text: str
 
-    def dispatcher_decision(self):
+    def dispatcher_decision(self, pending_draft=None):
         params = {p.name: p.value for p in self.params}
         if len(params) != len(self.params):
             raise ValueError("Duplicate scheduling parameters")
+        if self.intent == "edit_draft":
+            if not pending_draft or self.capability is not None or not params:
+                return DispatcherDecision(intent="clarify", confidence=1, reply_text="Уточните, какую запись изменить.")
+            from app.dispatcher.registry import AdminBookingDraftParams
+            if not params.keys() <= set(AdminBookingDraftParams.model_fields) - {"contact_key"}:
+                return DispatcherDecision(intent="clarify", confidence=1, reply_text="Уточните, какой параметр записи изменить.")
+            merged = dict(pending_draft)
+            for name, value in params.items():
+                if value.strip():
+                    merged[name] = value.strip()
+                else:
+                    merged.pop(name, None)
+            for kind in ("service", "resource"):
+                if kind + "_query" in params and kind + "_id" not in params:
+                    merged.pop(kind + "_id", None)
+                if kind + "_id" in params and kind + "_query" not in params:
+                    merged.pop(kind + "_query", None)
+            if any(k in params for k in ("client_name", "phone_hint")):
+                merged.pop("contact_key", None)
+                if "client_name" in params and "phone_hint" not in params:
+                    merged.pop("phone_hint", None)
+                if "phone_hint" in params and "client_name" not in params:
+                    merged.pop("client_name", None)
+            AdminBookingDraftParams.model_validate(merged)
+            return DispatcherDecision(intent="execute", capability="prepare_admin_booking_draft",
+                                      params=merged, confidence=self.confidence, reply_text=self.reply_text)
         return DispatcherDecision(intent=self.intent, capability=self.capability,
                                   params=params, confidence=self.confidence, reply_text=self.reply_text)
 
@@ -47,7 +73,7 @@ PROMPT = """Ты тот же диспетчер ServGo, запущенный в 
 Для редактирования используй confirmation_id и revision из pending_booking_cards.
 Для новой записи ВСЕГДА используй prepare_admin_booking_draft, даже если некоторые поля неизвестны.
 Извлеки имя клиента, последние 4 цифры телефона, дату, время, название мастера и услуги из любой формулировки.
-Не проси заново то, что уже известно. Для короткого уточнения черновика передай все актуальные поля из pending_draft с изменениями.
+Не проси заново то, что уже известно. Если пользователь уточняет открытый pending_draft, верни intent=edit_draft, capability=null и только изменяемые поля в params. Сервер сам сохранит остальные поля. Для удаления значения передай пустую строку. Не передавай contact_key при уточнении. Для новой независимой записи используй execute с prepare_admin_booking_draft. Если услуга дополнительная или нужны несколько услуг, не заменяй имеющуюся услугу молча: уточни, нужна ли замена, поскольку эта карточка поддерживает одну основную услугу.
 Новая самостоятельная запись не наследует старые поля. Не используй contact_key без явного выбора клиента.
 Сначала установи намерение; найди точного клиента через CRM и проверь услуги, мастера, дату и свободное время.
 Не выдумывай идентификаторы; используй только проверенные варианты. Даже одного найденного клиента
