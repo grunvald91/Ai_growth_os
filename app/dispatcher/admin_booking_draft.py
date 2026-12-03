@@ -1,6 +1,6 @@
 """Read-only semantic booking draft; existing CRM and booking tools remain authoritative."""
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from app.dispatcher.booking_confirm import _scope
@@ -54,15 +54,38 @@ async def prepare_admin_booking_draft(ctx, params):
         if len(matches) == 1:
             raw[key] = str(matches[0]["id"])
             raw[qkey] = matches[0]["name"]
-    if params.day and params.day < datetime.now(ZoneInfo("Europe/Moscow")).date():
+    today = datetime.now(ZoneInfo("Europe/Moscow")).date()
+    if params.day and not today <= params.day <= today + timedelta(days=90):
         raw.pop("day", None)
     missing = [k for k in ("contact_key", "service_id", "resource_id", "day", "time") if not raw.get(k)]
+    availability = "incomplete"
+    suggested_times = []
+    if all(raw.get(key) for key in ("service_id", "resource_id", "day")):
+        try:
+            live = await read_booking_options(ctx.db, ctx.settings, ctx.product.id, f"servgo:{user_id}",
+                service_id=int(raw["service_id"]), resource_id=int(raw["resource_id"]), day=raw["day"])
+            times = sorted({slot_time for row in live.slots if row.resource_id == int(raw["resource_id"])
+                            for slot_time in row.times})
+            requested = raw.get("time")
+            def minutes(value):
+                hour, minute = map(int, value.split(":"))
+                return hour * 60 + minute
+            suggested_times = (sorted(times, key=lambda value: (abs(minutes(value) - minutes(requested)), value))[:6]
+                               if requested else times[:6])
+            availability = ("available" if requested in times else "unavailable" if requested
+                            else "choose_time" if times else "unavailable")
+        except ValueError:
+            availability = "unknown"
     block = {"type":"admin_booking_draft", "params":raw, "contacts":contacts,
-             "services":services, "resources":resources, "missing":missing}
+             "services":services, "resources":resources, "missing":missing,
+             "availability":availability, "suggested_times":suggested_times}
     chips = []
-    if not missing:
+    if not missing and availability == "available":
         chips.append({"label":"Проверить время и подготовить запись","capability":"create_booking",
             "params":{"contact_key":raw["contact_key"],"service_id":raw["service_id"],
                       "resource_id":raw["resource_id"],"day":raw["day"],"time":raw["time"]}})
-    return Outcome("Проверьте карточку. Запись ещё не создана.", blocks=[block] + (
+    message = {"unknown":"Не удалось проверить время. Повторите проверку.",
+               "unavailable":"Выбранное время недоступно. Выберите другое.",
+               "choose_time":"Выберите свободное время."}.get(availability, "Проверьте карточку.")
+    return Outcome(message + " Запись ещё не создана.", blocks=[block] + (
         [{"type":"chips","items":chips}] if chips else []))
