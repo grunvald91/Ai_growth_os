@@ -22,7 +22,8 @@ async def prepare_admin_booking_draft(ctx, params):
         {"q": params.phone_hint or params.client_name} if params.phone_hint or len(params.client_name) >= 2 else {})
     if query:
         code, result = await asyncio.to_thread(fetch_contacts, ctx.settings, user_id, business_id, query)
-        if code != 200 or result is None or result.business_id != business_id:
+        if (code != 200 or result is None or result.business_id != business_id
+                or result.page != 1 or len({row.key for row in result.contacts}) != len(result.contacts)):
             return Outcome("Не удалось проверить клиента в CRM. Запись не создана.", ok=False)
         contacts = [r.model_dump(mode="json") for r in result.contacts]
         if params.contact_key and (result.has_more or len(contacts) != 1 or contacts[0]["key"] != params.contact_key):
@@ -43,11 +44,17 @@ async def prepare_admin_booking_draft(ctx, params):
         key, qkey = kind + "_id", kind + "_query"
         selected = raw.get(key)
         query_name = raw.get(qkey, "").casefold().strip()
-        if selected:
-            matches = [v for v in choices if str(v["id"]) == selected]
-        elif query_name:
+        if query_name:
             exact = [v for v in choices if v["name"].casefold() == query_name]
-            matches = exact or [v for v in choices if query_name in v["name"].casefold()]
+            named = exact or [v for v in choices if query_name in v["name"].casefold()]
+            # A voice correction may include the old ID and a new name. Never
+            # silently retain a conflicting selection. Exact/unique live name wins.
+            if len(named) == 1:
+                matches = named
+            else:
+                matches = [v for v in named if str(v["id"]) == selected] if selected else []
+        elif selected:
+            matches = [v for v in choices if str(v["id"]) == selected]
         else:
             matches = []
         raw.pop(key, None)
