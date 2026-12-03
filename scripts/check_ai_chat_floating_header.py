@@ -6,6 +6,7 @@ CI: python scripts/check_ai_chat_floating_header.py
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import re
 
 from playwright.sync_api import sync_playwright
@@ -62,10 +63,22 @@ def _check_mobile_keyboard(browser, html: str) -> None:
     nav = page.locator(".ai-mobile-nav")
     field = page.locator("#composer-input")
     root = page.locator("html")
+    shell = page.locator(".ai-app")
     composer = page.locator("#composer-dropzone")
+    page.evaluate("""() => {
+      const root=document.documentElement;
+      root.dataset.pwaMode="installed";
+      // Emulate the global runtime callback before the chat initializes or
+      // after a resume. A stale shared flag cannot hide the chat footer.
+      root.dataset.sgKeyboard="open";
+      root.style.setProperty("--sg-keyboard-height","400px");
+      window.dispatchEvent(new Event("pageshow"));
+    }""")
     assert nav.is_visible()
+    assert nav.bounding_box()["y"] + nav.bounding_box()["height"] <= 801
     viewport(page, 480)
     assert nav.is_visible(), "No keyboard without composer focus."
+    assert nav.bounding_box()["y"] + nav.bounding_box()["height"] <= 481
     viewport(page, 800)
     box = field.bounding_box()
     assert box
@@ -76,6 +89,7 @@ def _check_mobile_keyboard(browser, html: str) -> None:
     viewport(page, 480, 20, 1.4)
     assert nav.is_visible(), "Pinch zoom is not a keyboard."
     viewport(page, 480, 20)
+    assert shell.get_attribute("data-ai-keyboard") == "open"
     assert root.get_attribute("data-sg-keyboard") == "open"
     assert not nav.is_visible()
     assert abs(page.locator(".ai-app").evaluate("e => e.getBoundingClientRect().top") - 20) <= 1
@@ -88,9 +102,10 @@ def _check_mobile_keyboard(browser, html: str) -> None:
     viewport(page, 480)
     assert not nav.is_visible()
     field.blur()
-    page.wait_for_function('!document.documentElement.hasAttribute("data-sg-keyboard")')
+    page.wait_for_function('!document.querySelector(".ai-app").hasAttribute("data-ai-keyboard")')
     assert nav.is_visible()
-    assert root.evaluate('e => e.style.getPropertyValue("--sg-keyboard-height")') == ""
+    assert shell.evaluate('e => e.style.getPropertyValue("--ai-keyboard-height")') == ""
+    assert root.evaluate('e => e.style.getPropertyValue("--sg-keyboard-height")') == "400px"
     assert not errors, errors
     page.close()
 
@@ -98,7 +113,7 @@ def _check_mobile_keyboard(browser, html: str) -> None:
     boot(desktop)
     desktop.locator("#composer-input").focus()
     viewport(desktop, 480)
-    assert desktop.locator("html").get_attribute("data-sg-keyboard") is None
+    assert desktop.locator(".ai-app").get_attribute("data-ai-keyboard") is None
     assert desktop.locator(".ai-mobile-nav").is_visible()
     desktop.close()
 
@@ -106,7 +121,7 @@ def _check_mobile_keyboard(browser, html: str) -> None:
 def main() -> None:
     CAPTURES.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = p.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
         page = browser.new_page(viewport={"width": 390, "height": 800})
         page.emulate_media(reduced_motion="reduce")
         html = _static_html()

@@ -51,6 +51,7 @@ textarea {
 .ai-app {
   display: grid;
   grid-template-columns: 288px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   height: 100dvh;
   width: 100%;
   overflow: hidden;
@@ -349,7 +350,8 @@ textarea {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  height: 100dvh;
+  min-height: 0;
+  height: 100%;
   background: var(--s-bg);
 }
 
@@ -2239,12 +2241,17 @@ textarea {
   .ai-nav-more-links a { display:flex; align-items:center; min-height:44px; padding:8px 12px;
     border-radius:8px; color:var(--s-text); text-decoration:none; }
   .ai-scroll-bottom { bottom:calc(206px + env(safe-area-inset-bottom,0px)); }
-  html[data-sg-keyboard="open"] .ai-mobile-nav { display:none; }
-  html[data-sg-keyboard="open"] .ai-app {
-    position:relative;
-    top:var(--sg-keyboard-offset,0px);
+  html[data-pwa-mode="installed"] .ai-app {
+    position:fixed; inset-inline:0; top:var(--ai-visible-offset,0px);
+    height:var(--ai-visible-height,100dvh);
   }
-  html[data-sg-keyboard="open"] .ai-app,html[data-sg-keyboard="open"] .ai-main {
-    height:var(--sg-keyboard-height,100dvh);
+  .ai-app[data-ai-keyboard="open"] .ai-mobile-nav { display:none; }
+  .ai-app[data-ai-keyboard="open"] {
+    position:relative;
+    top:var(--ai-keyboard-offset,0px);
+  }
+  html[data-pwa-mode="installed"] .ai-app[data-ai-keyboard="open"] { position:fixed; }
+  .ai-app[data-ai-keyboard="open"],.ai-app[data-ai-keyboard="open"] .ai-main {
+    height:var(--ai-keyboard-height,100dvh);
   }
 }

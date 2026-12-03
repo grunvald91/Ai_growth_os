@@ -27,6 +27,66 @@ from app.db.session import get_db
 from app.models.domain import Product, Task
 
 
+def check_studio_polling_keeps_mobile_menus(browser, origin, db, root):
+    from app.api.content_studio_company import ACTOR, _JOBS
+    from app.intake.service import CompanyIntakeService
+    from app.models.domain import TaskStatus
+
+    company = Product(name="Проверка фоновых обновлений", slug="mobile-polling-fixture")
+    db.add(company)
+    db.commit()
+    service = CompanyIntakeService(db, products_root=root, model="fixture")
+    service.start(company.id, actor=ACTOR)
+    task = service.active(company.id, ACTOR)
+    key = str(task.id)
+    job = {"running": True, "stage": "Собираю профиль", "started": time.time(),
+           "error": None, "notes": []}
+    _JOBS[key] = job
+    phone = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    phone.clock.install()
+    phone.add_init_script('document.documentElement.dataset.pwaMode="installed"')
+    base = f"{origin}/studio/products/{company.id}"
+    try:
+        # Use the actual authenticated-equivalent HTML and JSON endpoint.
+        phone.goto(base + "/profile")
+        phone.evaluate("window.testNavigationMarker = 1")
+        more = phone.locator("nav.mobile-nav details summary")
+        notify = phone.locator("[data-sg-notifications] summary")
+        more.click()
+        expect(more.locator("..")).to_have_attribute("open", "")
+        job["stage"] = "Читаю материалы"
+        phone.clock.run_for(5100)
+        expect(phone.locator("[data-sg-profile-stage]")).to_have_text("Читаю материалы…")
+        expect(more.locator("..")).to_have_attribute("open", "")
+        more.click()
+        notify.click()
+        job["running"] = False
+        phone.clock.run_for(5100)
+        expect(phone.locator("[data-sg-profile-stage]")).to_have_text("Обработка завершена")
+        expect(notify.locator("..")).to_have_attribute("open", "")
+        assert phone.evaluate("window.testNavigationMarker") == 1
+
+        work = Task(product_id=company.id, title="Проверка обновления задания",
+                    assigned_agent="business_insights", status=TaskStatus.RUNNING)
+        db.add(work)
+        db.commit()
+        path = base + f"/tasks/{work.id}"
+        phone.goto(path)
+        phone.evaluate("window.testNavigationMarker = 2")
+        phone.locator("[data-sg-notifications] summary").click()
+        with Session(db.get_bind()) as writer:
+            writer.get(Task, work.id).status = TaskStatus.COMPLETED
+            writer.commit()
+        phone.clock.run_for(20100)
+        expect(phone.get_by_role("link", name="Обновить задание")).to_be_visible()
+        expect(phone.locator("[data-sg-notifications]")).to_have_attribute("open", "")
+        assert phone.evaluate("window.testNavigationMarker") == 2
+        assert phone.url == path
+    finally:
+        _JOBS.pop(key, None)
+        phone.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--browser')
@@ -929,6 +989,7 @@ def main():
                     assert page.locator('#dp-feed').evaluate('e=>e.scrollTop')==0
                     expect(page.locator('#dp-input')).to_have_value('Черновик сохраняется при изменении окна')
                 assert not errors, errors
+                check_studio_polling_keeps_mobile_menus(browser, origin, db, Path(database_dir.name))
                 browser.close()
                 print('PASS: 32 live page layouts + 3 global pages, queue creation, real dispatcher, theme persistence, legacy entry and new UI without migration/search controls, 30-message history at 5 viewport sizes; no JS errors')
         finally:

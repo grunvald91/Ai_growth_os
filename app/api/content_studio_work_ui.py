@@ -585,7 +585,21 @@ JS = r"""
  const count=widget.querySelector('[data-sg-count]');
  const list=widget.querySelector('[data-sg-notify-list]');
  const detail=document.querySelector('[data-sg-task]');
- const showWork=document.querySelector('[data-sg-work-overview]');
+ let detailUpdate=null;
+ function showDetailUpdate(changed){
+   if(!detail)return;
+   if(changed && !detailUpdate){
+     detailUpdate=document.createElement('p');
+     detailUpdate.className='sg-work-refresh';
+     detailUpdate.setAttribute('role','status');
+     const refresh=document.createElement('a');
+     refresh.href=location.pathname+location.search+location.hash;
+     refresh.textContent='Обновить задание';
+     detailUpdate.append('Статус изменился. ',refresh);
+     detail.prepend(detailUpdate);
+   }
+   if(detailUpdate)detailUpdate.hidden=!changed;
+ }
  const workList=document.querySelector('.sg-work-list');
  const workBoard=document.querySelector('[data-sg-work-board]');
  const updateButton=workBoard?.querySelector('[data-sg-work-update]');
@@ -1143,7 +1157,7 @@ JS = r"""
      count.hidden=!notes.length;
      count.textContent=String(notes.length);
      const sig=notes.map(x=>x.id+':'+x.kind).join(',');
-     if(sig!==lastSignature){
+     if(sig!==lastSignature && !(widget.open && list.contains(document.activeElement))){
        list.replaceChildren();
        if(!notes.length){const p=document.createElement('p');
           p.className='sg-notify-empty';p.textContent='Пока нет материалов, требующих решения.';
@@ -1170,19 +1184,8 @@ JS = r"""
          const stateChanged=currentJob.state!==detail.dataset.sgState;
          const otherStageChanged=!seoPhase && detail.hasAttribute('data-sg-stage') &&
            currentJob.stage_signature!==detail.dataset.sgStage;
-         if((stateChanged||otherStageChanged) &&
-            document.visibilityState==='visible')location.reload();
+         showDetailUpdate(stateChanged || otherStageChanged);
        }
-     }
-     if(showWork&&!workBoard){
-       const statuses=jobs.map(j=>j.id+':'+j.state+':'+Boolean(j.needs_decision)+':'+j.result_count+':'+(j.artifacts||[]).map(a=>a.id+':'+a.status).join(',')).join('|');
-       const store=showWork;
-       if(store.hasAttribute('data-sg-signature')&&store.dataset.sgSignature!==statuses&&
-          document.activeElement?.tagName!=='INPUT' &&
-          document.activeElement?.tagName!=='TEXTAREA' ){
-          location.reload();
-       }
-       store.dataset.sgSignature=statuses;
      }
    }catch(_){/* intermittent network errors do not mean work has stopped */ }
    finally{ongoing=false;}
