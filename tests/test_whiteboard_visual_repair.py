@@ -399,7 +399,9 @@ async def test_redraw_uses_one_catalogue_selected_reserve_and_keeps_budget(
 
 
 @pytest.mark.asyncio
-async def test_redraw_recovers_one_malformed_author_and_uses_local_regions_at_cap(environment):
+@pytest.mark.parametrize('first_failure', ['malformed', 'transient'])
+async def test_redraw_recovers_author_and_uses_local_regions_at_cap(environment, first_failure, monkeypatch, tmp_path):
+    import httpx
     from app.content.whiteboard.review import InvalidAuthorDecision
     from app.models.domain import AgentRun
 
@@ -440,6 +442,9 @@ async def test_redraw_recovers_one_malformed_author_and_uses_local_regions_at_ca
         class Author:
             async def decide(self, *args):
                 seen.append('author')
+                if first_failure == 'transient':
+                    request = httpx.Request('POST', 'https://api.claudehub.fun/v1/chat/completions')
+                    raise httpx.ReadTimeout('fixture timeout', request=request)
                 raise InvalidAuthorDecision('fixture invalid decision')
             async def recover(self, *args):
                 seen.append('recovery')
@@ -469,3 +474,36 @@ async def test_redraw_recovers_one_malformed_author_and_uses_local_regions_at_ca
     assert seen == ['critic', 'author', 'recovery', 'revision']
     assert (checkpoints / 'visual-decision.data').is_file()
     assert (checkpoints / 'visual-decision-recovery.data').is_file()
+
+    from app.content.whiteboard import __main__ as offline
+    output = tmp_path / 'offline-recovery.mp4'
+    class OfflineRenderer:
+        def __init__(self, **kwargs):
+            pass
+        def render_sync(self, scenes, destination, request):
+            destination.write_bytes(b'fixture-video')
+            destination.with_suffix('.json').write_text('{}')
+            return 30
+    monkeypatch.setattr(offline, 'MarkerSweepRenderer', OfflineRenderer)
+    assert offline.render_checkpoint(checkpoints, output)['provider_calls'] == 0
+    assert json.loads(output.with_suffix('.json').read_text())['visual_review'] == audit
+
+
+@pytest.mark.asyncio
+async def test_budget_denial_before_recovery_does_not_create_permanent_checkpoint(environment, tmp_path):
+    from app.content.whiteboard.checkpoints import CheckpointStore
+    from app.content.whiteboard.review import VisualDecision
+
+    factory, settings, product, request = environment
+    source = new_job(environment, maximum=25)
+    with factory() as db:
+        _, _, _, payload = records(db, owner_task(db, product, source))
+    store = CheckpointStore(tmp_path, payload.request, models=payload.models.model_dump())
+    async def recover():
+        return VisualDecision(decisions=[])
+    def deny():
+        raise ReadinessError('call_limit')
+    with pytest.raises(ReadinessError):
+        await store.json_stage('visual-decision-recovery', recover, VisualDecision, before_start=deny)
+    assert 'visual-decision-recovery' not in json.loads((tmp_path / 'manifest.json').read_text())['stages']
+    assert await store.json_stage('visual-decision-recovery', recover, VisualDecision) == VisualDecision(decisions=[])

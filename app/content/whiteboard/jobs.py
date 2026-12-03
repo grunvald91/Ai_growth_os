@@ -488,7 +488,7 @@ class CallLedger:
     def __init__(self, session_factory, product_id, task_id):
         self.session_factory, self.product_id, self.task_id = session_factory, product_id, task_id
 
-    def begin(self, stage, *, minimum_remaining=1):
+    def begin(self, stage, *, minimum_remaining=1, check_only=False):
         with self.session_factory() as db:
             task = owner_task(db, self.product_id, self.task_id, lock=True)
             source, state, approval, payload = records(db, task, lock=True)
@@ -504,7 +504,7 @@ class CallLedger:
                         AgentRun.agent_name == 'whiteboard_visual_decision_recovery').limit(1)) is not None:
                     # An interrupted stage may already have incurred a charge.
                     raise ReadinessError('visual_decision_recovery_used')
-            elif minimum_remaining != 1:
+            elif minimum_remaining != 1 or check_only:
                 raise ReadinessError('approval_invalid')
             if call_limit(value, payload) - started_attempts(value) < minimum_remaining:
                 raise ReadinessError('call_limit')
@@ -537,6 +537,8 @@ class CallLedger:
                     raise ReadinessError('approval_invalid')
                 if attempt_cap['max_additional'] - (total_begun - attempt_cap['baseline_runs']) < minimum_remaining:
                     raise ReadinessError('call_limit')
+            if check_only:
+                return None
             model_stage = {'visual_review': 'regions', 'visual_decision': 'storyboard',
                            'visual_decision_recovery': 'storyboard', 'image_revision': 'image',
                            'science_review': 'regions'}.get(stage, stage)
@@ -582,6 +584,11 @@ class CallLedger:
 class GuardedStage:
     def __init__(self, provider, stage, ledger):
         self.provider, self.stage, self.ledger = provider, stage, ledger
+
+    def ensure_recovery_available(self, minimum_remaining):
+        if self.stage != 'visual_decision_recovery':
+            raise ReadinessError('approval_invalid')
+        self.ledger.begin(self.stage, minimum_remaining=minimum_remaining, check_only=True)
 
     def __getattr__(self, name):
         method = getattr(self.provider, name)

@@ -384,3 +384,30 @@ async def test_invalid_visual_author_json_has_specific_non_transient_error():
     author = LLMVisualAuthor(Service(), model='test')
     with pytest.raises(InvalidAuthorDecision):
         await author.decide(storyboard(), review(issue()))
+
+
+def test_critic_normalizes_safe_wrappers_aliases_and_keeps_good_findings():
+    finding = {'scene': '0', 'beat': 0, 'priority': 'critical', 'confidence': 'certain',
+               'type': 'mechanics', 'observation': 'Крюк виден под носом, а не сзади.',
+               'suggested_fix': 'Перенести крюк к хвостовой части схемы.'}
+    content = 'Review below:\n```json\n' + json.dumps({'review': {
+        'scenes_checked': ['0', '1', '2'], 'findings': [finding, {**finding, 'beat': 5}],
+    }}) + '\n```'
+    report = VisualReview.from_critic_reply([{'type': 'text', 'text': content}], storyboard())
+    assert report.checked_scenes == [0, 1, 2]
+    assert len(report.issues) == 1 and report.issues[0].eligible
+    assert report.omitted_issue_count == 1
+    assert VisualReview.model_validate_json(report.model_dump_json()) == report
+    with pytest.raises(ValueError):
+        VisualReview.from_critic_reply('looks good', storyboard())
+
+
+def test_compact_recovery_requires_unique_exact_eligible_critic_ids():
+    report = review(issue(), issue(1, category='style'))
+    valid = VisualDecision.from_author_json(
+        json.dumps({'accepted_ids': ['s0-hook']}), report, allow_compact=True)
+    assert [(item.issue_id, item.accept) for item in valid.decisions] == [
+        ('s0-hook', True), ('s1-hook', False)]
+    for bad in (['s0-hook', 's0-hook'], ['s1-hook'], ['nonexistent']):
+        with pytest.raises(ValueError):
+            VisualDecision.from_author_json(json.dumps({'accepted_ids': bad}), report, allow_compact=True)

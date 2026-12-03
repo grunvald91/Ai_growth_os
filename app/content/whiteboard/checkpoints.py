@@ -165,7 +165,7 @@ class CheckpointStore:
         if not re.fullmatch(r'[a-z][a-z0-9-]{0,79}', name):
             raise ValueError('Invalid stage name')
 
-    async def _perform(self, name: str, callback, *, encode, decode, limit: int):
+    async def _perform(self, name: str, callback, *, encode, decode, limit: int, before_start=None):
         self._validate_name(name)
         with self._lock():
             state = self._read_manifest()
@@ -174,6 +174,8 @@ class CheckpointStore:
                 return decode(self._cached(name, stage, limit=limit))
             if len(state['stages']) >= 40:
                 raise CheckpointError('Stage count limit exceeded')
+            if before_start is not None:
+                before_start()
             state['stages'][name] = {'status': 'running', 'cost_usd': None, 'billing_status': 'unknown'}
             self._write_manifest(state)
             try:
@@ -191,9 +193,9 @@ class CheckpointStore:
                 self._write_manifest(state)
                 raise
 
-    async def json_stage(self, name: str, callback, model):
+    async def json_stage(self, name: str, callback, model, *, before_start=None):
         return await self._perform(name, callback, encode=lambda value: value.model_dump_json().encode(),
-            decode=model.model_validate_json, limit=64_000)
+            decode=model.model_validate_json, limit=64_000, before_start=before_start)
 
     async def bytes_stage(self, name: str, callback, *, limit: int = 12_000_000):
         return await self._perform(name, callback, encode=lambda value: value, decode=lambda value: value, limit=limit)

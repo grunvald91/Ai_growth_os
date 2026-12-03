@@ -145,7 +145,8 @@ class WhiteboardPipeline:
         layout_repairs = []
         if self.visual_review:
             from .review import (VisualReview, VisualDecision, IssueDecision, REVIEW_POLICY,
-                InvalidAuthorDecision, VISUAL_DECISION_FALLBACK_REASON, VISUAL_DECISION_PROVIDER_FALLBACK_REASON)
+                InvalidAuthorDecision, VISUAL_DECISION_FALLBACK_REASON,
+                VISUAL_DECISION_PROVIDER_FALLBACK_REASON, author_fallback_kind)
             from pydantic import ValidationError
             from .runtime import ReadinessError
             if (not getattr(self, 'cached_audio_only', False)
@@ -204,51 +205,55 @@ class WhiteboardPipeline:
                         if self.checkpoints else await initial_decision())
             decision.check_for(review)
             recovery_outcome = None
+            recovered_scenes = set()
+            fallback_reasons = {VISUAL_DECISION_FALLBACK_REASON, VISUAL_DECISION_PROVIDER_FALLBACK_REASON}
             recovery_author = getattr(self, 'recovery_author', None)
             eligible_scenes = {i.scene_index for i in review.issues if i.eligible}
             if (self.checkpoints is not None and getattr(self, 'cached_audio_only', False)
                     and recovery_author is not None and eligible_scenes and decision.decisions
-                    and all(d.reason == VISUAL_DECISION_FALLBACK_REASON for d in decision.decisions)):
-                saved_fallback = decision
+                    and all(d.reason in fallback_reasons for d in decision.decisions)):
+                minimum_remaining = len(eligible_scenes) + 1
 
                 async def recover_decision():
-                    try:
-                        recovered = await decide(lambda: recovery_author.recover(
-                            storyboard, review, _minimum_remaining=len(eligible_scenes) + 1,
-                        ))
-                    except ReadinessError as exc:
-                        if exc.code not in {'call_limit', 'visual_decision_recovery_used'}:
-                            raise
-                        return saved_fallback
+                    recovered = await decide(lambda: recovery_author.recover(
+                        storyboard, review, _minimum_remaining=minimum_remaining,
+                    ))
                     recovered.check_for(review)
                     return recovered
 
                 # Never replace the old fallback checkpoint or a genuine decision.
-                # This distinct stage binds the bounded correction to the same job.
-                decision = await self.checkpoints.json_stage(
-                    'visual-decision-recovery', recover_decision, VisualDecision)
-                decision.check_for(review)
-                recovery_outcome = ('still_requires_review' if all(
-                    d.reason in {VISUAL_DECISION_FALLBACK_REASON, VISUAL_DECISION_PROVIDER_FALLBACK_REASON}
-                    for d in decision.decisions) else 'valid_decision')
+                # Denying an unpaid start must not freeze a fallback as "recovered".
+                try:
+                    decision = await self.checkpoints.json_stage(
+                        'visual-decision-recovery', recover_decision, VisualDecision,
+                        before_start=lambda: recovery_author.ensure_recovery_available(minimum_remaining),
+                    )
+                except ReadinessError as exc:
+                    if exc.code not in {'call_limit', 'visual_decision_recovery_used'}:
+                        raise
+                    recovery_outcome = ('awaiting_budget' if exc.code == 'call_limit'
+                                        else 'still_requires_review')
+                else:
+                    decision.check_for(review)
+                    recovery_outcome = ('still_requires_review' if all(
+                        d.reason in fallback_reasons for d in decision.decisions) else 'valid_decision')
+                    if recovery_outcome == 'valid_decision':
+                        recovered_scenes = {i for i in eligible_scenes if decision.accepted(review, i)}
             for item in decision.decisions:
                 self._check_text(item.reason)
             completed += 1
             chosen = [index for index in range(len(originals)) if decision.accepted(review, index)]
             total += len(chosen)
-            fallback_kind = None
-            if decision.decisions:
-                if all(d.reason == VISUAL_DECISION_FALLBACK_REASON for d in decision.decisions):
-                    fallback_kind = 'invalid_reply'
-                elif all(d.reason == VISUAL_DECISION_PROVIDER_FALLBACK_REASON for d in decision.decisions):
-                    fallback_kind = 'provider_unavailable'
+            fallback_kind = author_fallback_kind(decision)
             visual_audit = {'policy': REVIEW_POLICY, 'critic_passes': 1,
                 'author_decision_fallback': fallback_kind is not None,
-                'author_decision_fallback_kind': fallback_kind,
-                'author_decision_recovery': recovery_outcome,
                 'review': review.model_dump(), 'author_decision': decision.model_dump(),
                 'redrawn_scenes': chosen, 'revised_images_reviewed_again': False,
                 'human_review_required': True, 'images': []}
+            if fallback_kind is not None:
+                visual_audit['author_decision_fallback_kind'] = fallback_kind
+            if recovery_outcome is not None:
+                visual_audit['author_decision_recovery'] = recovery_outcome
             if self.progress:
                 self.progress({'visual_review_result': visual_audit})
             for index, scene in enumerate(storyboard.scenes):
@@ -332,8 +337,10 @@ class WhiteboardPipeline:
                     return plan
 
             if self.checkpoints is not None:
+                region_stage = ('-recovered-regions' if self.visual_review and scene_index in recovered_scenes
+                                else '-regions')
                 regions = await self.checkpoints.json_stage(
-                    prefix + '-regions', detect_or_split, WhiteboardRegionPlan,
+                    prefix + region_stage, detect_or_split, WhiteboardRegionPlan,
                 )
             else:
                 regions = await detect_or_split()
@@ -374,6 +381,18 @@ class WhiteboardPipeline:
             assets_for_scene.validate()
             assets.append(assets_for_scene)
 
+        if self.checkpoints is not None and visual_audit is not None:
+            # Offline rendering cannot infer why a stored plan was computed
+            # locally. Save only the bounded provenance, not provider payloads.
+            audit_stage = ('visual-layout-audit-recovered' if recovery_outcome == 'valid_decision'
+                           else 'visual-layout-audit')
+            async def save_layout_audit():
+                return json.dumps({'regions': visual_audit.get('region_layout', []),
+                    'author_decision_recovery': recovery_outcome}, ensure_ascii=False).encode()
+            audit_snapshot = json.loads(await self.checkpoints.bytes_stage(
+                audit_stage, save_layout_audit, limit=64_000))
+            if audit_snapshot['regions']:
+                visual_audit['region_layout'] = audit_snapshot['regions']
         self._report('rendering', completed, total)
         duration = await self.renderer.render(tuple(assets), destination, request)
         if not destination.is_file() or destination.stat().st_size == 0:
