@@ -336,7 +336,7 @@ async def ask_model(db: Session, llm: LLMService, settings, ctx: Context, histor
         data = json.loads(reply.content)
         if isinstance(data, str):
             data = json.loads(data)
-        decision = (ScheduleDecision.model_validate(data).dispatcher_decision() if surface_context is not None
+        decision = (ScheduleDecision.model_validate(data).dispatcher_decision(surface_context.get("pending_draft")) if surface_context is not None
                     else DispatcherDecision.model_validate(relax(DispatcherDecision, data)))
         if surface_context is not None and decision.capability == "prepare_admin_booking_draft":
             # A model cannot choose a CRM identity on behalf of the administrator.
@@ -1081,6 +1081,11 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
             else:
                 reply_text = decision.reply_text or "Прямого действия для этой просьбы нет. Вот доступные варианты."
                 spoken = reply_text
+    if ctx.admin_schedule is not None and confirmation is None and intent in ("clarify", "failed"):
+        previous = next((m for m in reversed(history) if m.role == "assistant"), None)
+        prior_draft = next((b for b in (previous.blocks or []) if b.get("type") == "admin_booking_draft"), None) if previous else None
+        if prior_draft and not any(b.get("type") == "admin_booking_draft" for b in blocks):
+            blocks.append({**prior_draft, "availability": "unknown", "suggested_times": []})
     blocks = [{"type": "text", "text": reply_text}, *blocks]
     if (decision is not None and decision.intent == "clarify" and intent == "clarify"
             and confirmation is None and outcome is None and decision.clarification_options):
