@@ -391,12 +391,15 @@ def test_critic_normalizes_safe_wrappers_aliases_and_keeps_good_findings():
                'type': 'mechanics', 'observation': 'Крюк виден под носом, а не сзади.',
                'suggested_fix': 'Перенести крюк к хвостовой части схемы.'}
     content = 'Review below:\n```json\n' + json.dumps({'review': {
-        'scenes_checked': ['0', '1', '2'], 'findings': [finding, {**finding, 'beat': 5}],
+        'scenes_checked': ['0', '1', '2'], 'findings': [
+            finding, {**finding, 'beat': 5}, {**finding, 'scene_index': 1},
+        ],
     }}) + '\n```'
     report = VisualReview.from_critic_reply([{'type': 'text', 'text': content}], storyboard())
     assert report.checked_scenes == [0, 1, 2]
     assert len(report.issues) == 1 and report.issues[0].eligible
-    assert report.omitted_issue_count == 1
+    assert report.omitted_issue_count == 2
+    assert report.issues[0].scene_index == 0
     assert VisualReview.model_validate_json(report.model_dump_json()) == report
     with pytest.raises(ValueError):
         VisualReview.from_critic_reply('looks good', storyboard())

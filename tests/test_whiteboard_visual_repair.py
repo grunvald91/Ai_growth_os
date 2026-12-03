@@ -491,19 +491,30 @@ async def test_redraw_recovers_author_and_uses_local_regions_at_cap(environment,
 
 @pytest.mark.asyncio
 async def test_budget_denial_before_recovery_does_not_create_permanent_checkpoint(environment, tmp_path):
-    from app.content.whiteboard.checkpoints import CheckpointStore
+    from app.content.whiteboard.checkpoints import CheckpointError, CheckpointStore
     from app.content.whiteboard.review import VisualDecision
 
     factory, settings, product, request = environment
     source = new_job(environment, maximum=25)
     with factory() as db:
         _, _, _, payload = records(db, owner_task(db, product, source))
-    store = CheckpointStore(tmp_path, payload.request, models=payload.models.model_dump())
+    checkpoint_dir = tmp_path / 'checkpoint-guard'
+    store = CheckpointStore(checkpoint_dir, payload.request, models=payload.models.model_dump())
     async def recover():
         return VisualDecision(decisions=[])
     def deny():
         raise ReadinessError('call_limit')
     with pytest.raises(ReadinessError):
         await store.json_stage('visual-decision-recovery', recover, VisualDecision, before_start=deny)
-    assert 'visual-decision-recovery' not in json.loads((tmp_path / 'manifest.json').read_text())['stages']
+    assert 'visual-decision-recovery' not in json.loads((checkpoint_dir / 'manifest.json').read_text())['stages']
     assert await store.json_stage('visual-decision-recovery', recover, VisualDecision) == VisualDecision(decisions=[])
+
+    async def local_stage():
+        return b'fixture'
+    for index in range(39):
+        await store.bytes_stage(f'fixture-{index}', local_stage)
+    with pytest.raises(CheckpointError, match='Stage count limit exceeded'):
+        await store.bytes_stage('unrelated-stage', local_stage)
+    for index in range(6):
+        assert await store.bytes_stage(f'scene-0{index}-recovered-regions', local_stage) == b'fixture'
+    assert await store.bytes_stage('visual-layout-audit-recovered', local_stage) == b'fixture'

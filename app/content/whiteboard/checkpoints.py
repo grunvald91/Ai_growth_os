@@ -172,7 +172,13 @@ class CheckpointStore:
             stage = state['stages'].get(name)
             if stage is not None:
                 return decode(self._cached(name, stage, limit=limit))
-            if len(state['stages']) >= 40:
+            stage_count = len(state['stages'])
+            # A late redraw keeps all six old region plans for provenance and
+            # can append up to six replacement layouts plus decision/audit.
+            # Only these fixed metadata/stage names may use the bounded reserve.
+            recovery_stage = (name in {'visual-decision-recovery', 'visual-layout-audit-recovered'}
+                              or re.fullmatch(r'scene-0[0-5]-recovered-regions', name) is not None)
+            if stage_count >= (48 if recovery_stage else 40):
                 raise CheckpointError('Stage count limit exceeded')
             if before_start is not None:
                 before_start()

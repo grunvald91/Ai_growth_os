@@ -91,6 +91,13 @@ def _review_token(value):
     return value.strip().casefold().replace('ё', 'е') if isinstance(value, str) else ''
 
 
+def _review_value(value, key, alias, normalize=lambda item: item):
+    known = [normalize(value[name]) for name in (key, alias) if name in value]
+    if len(known) == 2 and known[0] != known[1]:
+        raise ValueError('Conflicting critic fields')
+    return known[0] if known else normalize(None)
+
+
 class VisualReview(Contract):
     checked_scenes: list[int] = Field(min_length=3, max_length=6)
     issues: list[VisualIssue] = Field(default_factory=list)
@@ -106,11 +113,14 @@ class VisualReview(Contract):
                     break
         if not isinstance(value, dict):
             raise ValueError('Invalid critic envelope')
-        checked = value.get('checked_scenes', value.get('scenes_checked'))
-        issues = value.get('issues', value.get('findings'))
-        if not isinstance(checked, list) or not isinstance(issues, list) or len(issues) > 100:
-            raise ValueError('Critic must report scene coverage and findings')
-        checked = [_review_index(v) for v in checked]
+        def coverage(items):
+            if not isinstance(items, list):
+                raise ValueError('Critic must report scene coverage')
+            return sorted(_review_index(index) for index in items)
+        checked = _review_value(value, 'checked_scenes', 'scenes_checked', coverage)
+        issues = _review_value(value, 'issues', 'findings')
+        if not isinstance(issues, list) or len(issues) > 100:
+            raise ValueError('Critic must report bounded findings')
         if sorted(checked) != list(range(len(storyboard.scenes))):
             raise ValueError('Critic did not confirm every scene')
         candidates = []
@@ -119,27 +129,29 @@ class VisualReview(Contract):
             try:
                 if not isinstance(entry, dict):
                     raise ValueError('Invalid finding')
-                scene = _review_index(entry.get('scene_index', entry.get('scene')))
-                beat = _review_index(entry.get('beat_index', entry.get('beat')))
+                scene = _review_value(entry, 'scene_index', 'scene', _review_index)
+                beat = _review_value(entry, 'beat_index', 'beat', _review_index)
                 if not 0 <= scene < len(storyboard.scenes) or not 0 <= beat < len(storyboard.scenes[scene].beats):
                     raise ValueError('Unknown scene/beat')
-                raw_id = entry.get('id', entry.get('issue_id'))
+                raw_id = _review_value(entry, 'id', 'issue_id')
                 issue_id = (raw_id if isinstance(raw_id, str)
                             and re.fullmatch(rf's{scene}-[a-z0-9-]{{1,32}}', raw_id)
                             else f's{scene}-finding-{position}')
-                severity = _review_token(entry.get('severity', entry.get('priority')))
-                severity = {'critical': 'blocking', 'blocker': 'blocking', 'критическая': 'blocking',
+                def severity_token(raw):
+                    severity = _review_token(raw)
+                    return {'critical': 'blocking', 'blocker': 'blocking', 'критическая': 'blocking',
                             'критично': 'blocking', 'significant': 'major', 'существенная': 'major',
                             'серьезная': 'major', 'косметическая': 'minor'}.get(severity, severity)
+                severity = _review_value(entry, 'severity', 'priority', severity_token)
                 confidence = _review_token(entry.get('confidence'))
                 confidence = 'high' if confidence in {
                     'high', 'certain', 'confirmed', 'высокая', 'подтверждено',
                 } else 'uncertain'
-                category = _review_token(entry.get('category', entry.get('type')))
+                category = _review_value(entry, 'category', 'type', _review_token)
                 candidates.append(VisualIssue(id=issue_id, scene_index=scene, beat_index=beat,
                     severity=severity, confidence=confidence, category=category,
-                    evidence=entry.get('evidence', entry.get('observation')),
-                    correction=entry.get('correction', entry.get('suggested_fix'))))
+                    evidence=_review_value(entry, 'evidence', 'observation'),
+                    correction=_review_value(entry, 'correction', 'suggested_fix')))
             except (TypeError, ValueError):
                 omitted += 1
         counts = Counter(item.id for item in candidates)
