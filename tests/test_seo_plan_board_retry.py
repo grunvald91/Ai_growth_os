@@ -47,7 +47,7 @@ def test_seo_board_distinguishes_planned_from_actual_publication_and_escapes():
     assert "Ещё не опубликована" in page
     assert "Вышла 08.11.2026 12:32" in page
     assert "Ошибка формата ответа ИИ" in page
-    assert "Ждёт проверки" in page
+    assert "На автоматической проверке" in page
     assert "Автопланирование: выключено" in page
     assert "Повторить генерацию" in page
     # A publication can be confirmed even if a public link is not stored.

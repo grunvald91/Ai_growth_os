@@ -362,13 +362,11 @@ def seo_run_card(row: dict, product_id: UUID | None = None, *, blog_base: str | 
                     issues = ''.join(f'<li>{html.escape(str(issue))}</li>' for issue in findings)
                     critic += (f'<details class="seo-critic-findings"><summary>'
                                f'Замечания критика ({total})</summary><ul>{issues}</ul></details>')
-                if article.get("approval_reason") and article.get("article_status") == "awaiting_approval":
-                    critic += ('<p class="seo-critic-reason">Причина согласования: ' +
-                               html.escape(article["approval_reason"][:600]) + '</p>')
                 if article.get("article_status") == "awaiting_approval":
                     critic += (f'<a class="btn secondary" href="{html.escape(target, quote=True)}">'
-                               'Открыть статью и проверить</a>')
-                    critic += '<p>Статья не прошла автоматическую проверку. Причина указана выше.</p>'
+                               'Открыть статью</a>')
+                    critic += ('<p>Статья пока не прошла проверку качества. После успешной проверки '
+                               'она выйдет автоматически по расписанию.</p>')
             scheduled = article.get("scheduled_at")
             scheduled_note = (
                 '<span>Плановая дата: ' + html.escape(str(scheduled))

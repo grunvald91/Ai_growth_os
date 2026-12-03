@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from pydantic import ValidationError
 
@@ -1119,6 +1120,39 @@ def validation_issue_signature(exc: Exception) -> str:
 
 
 
+class _IncompleteArticleOutput(ValueError):
+    pass
+
+
+def _article_stage_failure(stage, phase, exc):
+    """Record fixed diagnostics, never exception strings or model output."""
+    details = f'{stage}:{phase}'
+    if isinstance(exc, SQLAlchemyError) or phase == 'persist_review':
+        return f'article_persistence_failed:{details}:database_or_audit'
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        code = f'http_{status}' if 400 <= status <= 599 else 'http_error'
+    elif isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+        code = 'timeout'
+    elif isinstance(exc, httpx.TransportError):
+        code = 'transport'
+    elif isinstance(exc, ProviderEmptyResponseError):
+        code = 'empty_response'
+    elif isinstance(exc, ProviderMalformedResponseError):
+        code = 'malformed_response'
+    else:
+        code = None
+    if code and phase in {'initial_call', 'normalize_call', 'repair_call'}:
+        return f'provider_request_failed:{details}:{code}'
+    if phase in {'initial_output', 'repair_output'} and isinstance(exc, ValueError):
+        if isinstance(exc, _IncompleteArticleOutput):
+            code = 'incomplete_or_oversized'
+        else:
+            code = 'schema_validation' if isinstance(exc, ValidationError) else 'invalid_payload'
+        return f'invalid_article_output:{details}:{code}'
+    return f'article_stage_failed:{details}:internal'
+
+
 class ArticleProduction:
     def __init__(self, *, db: Session, llm: LLMService, privacy: PrivacyGateway,
                  products_root: Path, provider_name: str, model: str,
@@ -1403,7 +1437,7 @@ class ArticleProduction:
 
                 try:
                     for attempt in range(2):
-                        error = f'provider_request_failed:{name}'
+                        phase = 'initial_call'
                         response = await asyncio.wait_for(self.llm.generate(LLMRequest(system_prompt=prompt,
                             messages=[LLMMessage(role='user', content=json.dumps(stage_inputs, ensure_ascii=False))], model=self.model,
                             max_tokens=min(20000, STAGE_MAX_TOKENS.get(name, 10000) * (2 ** attempt)),
@@ -1427,16 +1461,17 @@ class ArticleProduction:
                             **({'call_checkpoint': call_checkpoint} if call_checkpoint else {}),
                             review_enabled=(name == 'marketing_editor' and attempt == 0)),
                             timeout=CALL_WAIT_SECONDS + self.llm.extra_timeout_seconds)
+                        phase = 'persist_review'
                         persist_critic_audit(
                             self.db, product_id=product_id, task_id=task_id,
                             run_id=run_id, response=response,
                         )
                         self.db.commit()
-                        error = f'invalid_article_output:{name}'
+                        phase = 'initial_output'
                         if response.stop_reason in {'length', 'max_tokens'} and attempt == 0:
                             continue
                         if len(response.content) > 150000 or response.stop_reason not in (None, 'end_turn', 'stop_sequence'):
-                            raise ValueError('Incomplete or oversized response')
+                            raise _IncompleteArticleOutput('Incomplete or oversized response')
                         break
                     def accept(content):
                         value = _parse_stage_payload(schema, content)
@@ -1458,6 +1493,7 @@ class ArticleProduction:
                         parsed = None
                         if isinstance(rejected, ValidationError) and self.schema_repair_llm is not None:
                             try:
+                                phase = 'normalize_call'
                                 normalized, parsed = await asyncio.wait_for(
                                     normalize_schema_with_ai(
                                         llm=self.schema_repair_llm,
@@ -1479,12 +1515,22 @@ class ArticleProduction:
                                 # The existing one-shot author repair remains the
                                 # fallback. No invalid/partial JSON is saved.
                                 logger.info("schema_normalizer_did_not_repair stage=%s task=%s", name, task_id)
+                            phase = 'initial_output'
                         if parsed is None and name in OPTIONAL_DERIVATIVE_STAGES:
                             raise rejected  # Retain the safe deterministic derivative fallback.
                         if parsed is None:
                             # One repair attempt with the exact problem, without a second critic round.
                             problem = _validation_problem(rejected)
                             repair = self.llm
+                            # SEO repair uses the same long-running provider as drafting.
+                            # A much shorter deadline here canceled valid, potentially
+                            # billed replies and stranded otherwise repairable articles.
+                            seo_repair = safe_request.seo_brief is not None
+                            provider_timeout = (PROVIDER_TIMEOUT_SECONDS if seo_repair
+                                else STAGE_PROVIDER_TIMEOUT_SECONDS.get(name, 90))
+                            repair_timeout = (CALL_WAIT_SECONDS + self.llm.extra_timeout_seconds if seo_repair
+                                else STAGE_TIMEOUT_SECONDS.get(name, 300))
+                            phase = 'repair_call'
                             response = await asyncio.wait_for(repair.generate(LLMRequest(
                                 system_prompt=prompt + '\nYour previous answer was rejected by validation: ' + problem
                                 + _stage_schema_repair_hint(name, problem)
@@ -1494,13 +1540,14 @@ class ArticleProduction:
                                 response_schema=schema.model_json_schema(),
                                 metadata={'reasoning_effort': 'low', 'team_role': name,
                                           'seo_article': bool(safe_request.seo_brief),
-                                          'task_type': 'article_production',
-                                          'provider_timeout_seconds': STAGE_PROVIDER_TIMEOUT_SECONDS.get(name, 90)},
+                                          'task_type': 'article_production', 'company_slug': product.slug,
+                                          'provider_timeout_seconds': provider_timeout},
                             ), validate_revision=validate_stage_revision, on_observed=record_model_call,
                             **({'call_checkpoint': call_checkpoint} if call_checkpoint else {}),
-                            review_enabled=False), timeout=STAGE_TIMEOUT_SECONDS.get(name, 300))
+                            review_enabled=False), timeout=repair_timeout)
+                            phase = 'repair_output'
                             if len(response.content) > 150000 or response.stop_reason not in (None, 'end_turn', 'stop_sequence'):
-                                raise rejected
+                                raise _IncompleteArticleOutput('Incomplete or oversized repair')
                             try:
                                 parsed = accept(response.content)
                             except (ValueError, ValidationError):
@@ -1518,6 +1565,9 @@ class ArticleProduction:
                     # derivative or mark a stage complete while its model waits.
                     if isinstance(exc, ModelDeferred):
                         raise
+                    error = _article_stage_failure(name, phase, exc)
+                    if error.startswith('article_persistence_failed:'):
+                        raise
                     if (name == 'content_strategist' and safe_request.seo_brief is not None
                             and strategist_twice_invalid
                             and isinstance(exc, (ValueError, ValidationError))
@@ -1530,13 +1580,6 @@ class ArticleProduction:
                         fallback_stages.add(name)
                         logger.warning('SEO strategist validated-brief fallback task=%s', task_id)
                     elif name not in OPTIONAL_DERIVATIVE_STAGES:
-                        if isinstance(exc, ValidationError):
-                            locations = []
-                            for item in exc.errors(include_url=False, include_input=False):
-                                loc = ".".join(str(part) for part in item.get("loc", ()))
-                                err_type = item.get("type", "validation")
-                                locations.append(f"{loc}:{err_type}" if loc else err_type)
-                            error = f'invalid_article_output:{name}:' + ",".join(locations[:8])
                         raise
                     else:
                         fallback_reason = _validation_failure(name, exc, error)

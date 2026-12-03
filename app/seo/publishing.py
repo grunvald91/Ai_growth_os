@@ -1,6 +1,6 @@
 """Automatically publish SEO articles after clean AI critic and static checks.
 
-Articles that fail those checks remain queued for optional owner review.
+Factory articles that fail those checks stay unpublished for automatic repair.
 """
 import hashlib
 import json
@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.domain import AgentRun, Approval, Artifact, ArtifactStatus, Product, Publication
+from app.models.domain import AgentRun, Approval, Artifact, ArtifactStatus, Product, Publication, Task, TaskStatus
 from app.policies import PolicyEvaluator
 from app.seo.clustering import normalize
 from app.services.approvals import ApprovalService
@@ -51,6 +51,25 @@ class Outcome:
     published: bool
     reason: str
     slug: str | None = None
+
+
+def _same_factory_task():
+    return (Task.id == Artifact.task_id, Task.product_id == Artifact.product_id,
+            Task.assigned_agent == "content_factory", Task.title.like("SEO-ARTICLE:%"))
+
+
+def factory_article_filter():
+    """Correlate the outer Artifact to its own company's SEO article task."""
+    return ((Artifact.kind == "article")
+            & select(Task.id).where(*_same_factory_task()).correlate(Artifact).exists())
+
+
+def is_factory_article(db: Session, article: Artifact) -> bool:
+    if article.kind != "article" or article.task_id is None:
+        return False
+    task = db.get(Task, article.task_id)
+    return bool(task and task.product_id == article.product_id
+                and task.assigned_agent == "content_factory" and task.title.startswith("SEO-ARTICLE:"))
 
 
 def slugify(text: str) -> str:
@@ -274,7 +293,6 @@ def publish_if_clear(db: Session, article_id, *, now: datetime | None = None,
         product = db.get(Product, row.product_id)
         if not (internal_canary and product.slug.startswith("seo-release-canary-")):
             return Outcome(False, "public_blog_unavailable")
-    from app.models.domain import Task
     task = db.get(Task, row.task_id) if row.task_id else None
     if task is not None and task.due_at is not None and (
             (task.due_at.replace(tzinfo=timezone.utc) if task.due_at.tzinfo is None else task.due_at)
@@ -293,6 +311,11 @@ def publish_if_clear(db: Session, article_id, *, now: datetime | None = None,
     policy = PolicyEvaluator().evaluate(ToolOperation.PUBLISH)
     if problems:
         row.status = ArtifactStatus.AWAITING_APPROVAL
+        # The existing held-repair worker consumes this private state. No
+        # owner vote can replace the matching critic or the static checks.
+        if is_factory_article(db, row):
+            db.commit()
+            return Outcome(False, "; ".join(problems))
         already = db.scalar(select(Approval).where(
             Approval.artifact_id == row.id,
             Approval.requested_by == "seo_factory",
@@ -355,8 +378,7 @@ def _go_live(db: Session, row: Artifact, article: ArticleArtifact, approval: App
 
 def publish_owner_approved(db: Session, *, now: datetime | None = None,
                            daily_limit: int = PUBLICATIONS_PER_DAY, reserve_enabled: bool = False) -> int:
-    """Publish held plan articles once the owner approved them, in the Studio (artifact approved) or on the
-    approval itself. A rejected approval keeps the article off the blog."""
+    """Keep the legacy manual route for articles outside the SEO factory."""
     held = db.scalars(select(Approval).where(Approval.requested_by == "seo_factory",
                                              Approval.action_type == ToolOperation.PUBLISH.value,
                                              Approval.status.in_(["pending", "approved"]),
@@ -365,7 +387,8 @@ def publish_owner_approved(db: Session, *, now: datetime | None = None,
     for approval in list(held):
         try:
             row = db.get(Artifact, approval.artifact_id)
-            if row is None or row.kind != "article":
+            if (row is None or row.kind != "article" or row.product_id != approval.product_id
+                    or is_factory_article(db, row)):
                 continue
             # The automatic and manual paths must use the same per-company lock:
             # an owner action must not race a clean-critic worker.
@@ -441,7 +464,6 @@ def publish_owner_approved(db: Session, *, now: datetime | None = None,
 
 def publish_pending(db: Session, *, now: datetime | None = None,
                     daily_limit: int = PUBLICATIONS_PER_DAY, reserve_enabled: bool = False) -> int:
-    from app.models.domain import Task, TaskStatus
     from sqlalchemy import or_
     moment = now or datetime.now(timezone.utc)
     rows = list(db.scalars(select(Artifact)

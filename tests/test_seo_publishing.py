@@ -695,6 +695,48 @@ async def test_clean_held_article_reconsidered_without_owner_confirmation(env, t
 
 
 @pytest.mark.asyncio
+async def test_factory_holds_never_enter_owner_inbox_or_bypass_checks(env, tmp_path):
+    from app.content.review import ReviewError, approve_material
+    from app.models.domain import Task
+    from app.seo.publishing import factory_article_filter, publish_pending
+    db, product = env
+    article_id = await make_article(db, product, tmp_path, critic_status="all_rejected")
+    row = db.get(Artifact, article_id)
+    task = db.get(Task, row.task_id)
+    task.title, task.assigned_agent = "SEO-ARTICLE:plan:a001", "content_factory"
+    db.commit()
+
+    outcome = publish_if_clear(db, article_id)
+    assert not outcome.published
+    assert row.status == ArtifactStatus.AWAITING_APPROVAL
+    assert db.scalar(select(Approval).where(Approval.artifact_id == article_id)) is None
+    assert db.scalar(select(Artifact.id).where(Artifact.id == article_id, ~factory_article_filter())) is None
+    with pytest.raises(ReviewError, match="выйдут|выходят"):
+        approve_material(db, tmp_path, product.id, article_id)
+
+    # A legacy pending vote remains audit history and is never needed.
+    approval = Approval(product_id=product.id, artifact_id=row.id, action_type="publish",
+                        risk_level="high", requested_by="seo_factory", status="pending")
+    db.add(approval)
+    db.commit()
+    assert publish_owner_approved(db) == 0
+    publish_pending(db)
+    assert db.scalar(select(Publication).where(Publication.artifact_id == article_id)) is None
+
+    run = db.scalar(select(AgentRun).where(AgentRun.task_id == task.id,
+                                         AgentRun.agent_name == "marketing_editor"))
+    review = db.scalar(select(Artifact).where(Artifact.agent_run_id == run.id,
+                                              Artifact.kind == "seo_final_review"))
+    review.content = json.dumps({"status": "no_material_issues", "reader_hash": reader_hash(
+        ArticleArtifact.model_validate_json(row.content).reader_article)})
+    db.commit()
+    assert publish_owner_approved(db) == 0
+    publish_pending(db)
+    assert row.status == ArtifactStatus.PUBLISHED
+    assert approval.status == "approved" and approval.decided_by == "policy:critic_reviewed"
+
+
+@pytest.mark.asyncio
 async def test_second_owner_approval_cannot_override_another_rejected_vote(env, tmp_path):
     db, product = env
     aid = await make_article(db, product, tmp_path, critic_status=None)
