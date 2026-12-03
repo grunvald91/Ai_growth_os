@@ -338,6 +338,14 @@ async def ask_model(db: Session, llm: LLMService, settings, ctx: Context, histor
             data = json.loads(data)
         decision = (ScheduleDecision.model_validate(data).dispatcher_decision() if surface_context is not None
                     else DispatcherDecision.model_validate(relax(DispatcherDecision, data)))
+        if surface_context is not None and decision.capability == "prepare_admin_booking_draft":
+            # A model cannot choose a CRM identity on behalf of the administrator.
+            # Only a previously explicitly selected contact may survive a voice edit.
+            prior = surface_context.get("pending_draft") or {}
+            if (decision.params.get("contact_key") != prior.get("contact_key")
+                    or any(key in decision.params and decision.params[key] != prior.get(key)
+                           for key in ("client_name", "phone_hint"))):
+                decision.params.pop("contact_key", None)
         return decision, (seen[-1] if seen else reply.model)
     except (asyncio.TimeoutError, ValueError, ValidationError, TypeError):
         db.rollback()
