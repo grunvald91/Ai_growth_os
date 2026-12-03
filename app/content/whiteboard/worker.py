@@ -17,13 +17,13 @@ from .adapters import (ClaudeHubGeminiImageProvider, ClaudeHubRegionProvider, LL
 from .speechify import SpeechifySpeechProvider
 from .checkpoints import CheckpointStore, CheckpointError, _Lock
 from .jobs import (AGENT, CallLedger, GuardedStage, job_directory, owner_task, record_error, records, refund_unanswered,
-                   retry_due, schedule_auto_resume, effective_speech)
+                   retry_due, schedule_auto_resume, effective_speech, vision_fallback_allowed, prefers_vision_reserve)
 from .pipeline import WhiteboardPipeline
 from .image_recovery import effective_image_model, image_recovery_enabled
 from .render import MarkerSweepRenderer
 from .review import ClaudeHubVisualCritic, LLMVisualAuthor, OpenRouterVisualCritic
 from .science import FactReviewer, requires_science_review
-from .runtime import ReadinessError, SingleCallStoryboardLLM, preflight, regions_on_claudehub, speech_on_fish, safe_error, scoped_settings, CLAUDEHUB_IMAGE_MODELS
+from .runtime import ReadinessError, SingleCallStoryboardLLM, preflight, regions_on_claudehub, speech_on_fish, safe_error, scoped_settings, CLAUDEHUB_IMAGE_MODELS, CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE
 
 
 class CachedAudioOnlySpeech:
@@ -33,7 +33,7 @@ class CachedAudioOnlySpeech:
         raise PermissionError('New speech generation is forbidden during image regeneration')
 
 
-def build_pipeline(settings, payload, store):
+def build_pipeline(settings, payload, store, *, critic_model=None):
     if payload.image_provider != 'claudehub' or payload.models.image not in CLAUDEHUB_IMAGE_MODELS:
         raise ReadinessError('image_provider_required')
     privacy = PrivacyGateway()
@@ -49,7 +49,8 @@ def build_pipeline(settings, payload, store):
         if requires_science_review(payload.request) else None)
     if regions_on_claudehub(payload.models):
         regions = ClaudeHubRegionProvider(api_key=settings.xai_api_key, base_url=settings.xai_base_url, model=payload.models.regions)
-        critic = ClaudeHubVisualCritic(api_key=settings.xai_api_key, base_url=settings.xai_base_url, model=payload.models.regions)
+        critic = ClaudeHubVisualCritic(api_key=settings.xai_api_key, base_url=settings.xai_base_url,
+                                         model=critic_model or payload.models.regions)
     else:  # jobs approved before the switch keep their own OpenRouter vision model
         regions = OpenRouterRegionProvider(api_key=settings.openrouter_api_key, model=payload.models.regions, proxy_url=settings.whiteboard_proxy_url)
         critic = OpenRouterVisualCritic(api_key=settings.openrouter_api_key, model=payload.models.regions, proxy_url=settings.whiteboard_proxy_url)
@@ -107,6 +108,9 @@ def _failure(session_factory, product_id, task_id, code, *, exception=None, dire
                     # Our own fixed messages; never provider responses or validation input.
                     details['reason'] = str(exception)[:200]
                 value['diagnostic'] = details
+            if (value.get('failed_stage') == 'visual_review' and
+                    value.get('critic_model') in {CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE}):
+                details['model'] = value['critic_model']
             entry = record_error(value, code, details=details)
             refund_unanswered(value)
             value.update(stage='failed', error=code)
@@ -201,9 +205,26 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
             execution_models = payload.models.model_copy(update={'image': active_model, 'speech': speech_model})
             execution_payload = payload.model_copy(update={'models': execution_models})
             job_settings = scoped_settings(settings, execution_models, speech_voice)
+            critic_model = execution_models.regions
             if readiness is None:
-                await preflight(job_settings, execution_models, speech_voice,
-                                skip_speech=payload.repair_regenerate_images)
+                ready = await preflight(job_settings, execution_models, speech_voice,
+                                        skip_speech=payload.repair_regenerate_images,
+                                        vision_fallback=vision_fallback_allowed(value, payload),
+                                        prefer_vision_reserve=prefers_vision_reserve(value, payload))
+                critic_model = ready.get('critic_model', critic_model)
+                regions_model = ready.get('regions_model', execution_models.regions)
+                execution_models = execution_models.model_copy(update={'regions': regions_model})
+                execution_payload = execution_payload.model_copy(update={'models': execution_models})
+                job_settings = scoped_settings(settings, execution_models, speech_voice)
+                with session_factory() as db:
+                    task = owner_task(db, product_id, task_id, lock=True)
+                    _, state, approval, checked = records(db, task, lock=True)
+                    if task.status != TaskStatus.RUNNING or approval.status != 'approved' or checked != payload:
+                        raise ReadinessError('cancelled' if task.status == TaskStatus.CANCELLED else 'approval_invalid')
+                    value = json.loads(state.content)
+                    value.update(critic_model=critic_model, regions_model=regions_model)
+                    state.content = json.dumps(value)
+                    db.commit()
             else:
                 await readiness(job_settings, execution_models, speech_voice)
             store = CheckpointStore(directory / 'stages', payload.request, models=payload.models.model_dump(),
@@ -218,7 +239,8 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                     await prime_visual_repair(session_factory, job_settings, product_id, payload, store)
                 except (CheckpointError, ValueError):
                     raise ReadinessError('repair_source_invalid') from None
-            pipeline = (factory or build_pipeline)(job_settings, execution_payload, store)
+            pipeline = (factory(job_settings, execution_payload, store) if factory else
+                        build_pipeline(job_settings, execution_payload, store, critic_model=critic_model))
             pipeline.cached_audio_only = payload.visual_repair_from is not None
             def progress(update):
                 with session_factory() as db:

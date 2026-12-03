@@ -233,6 +233,7 @@ async def test_unapproved_legacy_repair_does_not_hide_new_regeneration(environme
         _, _, _, source_payload = records(db, owner_task(db, product, source))
         old_request.content = old_payload.model_copy(update={
             'repair_regenerate_images': False,
+            'vision_fallback': False,
             'max_api_calls': 25,
             'models': old_payload.models.model_copy(
                 update={'regions': source_payload.models.regions}),
@@ -319,3 +320,69 @@ async def test_repair_model_selection_replaces_only_unapproved_draft(environment
         task=owner_task(db,product,new_id)
         assert task.status==TaskStatus.QUEUED
         assert records(db,task)[3].models.image==GPT_IMAGE_MODEL
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('reserve_succeeds', [True, False])
+async def test_redraw_502_uses_one_catalogue_selected_reserve_and_keeps_budget(environment, monkeypatch, reserve_succeeds):
+    import httpx
+    from app.content.whiteboard import worker
+    from app.content.whiteboard.review import VisualReview
+    from app.content.whiteboard.runtime import CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE
+    from app.models.domain import AgentRun
+
+    factory, settings, product, _ = environment
+    source = new_job(environment, maximum=25)
+    approve(environment, source)
+    await run_whiteboard_once(factory, settings, factory=fake_factory, readiness=ready)
+    with factory() as db:
+        repair = queue_visual_repair(db, settings, product, source).id
+    approve(environment, repair)
+    calls = []
+
+    async def preflight(_settings, models, _voice, **kwargs):
+        assert kwargs['vision_fallback']
+        return {'critic_model': CLAUDEHUB_VISION_RESERVE if kwargs['prefer_vision_reserve'] else models.regions,
+                'regions_model': models.regions}
+
+    def pipeline(settings, payload, checkpoints, *, critic_model):
+        result = fake_factory(settings, payload, checkpoints)
+        result.visual_review = True
+
+        class Critic:
+            async def review(self, storyboard, images):
+                calls.append(critic_model)
+                if critic_model == CLAUDEHUB_VISION_MODEL or not reserve_succeeds:
+                    request = httpx.Request('POST', 'https://api.claudehub.fun/v1/chat/completions')
+                    response = httpx.Response(502, request=request)
+                    raise httpx.HTTPStatusError('test upstream', request=request, response=response)
+                return VisualReview(checked_scenes=list(range(len(images))), issues=[])
+
+        result.critic = Critic()
+        return result
+
+    monkeypatch.setattr(worker, 'preflight', preflight)
+    monkeypatch.setattr(worker, 'build_pipeline', pipeline)
+    configured = settings.model_copy(update={'whiteboard_auto_resume_attempts': 30})
+    await run_whiteboard_once(factory, configured)
+    with factory() as db:
+        task = owner_task(db, product, repair)
+        _, state, _, payload = records(db, task)
+        value = json.loads(state.content)
+        assert task.status == TaskStatus.QUEUED and value['attempts_started'] == 4
+        value['retry_at'] = None
+        state.content = json.dumps(value)
+        db.commit()
+    await run_whiteboard_once(factory, configured)
+    with factory() as db:
+        task = owner_task(db, product, repair)
+        _, state, _, payload = records(db, task)
+        value = json.loads(state.content)
+        assert task.status == (TaskStatus.COMPLETED if reserve_succeeds else TaskStatus.FAILED)
+        assert not value.get('retry_at') and value['attempts_started'] <= payload.max_api_calls
+        runs = list(db.scalars(select(AgentRun).where(AgentRun.task_id == repair,
+                    AgentRun.agent_name == 'whiteboard_visual_review').order_by(AgentRun.started_at)))
+        assert [r.model for r in runs] == calls == [CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE]
+        images = list(db.scalars(select(AgentRun).where(AgentRun.task_id == repair,
+                    AgentRun.agent_name == 'whiteboard_image')))
+        assert len(images) == 3

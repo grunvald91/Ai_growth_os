@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 from app.llm.limits import output_ceiling
+import asyncio
 import base64
+from io import BytesIO
 import json
 from typing import Literal
 
+from PIL import Image, UnidentifiedImageError
 from pydantic import Field, model_validator
 
 from .adapters import ClaudeHubChat, OpenRouterBase, json_object_text
@@ -156,7 +159,46 @@ class VisualDecision(Contract):
         return tuple(i for i in review.issues if i.id in ids and i.scene_index == scene_index)
 
 
+CLAUDEHUB_REVIEW_BODY_LIMIT = 8_000_000  # Margin under ClaudeHub's default 10 MB.
+CLAUDEHUB_REVIEW_RAW_LIMIT = 5_000_000
+REVIEW_COPY_LIMIT = 850_000
+
+
+def _review_copies(images):
+    # Provider input only. These copies must never replace storyboard/renderer PNGs.
+    from .runtime import ReadinessError
+    copies = []
+    for raw in images:
+        try:
+            with Image.open(BytesIO(raw), formats=('PNG',)) as original:
+                if original.width * original.height > 32_000_000:
+                    raise ReadinessError('visual_review_too_large')
+                image = original.convert('RGBA')
+                image.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
+                rgb = Image.new('RGB', image.size, 'white')
+                rgb.paste(image, mask=image.getchannel('A'))
+                for quality, subsampling in ((90, 0), (86, 1), (82, 2), (75, 2)):
+                    buf = BytesIO()
+                    rgb.save(buf, 'JPEG', quality=quality, subsampling=subsampling)
+                    if buf.tell() <= REVIEW_COPY_LIMIT:
+                        copies.append(('image/jpeg', buf.getvalue()))
+                        break
+                else:
+                    # Keep edge labels readable. Fail rather than send a tiny
+                    # thumbnail from which a critic might fabricate defects.
+                    raise ReadinessError('visual_review_too_large')
+        except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+            raise ReadinessError('visual_review_too_large') from None
+    return copies
+
+
 class OpenRouterVisualCritic(OpenRouterBase):
+    async def review_images(self, images):
+        return [('image/png', image) for image in images]
+
+    def _check_payload_size(self, payload):
+        pass
+
     async def review(self, storyboard: WhiteboardStoryboard, images: tuple[bytes, ...]) -> VisualReview:
         if len(images) != len(storyboard.scenes) or any(
                 not x.startswith(b'\x89PNG\r\n\x1a\n') or len(x) > 12_000_000 for x in images):
@@ -179,11 +221,13 @@ class OpenRouterVisualCritic(OpenRouterBase):
             '\nStoryboard (0-based scene and beat indices): ' + storyboard.model_dump_json()
         )
         content = [{'type': 'text', 'text': prompt}]
-        for index, image in enumerate(images):
+        for index, (mime, image) in enumerate(await self.review_images(images)):
             content.extend([{'type': 'text', 'text': f'Scene {index}'},
-                {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + base64.b64encode(image).decode('ascii')}}])
-        response = await self.post('chat/completions', {'model': self.model, 'max_tokens': output_ceiling(5000),
-            'messages': [{'role': 'user', 'content': content}], 'response_format': {'type': 'json_object'}})
+                {'type': 'image_url', 'image_url': {'url': f'data:{mime};base64,' + base64.b64encode(image).decode('ascii')}}])
+        payload = {'model': self.model, 'max_tokens': output_ceiling(5000),
+            'messages': [{'role': 'user', 'content': content}], 'response_format': {'type': 'json_object'}}
+        self._check_payload_size(payload)
+        response = await self.post('chat/completions', payload)
         try:
             review = VisualReview.model_validate_json(json_object_text(response.json()['choices'][0]['message']['content']))
         except (KeyError, IndexError, TypeError, ValueError) as exc:
@@ -194,6 +238,16 @@ class OpenRouterVisualCritic(OpenRouterBase):
 
 class ClaudeHubVisualCritic(ClaudeHubChat, OpenRouterVisualCritic):
     """The one advisory review, answered by a ClaudeHub vision model."""
+
+    async def review_images(self, images):
+        if sum(map(len, images)) <= CLAUDEHUB_REVIEW_RAW_LIMIT:
+            return await super().review_images(images)
+        return await asyncio.to_thread(_review_copies, images)
+
+    def _check_payload_size(self, payload):
+        from .runtime import ReadinessError
+        if len(json.dumps(payload).encode('utf-8')) > CLAUDEHUB_REVIEW_BODY_LIMIT:
+            raise ReadinessError('visual_review_too_large')
 
 
 class LLMVisualAuthor:
