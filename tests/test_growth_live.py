@@ -78,6 +78,11 @@ def test_studio_and_chat_share_mobile_menu_order_without_owner_mail(live):
     hrefs = []
     for menu in menus:
         links = sorted((element for element in menu.elements if element[0] == "a"), key=lambda el: el[2])
+        settings = [element for element in links if "data-servgo-pwa-settings" in element[1]]
+        assert len(settings) == 1
+        assert settings[0][1]["href"] == "https://servgo.ru/account"
+        assert "Установка и обновления" in menu.source
+        assert "Приложение ServGo" not in menu.source
         company_links = [element[1]["href"] for element in links if element[1].get("href", "").startswith(base)]
         hrefs.append(company_links)
     assert hrefs[0] == hrefs[1]
