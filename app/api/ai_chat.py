@@ -232,6 +232,8 @@ def _chat_mobile_nav(product_id: UUID | None) -> str:
                        for label, href in section_links)
         links += (f'<section class="ai-nav-more-group"><strong>{html.escape(title)}</strong>{rows}</section>'
                   if title else rows)
+    links += ('<section class="ai-nav-more-group"><strong>Настройки</strong>'
+              '<a href="https://servgo.ru/account" data-servgo-pwa-settings>Установка и обновления</a></section>')
     return ('<nav class="ai-mobile-nav" aria-label="Быстрая навигация">' + items
             + '<details id="ai-nav-more"><summary>' + icon("more") + '<span>Ещё</span></summary>'
             + '<div class="ai-nav-more-links">' + links + '</div></details></nav>')

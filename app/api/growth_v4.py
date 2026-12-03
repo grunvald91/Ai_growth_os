@@ -613,8 +613,10 @@ def render_v4(page, request, pid, switch):
     ) if pid else ''.join(link(r) for r in links)
     theme_button = ('<button type="button" class="nav-btn sg-theme-action" data-sg-theme>'
                     + icon('sun') + '<span>Тема оформления</span></button>')
-    template = template.replace('</nav>', theme_button + '</nav>', 1)
-    more_html += '<section class="sg-v4-more-group"><strong>Оформление</strong>'+theme_button+'</section>'
+    pwa_settings = ('<a class="nav-btn" href="https://servgo.ru/account" data-servgo-pwa-settings>'
+                    + icon('settings') + '<span>Установка и обновления</span></a>')
+    template = template.replace('</nav>', theme_button + pwa_settings + '</nav>', 1)
+    more_html += '<section class="sg-v4-more-group"><strong>Настройки</strong>'+theme_button+pwa_settings+'</section>'
     nav += f'<details><summary>{icon("more")}<span>Ещё</span></summary><div class="v4-more">'+more_html+'</div></details>'
     template = template.replace('<nav class="mobile-nav" id="mobileNav"></nav>', '<nav class="mobile-nav" id="mobileNav" aria-label="Быстрая навигация">'+nav+'</nav>')
     template = template.replace('Единый интерфейс 4.0 · демоданные','Growth OS · интерфейс 4.0')
