@@ -153,10 +153,15 @@ async def test_admin_semantic_draft_keeps_fields_and_requires_contact_choice(db,
         assert query in ({"q":"0001"}, {"contact_key":"m:3"})
         return 200, ContactPage.model_validate({"business_id":17,"page":1,"has_more":False,
             "contacts":[{"key":"m:3","name":"Марина","phone_hint":"•••• 0001","has_phone":True,"stage":"new"}]})
+    free_times = ["11:30", "12:00", "12:30", "13:00"]
+    fail_availability = False
     async def options(*args, **kwargs):
+        if kwargs.get("day") and fail_availability:
+            raise ValueError("unavailable service")
         return Options.model_validate({"business_id":17,"today":day,"timezone":"Europe/Moscow",
-            "day":None,"service_id":None,"services":[{"id":11,"name":"Диагностика"}],
-            "resources":[{"id":21,"name":"Алексей"}],"slots":[],
+            "day":kwargs.get("day"),"service_id":kwargs.get("service_id"),"services":[{"id":11,"name":"Диагностика"}],
+            "resources":[{"id":21,"name":"Алексей"}],
+            "slots":[{"resource_id":21,"times":free_times}] if kwargs.get("day") else [],
             "prepayment_enabled":False,"business_type":"salon"})
     monkeypatch.setattr(draft, "fetch_contacts", contacts)
     monkeypatch.setattr(draft, "read_booking_options", options)
@@ -176,3 +181,23 @@ async def test_admin_semantic_draft_keeps_fields_and_requires_contact_choice(db,
     assert chip["capability"] == "create_booking"
     assert chip["params"] == {"contact_key":"m:3","service_id":"11","resource_id":"21","day":day,"time":"12:00"}
     assert selected.confirmation is None
+    assert selected.blocks[0]["availability"] == "available"
+    assert selected.blocks[0]["suggested_times"][0] == "12:00"
+
+    free_times.remove("12:00")
+    busy = await draft.prepare_admin_booking_draft(ctx, AdminBookingDraftParams.model_validate(
+        {**base,"contact_key":"m:3","service_id":11}))
+    assert busy.blocks[0]["availability"] == "unavailable"
+    assert busy.blocks[0]["params"]["time"] == "12:00"
+    assert busy.blocks[0]["params"]["client_name"] == "Марина"
+    assert busy.blocks[0]["suggested_times"] == ["11:30","12:30","13:00"]
+    assert len(busy.blocks) == 1 and busy.confirmation is None
+    changed = await draft.prepare_admin_booking_draft(ctx, AdminBookingDraftParams.model_validate(
+        {**base,"contact_key":"m:3","service_id":11,"time":"12:30"}))
+    assert changed.blocks[0]["availability"] == "available"
+    assert changed.blocks[1]["items"][0]["params"]["time"] == "12:30"
+    fail_availability = True
+    failed = await draft.prepare_admin_booking_draft(ctx, AdminBookingDraftParams.model_validate(
+        {**base,"contact_key":"m:3","service_id":11}))
+    assert failed.blocks[0]["availability"] == "unknown"
+    assert len(failed.blocks) == 1
