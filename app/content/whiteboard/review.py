@@ -22,6 +22,14 @@ VISUAL_DECISION_FALLBACK_REASON = ('Ответ автора не прошёл п
     'Исходный рисунок сохранён без автоматической перерисовки.')
 
 
+VISUAL_DECISION_PROVIDER_FALLBACK_REASON = ('Сервис принятия решения временно недоступен. '
+    'Подготовленный рисунок сохранён без дополнительной перерисовки.')
+
+
+class InvalidVisualReview(ValueError):
+    """The critic answered but did not supply a valid review of every scene."""
+
+
 class InvalidAuthorDecision(ValueError):
     """The author responded but its decision was unusable, not a provider outage."""
 
@@ -230,9 +238,9 @@ class OpenRouterVisualCritic(OpenRouterBase):
         response = await self.post('chat/completions', payload)
         try:
             review = VisualReview.model_validate_json(json_object_text(response.json()['choices'][0]['message']['content']))
-        except (KeyError, IndexError, TypeError, ValueError) as exc:
-            raise ValueError('Visual critic returned invalid review JSON') from exc
-        review.check_for(storyboard)
+            review.check_for(storyboard)
+        except (KeyError, IndexError, TypeError, ValueError):
+            raise InvalidVisualReview('Visual critic returned an invalid or incomplete review') from None
         return review
 
 
@@ -254,6 +262,21 @@ class LLMVisualAuthor:
     def __init__(self, service, *, model):
         self.service, self.model = service, model
 
+    async def recover(self, storyboard, review):
+        # A compact second attempt avoids re-requesting the entire storyboard.
+        # The original evidence and strict issue coverage still bind the reply.
+        scenes = {str(issue.scene_index): storyboard.scenes[issue.scene_index].model_dump(mode='json')
+                  for issue in review.issues if issue.eligible}
+        response = await self.service.generate(LLMRequest(model=self.model,
+            system_prompt=('Return ONLY a JSON object with the decisions array. For every supplied issue ID, '
+                           'return exactly issue_id, a JSON boolean accept, and a short concrete reason in Russian. '
+                           'Reject every ineligible or uncertain issue. Accept only objectively necessary corrections '
+                           'that preserve the supplied narration and diagrams. Do not invent IDs or changes.'),
+            messages=[LLMMessage(role='user', content=json.dumps({'scenes': scenes, 'issues': [
+                {**issue.model_dump(mode='json'), 'eligible': issue.eligible} for issue in review.issues
+            ]}, ensure_ascii=False))], max_tokens=4000, response_schema=VisualDecision.model_json_schema()))
+        return self._decision(response, review)
+
     async def decide(self, storyboard, review):
         response = await self.service.generate(LLMRequest(model=self.model,
             system_prompt=(
@@ -267,6 +290,10 @@ class LLMVisualAuthor:
             messages=[LLMMessage(role='user', content=json.dumps({'storyboard': storyboard.model_dump(),
                 'advice': review.model_dump()}, ensure_ascii=False))],
             max_tokens=4000, response_schema=VisualDecision.model_json_schema()))
+        return self._decision(response, review)
+
+    @staticmethod
+    def _decision(response, review):
         try:
             decision = VisualDecision.from_author_json(response.content, review)
             decision.check_for(review)

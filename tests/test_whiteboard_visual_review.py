@@ -330,7 +330,9 @@ async def test_adversarial_author_cannot_expand_scope_into_stylistic_redraws(env
 
 
 @pytest.mark.asyncio
-async def test_malformed_author_decision_falls_back_without_repeating_paid_calls(environment):
+@pytest.mark.parametrize('kind', ['invalid_reply', 'provider_unavailable'])
+async def test_author_falls_back_without_repeating_paid_calls(environment, kind):
+    import httpx
     factory, settings, product_id, _ = environment
     task_id = reviewed_job(environment)
     approve(environment, task_id)
@@ -340,6 +342,10 @@ async def test_malformed_author_decision_falls_back_without_repeating_paid_calls
         class MalformedAuthor:
             async def decide(self, storyboard, advice):
                 attempts.append(1)
+                if kind == 'provider_unavailable':
+                    request = httpx.Request('POST', 'https://api.claudehub.fun/v1/chat/completions')
+                    response = httpx.Response(502, request=request)
+                    raise httpx.HTTPStatusError('test upstream', request=request, response=response)
                 # Reproduces the production Pydantic ValidationError after a
                 # paid author decision response, not a transport outage.
                 return VisualDecision.model_validate({
@@ -354,6 +360,8 @@ async def test_malformed_author_decision_falls_back_without_repeating_paid_calls
         state = json.loads(records(db, task)[1].content)
         assert state['calls'] == 15  # base 13 + critic + one failed author call
         assert state['visual_review_result']['author_decision_fallback'] is True
+        assert state['visual_review_result']['author_decision_fallback_kind'] == kind
+        assert state['visual_review_result']['human_review_required'] is True
         assert state['visual_review_result']['redrawn_scenes'] == []
         assert not state.get('errors')
         assert len(attempts) == 1

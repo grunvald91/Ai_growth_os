@@ -13,6 +13,8 @@ import httpx
 
 from app.content.whiteboard.science import FactReview, evidence_supported, requires_science_review
 from .adapters import InvalidRegionResponse
+from .runtime import TRANSIENT_STATUSES
+
 from app.content.whiteboard.contracts import (
     WhiteboardOutput, WhiteboardRegionPlan, WhiteboardRequest,
     WhiteboardScene, WhiteboardSceneAssets, WhiteboardStoryboard,
@@ -143,7 +145,7 @@ class WhiteboardPipeline:
         layout_repairs = []
         if self.visual_review:
             from .review import (VisualReview, VisualDecision, IssueDecision, REVIEW_POLICY,
-                InvalidAuthorDecision, VISUAL_DECISION_FALLBACK_REASON)
+                InvalidAuthorDecision, VISUAL_DECISION_FALLBACK_REASON, VISUAL_DECISION_PROVIDER_FALLBACK_REASON)
             from pydantic import ValidationError
             from .runtime import ReadinessError
             if (not getattr(self, 'cached_audio_only', False)
@@ -170,32 +172,80 @@ class WhiteboardPipeline:
                 self._check_text(issue.evidence); self._check_text(issue.correction)
             completed += 1
             self._report('visual_decision', completed, total)
-            async def decide():
+            async def decide(make_decision):
                 if any(i.eligible for i in review.issues):
                     try:
-                        return await self.visual_author.decide(storyboard, review)
-                    except (InvalidAuthorDecision, ValidationError):
-                        # The advisory decision is malformed, not the images or
-                        # storyboard. Preserve all originals instead of buying
-                        # up to 12 more identical failed author calls.
-                        return VisualDecision(decisions=[IssueDecision(
-                            issue_id=i.id, accept=False,
-                            reason=VISUAL_DECISION_FALLBACK_REASON)
-                            for i in review.issues])
+                        return await make_decision()
+                    except (InvalidAuthorDecision, ValidationError, json.JSONDecodeError):
+                        fallback_reason = VISUAL_DECISION_FALLBACK_REASON
+                    except ReadinessError as exc:
+                        if exc.code not in {'storyboard_empty', 'storyboard_truncated'}:
+                            raise
+                        fallback_reason = VISUAL_DECISION_FALLBACK_REASON
+                    except httpx.HTTPStatusError as exc:
+                        if exc.response.status_code not in TRANSIENT_STATUSES:
+                            raise
+                        fallback_reason = VISUAL_DECISION_PROVIDER_FALLBACK_REASON
+                    except (TimeoutError, httpx.TimeoutException, httpx.NetworkError,
+                            httpx.RemoteProtocolError):
+                        fallback_reason = VISUAL_DECISION_PROVIDER_FALLBACK_REASON
+                    # Critic evidence remains available for human review, but an
+                    # unavailable advisory author never authorizes extra revisions.
+                    return VisualDecision(decisions=[IssueDecision(
+                        issue_id=i.id, accept=False, reason=fallback_reason)
+                        for i in review.issues])
                 return VisualDecision(decisions=[IssueDecision(issue_id=i.id, accept=False,
                     reason='Нет подтверждённого существенного дефекта; платная перерисовка не требуется.')
                     for i in review.issues])
-            decision = (await self.checkpoints.json_stage('visual-decision', decide, VisualDecision)
-                        if self.checkpoints else await decide())
+            async def initial_decision():
+                return await decide(lambda: self.visual_author.decide(storyboard, review))
+
+            decision = (await self.checkpoints.json_stage('visual-decision', initial_decision, VisualDecision)
+                        if self.checkpoints else await initial_decision())
             decision.check_for(review)
+            recovery_outcome = None
+            recovery_author = getattr(self, 'recovery_author', None)
+            eligible_scenes = {i.scene_index for i in review.issues if i.eligible}
+            if (self.checkpoints is not None and getattr(self, 'cached_audio_only', False)
+                    and recovery_author is not None and eligible_scenes and decision.decisions
+                    and all(d.reason == VISUAL_DECISION_FALLBACK_REASON for d in decision.decisions)):
+                saved_fallback = decision
+
+                async def recover_decision():
+                    try:
+                        recovered = await decide(lambda: recovery_author.recover(
+                            storyboard, review, _minimum_remaining=len(eligible_scenes) + 1,
+                        ))
+                    except ReadinessError as exc:
+                        if exc.code not in {'call_limit', 'visual_decision_recovery_used'}:
+                            raise
+                        return saved_fallback
+                    recovered.check_for(review)
+                    return recovered
+
+                # Never replace the old fallback checkpoint or a genuine decision.
+                # This distinct stage binds the bounded correction to the same job.
+                decision = await self.checkpoints.json_stage(
+                    'visual-decision-recovery', recover_decision, VisualDecision)
+                decision.check_for(review)
+                recovery_outcome = ('still_requires_review' if all(
+                    d.reason in {VISUAL_DECISION_FALLBACK_REASON, VISUAL_DECISION_PROVIDER_FALLBACK_REASON}
+                    for d in decision.decisions) else 'valid_decision')
             for item in decision.decisions:
                 self._check_text(item.reason)
             completed += 1
             chosen = [index for index in range(len(originals)) if decision.accepted(review, index)]
             total += len(chosen)
+            fallback_kind = None
+            if decision.decisions:
+                if all(d.reason == VISUAL_DECISION_FALLBACK_REASON for d in decision.decisions):
+                    fallback_kind = 'invalid_reply'
+                elif all(d.reason == VISUAL_DECISION_PROVIDER_FALLBACK_REASON for d in decision.decisions):
+                    fallback_kind = 'provider_unavailable'
             visual_audit = {'policy': REVIEW_POLICY, 'critic_passes': 1,
-                'author_decision_fallback': bool(decision.decisions) and all(
-                    d.reason == VISUAL_DECISION_FALLBACK_REASON for d in decision.decisions),
+                'author_decision_fallback': fallback_kind is not None,
+                'author_decision_fallback_kind': fallback_kind,
+                'author_decision_recovery': recovery_outcome,
                 'review': review.model_dump(), 'author_decision': decision.model_dump(),
                 'redrawn_scenes': chosen, 'revised_images_reviewed_again': False,
                 'human_review_required': True, 'images': []}
@@ -220,6 +270,7 @@ class WhiteboardPipeline:
             if self.progress:
                 self.progress({'visual_review_result': visual_audit})
 
+        from .runtime import ReadinessError
         assets: list[WhiteboardSceneAssets] = []
         # Sequential scenes bound concurrent API pressure and simplify failure recovery.
         for scene_index, scene in enumerate(storyboard.scenes):
@@ -246,13 +297,20 @@ class WhiteboardPipeline:
                 nonlocal invalid_json_audit
                 try:
                     return await self.regions.detect(scene, image)
+                except ReadinessError as exc:
+                    if exc.code != 'call_limit' or not getattr(self, 'cached_audio_only', False):
+                        raise
+                    # The ledger denied the provider request before it started.
+                    plan, invalid_json_audit = complete_diagram_regions(scene, image, None)
+                    invalid_json_audit.update(reason='vision_budget_local_layout', attempted_provider_calls=0)
+                    return plan
                 except InvalidRegionResponse:
                     # The paid vision response was unusable. Use the diagram's
                     # actual blank separators without paying for the same error.
                     plan, invalid_json_audit = complete_diagram_regions(scene, image, None)
                     return plan
                 except httpx.HTTPStatusError as exc:
-                    if exc.response.status_code not in {429, 500, 502, 503, 504}:
+                    if exc.response.status_code not in TRANSIENT_STATUSES:
                         raise  # Never turn authentication/policy errors into success.
                     plan, invalid_json_audit = complete_diagram_regions(scene, image, None)
                     invalid_json_audit.update(
@@ -261,7 +319,7 @@ class WhiteboardPipeline:
                         attempted_provider_calls=1, billing_status='unknown',
                     )
                     return plan
-                except (httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError) as exc:
+                except (TimeoutError, httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as exc:
                     # Transient transport failures can be charged upstream.
                     # The in-flight attempt remains in the audit; don't send
                     # another paid request merely to obtain beat rectangles.
