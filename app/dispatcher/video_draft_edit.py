@@ -55,3 +55,134 @@ def focused_pending_video(history):
                     for b in nearest.blocks or [])):
         return None
     return candidates[0] if len(candidates) == 1 else None
+
+
+def video_card(message):
+    if (message.role != "assistant" or message.confirmation_state != "pending"
+            or (message.params or {}).get("_capability", message.capability) != "whiteboard_video"):
+        return None
+    return next((b for b in message.blocks or [] if b.get("type") == "confirm"
+                 and b.get("state") == "pending" and b.get("confirmation_id") == message.confirmation_id), None)
+
+
+def pending_video_cards(ctx, history):
+    """Use the verified task and approved-request digest, not a parsed card caption."""
+    import secrets
+    from uuid import UUID
+
+    from app.content.whiteboard.jobs import digest, owner_task, records
+    from app.content.whiteboard.runtime import ReadinessError
+    from app.dispatcher.forms import VIDEO_EDIT_FIELDS
+    from app.models.domain import TaskStatus
+
+    result = []
+    for message in reversed(history):
+        block = video_card(message)
+        if block is None:
+            continue
+        try:
+            task = owner_task(ctx.db, ctx.product.id, UUID(message.params["task_id"]))
+            source, _, approval, payload = records(ctx.db, task)
+            if (task.status != TaskStatus.WAITING_APPROVAL or approval.status != "pending"
+                    or payload.visual_repair_from is not None or payload.image_provider != "claudehub"
+                    or not secrets.compare_digest(message.params["request_digest"], digest(source.content))):
+                continue
+        except (ReadinessError, KeyError, TypeError, LookupError, ValueError):
+            continue
+        result.append({
+            "confirmation_id": message.confirmation_id, "revision": block.get("revision", 0),
+            "message_id": str(message.id), "editable_fields": sorted(VIDEO_EDIT_FIELDS),
+            "topic": payload.request.topic, "length": str(payload.request.duration_seconds),
+            "call_to_action": payload.request.call_to_action, "image_model": payload.models.image,
+            "speech_model": payload.models.speech, "voice": payload.request.voice,
+            "visual_review": payload.visual_review, "science_mode": payload.request.science_mode,
+            "max_api_calls": payload.max_api_calls,
+        })
+        if len(result) == 4:
+            break
+    return result
+
+
+class VideoDraftPatchError(ValueError):
+    """Safe, owner-facing reason a draft was not modified."""
+
+
+def parse_video_patch(raw):
+    from app.dispatcher.forms import VIDEO_EDIT_FIELDS
+    from app.dispatcher.registry import VideoSettings
+
+    if not raw or not raw.keys() <= VIDEO_EDIT_FIELDS:
+        raise VideoDraftPatchError("Эти поля нельзя менять в карточке видео. Черновик не изменён.")
+    values = dict(raw)
+    if "topic" in values:
+        values["topic"] = " ".join(values["topic"].split())
+        if not 8 <= len(values["topic"]) <= 400:
+            raise VideoDraftPatchError("Уточните тему видео. Черновик не изменён.")
+    if values.get("call_to_action") == "":
+        values["call_to_action"] = None
+    if "visual_review" in values and values["visual_review"] not in (True, False, "true", "false"):
+        raise VideoDraftPatchError("Уточните, включить или выключить проверку рисунков.")
+    if values.get("science_mode") == "auto":
+        raise VideoDraftPatchError("Уточните, включить или выключить научную проверку.")
+    topic = values.pop("topic", None)
+    validated = VideoSettings.model_validate(values).model_dump(exclude_unset=True)
+    return {**validated, **({"topic": topic} if topic is not None else {})}
+
+
+def revised_video(payload, settings, patch):
+    from app.content.whiteboard.contracts import WhiteboardRequest, SCENES_FOR_SECONDS
+    from app.content.whiteboard.jobs import JobRequest, required_calls
+    from app.content.whiteboard.runtime import generation_profile
+    from app.privacy import PrivacyGateway
+
+    request = payload.request.model_dump()
+    models = payload.models
+    for field in ("topic", "call_to_action", "science_mode"):
+        if field in patch:
+            request[field] = patch[field] or ""
+    if "length" in patch:
+        seconds = int(patch["length"])
+        request.update(duration_seconds=seconds, scenes=SCENES_FOR_SECONDS[seconds])
+    if "image_model" in patch:
+        models = models.model_copy(update={"image": patch["image_model"]})
+    if "profile" in patch:
+        try:
+            selected, voice = generation_profile(settings, patch["profile"], models.image)
+        except ValueError:
+            raise VideoDraftPatchError("Выбранная озвучка не настроена. Черновик не изменён.") from None
+        models = models.model_copy(update={"speech": selected.speech})
+        request["voice"] = voice
+    request = WhiteboardRequest.model_validate(request)
+    privacy = PrivacyGateway()
+    if any(privacy.sanitize_text(text) != text for text in (request.topic, request.call_to_action)):
+        raise VideoDraftPatchError("В теме или призыве обнаружены чувствительные данные. Черновик не изменён.")
+    visual = patch.get("visual_review", payload.visual_review)
+    needed = required_calls(request, visual_review=visual)
+    if needed > payload.max_api_calls:
+        raise VideoDraftPatchError(
+            f"Для этих настроек нужно не меньше {needed} вызовов, а в черновике лимит {payload.max_api_calls}. "
+            "Откройте настройки видео, если хотите увеличить лимит. Черновик не изменён."
+        )
+    return JobRequest.model_validate({**payload.model_dump(), "request": request,
+                                     "models": models, "visual_review": visual})
+
+
+def video_change_rows(before, after):
+    from app.dispatcher.forms import OPTION_LABELS
+
+    def labels(state):
+        request, models = state["request"], state["models"]
+        mode = request.get("science_mode", "general")
+        return {
+            "Тема": request["topic"],
+            "Длительность": OPTION_LABELS[str(request["duration_seconds"])],
+            "Озвучка": f"{models['speech']} · {request['voice']}",
+            "Рисунки": OPTION_LABELS.get(models["image"], models["image"]),
+            "Призыв в конце": request.get("call_to_action") or "Обычный призыв",
+            "Проверка рисунков": "Да" if state["visual_review_enabled"] else "Нет",
+            "Научная проверка": "Да" if mode == "scientific" else "Нет",
+        }
+
+    old, new = labels(before), labels(after)
+    return [{"label": label, "before": old[label], "after": value}
+            for label, value in new.items() if old[label] != value]

@@ -161,10 +161,8 @@ def _persist_job(db, product, payload, *, commit):
     return task
 
 
-def replace_pending_image_model(db, product_id, task_id, *, request_digest, model, decided_by):
+def replace_pending_video_draft(db, product_id, task_id, *, request_digest, revise, decided_by):
     # This is a new pending request, not a rewrite of any immutable approval.
-    if model not in CLAUDEHUB_IMAGE_MODELS:
-        raise ValueError('Unsupported image model')
     product = db.scalar(select(Product).where(Product.id == product_id).with_for_update())
     task = owner_task(db, product_id, task_id, lock=True)
     source, state, approval, payload = records(db, task, lock=True)
@@ -174,11 +172,10 @@ def replace_pending_image_model(db, product_id, task_id, *, request_digest, mode
             or not secrets.compare_digest(request_digest, digest(source.content))
             or payload.visual_repair_from is not None or payload.image_provider != 'claudehub'):
         raise ReadinessError('approval_invalid')
-    if payload.models.image == model:
+    edited = revise(payload)
+    if edited == payload:
         return task
-    replacement = _persist_job(db, product, payload.model_copy(update={
-        'models': payload.models.model_copy(update={'image': model}),
-    }), commit=False)
+    replacement = _persist_job(db, product, edited, commit=False)
     if replacement.status != TaskStatus.WAITING_APPROVAL or records(db, replacement)[2].status != 'pending':
         raise ReadinessError('approval_invalid')
     task.status = TaskStatus.CANCELLED
