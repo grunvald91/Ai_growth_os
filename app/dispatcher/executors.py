@@ -798,11 +798,20 @@ async def whiteboard_video(ctx: Context, params: VideoParams) -> Outcome:
     if state["status"] != "waiting_approval":
         return Outcome(f"Такое видео уже в работе: «{params.topic}».", "Такое видео уже в работе.",
                        [_task_block(ctx, task, f"Видео: {params.topic}", href)], task_id=task.id)
-    confirmation = Confirmation(
+    confirmation = whiteboard_confirmation(task.id, state)
+    return Outcome("Подготовил задание на видео. Оно платное, поэтому нужно ваше подтверждение.",
+                   f"Подготовил задание на видео «{params.topic}». Это платная генерация. Запускаем?",
+                   [_task_block(ctx, task, f"Видео: {params.topic}", href)], task_id=task.id,
+                   confirmation=confirmation)
+
+
+def whiteboard_confirmation(task_id, state):
+    request = state["request"]
+    return Confirmation(
         title="Запустить рисованное видео?",
-        details=[f"Тема: {params.topic}.",
-                 "Длина: около минуты, 6 сцен." if params.length == "60" else "Длина: около 30 секунд, 3 сцены.",
-                 f"Призыв в конце: {params.call_to_action}." if params.call_to_action
+        details=[f"Тема: {request['topic']}" + ("" if request["topic"].endswith((".", "?", "!")) else "."),
+                 "Длина: около минуты, 6 сцен." if request["duration_seconds"] == 60 else "Длина: около 30 секунд, 3 сцены.",
+                 f"Призыв в конце: {request['call_to_action']}." if request.get("call_to_action")
                  else "Призыв в конце: подписаться на канал и поставить лайк.",
                  f"Рисунки: {state['models']['image']}.",
                  f"Озвучка: {state['models']['speech']} · {state['request']['voice']}.",
@@ -810,12 +819,8 @@ async def whiteboard_video(ctx: Context, params: VideoParams) -> Outcome:
                  f"Проверка рисунков: {'да' if state['visual_review_enabled'] else 'нет'}.",
                  f"Это платная генерация: до {state['max_api_calls']} обращений к ИИ.",
                  "Пока вы не подтвердите, ничего не списывается."],
-        params={"task_id": str(task.id), "request_digest": state["request_digest"]},
+        params={"task_id": str(task_id), "request_digest": state["request_digest"]},
         paid=True, confirm_label="Запустить")
-    return Outcome("Подготовил задание на видео. Оно платное, поэтому нужно ваше подтверждение.",
-                   f"Подготовил задание на видео «{params.topic}». Это платная генерация. Запускаем?",
-                   [_task_block(ctx, task, f"Видео: {params.topic}", href)], task_id=task.id,
-                   confirmation=confirmation)
 
 
 async def confirm_whiteboard_video(ctx: Context, stored: dict, via: str) -> Outcome:
