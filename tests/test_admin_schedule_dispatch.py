@@ -196,6 +196,25 @@ async def test_admin_semantic_draft_keeps_fields_and_requires_contact_choice(db,
         {**base,"contact_key":"m:3","service_id":11,"time":"12:30"}))
     assert changed.blocks[0]["availability"] == "available"
     assert changed.blocks[1]["items"][0]["params"]["time"] == "12:30"
+    # A slot can disappear after the catalogue check but before signed preview.
+    # Preserve the last draft in server history, and do not return approval.
+    prepared = await service.handle_message(db, ctx, None, text="", client_key="prepare-draft",
+        chip={"label":"Черновик", "capability":"prepare_admin_booking_draft",
+              "params":{**base,"contact_key":"m:3","service_id":"11","time":"12:30"}})
+    prior = next(b for b in prepared["messages"][-1]["blocks"] if b["type"] == "admin_booking_draft")
+    assert prior["availability"] == "available"
+    async def unavailable(ctx, params):
+        from app.dispatcher.outcome import Outcome
+        return Outcome("Слот уже занят.", ok=False)
+    monkeypatch.setitem(service.executors.DESCRIBERS, "create_booking", unavailable)
+    rejected = await service.handle_message(db, ctx, None, text="", client_key="preview-race",
+        chip={"label":"Проверить время", "capability":"create_booking",
+              "params":{k: prior["params"][k] for k in ("contact_key","service_id","resource_id","day","time")}})
+    remaining = rejected["messages"][-1]["blocks"]
+    retained = next(b for b in remaining if b["type"] == "admin_booking_draft")
+    assert retained["params"] == prior["params"]
+    assert retained["availability"] == "unknown"
+    assert all(b["type"] not in ("confirm","chips") for b in remaining)
     fail_availability = True
     failed = await draft.prepare_admin_booking_draft(ctx, AdminBookingDraftParams.model_validate(
         {**base,"contact_key":"m:3","service_id":11}))
