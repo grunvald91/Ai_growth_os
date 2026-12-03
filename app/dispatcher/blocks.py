@@ -224,6 +224,15 @@ class MaterialBlock(_Block):
             raise ValueError("Link target is not allowed")
 
 
+class AdminBookingDraftBlock(_Block):
+    type: Literal["admin_booking_draft"] = "admin_booking_draft"
+    params: dict[str, str]
+    contacts: list[dict] = Field(default_factory=list, max_length=10)
+    services: list[dict] = Field(default_factory=list, max_length=50)
+    resources: list[dict] = Field(default_factory=list, max_length=50)
+    missing: list[str] = Field(default_factory=list, max_length=6)
+
+
 class NewBookingContactBlock(_Block):
     type: Literal["new_booking_contact"] = "new_booking_contact"
 
@@ -313,7 +322,7 @@ class WorkflowBlock(_Block):
 
 
 Block = Annotated[
-    TextBlock | ClarificationBlock | ToolFormBlock | ChipsBlock | LinksBlock | TableBlock | ChartBlock | MetricsSummaryBlock | CalendarBlock | ResourceListBlock | TaskBlock | MaterialBlock | NewBookingContactBlock | MailDraftsBlock | MailCampaignBlock | ConfirmBlock | WorkflowBlock,
+    TextBlock | ClarificationBlock | ToolFormBlock | ChipsBlock | LinksBlock | TableBlock | ChartBlock | MetricsSummaryBlock | CalendarBlock | ResourceListBlock | TaskBlock | MaterialBlock | AdminBookingDraftBlock | NewBookingContactBlock | MailDraftsBlock | MailCampaignBlock | ConfirmBlock | WorkflowBlock,
     Field(discriminator="type"),
 ]
 _adapter: TypeAdapter[Block] = TypeAdapter(Block)
