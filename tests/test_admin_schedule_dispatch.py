@@ -227,3 +227,27 @@ async def test_admin_semantic_draft_keeps_fields_and_requires_contact_choice(db,
         {**base,"contact_key":"m:3","service_id":11}))
     assert failed.blocks[0]["availability"] == "unknown"
     assert len(failed.blocks) == 1
+
+
+def test_schedule_draft_patch_keeps_unchanged_fields():
+    from app.dispatcher.admin_surface import ScheduleDecision
+    prior = {"client_name":"Марина","phone_hint":"1234","contact_key":"m:3",
+             "service_id":"11","service_query":"Стрижка","resource_id":"21",
+             "resource_query":"Алексей","day":"2099-12-01","time":"12:00"}
+    def edit(**changes):
+        return ScheduleDecision(intent="edit_draft",capability=None,
+            params=[{"name":k,"value":v} for k,v in changes.items()],
+            confidence=1,reply_text="").dispatcher_decision(prior)
+    moved = edit(day="2099-12-03")
+    assert moved.capability == "prepare_admin_booking_draft"
+    assert moved.params == {**prior,"day":"2099-12-03"}
+    new_master = edit(resource_query="Дмитрий")
+    assert "resource_id" not in new_master.params
+    assert new_master.params["contact_key"] == "m:3"
+    assert new_master.params["service_id"] == "11"
+    new_client = edit(client_name="Ирина")
+    assert "contact_key" not in new_client.params
+    assert "phone_hint" not in new_client.params
+    assert new_client.params["time"] == "12:00"
+    assert edit(contact_key="u:7").intent == "clarify"
+    assert "time" not in edit(time="").params
