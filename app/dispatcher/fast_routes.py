@@ -96,7 +96,7 @@ def quick_video_request(text: str) -> dict[str, str] | None:
     if re.match(r"^(?:пожалуйста\s+)?(?:покажи|найди|открой|посмотри|где|отмени|удали)\b", words):
         return None
     # An explicit duration + video + subject is a complete nominal request, even without a verb.
-    nominal = re.match(r"^(?:минутн\w*|полуминутн\w*)\s+(?:видео|видеоролик|ролик)\s+на\s+тему\s*:", source, re.I)
+    nominal = re.match(r"^(?:минутн\w*|полуминутн\w*)\s+(?:видео|видеоролик|ролик)\s+на\s+тему\s*[:,]", source, re.I)
     if nominal and not re.search(r"[?;\n]|\b(?:и\s+(?:создай|сделай|покажи|опубликуй|отмени)|без\s+рисунк\w*)\b", source, re.I):
         topic = source[nominal.end():].strip().strip(' «»"\t\r\n').rstrip(" .")
         if 8 <= len(topic) <= 400:
@@ -127,7 +127,7 @@ def quick_video_request(text: str) -> dict[str, str] | None:
         return None
 
     # The subject is taken from the user's original words, not invented by a model.
-    match = re.search(r"\bна\s+тему\s*[:.—-]?\s*(.+)$", source, re.I | re.S)
+    match = re.search(r"\bна\s+тему\s*[:,.—-]?\s*(.+)$", source, re.I | re.S)
     if match is None:
         match = re.search(r"\bпро\s+(.+)$", source, re.I | re.S)
     if match is None:

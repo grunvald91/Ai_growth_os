@@ -128,6 +128,12 @@ def queue_job(db, request: WhiteboardRequest, models: WhiteboardModels, *, max_a
     payload = JobRequest(request=request.model_copy(update={'request_generation': True}),
                          models=models, max_api_calls=max_api_calls, visual_review=visual_review, image_provider=image_provider,
                           image_recovery=image_provider == 'claudehub')
+    return _persist_job(db, product, payload, commit=True)
+
+
+def _persist_job(db, product, payload, *, commit):
+    request = payload.request
+    visual_review, image_provider = payload.visual_review, payload.image_provider
     # Preserve the exact legacy serialization when this feature is not selected.
     content = payload.model_dump_json(exclude={'visual_repair_from', 'repair_source_digest',
         'repair_manifest_sha256', 'inherited_calls', 'repair_regenerate_images'} | ({'visual_review'} if not visual_review else set())
@@ -150,8 +156,39 @@ def queue_job(db, request: WhiteboardRequest, models: WhiteboardModels, *, max_a
                         'error': None, 'cost_usd': None, 'cost_known': False, 'request_digest': digest(content)})))
     db.add(Approval(product_id=product.id, artifact_id=source.id, action_type=ACTION, risk_level='YELLOW',
                     status='pending', requested_by='owner', reason='sha256:' + digest(content)))
-    db.commit()
+    if commit:
+        db.commit()
     return task
+
+
+def replace_pending_image_model(db, product_id, task_id, *, request_digest, model, decided_by):
+    # This is a new pending request, not a rewrite of any immutable approval.
+    if model not in CLAUDEHUB_IMAGE_MODELS:
+        raise ValueError('Unsupported image model')
+    product = db.scalar(select(Product).where(Product.id == product_id).with_for_update())
+    task = owner_task(db, product_id, task_id, lock=True)
+    source, state, approval, payload = records(db, task, lock=True)
+    value = json.loads(state.content)
+    if (product is None or task.status != TaskStatus.WAITING_APPROVAL or approval.status != 'pending'
+            or source.status != ArtifactStatus.AWAITING_APPROVAL or started_attempts(value) != 0
+            or not secrets.compare_digest(request_digest, digest(source.content))
+            or payload.visual_repair_from is not None or payload.image_provider != 'claudehub'):
+        raise ReadinessError('approval_invalid')
+    if payload.models.image == model:
+        return task
+    replacement = _persist_job(db, product, payload.model_copy(update={
+        'models': payload.models.model_copy(update={'image': model}),
+    }), commit=False)
+    if replacement.status != TaskStatus.WAITING_APPROVAL or records(db, replacement)[2].status != 'pending':
+        raise ReadinessError('approval_invalid')
+    task.status = TaskStatus.CANCELLED
+    approval.status = 'rejected'
+    approval.decided_by = decided_by
+    approval.decided_at = datetime.now(timezone.utc)
+    value.update(stage='cancelled', error='cancelled', superseded_by=str(replacement.id))
+    state.content = json.dumps(value)
+    db.flush()
+    return replacement
 
 
 def owner_task(db, product_id: UUID, task_id: UUID, *, lock=False):

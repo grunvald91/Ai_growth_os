@@ -455,8 +455,13 @@ def _record_tool_call(db: Session, ctx: Context, capability_id: str, params: dic
 
 def _confirm_block(confirmation: Confirmation, confirmation_id: str, capability_id: str | None = None) -> dict:
     from app.dispatcher.editable import draft_view
+    details = list(confirmation.details)
+    if capability_id in EDIT_FIELDS:
+        details.append("Чтобы изменить параметры до подтверждения, скажите или напишите, что изменить.")
+    if capability_id == "whiteboard_video":
+        details.append("До запуска можно сказать: «Пусть рисунки делает ChatGPT» или «Используй Gemini для рисунков».")
     return {"type": "confirm", "confirmation_id": confirmation_id, "title": confirmation.title,
-            "details": [*confirmation.details, *(["Чтобы изменить параметры до подтверждения, скажите или напишите, что изменить."] if capability_id in EDIT_FIELDS else [])], "confirm_label": confirmation.confirm_label,
+            "details": details, "confirm_label": confirmation.confirm_label,
             "cancel_label": "Отмена", "paid": confirmation.paid, "state": "pending",
             "revision": 0, "editable": draft_view(capability_id, confirmation.params),
             "change_preview": confirmation.change_preview}
@@ -755,6 +760,19 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
     except IntegrityError:
         db.rollback()
         return {"messages": [], "replayed": True}
+
+    if chip is None and creation is None and ctx.admin_schedule is None:
+        from app.dispatcher.video_draft_edit import image_model_edit, focused_pending_video
+        if (image_model := image_model_edit(text)) is not None:
+            card = focused_pending_video(history)
+            if card is not None:
+                return _apply_video_draft_model(db, ctx, conversation, user, card.id, image_model)
+            if any(row.confirmation_state == "pending" and row.capability == "whiteboard_video" for row in history):
+                reply = "Уточните, к какому черновику относится правка: откройте нужную карточку видео и повторите команду."
+                answer = _add_committed(db, conversation, role="assistant", input_mode="text",
+                                        text=reply, spoken=reply, blocks=[{"type": "text", "text": reply}],
+                                        intent="clarify", params={"_reply_to": str(user.id)})
+                return {"messages": [to_dict(user), to_dict(answer)], "replayed": False}
 
     selected_topic_request = (
         chip is None and creation is not None
@@ -1094,6 +1112,57 @@ def _fallback_chips() -> list[Chip]:
 
 # ---- confirmations ----------------------------------------------------------------------
 
+def _apply_video_draft_model(db, ctx, conversation, user, card_id, image_model):
+    from app.api.whiteboard import job_state
+    from app.content.whiteboard.jobs import replace_pending_image_model
+    from app.content.whiteboard.runtime import ReadinessError
+
+    # Same lock order as confirmation; never edit a stale or consumed card.
+    card = db.scalar(select(DispatcherMessage).where(
+        DispatcherMessage.id == card_id, DispatcherMessage.conversation_id == conversation.id,
+        DispatcherMessage.product_id == ctx.product.id, DispatcherMessage.role == "assistant",
+    ).with_for_update().execution_options(populate_existing=True))
+    edited = []
+    reply = "Модель рисунков не изменилась: черновик уже запущен или недоступен."
+    model_label = "GPT Image" if image_model == "gpt-image-2.5-sunburst" else "Gemini"
+    try:
+        if (card is None or card.confirmation_state != "pending"
+                or (card.params or {}).get("_capability", card.capability) != "whiteboard_video"):
+            raise LookupError("Not a pending video draft")
+        current = next((b for b in (card.blocks or []) if b.get("type") == "confirm"
+                        and b.get("confirmation_id") == card.confirmation_id
+                        and b.get("state") == "pending"), None)
+        if current is None:
+            raise LookupError("Pending confirmation not found")
+        old_id = UUID(card.params["task_id"])
+        task = replace_pending_image_model(
+            db, ctx.product.id, old_id, request_digest=card.params["request_digest"],
+            model=image_model, decided_by=ctx.account,
+        )
+        if task.id != old_id:
+            state = job_state(db, ctx.product.id, task.id)
+            described = executors.whiteboard_confirmation(task.id, state)
+            replacement = _confirm_block(described, card.confirmation_id, "whiteboard_video")
+            replacement["revision"] = int(current.get("revision", 0)) + 1
+            reply = f"Поменял модель рисунков на {model_label}. Остальные настройки прежние. Видео не запущено."
+            href = f"/studio/products/{ctx.product.id}/whiteboard/{task.id}"
+            resource = executors.task_block(ctx, task, f"Видео: {state['request']['topic']}", href)
+            card.blocks = clean_blocks([{"type": "text", "text": reply}, resource, replacement])
+            card.params = {**card.params, **described.params}
+            card.task_id = task.id
+            card.text = card.spoken = reply
+            edited = [card]
+        else:
+            reply = f"Модель рисунков уже {model_label}. Видео не запущено."
+    except (LookupError, ReadinessError, ValueError, KeyError, TypeError):
+        db.rollback()
+    answer = _add(db, conversation, role="assistant", input_mode="text", text=reply, spoken=reply,
+                  blocks=[{"type": "text", "text": reply}], intent="edit_card" if edited else "clarify",
+                  params={"_reply_to": str(user.id), **({"_edited_card_id": str(card.id)} if edited else {})},
+                  confidence=1.0)
+    db.commit()
+    return {"messages": [to_dict(user), *(to_dict(m) for m in edited), to_dict(answer)], "replayed": False}
+
 async def edit_confirmation(db: Session, ctx: Context, edit, *, commit: bool = True) -> dict:
     """Edit a content request under the same conversation lock as confirmation.
 
@@ -1177,7 +1246,8 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
             raise PermissionError("Карточка SEO недоступна")
         if accept and (via != "button" or ctx.studio_role not in (None, "owner", "co_owner")):
             raise PermissionError("Изменение SEO подтверждается владельцем кнопкой")
-    if current_block and (current_block.get("editable") or current_capability in BOOKING_ACTIONS):
+    if current_block and (current_block.get("editable") or current_capability in BOOKING_ACTIONS
+                          or current_capability == "whiteboard_video"):
         saved_revision = int(current_block.get("revision", 0))
         # Legacy clients can approve unedited cards, but a modified card
         # must carry its current revision. A stale phone/tab cannot approve
