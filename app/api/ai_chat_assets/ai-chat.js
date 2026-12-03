@@ -2513,15 +2513,24 @@
     const viewport = window.visualViewport;
     if (!viewport) return;
     const root = document.documentElement;
+    const app = el.app;
+    if (!app) return;
     const handset = window.matchMedia("(max-width: 860px) and (any-pointer: coarse)");
+    const standalone = window.matchMedia("(display-mode: standalone)");
+    const fullscreen = window.matchMedia("(display-mode: fullscreen)");
     let fullHeight = 0;
     let layoutWidth = 0;
     let frame = 0;
 
     function clearKeyboard() {
-      delete root.dataset.sgKeyboard;
-      root.style.removeProperty("--sg-keyboard-height");
-      root.style.removeProperty("--sg-keyboard-offset");
+      delete app.dataset.aiKeyboard;
+      app.style.removeProperty("--ai-keyboard-height");
+      app.style.removeProperty("--ai-keyboard-offset");
+    }
+
+    function clearVisibleViewport() {
+      app.style.removeProperty("--ai-visible-height");
+      app.style.removeProperty("--ai-visible-offset");
     }
 
     function sync() {
@@ -2529,11 +2538,21 @@
       // Ignore pinch zoom: it also shrinks and offsets the visual viewport.
       if (!handset.matches || Math.abs(viewport.scale - 1) > 0.02) {
         clearKeyboard();
+        clearVisibleViewport();
         if (!handset.matches) fullHeight = layoutWidth = 0;
         return;
       }
 
       const height = viewport.height;
+      const offset = Math.max(0, viewport.offsetTop || 0);
+      const installed = root.dataset.pwaMode === "installed" ||
+        standalone.matches || fullscreen.matches || navigator.standalone;
+      if (installed && Number.isFinite(height) && height > 0) {
+        app.style.setProperty("--ai-visible-height", height + "px");
+        app.style.setProperty("--ai-visible-offset", offset + "px");
+      } else {
+        clearVisibleViewport();
+      }
       const width = root.clientWidth;
       const layoutHeight = Math.max(root.clientHeight, window.innerHeight);
       if (width !== layoutWidth) {
@@ -2544,15 +2563,15 @@
       // Track the pre-keyboard height as a fallback for browsers that shrink
       // the layout and visual viewports together.
       fullHeight = editing ? Math.max(fullHeight, layoutHeight, height) : Math.max(layoutHeight, height);
-      const threshold = root.dataset.sgKeyboard === "open" ? 80 : 120;
+      const threshold = app.dataset.aiKeyboard === "open" ? 80 : 120;
       if (!editing || !Number.isFinite(height) || height <= 0 || fullHeight - height < threshold) {
         clearKeyboard();
         return;
       }
 
-      root.style.setProperty("--sg-keyboard-height", height + "px");
-      root.style.setProperty("--sg-keyboard-offset", Math.max(0, viewport.offsetTop) + "px");
-      root.dataset.sgKeyboard = "open";
+      app.style.setProperty("--ai-keyboard-height", height + "px");
+      app.style.setProperty("--ai-keyboard-offset", offset + "px");
+      app.dataset.aiKeyboard = "open";
     }
 
     function schedule() {
@@ -2561,6 +2580,9 @@
 
     viewport.addEventListener("resize", schedule);
     viewport.addEventListener("scroll", schedule);
+    handset.addEventListener?.("change", schedule);
+    standalone.addEventListener?.("change", schedule);
+    fullscreen.addEventListener?.("change", schedule);
     window.addEventListener("resize", schedule);
     window.addEventListener("pageshow", schedule);
     document.addEventListener("focusin", schedule);
