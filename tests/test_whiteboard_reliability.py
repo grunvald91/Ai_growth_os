@@ -304,3 +304,95 @@ def test_region_ledger_records_claudehub_instead_of_openrouter(environment):
         assert run.provider == 'claudehub'
         assert run.model == 'gemini-flash-3.8'
     ledger.finish(run_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failure,is_unsent', [
+    (httpx.ConnectError, True), (httpx.ConnectTimeout, True), (httpx.PoolTimeout, True),
+    (httpx.ReadTimeout, False), (httpx.WriteError, False), (502, False), (504, False),
+])
+async def test_image_transport_releases_only_requests_that_were_not_sent(environment, failure, is_unsent):
+    from app.content.whiteboard.adapters import ClaudeHubGeminiImageProvider
+    from app.content.whiteboard.contracts import WhiteboardRequest
+    from app.content.whiteboard.jobs import GuardedStage, budgeted_attempts, queue_job, started_attempts
+    from app.content.whiteboard.runtime import ProviderRequestNotSent, configured_models
+
+    factory, settings, product_id, _ = environment
+    image_model = 'gemini-3.1-flash-image'
+    with factory() as db:
+        task_id = queue_job(db, WhiteboardRequest(product_id=product_id, topic='Почему самолёт может летать', voice='Kore'),
+                            configured_models(settings).model_copy(update={'image': image_model}),
+                            max_api_calls=14, image_provider='claudehub').id
+    approve(environment, task_id)
+    with factory() as db:
+        task = owner_task(db, product_id, task_id)
+        task.status = TaskStatus.RUNNING
+        db.commit()
+    ledger = CallLedger(factory, product_id, task_id)
+    for _ in range(13):
+        ledger.finish(ledger.begin('speech'))
+
+    requests = []
+    def transport(request):
+        requests.append(request)
+        if isinstance(failure, int):
+            return httpx.Response(failure, json={'error': 'upstream error'})
+        raise failure('test transport error', request=request)
+
+    base = 'https://api.claudehub.fun/v1/'
+    async with httpx.AsyncClient(base_url=base, transport=httpx.MockTransport(transport)) as client:
+        media = ClaudeHubGeminiImageProvider(api_key='test', base_url=base, model=image_model, client=client)
+        image = GuardedStage(media, 'image', ledger)
+        expected = ProviderRequestNotSent if is_unsent else httpx.HTTPStatusError if isinstance(failure, int) else failure
+        with pytest.raises(expected):
+            await image.post('images', {'model': image_model, 'prompt': 'test'})
+    assert len(requests) == 1
+
+    with factory() as db:
+        task = owner_task(db, product_id, task_id)
+        _, state, _, payload = records(db, task)
+        value = json.loads(state.content)
+        assert started_attempts(value) == 14
+        assert budgeted_attempts(value) == (13 if is_unsent else 14)
+        failed = db.scalar(select(AgentRun).where(AgentRun.task_id == task_id, AgentRun.status == 'failed'))
+        assert failed.error.startswith('provider_request_not_sent' if is_unsent else 'provider_call_failed_billing_unknown')
+        # A repeated finish may not increase the credit.
+        failed_id = failed.id
+    ledger.finish(failed_id, error='provider_request_not_sent', not_sent=True)
+    with factory() as db:
+        task = owner_task(db, product_id, task_id)
+        value = json.loads(records(db, task)[1].content)
+        assert budgeted_attempts(value) == (13 if is_unsent else 14)
+        assert can_resume(TaskStatus.FAILED, {**value, 'error': 'call_limit', 'failed_stage': 'speech'}, payload) == is_unsent
+        html = job_html({**value, 'status': 'failed', 'task_id': str(task_id), 'max_api_calls': 14,
+                         'request': {'topic': 'Почему самолёт может летать', 'scenes': 3}}, product_id)
+    assert 'Технических попыток: 14' in html and 'списание не подтверждено' in html
+    assert ('Не отправлено провайдеру: 1' in html) == is_unsent
+    if is_unsent:
+        ledger.finish(ledger.begin('speech'))
+    with pytest.raises(ReadinessError, match='call_limit'):
+        ledger.begin('speech')
+
+
+def test_unsent_retry_uses_the_technical_streak_not_the_paid_image_reserve():
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from app.content.whiteboard.image_recovery import (
+        MAX_UNSENT_IMAGE_STREAK, schedule_image_recovery,
+    )
+    from app.content.whiteboard.jobs import schedule_auto_resume
+    from app.content.whiteboard.runtime import DEFAULT_IMAGE_MODEL, GPT_IMAGE_MODEL
+
+    payload = SimpleNamespace(models=SimpleNamespace(image=DEFAULT_IMAGE_MODEL), image_provider='claudehub',
+                              image_recovery=True)
+    value = {'failed_stage': 'image', 'diagnostic': {'exception_type': 'ProviderRequestNotSent'},
+             'image_recovery_failures': 2, 'image_requests_not_sent_streak': 1}
+    now = datetime.now(timezone.utc)
+    assert schedule_image_recovery(value, payload, 'generation_failed', now=now).at == now + timedelta(minutes=5)
+    assert value['image_recovery_failures'] == 2
+    assert schedule_image_recovery(value, payload, 'generation_failed', now=now + timedelta(hours=24)).at == now + timedelta(hours=24)
+    assert value['active_image_model'] == GPT_IMAGE_MODEL
+    value['image_requests_not_sent_streak'] = MAX_UNSENT_IMAGE_STREAK
+    assert schedule_image_recovery(value, payload, 'generation_failed', now=now) is None
+    assert not schedule_auto_resume(None, None, None, value, payload, 'generation_failed', attempts=5, now=now)
+    assert value['image_recovery_failures'] == 2

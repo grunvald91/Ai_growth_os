@@ -70,7 +70,7 @@ async def describe_resume_video(ctx: Context, params):
     if not _allowed(ctx):
         return _denied()
     from app.content.whiteboard.jobs import (owner_task, records, digest, can_resume, can_top_up,
-        call_limit, started_attempts, TOP_UP_TOTAL)
+        call_limit, started_attempts, budgeted_attempts, TOP_UP_TOTAL)
     from app.content.whiteboard.runtime import ReadinessError
     try:
         task = owner_task(ctx.db, ctx.product.id, params.task_id)
@@ -93,7 +93,7 @@ async def describe_resume_video(ctx: Context, params):
             return Outcome("Сохранённое задание сейчас нельзя возобновить. Проверьте его состояние.", ok=False)
         return Confirmation("Продолжить создание видео?",
             [payload.request.topic, "Готовые этапы будут использованы повторно.",
-             f"Начато обращений: {started_attempts(value)}. Общий лимит после подтверждения: {call_limit(proposed, payload)}.",
+             f"Технических попыток: {started_attempts(value)}. Зарезервировано вызовов: {budgeted_attempts(value)}. Лимит после подтверждения: {call_limit(proposed, payload)}.",
              f"Дополнительных обращений к лимиту: {extra}. Возможны платные вызовы."],
             {"task_id": str(task.id), "state_digest": digest(state.content),
              "request_digest": digest(source.content), "extra_calls": extra},
