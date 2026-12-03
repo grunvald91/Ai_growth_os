@@ -11,7 +11,7 @@ from app.dispatcher.decision import DispatcherDecision
 from app.dispatcher.registry import catalog_for_model
 
 BOOKING_CAPABILITIES = frozenset({
-    "find_booking_contacts", "find_booking_options", "open_new_booking_contact",
+    "find_booking_contacts", "find_booking_options", "open_new_booking_contact", "prepare_admin_booking_draft",
     "list_booking_moves", "create_booking", "move_booking", "cancel_booking",
     "change_booking_service", "show_booking_result", "show_booking_move_result",
     "show_booking_cancel_result", "show_booking_service_result",
@@ -45,6 +45,10 @@ PROMPT = """Ты тот же диспетчер ServGo, запущенный в 
 Доступны только инструменты бронирования из переданного каталога. Верни JSON по схеме.\nparams — массив объектов name/value, оба поля строки. Без параметров верни [].\nДля clarify верни capability=null, params=[], reply_text с одним предметным вопросом.\nДля execute укажи точный id действия из каталога, не выдумывай поля.\nДля edit_card верни capability=null, confirmation_id и revision в params.
 Поддерживаются execute (одно действие), clarify (один вопрос), edit_card (правка открытой карточки).
 Для редактирования используй confirmation_id и revision из pending_booking_cards.
+Для новой записи ВСЕГДА используй prepare_admin_booking_draft, даже если некоторые поля неизвестны.
+Извлеки имя клиента, последние 4 цифры телефона, дату, время, название мастера и услуги из любой формулировки.
+Не проси заново то, что уже известно. Для короткого уточнения черновика передай все актуальные поля из pending_draft с изменениями.
+Новая самостоятельная запись не наследует старые поля. Не используй contact_key без явного выбора клиента.
 Сначала установи намерение; найди точного клиента через CRM и проверь услуги, мастера, дату и свободное время.
 Не выдумывай идентификаторы; используй только проверенные варианты. Даже одного найденного клиента
 предложи явно выбрать. Если не хватает имени или времени, уточни только отсутствующий параметр.
@@ -62,6 +66,7 @@ def booking_model_context(ctx, history):
         "today": datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat(),
         "selection": ctx.admin_schedule,
         "pending_booking_cards": pending_booking_cards(history),
+        "pending_draft": next((b["params"] for m in reversed(history) if m.role == "assistant" for b in (m.blocks or []) if b.get("type") == "admin_booking_draft"), None),
         "recent_booking_choices": recent_booking_choices(history),
     }
 
@@ -98,6 +103,6 @@ def scoped_blocks(blocks):
             items = [i for i in block.get("items", []) if i.get("capability") in BOOKING_CAPABILITIES]
             if items:
                 result.append({**block, "items": items})
-        elif block.get("type") in {"text", "table", "confirm", "clarification", "new_booking_contact"}:
+        elif block.get("type") in {"text", "table", "confirm", "clarification", "new_booking_contact", "admin_booking_draft"}:
             result.append(block)
     return result
