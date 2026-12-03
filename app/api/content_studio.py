@@ -1143,7 +1143,7 @@ def product_dashboard(db: Session, product: Product) -> str:
   </main>
 </div></div>
 {dialogs}
-<script src="/studio/assets/studio.js?v=14"></script>
+<script src="/studio/assets/studio.js?v=15"></script>
 </body></html>"""
 
 
@@ -1267,7 +1267,7 @@ def studio_page_shell(
   </main>
 </div></div>
 {dialogs}
-<script src="/studio/assets/studio.js?v=14"></script>
+<script src="/studio/assets/studio.js?v=15"></script>
 {resource_js}
 </body></html>"""
 
