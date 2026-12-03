@@ -210,6 +210,27 @@ async def test_admin_semantic_draft_keeps_fields_and_requires_contact_choice(db,
               "params":{**base,"contact_key":"m:3","service_id":"11","time":"12:30"}})
     prior = next(b for b in prepared["messages"][-1]["blocks"] if b["type"] == "admin_booking_draft")
     assert prior["availability"] == "available"
+    # Two real model-contract turns: clarification then a one-field voice edit.
+    import json
+    from types import SimpleNamespace
+    class ReplyModel:
+        def __init__(self, intent, params, reply_text=""):
+            self.answer = {"intent":intent,"capability":None,"params":params,
+                           "confidence":1,"reply_text":reply_text}
+        async def generate(self, request, **kwargs):
+            assert '"pending_draft"' in request.messages[-1].content
+            return SimpleNamespace(model="fixture", content=json.dumps(self.answer))
+    unclear = await service.handle_message(db, ctx, ReplyModel("clarify", [], "Какое время?"),
+        text="Чуть позже", client_key="clarification-test", mode="voice")
+    retained = next(b for b in unclear["messages"][-1]["blocks"] if b["type"]=="admin_booking_draft")
+    assert retained["params"] == prior["params"]
+    voice_edit = await service.handle_message(db, ctx,
+        ReplyModel("edit_draft", [{"name":"time","value":"13:00"}]),
+        text="Лучше в час", client_key="voice-edit-test", mode="voice")
+    edited = next(b for b in voice_edit["messages"][-1]["blocks"] if b["type"]=="admin_booking_draft")
+    assert edited["params"] == {**prior["params"],"time":"13:00"}
+    assert edited["availability"] == "available"
+    prior = edited
     async def unavailable(ctx, params):
         from app.dispatcher.outcome import Outcome
         return Outcome("Слот уже занят.", ok=False)
