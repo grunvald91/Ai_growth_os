@@ -20,7 +20,7 @@ from app.content.whiteboard.topics import suggest_company_video_topics, suggest_
 from app.content.whiteboard.selector_ui import topic_picker_html
 from app.content.whiteboard.image_recovery import IMAGE_RECOVERY_RESERVE
 from app.content.whiteboard.jobs import (AGENT, MAX_API_CALLS, TOP_UP_STEP, TOP_UP_TOTAL, approve_job, call_limit, can_resume, can_top_up, cancel_job,
-                                         digest, job_directory, owner_task, queue_job, records, required_calls, resume_job, can_switch_to_fish, resume_with_fish, started_attempts)
+                                         digest, job_directory, owner_task, queue_job, records, required_calls, resume_job, can_switch_to_fish, resume_with_fish, started_attempts, budgeted_attempts, not_sent_attempts)
 from app.content.whiteboard.runtime import (MESSAGES, ReadinessError, generation_profile, preflight, scoped_settings,
                                             DEFAULT_IMAGE_MODEL, GPT_IMAGE_MODEL, CLAUDEHUB_IMAGE_MODELS)
 from app.content.whiteboard.checkpoints import CheckpointError
@@ -291,14 +291,16 @@ def job_html(state, product_id, *, error=None):
                  + (f'<a class="btn primary" href="/studio/products/{product_id}/vk/publish/{esc(state["artifact_id"])}">Опубликовать в VK</a>'
                     if state.get("artifact_id") else '')
                  + '<details class="wb-result-technical"><summary>Подробности создания</summary>')
+    limit = state.get("call_limit_total", state["max_api_calls"])
     body += (f'<p class="wb-stage-line">{esc(stages.get(state.get("stage"), "Подготовка задания"))} · '
-             f'API-вызовы: {state["calls"]} из {state.get("call_limit_total", state["max_api_calls"])}</p>')
-    attempts_started = state.get('attempts_started')
-    if type(attempts_started) is int and attempts_started > state['calls']:
-        body += (f'<p class="wb-attempt-line">Фактически начатых API-попыток: {attempts_started} '
-                 f'из {state.get("call_limit_total", state["max_api_calls"])}. '
-                 'Ответы HTTP 502 могут не учитываться в старом счётчике; '
-                 'фактическое списание определяет провайдер.</p>')
+             f'Зарезервировано вызовов: {budgeted_attempts(state)} из {limit}</p>')
+    attempts = started_attempts(state)
+    unsent = not_sent_attempts(state)
+    if type(state.get('attempts_started')) is int:
+        body += (f'<p class="wb-attempt-line">Технических попыток: {attempts}. '
+                 + (f'Не отправлено провайдеру: {unsent}. ' if unsent else '')
+                 + 'Тайм-ауты и ошибки HTTP 5xx могут быть в резерве: '
+                 'по ним списание не подтверждено. Фактические списания определяет провайдер.</p>')
     scene = state.get('scene_index')
     beat = state.get('beat_index')
     scene_total = state['request'].get('scenes', 3)
@@ -358,7 +360,7 @@ def job_html(state, product_id, *, error=None):
                     'в рамках того же лимита.</p>' if state.get('repair_regenerate_images') else '')
                  + '<button class="btn primary" type="submit">Добавить вызовы и доделать видео</button></form>')
     elif state.get('resumable'):
-        left = max(0, state.get('call_limit_total', state['max_api_calls']) - started_attempts(state))
+        left = max(0, state.get('call_limit_total', state['max_api_calls']) - budgeted_attempts(state))
         body += (f'<form method="post" action="{base}/resume" class="sg-form">'
                  '<p>Готовые этапы (сценарий, готовые рисунки и озвучка) сохранены и повторно не оплачиваются. '
                  'Заново будет вызван только остановившийся этап и следующие за ним.</p>'

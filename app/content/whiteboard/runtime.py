@@ -100,6 +100,10 @@ def generation_profile(settings, profile: str, image_model: str = DEFAULT_IMAGE_
     raise ValueError('Unknown generation profile')
 
 
+class ProviderRequestNotSent(RuntimeError):
+    """The direct HTTP transport could not establish a connection or get a connection slot."""
+
+
 class ReadinessError(RuntimeError):
     def __init__(self, code: str):
         self.code = code

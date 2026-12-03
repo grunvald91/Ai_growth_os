@@ -16,8 +16,8 @@ from app.privacy import PrivacyGateway
 from .contracts import Contract, WhiteboardRequest
 from .science import requires_science_review
 from .runtime import TRANSIENT_STATUSES, ReadinessError, WhiteboardModels, regions_on_claudehub, CLAUDEHUB_IMAGE_MODELS, FISH_SPEECH_MODEL, speech_on_fish
-from .runtime import CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE
-from .image_recovery import IMAGE_RECOVERY_RESERVE, image_recovery_enabled, schedule_image_recovery, effective_image_model
+from .runtime import CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE, ProviderRequestNotSent
+from .image_recovery import IMAGE_RECOVERY_RESERVE, MAX_UNSENT_IMAGE_STREAK, image_recovery_enabled, schedule_image_recovery, effective_image_model
 from pydantic import Field, model_validator
 
 AGENT = 'whiteboard_renderer'
@@ -234,7 +234,7 @@ PROVIDER_RESUME_DELAY = 300
 PROVIDER_POLL_DELAY = 1800
 OTHER_RESUME_DELAY = 30
 PROVIDER_EXCEPTIONS = frozenset({'ConnectError', 'ConnectTimeout', 'ReadTimeout', 'WriteTimeout', 'PoolTimeout',
-                                 'RemoteProtocolError', 'ReadError', 'TimeoutError'})
+                                 'RemoteProtocolError', 'ReadError', 'TimeoutError', 'ProviderRequestNotSent'})
 
 
 def resume_delay(code, value) -> int:
@@ -266,18 +266,29 @@ def started_attempts(value) -> int:
     return max(counted, raw)
 
 
+def not_sent_attempts(value) -> int:
+    count = value.get('image_requests_not_sent', 0)
+    recorded = value.get('attempts_started')
+    return count if type(count) is int and type(recorded) is int and 0 <= count <= recorded else 0
+
+
+def budgeted_attempts(value) -> int:
+    """Reserve unknown outcomes; release only direct image POSTs known not to have left us."""
+    return started_attempts(value) - not_sent_attempts(value)
+
+
 def can_resume(task_status, value, payload) -> bool:
     return (task_status == TaskStatus.FAILED and value.get('error') in RESUMABLE_ERRORS | {'call_limit', 'speechify_quota', 'speechify_key_invalid', 'speechify_outcome_unknown', 'claudehub_vision_reserve_unavailable', 'claudehub_vision_unavailable'}
             and (payload.visual_repair_from is None or payload.repair_regenerate_images)
             # Rendering is local: a job stopped there needs no further paid calls.
-            and (started_attempts(value) < call_limit(value, payload) or value.get('failed_stage') == 'rendering'))
+            and (budgeted_attempts(value) < call_limit(value, payload) or value.get('failed_stage') == 'rendering'))
 
 
 def can_top_up(task_status, value, payload) -> bool:
     """The approved calls are spent: only the owner may add more to finish the video."""
     return (task_status == TaskStatus.FAILED and value.get('error') in RESUMABLE_ERRORS | {'call_limit', 'speechify_quota', 'speechify_key_invalid', 'speechify_outcome_unknown', 'claudehub_vision_reserve_unavailable', 'claudehub_vision_unavailable'}
             and (payload.visual_repair_from is None or payload.repair_regenerate_images) and value.get('failed_stage') != 'rendering'
-            and started_attempts(value) >= call_limit(value, payload)
+            and budgeted_attempts(value) >= call_limit(value, payload)
             and int(value.get('extra_calls', 0)) < TOP_UP_TOTAL)
 
 
@@ -348,10 +359,13 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
                 or actual_vision_model(value, payload, 'visual_review') != CLAUDEHUB_VISION_MODEL
                 or not _retryable_visual_review(value.get('diagnostic') or {})):
             return False
+    if ((value.get('diagnostic') or {}).get('exception_type') == 'ProviderRequestNotSent'
+            and int(value.get('image_requests_not_sent_streak', 0)) >= MAX_UNSENT_IMAGE_STREAK):
+        return False
     if image_recovery_enabled(payload):
         decision = schedule_image_recovery(value, payload, code, now=now)
         if decision is not None:
-            if not (started_attempts(value) < call_limit(value, payload) or decision.preflight_only):
+            if not (budgeted_attempts(value) < call_limit(value, payload) or decision.preflight_only):
                 return False
             now = now or datetime.now(timezone.utc)
             db.add(Approval(product_id=task.product_id, artifact_id=source.id, action_type=AUTO_RESUME_ACTION,
@@ -371,7 +385,7 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
                      and code in {'openrouter_unavailable', 'claudehub_unavailable', 'fish_unavailable', 'speechify_unavailable'})
     if (code not in RESUMABLE_ERRORS or (used >= limit and not provider_wait)
             or (payload.visual_repair_from is not None and not payload.repair_regenerate_images)
-            or not (started_attempts(value) < call_limit(value, payload) or provider_wait
+            or not (budgeted_attempts(value) < call_limit(value, payload) or provider_wait
                     or value.get('failed_stage') == 'rendering')):
         return False
     now = now or datetime.now(timezone.utc)
@@ -446,7 +460,7 @@ def can_switch_to_fish(task_status, value, payload):
             and payload.image_provider == 'claudehub'
             and payload.models.image in CLAUDEHUB_IMAGE_MODELS
             and regions_on_claudehub(payload.models)
-            and started_attempts(value) < call_limit(value, payload))
+            and budgeted_attempts(value) < call_limit(value, payload))
 
 
 def effective_speech(db, task, source, value, payload):
@@ -540,7 +554,7 @@ class CallLedger:
                     raise ReadinessError('visual_decision_recovery_used')
             elif minimum_remaining != 1 or check_only:
                 raise ReadinessError('approval_invalid')
-            if call_limit(value, payload) - started_attempts(value) < minimum_remaining:
+            if call_limit(value, payload) - budgeted_attempts(value) < minimum_remaining:
                 raise ReadinessError('call_limit')
             # Optional owner-authorized hard ceiling on the number of *begun*
             # provider calls, not the refundable billing ledger. HTTP 502,
@@ -599,15 +613,26 @@ class CallLedger:
             db.commit()
             return run.id
 
-    def finish(self, run_id, *, error=None):
+    def finish(self, run_id, *, error=None, not_sent=False):
         with self.session_factory() as db:
-            run = db.get(AgentRun, run_id)
-            if not error and run.agent_name in {'whiteboard_image', 'whiteboard_image_revision'}:
-                task = owner_task(db, self.product_id, self.task_id, lock=True)
+            task = owner_task(db, self.product_id, self.task_id, lock=True)
+            run = db.scalar(select(AgentRun).where(AgentRun.id == run_id,
+                                                   AgentRun.task_id == task.id).with_for_update())
+            if run is None or run.status != 'running':
+                return  # Do not release twice or overwrite a terminated attempt.
+            if run.agent_name in {'whiteboard_image', 'whiteboard_image_revision'}:
                 _, state, _, payload = records(db, task, lock=True)
                 value = json.loads(state.content)
-                if image_recovery_enabled(payload) and run.model == payload.models.image:
-                    value.pop('image_outage_since', None)
+                if not_sent and run.provider == 'claudehub' and type(value.get('attempts_started')) is int:
+                    count = not_sent_attempts(value)
+                    if count < value['attempts_started']:
+                        value['image_requests_not_sent'] = count + 1
+                        value['image_requests_not_sent_streak'] = int(value.get('image_requests_not_sent_streak', 0)) + 1
+                        state.content = json.dumps(value)
+                elif not error:
+                    value.pop('image_requests_not_sent_streak', None)
+                    if image_recovery_enabled(payload) and run.model == payload.models.image:
+                        value.pop('image_outage_since', None)
                     state.content = json.dumps(value)
             run.status = 'failed' if error else 'completed'
             run.error = error
@@ -635,7 +660,10 @@ class GuardedStage:
                 result = await method(*args, **kwargs)
             except BaseException as exc:
                 # Keep the exception type so a timeout is distinguishable from a refusal.
-                self.ledger.finish(run_id, error=f'provider_call_failed_billing_unknown:{type(exc).__name__}')
+                not_sent = isinstance(exc, ProviderRequestNotSent)
+                self.ledger.finish(run_id, error=('provider_request_not_sent' if not_sent
+                                                 else f'provider_call_failed_billing_unknown:{type(exc).__name__}'),
+                                   not_sent=not_sent)
                 raise
             self.ledger.finish(run_id)
             return result
