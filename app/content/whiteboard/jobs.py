@@ -16,6 +16,7 @@ from app.privacy import PrivacyGateway
 from .contracts import Contract, WhiteboardRequest
 from .science import requires_science_review
 from .runtime import TRANSIENT_STATUSES, ReadinessError, WhiteboardModels, regions_on_claudehub, CLAUDEHUB_IMAGE_MODELS, FISH_SPEECH_MODEL, speech_on_fish
+from .runtime import CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE
 from .image_recovery import IMAGE_RECOVERY_RESERVE, image_recovery_enabled, schedule_image_recovery, effective_image_model
 from pydantic import Field, model_validator
 
@@ -52,9 +53,13 @@ class JobRequest(Contract):
     inherited_calls: int = Field(default=0, ge=0, le=MAX_API_CALLS + TOP_UP_TOTAL + IMAGE_RECOVERY_RESERVE)
     # New repairs receive their own separately approved budget; the original calls are audit-only.
     repair_regenerate_images: bool = False
+    vision_fallback: bool = False
 
     @model_validator(mode='after')
     def review_budget(self):
+        if self.vision_fallback and not (self.repair_regenerate_images and self.image_provider == 'claudehub'
+                                        and self.models.regions == CLAUDEHUB_VISION_MODEL):
+            raise ValueError('Vision fallback is only enabled for ClaudeHub image repair')
         if self.image_recovery and self.image_provider != 'claudehub':
             raise ValueError('Image recovery requires ClaudeHub')
         if self.visual_review and self.max_api_calls < 18 and not self.repair_regenerate_images:
@@ -228,7 +233,7 @@ def started_attempts(value) -> int:
 
 
 def can_resume(task_status, value, payload) -> bool:
-    return (task_status == TaskStatus.FAILED and value.get('error') in RESUMABLE_ERRORS | {'call_limit', 'speechify_quota', 'speechify_key_invalid', 'speechify_outcome_unknown'}
+    return (task_status == TaskStatus.FAILED and value.get('error') in RESUMABLE_ERRORS | {'call_limit', 'speechify_quota', 'speechify_key_invalid', 'speechify_outcome_unknown', 'claudehub_vision_reserve_unavailable', 'claudehub_vision_unavailable'}
             and (payload.visual_repair_from is None or payload.repair_regenerate_images)
             # Rendering is local: a job stopped there needs no further paid calls.
             and (started_attempts(value) < call_limit(value, payload) or value.get('failed_stage') == 'rendering'))
@@ -236,7 +241,7 @@ def can_resume(task_status, value, payload) -> bool:
 
 def can_top_up(task_status, value, payload) -> bool:
     """The approved calls are spent: only the owner may add more to finish the video."""
-    return (task_status == TaskStatus.FAILED and value.get('error') in RESUMABLE_ERRORS | {'call_limit', 'speechify_quota', 'speechify_key_invalid', 'speechify_outcome_unknown'}
+    return (task_status == TaskStatus.FAILED and value.get('error') in RESUMABLE_ERRORS | {'call_limit', 'speechify_quota', 'speechify_key_invalid', 'speechify_outcome_unknown', 'claudehub_vision_reserve_unavailable', 'claudehub_vision_unavailable'}
             and (payload.visual_repair_from is None or payload.repair_regenerate_images) and value.get('failed_stage') != 'rendering'
             and started_attempts(value) >= call_limit(value, payload)
             and int(value.get('extra_calls', 0)) < TOP_UP_TOTAL)
@@ -270,6 +275,26 @@ def refund_unanswered(value) -> int:
     return refunded
 
 
+def vision_fallback_allowed(value, payload):
+    return (payload.repair_regenerate_images and payload.image_provider == 'claudehub'
+            and payload.models.regions == CLAUDEHUB_VISION_MODEL
+            and (payload.vision_fallback or value.get('vision_fallback_on_resume') is True))
+
+
+def actual_vision_model(value, payload, stage):
+    key = 'critic_model' if stage == 'visual_review' else 'regions_model'
+    if vision_fallback_allowed(value, payload) and value.get(key) == CLAUDEHUB_VISION_RESERVE:
+        return CLAUDEHUB_VISION_RESERVE
+    return payload.models.regions
+
+
+def prefers_vision_reserve(value, payload):
+    return vision_fallback_allowed(value, payload) and any(
+        item.get('stage') == 'visual_review' and item.get('http_status') in {500, 502, 503, 504}
+        and item.get('model', CLAUDEHUB_VISION_MODEL) == CLAUDEHUB_VISION_MODEL
+        for item in value.get('errors') or [] if isinstance(item, dict))
+
+
 def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, now=None) -> bool:
     """Requeue a transient failure after a short fixed pause, inside the approved call limit.
 
@@ -277,6 +302,13 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
     already confirmed, completed stages are reused, and every automatic attempt
     is recorded as its own policy Approval row.
     """
+    if value.get('failed_stage') == 'visual_review' and payload.image_provider == 'claudehub':
+        # Do not keep charging attempts for identical vision failures. Only a
+        # primary upstream failure may continue once, on an approved reserve.
+        if (not prefers_vision_reserve(value, payload)
+                or actual_vision_model(value, payload, 'visual_review') != CLAUDEHUB_VISION_MODEL
+                or (value.get('diagnostic') or {}).get('http_status') not in {500, 502, 503, 504}):
+            return False
     if image_recovery_enabled(payload):
         decision = schedule_image_recovery(value, payload, code, now=now)
         if decision is not None:
@@ -343,6 +375,9 @@ def resume_job(db, product_id, task_id, *, confirmed, decided_by, extra_calls=0)
                   or not can_top_up(task.status, value, payload)):
         raise ReadinessError('approval_invalid')
     proposed = {**value, 'extra_calls': int(value.get('extra_calls', 0)) + extra}
+    if (payload.repair_regenerate_images and decided_by and payload.image_provider == 'claudehub'
+            and payload.models.regions == CLAUDEHUB_VISION_MODEL):
+        proposed['vision_fallback_on_resume'] = True
     if not confirmed or approval.status != 'approved' or not can_resume(task.status, proposed, payload):
         raise ReadinessError('approval_invalid')
     db.add(Approval(product_id=product_id, artifact_id=source.id, action_type=RESUME_ACTION, risk_level='YELLOW',
@@ -499,7 +534,9 @@ class CallLedger:
             run = AgentRun(task_id=task.id, agent_name='whiteboard_' + stage,
                            provider=provider_name,
                            model=(effective_image_model(value, payload) if model_stage == 'image' else
-                                  speech_model if model_stage == 'speech' else getattr(payload.models, model_stage)), status='running',
+                                  speech_model if model_stage == 'speech' else
+                                  actual_vision_model(value, payload, stage) if stage in {'regions', 'visual_review'} else
+                                  getattr(payload.models, model_stage)), status='running',
                            started_at=datetime.now(timezone.utc), input_references=[str(source.id)])
             db.add(run); db.flush()
             if 'attempts_started' in value:

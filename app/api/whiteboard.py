@@ -20,7 +20,7 @@ from app.content.whiteboard.topics import suggest_company_video_topics, suggest_
 from app.content.whiteboard.selector_ui import topic_picker_html
 from app.content.whiteboard.image_recovery import IMAGE_RECOVERY_RESERVE
 from app.content.whiteboard.jobs import (AGENT, MAX_API_CALLS, TOP_UP_STEP, approve_job, call_limit, can_resume, can_top_up, cancel_job,
-                                         digest, job_directory, owner_task, queue_job, records, required_calls, resume_job, can_switch_to_fish, resume_with_fish)
+                                         digest, job_directory, owner_task, queue_job, records, required_calls, resume_job, can_switch_to_fish, resume_with_fish, started_attempts)
 from app.content.whiteboard.runtime import (MESSAGES, ReadinessError, generation_profile, preflight, scoped_settings,
                                             DEFAULT_IMAGE_MODEL, GPT_IMAGE_MODEL, CLAUDEHUB_IMAGE_MODELS)
 from app.content.whiteboard.checkpoints import CheckpointError
@@ -78,6 +78,7 @@ def job_state(db, product_id, task_id):
             'visual_repair_from': str(payload.visual_repair_from) if payload.visual_repair_from else None,
             'inherited_calls': payload.inherited_calls,
             'repair_regenerate_images': payload.repair_regenerate_images,
+            'vision_fallback': payload.vision_fallback,
             'request_digest': digest(source.content), 'approval_status': approval.status,
             'resumable': can_resume(task.status, json.loads(state.content), payload),
             'fish_resume_available': can_switch_to_fish(task.status, json.loads(state.content), payload),
@@ -131,7 +132,8 @@ async def _approve(db, product_id, task_id, body, actor, settings):
     try:
         await preflight(scoped_settings(settings, payload.models, payload.request.voice),
                         payload.models, payload.request.voice,
-                        **({'skip_speech': True} if payload.repair_regenerate_images else {}))
+                        **({'skip_speech': True, 'vision_fallback': payload.vision_fallback}
+                           if payload.repair_regenerate_images else {}))
     except ReadinessError as exc:
         if payload.image_recovery and exc.code in {'claudehub_unavailable', 'claudehub_image_unavailable'}:
             # The worker owns the persisted outage clock; the owner must not
@@ -312,6 +314,8 @@ def job_html(state, product_id, *, error=None):
     if isinstance(total, int) and isinstance(done, int) and 0 <= done <= total <= 100 and total:
         body += (f'<p>Завершено этапов: {done} из {total}</p>'
                  f'<progress aria-label="Завершённые этапы создания видео" value="{done}" max="{total}" style="width:100%"></progress>')
+    if state.get('visual_review_enabled') and state.get('critic_model'):
+        body += f'<p>Модель критика: {esc(state["critic_model"])}</p>'
     if state.get('failed_stage') in stages:
         body += f'<p>Ошибка на этапе: {esc(stages[state["failed_stage"]])}</p>'
     if warning and not completed:
@@ -346,15 +350,19 @@ def job_html(state, product_id, *, error=None):
                  + '</select></label>'
                  '<label class="sg-field"><span><input type="checkbox" name="confirmed" value="yes" required> '
                  'Разрешаю дополнительные платные вызовы, чтобы доделать это видео</span></label>'
-                 '<button class="btn primary" type="submit">Добавить вызовы и доделать видео</button></form>')
+                 + ('<p>Если основной критик недоступен, можно использовать резервный Grok 4.6 '
+                    'в рамках того же лимита.</p>' if state.get('repair_regenerate_images') else '')
+                 + '<button class="btn primary" type="submit">Добавить вызовы и доделать видео</button></form>')
     elif state.get('resumable'):
-        left = state.get('call_limit_total', state['max_api_calls']) - state['calls']
+        left = max(0, state.get('call_limit_total', state['max_api_calls']) - started_attempts(state))
         body += (f'<form method="post" action="{base}/resume" class="sg-form">'
                  '<p>Готовые этапы (сценарий, готовые рисунки и озвучка) сохранены и повторно не оплачиваются. '
                  'Заново будет вызван только остановившийся этап и следующие за ним.</p>'
                  f'<label class="sg-field"><span><input type="checkbox" name="confirmed" value="yes" required> '
                  f'Разрешаю продолжить платную генерацию: осталось не более {left} API-вызовов из подтверждённого лимита</span></label>'
-                 '<button class="btn primary" type="submit">Продолжить с места остановки</button></form>')
+                 + ('<p>Если основной критик недоступен, можно использовать резервный Grok 4.6 '
+                    'в рамках того же лимита.</p>' if state.get('repair_regenerate_images') else '')
+                 + '<button class="btn primary" type="submit">Продолжить с места остановки</button></form>')
     if state.get('fish_resume_available'):
         body += (f'<form method="post" action="{base}/resume-fish" class="sg-form">'
                  f'<input type="hidden" name="request_digest" value="{esc(state["request_digest"])}">'
@@ -385,6 +393,9 @@ def job_html(state, product_id, *, error=None):
                 if url.startswith('https://'):
                     body += f'<li><a href="{esc(url)}" rel="noopener noreferrer" target="_blank">{esc(url)}</a></li>'
             body += '</ul></details>'
+    if state.get('vision_fallback'):
+        body += ('<p>Для оценки рисунков используется Gemini Flash 3.8 или, если он недоступен, '
+                 'резервный Grok 4.6 через ClaudeHub. Лимит вызовов не увеличивается.</p>')
     if state.get('visual_review_enabled'):
         body += '<p>Один проход визуального критика. Автор выбирает существенные исправления; каждая выбранная сцена перерисовывается максимум один раз.</p>'
     if state.get('image_provider') == 'claudehub':
