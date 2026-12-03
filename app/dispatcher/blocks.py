@@ -231,6 +231,8 @@ class AdminBookingDraftBlock(_Block):
     services: list[dict] = Field(default_factory=list, max_length=50)
     resources: list[dict] = Field(default_factory=list, max_length=50)
     missing: list[str] = Field(default_factory=list, max_length=6)
+    availability: Literal["incomplete", "available", "unavailable", "choose_time", "unknown"] = "incomplete"
+    suggested_times: list[Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]] = Field(default_factory=list, max_length=6)
 
 
 class NewBookingContactBlock(_Block):
