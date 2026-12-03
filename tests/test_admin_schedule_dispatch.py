@@ -130,3 +130,49 @@ def test_schedule_rejects_duplicate_params():
         confidence=1, reply_text="")
     with pytest.raises(ValueError, match="Duplicate"):
         response.dispatcher_decision()
+
+
+@pytest.mark.asyncio
+async def test_admin_semantic_draft_keeps_fields_and_requires_contact_choice(db, monkeypatch):
+    from app.dispatcher import admin_booking_draft as draft
+    from app.dispatcher.booking_contacts import ContactPage
+    from app.dispatcher.booking_options import Options
+    from app.dispatcher.registry import AdminBookingDraftParams
+
+    product = Product(name="Draft", slug="admin-booking-draft-test")
+    db.add(product)
+    db.flush()
+    db.add(StudioBusinessLink(product_id=product.id, servgo_business_id=17))
+    db.commit()
+    ctx = Context(db=db, product=product, settings=Settings(_env_file=None),
+        account="admin-schedule:7:17:test", studio_role="administrator",
+        servgo_user_id=7, admin_schedule={})
+    day = (datetime.now(ZoneInfo("Europe/Moscow")).date() + timedelta(days=1)).isoformat()
+    def contacts(settings, user, business, query):
+        assert (user, business) == (7, 17)
+        assert query in ({"q":"0001"}, {"contact_key":"m:3"})
+        return 200, ContactPage.model_validate({"business_id":17,"page":1,"has_more":False,
+            "contacts":[{"key":"m:3","name":"Марина","phone_hint":"•••• 0001","has_phone":True,"stage":"new"}]})
+    async def options(*args, **kwargs):
+        return Options.model_validate({"business_id":17,"today":day,"timezone":"Europe/Moscow",
+            "day":None,"service_id":None,"services":[{"id":11,"name":"Диагностика"}],
+            "resources":[{"id":21,"name":"Алексей"}],"slots":[],
+            "prepayment_enabled":False,"business_type":"salon"})
+    monkeypatch.setattr(draft, "fetch_contacts", contacts)
+    monkeypatch.setattr(draft, "read_booking_options", options)
+    base = {"client_name":"Марина","phone_hint":"0001","resource_query":"Алексей","day":day,"time":"12:00"}
+    outcome = await draft.prepare_admin_booking_draft(ctx, AdminBookingDraftParams.model_validate(base))
+    block = outcome.blocks[0]
+    assert block["params"]["resource_id"] == "21"
+    assert block["params"]["time"] == "12:00"
+    assert block["params"]["day"] == day
+    assert block["params"]["client_name"] == "Марина"
+    assert block["missing"] == ["contact_key", "service_id"]
+    assert len(outcome.blocks) == 1
+    selected = await draft.prepare_admin_booking_draft(ctx, AdminBookingDraftParams.model_validate(
+        {**base,"contact_key":"m:3","service_id":11}))
+    assert selected.blocks[0]["missing"] == []
+    chip = selected.blocks[1]["items"][0]
+    assert chip["capability"] == "create_booking"
+    assert chip["params"] == {"contact_key":"m:3","service_id":"11","resource_id":"21","day":day,"time":"12:00"}
+    assert selected.confirmation is None
