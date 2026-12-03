@@ -518,3 +518,47 @@ async def test_budget_denial_before_recovery_does_not_create_permanent_checkpoin
     for index in range(6):
         assert await store.bytes_stage(f'scene-0{index}-recovered-regions', local_stage) == b'fixture'
     assert await store.bytes_stage('visual-layout-audit-recovered', local_stage) == b'fixture'
+
+
+@pytest.mark.asyncio
+async def test_studio_repair_defaults_to_bounded_budget_without_changing_approved_jobs(environment):
+    from uuid import UUID
+    from app.content.whiteboard.jobs import call_limit
+
+    factory, settings, product, _ = environment
+    source = new_job(environment, maximum=25)
+    approve(environment, source)
+    await run_whiteboard_once(factory, settings, factory=fake_factory, readiness=ready)
+    base = f'/studio/products/{product}/whiteboard/{source}'
+    fields = {'image_model': GPT_IMAGE_MODEL}
+    with client() as browser:
+        assert '<option value="bounded" selected>' in browser.get(base).text
+        old = browser.post(base + '/repair', data=fields, follow_redirects=False)
+        assert old.status_code == 303 and '105 дополнительных' in browser.get(old.headers['location']).text
+        assert browser.post(base + '/repair', data={**fields, 'retry_budget': 'unknown'}).status_code == 409
+        bounded_fields = {**fields, 'retry_budget': 'bounded'}
+        new = browser.post(base + '/repair', data=bounded_fields, follow_redirects=False)
+        assert new.status_code == 303 and new.headers['location'] != old.headers['location']
+        repeat = browser.post(base + '/repair', data=bounded_fields, follow_redirects=False)
+        assert repeat.headers['location'] == new.headers['location']
+        assert '105 дополнительных' not in browser.get(new.headers['location']).text
+
+    old_id = UUID(old.headers['location'].rsplit('/', 1)[-1])
+    new_id = UUID(new.headers['location'].rsplit('/', 1)[-1])
+    with factory() as db:
+        cancelled = owner_task(db, product, old_id)
+        assert cancelled.status == TaskStatus.CANCELLED
+        assert records(db, cancelled)[2].status == 'rejected'
+        task = owner_task(db, product, new_id)
+        _, saved, approval, payload = records(db, task)
+        assert approval.status == 'pending' and not payload.image_recovery and payload.vision_fallback
+        assert call_limit(json.loads(saved.content), payload) == payload.max_api_calls == 13
+
+    approve(environment, new_id)
+    with client() as browser:
+        assert browser.post(base + '/repair', data={**fields, 'retry_budget': 'extended'}).status_code == 409
+    with factory() as db:
+        task = owner_task(db, product, new_id)
+        assert task.status == TaskStatus.QUEUED
+        assert records(db, task)[2].status == 'approved'
+        assert records(db, task)[3].image_recovery is False

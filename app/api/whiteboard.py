@@ -476,6 +476,10 @@ def job_html(state, product_id, *, error=None):
             body += (f'<form method="post" action="{base}/repair" class="sg-form wb-repair">'
                      f'<label class="sg-field"><span>Модель новых рисунков · ClaudeHub</span>'
                      f'<select name="image_model" aria-label="Модель новых рисунков">{repair_options}</select></label>'
+                     '<label class="sg-field"><span>Лимит при сбоях</span><select name="retry_budget" aria-label="Лимит при сбоях">'
+                     '<option value="bounded" selected>В пределах обычного лимита</option>'
+                     f'<option value="extended">Расширенный резерв: до {IMAGE_RECOVERY_RESERVE} дополнительных попыток</option>'
+                     '</select></label>'
                      '<button type="submit" class="btn secondary">Переделать рисунки</button>'
                      '<small role="status" aria-live="polite">Откроется отдельное задание с явным статусом и подтверждением дополнительных вызовов. Сценарий и MP3 сохранятся.</small></form>'
                      '<script>(()=>{const form=document.querySelector(".wb-repair");'
@@ -919,7 +923,13 @@ async def studio_repair(product_id: UUID, task_id: UUID, request: Request,
     else:
         fields = await _studio_form(request)
     try:
-        task = queue_visual_repair(db, settings, product_id, task_id, image_model=fields.get('image_model'))
+        # Missing preserves the legacy client behavior; the Studio form sends
+        # an explicit bounded choice by default and discloses an opt-in reserve.
+        budget = fields.get('retry_budget')
+        if budget not in (None, 'bounded', 'extended'):
+            raise ReadinessError('repair_retry_budget_invalid')
+        task = queue_visual_repair(db, settings, product_id, task_id, image_model=fields.get('image_model'),
+                                   image_recovery=None if budget is None else budget == 'extended')
     except (ReadinessError, ValueError, CheckpointError) as exc:
         db.rollback()
         code = getattr(exc, 'code', 'repair_source_invalid')
