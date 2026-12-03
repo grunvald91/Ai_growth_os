@@ -414,7 +414,7 @@ class LLMVisualAuthor:
             messages=[LLMMessage(role='user', content=json.dumps({'storyboard': storyboard.model_dump(),
                 'advice': review.model_dump()}, ensure_ascii=False))],
             max_tokens=4000, response_schema=VisualDecision.model_json_schema()))
-        return self._decision(response, review)
+        return self._decision(response, review, allow_compact=True)
 
     @staticmethod
     def _decision(response, review, *, allow_compact=False):

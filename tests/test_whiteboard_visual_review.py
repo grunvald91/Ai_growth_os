@@ -414,3 +414,19 @@ def test_compact_recovery_requires_unique_exact_eligible_critic_ids():
     for bad in (['s0-hook', 's0-hook'], ['s1-hook'], ['nonexistent']):
         with pytest.raises(ValueError):
             VisualDecision.from_author_json(json.dumps({'accepted_ids': bad}), report, allow_compact=True)
+
+
+@pytest.mark.asyncio
+async def test_initial_author_accepts_exact_compact_ids_without_requesting_a_retry():
+    from types import SimpleNamespace
+    calls = []
+    class Service:
+        async def generate(self, request):
+            calls.append(request)
+            return SimpleNamespace(content=json.dumps({'accepted_ids': ['s0-hook']}))
+    author = LLMVisualAuthor(Service(), model='test')
+    report = review(issue(), issue(1, category='style'))
+    result = await author.decide(storyboard(), report)
+    assert result.accepted(report, 0) == (report.issues[0],)
+    assert not result.accepted(report, 1)
+    assert len(calls) == 1
