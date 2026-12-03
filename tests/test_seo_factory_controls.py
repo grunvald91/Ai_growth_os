@@ -328,10 +328,11 @@ def test_critic_review_is_visible_without_version_hash_gate(env):
     assert "автором" in page.text
     assert "&lt;img src=x onerror=alert(1)&gt;" in page.text
     assert "<img src=x onerror=alert(1)>" not in page.text
-    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in page.text
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" not in page.text
+    assert "approval_reason" not in data
     assert 'name="confirm_publish"' not in page.text
     assert "Согласовать публикацию" not in page.text
-    assert "Статья не прошла автоматическую проверку" in page.text
+    assert "она выйдет автоматически по расписанию" in page.text
     assert client.get(url(other_pid)).status_code == 200
     assert "Статья с проверкой" not in client.get(url(other_pid)).text
 

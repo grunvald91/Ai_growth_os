@@ -14,7 +14,7 @@ from uuid import UUID
 from sqlalchemy import select, or_
 from sqlalchemy.orm import Session
 
-from app.models.domain import AgentRun, Approval, Artifact, ArtifactStatus, Publication, Task, TaskStatus
+from app.models.domain import AgentRun, Artifact, ArtifactStatus, Publication, Task, TaskStatus
 from app.seo.activation import editorial_preferences
 from app.seo.failure_report import STAGES, safe_error
 
@@ -290,15 +290,6 @@ def _article_rows(db, product_id, article_tasks, plan_run, timezone_name):
     for review in reviews:
         review_by_run.setdefault(review.agent_run_id, review)
 
-    approvals = list(db.scalars(select(Approval).where(
-        Approval.product_id == product_id,
-        Approval.artifact_id.in_(completed_ids),
-        Approval.requested_by == "seo_factory",
-        Approval.action_type == "publish",
-    ).order_by(Approval.created_at.desc(), Approval.id.desc()))) if completed_ids else []
-    approval_by_article = {}
-    for approval in approvals:
-        approval_by_article.setdefault(approval.artifact_id, approval)
     company_timezone = ZoneInfo(timezone_name)
     by_run = defaultdict(list)
     for task in article_tasks:
@@ -313,7 +304,6 @@ def _article_rows(db, product_id, article_tasks, plan_run, timezone_name):
         critic = _critic_details(article, review_by_run.get(latest_runs.get(task.id))) if article else {
             "critic_status": "not_ready", "critic_findings": [],
         }
-        approval = approval_by_article.get(article.id) if article else None
         records = by_article.get(article.id, []) if article else []
         relevant = [p for p in records if p.status in ("published", "unpublished")]
         article_marked_published = bool(article and article.status == ArtifactStatus.PUBLISHED)
@@ -341,7 +331,6 @@ def _article_rows(db, product_id, article_tasks, plan_run, timezone_name):
             brief = {}
         by_run[plan_run[parts_of_title[1]]].append({
             **critic,
-            "approval_reason": approval.reason if approval and approval.status == "pending" else None,
             "needs_fact_check": bool(_report_data(article.content).get("fact_check_required")) if article else False,
             "task_id": str(task.id),
             "title": title,

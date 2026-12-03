@@ -166,7 +166,7 @@ def audit_seo(db: Session, product_id: UUID, *, now: datetime | None = None,
         elif issue_code == "publication_mismatch":
             status = "Сведения о публикации расходятся"
         elif row and row.status == ArtifactStatus.AWAITING_APPROVAL:
-            status = "Ждёт решения владельца"
+            status = "На автоматической проверке качества"
         elif row and row.status == ArtifactStatus.APPROVED:
             status = "Согласовано, не опубликовано"
         elif row and row.status == ArtifactStatus.PUBLISHED:

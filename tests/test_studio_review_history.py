@@ -217,7 +217,7 @@ def test_seo_progress_must_verify_artifact_and_publication_for_current_company(r
     assert statuses[queued.id]["status"] == "В очереди"
     assert statuses[working.id]["status"] == "Создаётся"
     assert statuses[failed.id]["status"] == "Ошибка подготовки"
-    assert statuses[held.id]["status"] == "Ждёт решения владельца"
+    assert statuses[held.id]["status"] == "На автоматической проверке качества"
     assert statuses[approved.id]["status"] == "Согласовано, не опубликовано"
     assert statuses[published.id]["status"] == "Опубликовано"
     assert statuses[wrong.id]["status"] == "Сведения о публикации расходятся"

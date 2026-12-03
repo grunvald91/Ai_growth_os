@@ -34,6 +34,8 @@ ARTICLE_FAILURE_LABELS = {
     "ProviderEmptyResponseError": "ИИ-провайдер вернул пустой ответ",
     "ProviderMalformedResponseError": "Некорректный ответ ИИ-провайдера",
     "context_preparation_failed": "Не удалось подготовить данные",
+    "article_persistence_failed": "Не удалось сохранить результат",
+    "article_stage_failed": "Внутренняя ошибка подготовки",
     "assembly_failed": "Не удалось собрать статью",
 }
 ARTICLE_STAGE_LABELS = {
@@ -60,7 +62,7 @@ def _state(item: dict) -> tuple[str, str]:
     if item.get("task_status") == "failed":
         return "failed", ARTICLE_FAILURE_LABELS.get(item.get("failure_code"), "Ошибка генерации")
     if item.get("article_status") == "awaiting_approval":
-        return "review", "Ждёт проверки"
+        return "review", "На автоматической проверке"
     if item.get("task_status") == "completed":
         return "ready", "Текст подготовлен"
     if item.get("task_status") == "running":
@@ -206,8 +208,8 @@ def seo_plan_board(run: dict | None, product_id: UUID, *, autorun: bool,
         next_actions = (
             ("Есть ошибки генерации. Откройте соответствующие задания и повторите только "
              "те статьи, причина сбоя которых устранена.") if failed else
-            ("Есть материалы на проверке: они не будут выпущены до прохождения "
-             "контроля качества.") if review else
+            ("Статьи на проверке выйдут автоматически после контроля качества. "
+             "Подтверждение владельца не требуется.") if review else
             ("Подготовка продолжается по указанным заданиям.") if running or waiting else
             ("Все задания плана обработаны. Проверьте результаты публикаций.")
         )
