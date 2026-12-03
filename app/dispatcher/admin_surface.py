@@ -61,12 +61,14 @@ PROMPT = """Ты тот же диспетчер ServGo, запущенный в 
 
 
 def booking_model_context(ctx, history):
+    latest = next((m for m in reversed(history) if m.role == "assistant"), None)
+    draft = next((b for b in (latest.blocks or []) if b.get("type") == "admin_booking_draft"), None) if latest else None
     return PROMPT, {
         "surface": "admin_schedule",
         "today": datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat(),
         "selection": ctx.admin_schedule,
         "pending_booking_cards": pending_booking_cards(history),
-        "pending_draft": next((b["params"] for m in reversed(history) if m.role == "assistant" for b in (m.blocks or []) if b.get("type") == "admin_booking_draft"), None),
+        "pending_draft": draft["params"] if draft else None,
         "recent_booking_choices": recent_booking_choices(history),
     }
 
