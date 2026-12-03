@@ -49,18 +49,25 @@ def render_checkpoint(directory: Path, destination: Path, *, width=720, height=1
         raise ValueError('Manifest exceeds size limit')
     manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
     request = WhiteboardRequest.model_validate(manifest['request'])
-    from .review import REVIEW_POLICY, VisualReview, VisualDecision, VISUAL_DECISION_FALLBACK_REASON
+    from .review import REVIEW_POLICY, VisualReview, VisualDecision, author_fallback_kind
     policy = manifest.get('visual_review')
     if policy not in (None, REVIEW_POLICY):
         raise ValueError('Unsupported visual review policy')
     store = CheckpointStore(directory, request, models=manifest['models'], visual_review=bool(policy),
                             image_provider=manifest.get('image_provider'))
     storyboard = WhiteboardStoryboard.model_validate_json(store.load('storyboard', limit=64_000))
+    recovered = False
     if policy:
         review = VisualReview.model_validate_json(store.load('visual-review', limit=64_000))
         review.check_for(storyboard)
         decision = VisualDecision.model_validate_json(store.load('visual-decision', limit=64_000))
         decision.check_for(review)
+        stages = manifest['stages']
+        recovery_meta = stages.get('visual-decision-recovery', {})
+        if recovery_meta.get('status') == 'complete' and author_fallback_kind(decision):
+            decision = VisualDecision.model_validate_json(store.load('visual-decision-recovery', limit=64_000))
+            decision.check_for(review)
+            recovered = not author_fallback_kind(decision)
     scenes = []
     image_hashes = []
     layout_repairs = []
@@ -72,7 +79,8 @@ def render_checkpoint(directory: Path, destination: Path, *, width=720, height=1
             image_hashes.append({'scene_index': index,
                 'original_sha256': hashlib.sha256(store.load(prefix + '-image')).hexdigest(),
                 'final_sha256': hashlib.sha256(image).hexdigest()})
-        regions = WhiteboardRegionPlan.model_validate_json(store.load(prefix + '-regions', limit=64_000))
+        region_stage = '-recovered-regions' if recovered and revised else '-regions'
+        regions = WhiteboardRegionPlan.model_validate_json(store.load(prefix + region_stage, limit=64_000))
         from .layout import complete_diagram_regions
         regions, layout_repair = complete_diagram_regions(scene, image, regions)
         if layout_repair is not None:
@@ -85,12 +93,21 @@ def render_checkpoint(directory: Path, destination: Path, *, width=720, height=1
     if policy:
         metadata = destination.with_suffix('.json')
         value = json.loads(metadata.read_text())
+        fallback_kind = author_fallback_kind(decision)
         value['visual_review'] = {'policy': policy, 'critic_passes': 1, 'review': review.model_dump(),
             'author_decision': decision.model_dump(),
-            'author_decision_fallback': bool(decision.decisions) and all(
-                d.reason == VISUAL_DECISION_FALLBACK_REASON for d in decision.decisions),
+            'author_decision_fallback': fallback_kind is not None,
             'redrawn_scenes': [i for i in range(len(storyboard.scenes)) if decision.accepted(review, i)],
             'revised_images_reviewed_again': False, 'human_review_required': True, 'images': image_hashes}
+        if fallback_kind is not None:
+            value['visual_review']['author_decision_fallback_kind'] = fallback_kind
+        audit_stage = 'visual-layout-audit-recovered' if recovered else 'visual-layout-audit'
+        if stages.get(audit_stage, {}).get('status') == 'complete':
+            snapshot = json.loads(store.load(audit_stage, limit=64_000))
+            if snapshot['author_decision_recovery'] is not None:
+                value['visual_review']['author_decision_recovery'] = snapshot['author_decision_recovery']
+            if snapshot['regions']:
+                layout_repairs = snapshot['regions']
         if layout_repairs:
             value['visual_review']['region_layout'] = layout_repairs
         metadata.write_text(json.dumps(value, ensure_ascii=False, indent=2))

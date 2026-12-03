@@ -286,6 +286,8 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                     raise ReadinessError('approval_invalid')
                 pipeline.revision_images = GuardedStage(pipeline.images.provider, 'image_revision', ledger)
                 pipeline.critic = GuardedStage(pipeline.critic, 'visual_review', ledger)
+                if pipeline.cached_audio_only and callable(getattr(pipeline.visual_author, 'recover', None)):
+                    pipeline.recovery_author = GuardedStage(pipeline.visual_author, 'visual_decision_recovery', ledger)
                 pipeline.visual_author = GuardedStage(pipeline.visual_author, 'visual_decision', ledger)
             output_dir = directory / 'output'
             output_dir.mkdir(exist_ok=True, mode=0o700)

@@ -165,15 +165,23 @@ class CheckpointStore:
         if not re.fullmatch(r'[a-z][a-z0-9-]{0,79}', name):
             raise ValueError('Invalid stage name')
 
-    async def _perform(self, name: str, callback, *, encode, decode, limit: int):
+    async def _perform(self, name: str, callback, *, encode, decode, limit: int, before_start=None):
         self._validate_name(name)
         with self._lock():
             state = self._read_manifest()
             stage = state['stages'].get(name)
             if stage is not None:
                 return decode(self._cached(name, stage, limit=limit))
-            if len(state['stages']) >= 40:
+            stage_count = len(state['stages'])
+            # A late redraw keeps all six old region plans for provenance and
+            # can append up to six replacement layouts plus decision/audit.
+            # Only these fixed metadata/stage names may use the bounded reserve.
+            recovery_stage = (name in {'visual-decision-recovery', 'visual-layout-audit-recovered'}
+                              or re.fullmatch(r'scene-0[0-5]-recovered-regions', name) is not None)
+            if stage_count >= (48 if recovery_stage else 40):
                 raise CheckpointError('Stage count limit exceeded')
+            if before_start is not None:
+                before_start()
             state['stages'][name] = {'status': 'running', 'cost_usd': None, 'billing_status': 'unknown'}
             self._write_manifest(state)
             try:
@@ -191,9 +199,9 @@ class CheckpointStore:
                 self._write_manifest(state)
                 raise
 
-    async def json_stage(self, name: str, callback, model):
+    async def json_stage(self, name: str, callback, model, *, before_start=None):
         return await self._perform(name, callback, encode=lambda value: value.model_dump_json().encode(),
-            decode=model.model_validate_json, limit=64_000)
+            decode=model.model_validate_json, limit=64_000, before_start=before_start)
 
     async def bytes_stage(self, name: str, callback, *, limit: int = 12_000_000):
         return await self._perform(name, callback, encode=lambda value: value, decode=lambda value: value, limit=limit)

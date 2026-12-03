@@ -323,11 +323,13 @@ async def test_repair_model_selection_replaces_only_unapproved_draft(environment
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('primary_failure', ['502', '429', 'timeout', 'malformed'])
 @pytest.mark.parametrize('reserve_succeeds', [True, False])
-async def test_redraw_502_uses_one_catalogue_selected_reserve_and_keeps_budget(environment, monkeypatch, reserve_succeeds):
+async def test_redraw_uses_one_catalogue_selected_reserve_and_keeps_budget(
+        environment, monkeypatch, primary_failure, reserve_succeeds):
     import httpx
     from app.content.whiteboard import worker
-    from app.content.whiteboard.review import VisualReview
+    from app.content.whiteboard.review import InvalidVisualReview, VisualReview
     from app.content.whiteboard.runtime import CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE
     from app.models.domain import AgentRun
 
@@ -352,10 +354,17 @@ async def test_redraw_502_uses_one_catalogue_selected_reserve_and_keeps_budget(e
         class Critic:
             async def review(self, storyboard, images):
                 calls.append(critic_model)
-                if critic_model == CLAUDEHUB_VISION_MODEL or not reserve_succeeds:
-                    request = httpx.Request('POST', 'https://api.claudehub.fun/v1/chat/completions')
+                request = httpx.Request('POST', 'https://api.claudehub.fun/v1/chat/completions')
+                if critic_model == CLAUDEHUB_VISION_MODEL:
+                    if primary_failure == 'timeout':
+                        raise httpx.ReadTimeout('test timeout', request=request)
+                    if primary_failure == 'malformed':
+                        raise InvalidVisualReview('test invalid critic payload')
+                    response = httpx.Response(int(primary_failure), request=request)
+                    raise httpx.HTTPStatusError('test primary', request=request, response=response)
+                if not reserve_succeeds:
                     response = httpx.Response(502, request=request)
-                    raise httpx.HTTPStatusError('test upstream', request=request, response=response)
+                    raise httpx.HTTPStatusError('test reserve', request=request, response=response)
                 return VisualReview(checked_scenes=list(range(len(images))), issues=[])
 
         result.critic = Critic()
@@ -386,3 +395,126 @@ async def test_redraw_502_uses_one_catalogue_selected_reserve_and_keeps_budget(e
         images = list(db.scalars(select(AgentRun).where(AgentRun.task_id == repair,
                     AgentRun.agent_name == 'whiteboard_image')))
         assert len(images) == 3
+
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('first_failure', ['malformed', 'transient'])
+async def test_redraw_recovers_author_and_uses_local_regions_at_cap(environment, first_failure, monkeypatch, tmp_path):
+    import httpx
+    from app.content.whiteboard.review import InvalidAuthorDecision
+    from app.models.domain import AgentRun
+
+    factory, settings, product, _ = environment
+    source = new_job(environment, maximum=25)
+    approve(environment, source)
+    await run_whiteboard_once(factory, settings, factory=fake_factory, readiness=ready)
+    with factory() as db:
+        repair = queue_visual_repair(db, settings, product, source).id
+    approve(environment, repair)
+    # Model previously spent billed/unknown attempts while retaining this job.
+    # Three fresh images, critic, author+recovery and one revision fill the rest.
+    with factory() as db:
+        _, saved, _, payload = records(db, owner_task(db, product, repair))
+        assert payload.max_api_calls == 13
+        value = json.loads(saved.content)
+        value['attempts_started'] = 6
+        saved.content = json.dumps(value)
+        db.commit()
+
+    report = review(issue())
+    seen = []
+    def build(settings, payload, checkpoints):
+        p = fake_factory(settings, payload, checkpoints)
+        p.visual_review = True
+        old_images = p.images
+        class Images:
+            async def generate(self, *args):
+                return await old_images.generate(*args)
+            async def revise(self, scene, request, corrections):
+                assert corrections == (report.issues[0],)
+                seen.append('revision')
+                return await old_images.generate(scene, request)
+        class Critic:
+            async def review(self, *args):
+                seen.append('critic')
+                return report
+        class Author:
+            async def decide(self, *args):
+                seen.append('author')
+                if first_failure == 'transient':
+                    request = httpx.Request('POST', 'https://api.claudehub.fun/v1/chat/completions')
+                    raise httpx.ReadTimeout('fixture timeout', request=request)
+                raise InvalidAuthorDecision('fixture invalid decision')
+            async def recover(self, *args):
+                seen.append('recovery')
+                return decision(report)
+        class Regions:
+            async def detect(self, *args):
+                pytest.fail('A region request must not reach the provider at cap')
+        p.images, p.critic, p.visual_author, p.regions = Images(), Critic(), Author(), Regions()
+        return p
+
+    await run_whiteboard_once(factory, settings, factory=build, readiness=ready)
+    with factory() as db:
+        task = owner_task(db, product, repair)
+        _, saved, _, payload = records(db, task)
+        value = json.loads(saved.content)
+        audit = value['visual_review_result']
+        assert task.status == TaskStatus.COMPLETED
+        assert value['attempts_started'] == payload.max_api_calls
+        assert audit['author_decision_recovery'] == 'valid_decision'
+        assert audit['redrawn_scenes'] == [0]
+        assert [x['reason'] for x in audit['region_layout']] == ['vision_budget_local_layout'] * 3
+        assert all(x['attempted_provider_calls'] == 0 for x in audit['region_layout'])
+        names = list(db.scalars(select(AgentRun.agent_name).where(AgentRun.task_id == repair)))
+        assert names.count('whiteboard_visual_decision_recovery') == 1
+        assert 'whiteboard_regions' not in names
+    checkpoints = job_directory(settings.products_root, product, repair) / 'stages'
+    assert seen == ['critic', 'author', 'recovery', 'revision']
+    assert (checkpoints / 'visual-decision.data').is_file()
+    assert (checkpoints / 'visual-decision-recovery.data').is_file()
+
+    from app.content.whiteboard import __main__ as offline
+    output = tmp_path / 'offline-recovery.mp4'
+    class OfflineRenderer:
+        def __init__(self, **kwargs):
+            pass
+        def render_sync(self, scenes, destination, request):
+            destination.write_bytes(b'fixture-video')
+            destination.with_suffix('.json').write_text('{}')
+            return 30
+    monkeypatch.setattr(offline, 'MarkerSweepRenderer', OfflineRenderer)
+    assert offline.render_checkpoint(checkpoints, output)['provider_calls'] == 0
+    assert json.loads(output.with_suffix('.json').read_text())['visual_review'] == audit
+
+
+@pytest.mark.asyncio
+async def test_budget_denial_before_recovery_does_not_create_permanent_checkpoint(environment, tmp_path):
+    from app.content.whiteboard.checkpoints import CheckpointError, CheckpointStore
+    from app.content.whiteboard.review import VisualDecision
+
+    factory, settings, product, request = environment
+    source = new_job(environment, maximum=25)
+    with factory() as db:
+        _, _, _, payload = records(db, owner_task(db, product, source))
+    checkpoint_dir = tmp_path / 'checkpoint-guard'
+    store = CheckpointStore(checkpoint_dir, payload.request, models=payload.models.model_dump())
+    async def recover():
+        return VisualDecision(decisions=[])
+    def deny():
+        raise ReadinessError('call_limit')
+    with pytest.raises(ReadinessError):
+        await store.json_stage('visual-decision-recovery', recover, VisualDecision, before_start=deny)
+    assert 'visual-decision-recovery' not in json.loads((checkpoint_dir / 'manifest.json').read_text())['stages']
+    assert await store.json_stage('visual-decision-recovery', recover, VisualDecision) == VisualDecision(decisions=[])
+
+    async def local_stage():
+        return b'fixture'
+    for index in range(39):
+        await store.bytes_stage(f'fixture-{index}', local_stage)
+    with pytest.raises(CheckpointError, match='Stage count limit exceeded'):
+        await store.bytes_stage('unrelated-stage', local_stage)
+    for index in range(6):
+        assert await store.bytes_stage(f'scene-0{index}-recovered-regions', local_stage) == b'fixture'
+    assert await store.bytes_stage('visual-layout-audit-recovered', local_stage) == b'fixture'

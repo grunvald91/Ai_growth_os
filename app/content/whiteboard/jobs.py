@@ -288,9 +288,14 @@ def actual_vision_model(value, payload, stage):
     return payload.models.regions
 
 
+def _retryable_visual_review(details):
+    return (details.get('http_status') in TRANSIENT_STATUSES
+            or details.get('exception_type') in PROVIDER_EXCEPTIONS | {'InvalidVisualReview'})
+
+
 def prefers_vision_reserve(value, payload):
     return vision_fallback_allowed(value, payload) and any(
-        item.get('stage') == 'visual_review' and item.get('http_status') in {500, 502, 503, 504}
+        item.get('stage') == 'visual_review' and _retryable_visual_review(item)
         and item.get('model', CLAUDEHUB_VISION_MODEL) == CLAUDEHUB_VISION_MODEL
         for item in value.get('errors') or [] if isinstance(item, dict))
 
@@ -304,10 +309,10 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
     """
     if value.get('failed_stage') == 'visual_review' and payload.image_provider == 'claudehub':
         # Do not keep charging attempts for identical vision failures. Only a
-        # primary upstream failure may continue once, on an approved reserve.
+        # transient/invalid primary response may continue once, on an approved reserve.
         if (not prefers_vision_reserve(value, payload)
                 or actual_vision_model(value, payload, 'visual_review') != CLAUDEHUB_VISION_MODEL
-                or (value.get('diagnostic') or {}).get('http_status') not in {500, 502, 503, 504}):
+                or not _retryable_visual_review(value.get('diagnostic') or {})):
             return False
     if image_recovery_enabled(payload):
         decision = schedule_image_recovery(value, payload, code, now=now)
@@ -483,7 +488,7 @@ class CallLedger:
     def __init__(self, session_factory, product_id, task_id):
         self.session_factory, self.product_id, self.task_id = session_factory, product_id, task_id
 
-    def begin(self, stage):
+    def begin(self, stage, *, minimum_remaining=1, check_only=False):
         with self.session_factory() as db:
             task = owner_task(db, self.product_id, self.task_id, lock=True)
             source, state, approval, payload = records(db, task, lock=True)
@@ -492,7 +497,16 @@ class CallLedger:
             if task.status != TaskStatus.RUNNING or approval.status != 'approved' or source.status != ArtifactStatus.APPROVED:
                 raise ReadinessError('approval_invalid')
             value = json.loads(state.content)
-            if started_attempts(value) >= call_limit(value, payload):
+            if stage == 'visual_decision_recovery':
+                if not payload.repair_regenerate_images or not 1 <= minimum_remaining <= payload.request.scenes + 1:
+                    raise ReadinessError('approval_invalid')
+                if db.scalar(select(AgentRun.id).where(AgentRun.task_id == task.id,
+                        AgentRun.agent_name == 'whiteboard_visual_decision_recovery').limit(1)) is not None:
+                    # An interrupted stage may already have incurred a charge.
+                    raise ReadinessError('visual_decision_recovery_used')
+            elif minimum_remaining != 1 or check_only:
+                raise ReadinessError('approval_invalid')
+            if call_limit(value, payload) - started_attempts(value) < minimum_remaining:
                 raise ReadinessError('call_limit')
             # Optional owner-authorized hard ceiling on the number of *begun*
             # provider calls, not the refundable billing ledger. HTTP 502,
@@ -521,9 +535,13 @@ class CallLedger:
                     AgentRun.task_id == task.id))
                 if total_begun < attempt_cap['baseline_runs']:
                     raise ReadinessError('approval_invalid')
-                if total_begun - attempt_cap['baseline_runs'] >= attempt_cap['max_additional']:
+                if attempt_cap['max_additional'] - (total_begun - attempt_cap['baseline_runs']) < minimum_remaining:
                     raise ReadinessError('call_limit')
-            model_stage = {'visual_review': 'regions', 'visual_decision': 'storyboard', 'image_revision': 'image', 'science_review': 'regions'}.get(stage, stage)
+            if check_only:
+                return None
+            model_stage = {'visual_review': 'regions', 'visual_decision': 'storyboard',
+                           'visual_decision_recovery': 'storyboard', 'image_revision': 'image',
+                           'science_review': 'regions'}.get(stage, stage)
             speech_model, _ = effective_speech(db, task, source, value, payload)
             provider_name = ('speechify' if model_stage == 'speech' and speech_model == 'speechify/simba-3.5'
                              else 'fish_audio' if model_stage == 'speech' and speech_model == FISH_SPEECH_MODEL
@@ -567,10 +585,18 @@ class GuardedStage:
     def __init__(self, provider, stage, ledger):
         self.provider, self.stage, self.ledger = provider, stage, ledger
 
+    def ensure_recovery_available(self, minimum_remaining):
+        if self.stage != 'visual_decision_recovery':
+            raise ReadinessError('approval_invalid')
+        self.ledger.begin(self.stage, minimum_remaining=minimum_remaining, check_only=True)
+
     def __getattr__(self, name):
         method = getattr(self.provider, name)
         async def guarded(*args, **kwargs):
-            run_id = self.ledger.begin(self.stage)
+            if self.stage == 'visual_decision_recovery':
+                run_id = self.ledger.begin(self.stage, minimum_remaining=kwargs.pop('_minimum_remaining'))
+            else:
+                run_id = self.ledger.begin(self.stage)
             try:
                 result = await method(*args, **kwargs)
             except BaseException as exc:

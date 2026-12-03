@@ -330,7 +330,9 @@ async def test_adversarial_author_cannot_expand_scope_into_stylistic_redraws(env
 
 
 @pytest.mark.asyncio
-async def test_malformed_author_decision_falls_back_without_repeating_paid_calls(environment):
+@pytest.mark.parametrize('kind', ['invalid_reply', 'provider_unavailable'])
+async def test_author_falls_back_without_repeating_paid_calls(environment, kind):
+    import httpx
     factory, settings, product_id, _ = environment
     task_id = reviewed_job(environment)
     approve(environment, task_id)
@@ -340,6 +342,10 @@ async def test_malformed_author_decision_falls_back_without_repeating_paid_calls
         class MalformedAuthor:
             async def decide(self, storyboard, advice):
                 attempts.append(1)
+                if kind == 'provider_unavailable':
+                    request = httpx.Request('POST', 'https://api.claudehub.fun/v1/chat/completions')
+                    response = httpx.Response(502, request=request)
+                    raise httpx.HTTPStatusError('test upstream', request=request, response=response)
                 # Reproduces the production Pydantic ValidationError after a
                 # paid author decision response, not a transport outage.
                 return VisualDecision.model_validate({
@@ -354,6 +360,8 @@ async def test_malformed_author_decision_falls_back_without_repeating_paid_calls
         state = json.loads(records(db, task)[1].content)
         assert state['calls'] == 15  # base 13 + critic + one failed author call
         assert state['visual_review_result']['author_decision_fallback'] is True
+        assert state['visual_review_result']['author_decision_fallback_kind'] == kind
+        assert state['visual_review_result']['human_review_required'] is True
         assert state['visual_review_result']['redrawn_scenes'] == []
         assert not state.get('errors')
         assert len(attempts) == 1
@@ -376,3 +384,49 @@ async def test_invalid_visual_author_json_has_specific_non_transient_error():
     author = LLMVisualAuthor(Service(), model='test')
     with pytest.raises(InvalidAuthorDecision):
         await author.decide(storyboard(), review(issue()))
+
+
+def test_critic_normalizes_safe_wrappers_aliases_and_keeps_good_findings():
+    finding = {'scene': '0', 'beat': 0, 'priority': 'critical', 'confidence': 'certain',
+               'type': 'mechanics', 'observation': 'Крюк виден под носом, а не сзади.',
+               'suggested_fix': 'Перенести крюк к хвостовой части схемы.'}
+    content = 'Review below:\n```json\n' + json.dumps({'review': {
+        'scenes_checked': ['0', '1', '2'], 'findings': [
+            finding, {**finding, 'beat': 5}, {**finding, 'scene_index': 1},
+        ],
+    }}) + '\n```'
+    report = VisualReview.from_critic_reply([{'type': 'text', 'text': content}], storyboard())
+    assert report.checked_scenes == [0, 1, 2]
+    assert len(report.issues) == 1 and report.issues[0].eligible
+    assert report.omitted_issue_count == 2
+    assert report.issues[0].scene_index == 0
+    assert VisualReview.model_validate_json(report.model_dump_json()) == report
+    with pytest.raises(ValueError):
+        VisualReview.from_critic_reply('looks good', storyboard())
+
+
+def test_compact_recovery_requires_unique_exact_eligible_critic_ids():
+    report = review(issue(), issue(1, category='style'))
+    valid = VisualDecision.from_author_json(
+        json.dumps({'accepted_ids': ['s0-hook']}), report, allow_compact=True)
+    assert [(item.issue_id, item.accept) for item in valid.decisions] == [
+        ('s0-hook', True), ('s1-hook', False)]
+    for bad in (['s0-hook', 's0-hook'], ['s1-hook'], ['nonexistent']):
+        with pytest.raises(ValueError):
+            VisualDecision.from_author_json(json.dumps({'accepted_ids': bad}), report, allow_compact=True)
+
+
+@pytest.mark.asyncio
+async def test_initial_author_accepts_exact_compact_ids_without_requesting_a_retry():
+    from types import SimpleNamespace
+    calls = []
+    class Service:
+        async def generate(self, request):
+            calls.append(request)
+            return SimpleNamespace(content=json.dumps({'accepted_ids': ['s0-hook']}))
+    author = LLMVisualAuthor(Service(), model='test')
+    report = review(issue(), issue(1, category='style'))
+    result = await author.decide(storyboard(), report)
+    assert result.accepted(report, 0) == (report.issues[0],)
+    assert not result.accepted(report, 1)
+    assert len(calls) == 1
