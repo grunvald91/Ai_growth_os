@@ -21,6 +21,13 @@ def image_model_edit(text: str) -> str | None:
             r"сценари\w*|полминут\w*|секунд\w*|минут\w*|опублику\w*|запусти\w*|"
             r"не\s+(?:надо|нужно|пусть|выбирай|меняй|используй|делай|делает))\b", words):
         return None
+    # The shortcut may handle only a single-field request. Leave the entire
+    # utterance to edit_card whenever there are words outside this narrow grammar.
+    remainder = re.sub(rf"\b(?:{_CHATGPT}|{_GEMINI}|{_IMAGE}|{_CHANGE}|"
+                       r"нет|не|вместо|для|модель|моделью|на|через|пожалуйста|лучше)\b",
+                       "", words)
+    if re.search(r"\w", remainder):
+        return None
     choices = []
     for model, alias in (
         ("gpt-image-2.5-sunburst", _CHATGPT), ("gemini-3.1-flash-image", _GEMINI)

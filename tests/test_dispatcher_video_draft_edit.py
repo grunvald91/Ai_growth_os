@@ -85,6 +85,9 @@ async def test_chatgpt_drawings_followup_replaces_only_the_unapproved_draft(db, 
     "Не надо менять рисунки на ChatGPT.",
     "Пусть рисунки делает Gemini или ChatGPT.",
     "Пусть ChatGPT делает рисунки и озвучку.",
+    "Пусть рисунки делает ChatGPT и убери призыв.",
+    "Пусть рисунки делает ChatGPT, научную проверку выключи.",
+    "Пусть рисунки делает ChatGPT. Тема теперь про космос.",
     "Создай видео про дождь и пусть рисунки делает ChatGPT.",
     "Для другого ролика пусть картинки делает ChatGPT.",
 ])
@@ -145,11 +148,12 @@ async def test_semantic_video_patch_uses_same_card_and_keeps_unspecified_fields(
             "confirmation_id": active["confirmation_id"], "revision": "0",
             "topic": "Почему шины самолётов накачивают сухим азотом?",
             "length": "30", "call_to_action": "", "profile": "grok", "visual_review": "false",
+            "image_model": "gpt-image-2.5-sunburst",
         }), "test-dispatcher"
 
     monkeypatch.setattr(service, "ask_model", decide)
     result = await service.handle_message(db, ctx, object(),
-        text="Сделай полминуты, голос Grok, убери критику и призыв, название уточни про сухой азот.",
+        text="Пусть рисунки делает ChatGPT, сделай полминуты, голос Grok, убери критику и призыв, название уточни про сухой азот.",
         client_key="multi-edit", mode="voice")
     assert result["messages"][-1]["intent"] == "edit_card"
     assert result["messages"][1]["id"] == old_message["id"]
@@ -157,14 +161,14 @@ async def test_semantic_video_patch_uses_same_card_and_keeps_unspecified_fields(
     assert card["revision"] == 1
     changes = {row["label"]: row for row in card["change_preview"]["rows"]}
     assert changes["Длительность"] == {"label": "Длительность", "before": "60 секунд", "after": "30 секунд"}
-    assert "Озвучка" in changes and "Рисунки" not in changes
+    assert "Озвучка" in changes and "Рисунки" in changes
     assert old.status == TaskStatus.CANCELLED
     new = db.scalar(select(Task).where(Task.product_id == ctx.product.id, Task.id != old.id))
     _, _, approval, payload = records(db, new)
     assert payload.request.duration_seconds == 30 and payload.request.scenes == 3
     assert payload.request.topic.endswith("сухим азотом?")
     assert payload.request.call_to_action == "" and payload.request.source_script == "Исходный сценарий"
-    assert payload.models.image == "gemini-3.1-flash-image" and payload.models.speech.startswith("x-ai/")
+    assert payload.models.image == "gpt-image-2.5-sunburst" and payload.models.speech.startswith("x-ai/")
     assert not payload.visual_review and payload.request.science_mode == "scientific"
     assert payload.max_api_calls == 45 and approval.status == "pending"
     assert new.status == TaskStatus.WAITING_APPROVAL
