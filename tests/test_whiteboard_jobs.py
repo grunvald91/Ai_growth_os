@@ -635,6 +635,32 @@ async def test_spent_calls_need_owner_top_up_and_then_video_finishes(environment
     with pytest.raises(ReadinessError, match='call_limit'): ledger.begin('speech')
 
 
+
+@pytest.mark.parametrize(('extra', 'options', 'default'), [(18, (3, 5, 7), 5), (23, (2,), 2)])
+def test_top_up_form_only_offers_remaining_approved_capacity(environment, extra, options, default):
+    factory, _, product_id, _ = environment
+    task_id = new_job(environment, maximum=14); approve(environment, task_id)
+    with factory() as db:
+        task = owner_task(db, product_id, task_id)
+        task.status = TaskStatus.FAILED
+        _, saved, _, _ = records(db, task)
+        value = json.loads(saved.content)
+        value.update(stage='failed', error='call_limit', failed_stage='regions',
+                     extra_calls=extra, calls=14 + extra, attempts_started=14 + extra)
+        saved.content = json.dumps(value)
+        db.commit()
+    url = f'/studio/products/{product_id}/whiteboard/{task_id}'
+    with client() as browser:
+        page = browser.get(url).text.split('<select name="extra_calls">', 1)[1].split('</select>', 1)[0]
+        assert page == ''.join(f'<option value="{n}"{" selected" if n == default else ""}>{n}</option>'
+                               for n in options)
+        result = browser.post(url + '/resume', data={'confirmed': 'yes', 'extra_calls': str(max(options))},
+                              follow_redirects=False)
+        assert result.status_code == 303
+    _, state = _state(factory, product_id, task_id)
+    assert state['extra_calls'] == 25
+
+
 def test_crashed_running_job_is_requeued_after_pause(environment):
     factory, settings, product_id, _ = environment
     task_id = new_job(environment); approve(environment, task_id)

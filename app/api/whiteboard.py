@@ -19,7 +19,7 @@ from app.content.whiteboard.science import requires_science_review
 from app.content.whiteboard.topics import suggest_company_video_topics, suggest_company_create_topics
 from app.content.whiteboard.selector_ui import topic_picker_html
 from app.content.whiteboard.image_recovery import IMAGE_RECOVERY_RESERVE
-from app.content.whiteboard.jobs import (AGENT, MAX_API_CALLS, TOP_UP_STEP, approve_job, call_limit, can_resume, can_top_up, cancel_job,
+from app.content.whiteboard.jobs import (AGENT, MAX_API_CALLS, TOP_UP_STEP, TOP_UP_TOTAL, approve_job, call_limit, can_resume, can_top_up, cancel_job,
                                          digest, job_directory, owner_task, queue_job, records, required_calls, resume_job, can_switch_to_fish, resume_with_fish, started_attempts)
 from app.content.whiteboard.runtime import (MESSAGES, ReadinessError, generation_profile, preflight, scoped_settings,
                                             DEFAULT_IMAGE_MODEL, GPT_IMAGE_MODEL, CLAUDEHUB_IMAGE_MODELS)
@@ -343,10 +343,14 @@ def job_html(state, product_id, *, error=None):
         body += (f'<p>Автоматических продолжений было: {state["auto_resumes"]}. '
                  'Сбой повторяется; ошибки сохранены в журнале ниже для разбора.</p>')
     if state.get('top_up'):
+        top_up_max = min(TOP_UP_STEP, TOP_UP_TOTAL - int(state.get('extra_calls', 0)))
+        top_up_choices = sorted({n for n in (3, 5, top_up_max) if 0 < n <= top_up_max})
+        default_top_up = min(5, top_up_max)
         body += (f'<form method="post" action="{base}/resume" class="sg-form">'
                  '<p>Подтверждённые API-вызовы закончились, видео не доделано. Готовые этапы сохранены и повторно не оплачиваются.</p>'
                  '<label class="sg-field"><span>Добавить вызовов</span><select name="extra_calls">'
-                 + ''.join(f'<option value="{n}"{" selected" if n == 5 else ""}>{n}</option>' for n in (3, 5, TOP_UP_STEP))
+                 + ''.join(f'<option value="{n}"{" selected" if n == default_top_up else ""}>{n}</option>'
+                           for n in top_up_choices)
                  + '</select></label>'
                  '<label class="sg-field"><span><input type="checkbox" name="confirmed" value="yes" required> '
                  'Разрешаю дополнительные платные вызовы, чтобы доделать это видео</span></label>'
