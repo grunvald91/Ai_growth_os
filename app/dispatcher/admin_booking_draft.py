@@ -29,6 +29,9 @@ async def prepare_admin_booking_draft(ctx, params):
             return Outcome("Выбранный клиент недоступен. Выберите клиента заново.", ok=False)
         if params.contact_key:
             raw["client_name"] = contacts[0]["name"]
+            raw.pop("phone_hint", None)
+            if contacts[0]["phone_hint"]:
+                raw["phone_hint"] = contacts[0]["phone_hint"][-4:]
     # Read live catalogue once. Resolve unique name matches without inventing IDs.
     try:
         catalogue = await read_booking_options(ctx.db, ctx.settings, ctx.product.id, f"servgo:{user_id}")
