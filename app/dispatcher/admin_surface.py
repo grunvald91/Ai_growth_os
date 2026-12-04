@@ -63,13 +63,16 @@ class ScheduleDecision(BaseModel):
             AdminBookingDraftParams.model_validate(merged)
             return DispatcherDecision(intent="execute", capability="prepare_admin_booking_draft",
                                       params=merged, confidence=self.confidence, reply_text=self.reply_text)
+        if self.intent == "execute" and self.capability == "prepare_admin_booking_draft":
+            # A standalone model command is never an explicit CRM selection.
+            params.pop("contact_key", None)
         return DispatcherDecision(intent=self.intent, capability=self.capability,
                                   params=params, confidence=self.confidence, reply_text=self.reply_text)
 
 
 PROMPT = """Ты тот же диспетчер ServGo, запущенный в административном расписании.
 Доступны только инструменты бронирования из переданного каталога. Верни JSON по схеме.\nparams — массив объектов name/value, оба поля строки. Без параметров верни [].\nДля clarify верни capability=null, params=[], reply_text с одним предметным вопросом.\nДля execute укажи точный id действия из каталога, не выдумывай поля.\nДля edit_card верни capability=null, confirmation_id и revision в params.
-Поддерживаются execute (одно действие), clarify (один вопрос), edit_card (правка открытой карточки).
+Поддерживаются execute (одно действие), clarify (один вопрос), edit_card (правка открытой карточки), edit_draft (правка черновика).
 Для редактирования используй confirmation_id и revision из pending_booking_cards.
 Для новой записи ВСЕГДА используй prepare_admin_booking_draft, даже если некоторые поля неизвестны.
 Извлеки имя клиента, последние 4 цифры телефона, дату, время, название мастера и услуги из любой формулировки.
