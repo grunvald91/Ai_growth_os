@@ -59,7 +59,7 @@ class ScheduleConfirmation(Surface):
     confirmation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     revision: int = Field(ge=0)
     accept: bool
-    booking_display: dict | None = None
+    booking_display: dict | None = Field(default=None, max_length=20)
 
 
 class ScheduleReceipt(Surface):
@@ -117,7 +117,7 @@ async def confirm(request: Request, db: Session = Depends(get_db),
     try:
         result = await service.confirm(db, ctx, body.confirmation_id,
                                        accept=body.accept, via="button", revision=body.revision,
-                                       booking_display=body.booking_display)
+                                       **({"booking_display": body.booking_display} if body.booking_display is not None else {}))
     except LookupError:
         raise HTTPException(404, "Карточка не найдена") from None
     except PermissionError as exc:
