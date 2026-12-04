@@ -272,3 +272,40 @@ def test_schedule_draft_patch_keeps_unchanged_fields():
     assert new_client.params["time"] == "12:00"
     assert edit(contact_key="u:7").intent == "clarify"
     assert "time" not in edit(time="").params
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("capability,selection", [
+    ("move_booking", {"booking_id":31,"resource_id":5,"day":"2099-12-01","time":"13:00"}),
+    ("cancel_booking", {"booking_id":31}),
+    ("change_booking_service", {"booking_id":31,"service_id":4}),
+])
+async def test_admin_existing_booking_mutations_are_confirmed_once(db, monkeypatch, capability, selection):
+    from app.dispatcher.outcome import Outcome
+    product = Product(name="Mutation", slug="admin-mutation-test")
+    db.add(product)
+    db.commit()
+    ctx = Context(db=db, product=product, settings=Settings(_env_file=None),
+        account="admin-schedule:7:17:test", studio_role="administrator",
+        servgo_user_id=7, admin_schedule={})
+    calls = []
+    async def preview(ctx, params):
+        calls.append(("preview",params.model_dump(mode="json")))
+        return Confirmation("Подтвердить изменение?", ["Запись №31"], params.model_dump(mode="json"))
+    async def execute(ctx, stored, via):
+        calls.append(("write",via))
+        return Outcome("Изменение подтверждено.")
+    monkeypatch.setitem(service.executors.DESCRIBERS, capability, preview)
+    monkeypatch.setitem(service.executors.CONFIRMERS, capability, execute)
+    reply = await service.handle_message(db, ctx, None, text="", client_key="mutation",
+        chip={"label":"Изменить запись","capability":capability,"params":{k:str(v) for k,v in selection.items()}})
+    card = next(b for b in reply["messages"][-1]["blocks"] if b["type"]=="confirm")
+    assert calls == [("preview",selection)]
+    with pytest.raises(PermissionError):
+        await service.confirm(db, ctx, card["confirmation_id"], accept=True, via="voice", revision=0)
+    db.rollback()
+    assert len(calls) == 1
+    await service.confirm(db, ctx, card["confirmation_id"], accept=True, via="button", revision=0)
+    assert calls == [("preview",selection),("write","button")]
+    assert (await service.confirm(db, ctx, card["confirmation_id"], accept=True, via="button", revision=0))["replayed"]
+    assert len(calls) == 2
