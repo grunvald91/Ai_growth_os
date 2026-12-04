@@ -272,6 +272,10 @@ def test_schedule_draft_patch_keeps_unchanged_fields():
     assert new_client.params["time"] == "12:00"
     assert edit(contact_key="u:7").intent == "clarify"
     assert "time" not in edit(time="").params
+    independent = ScheduleDecision(intent="execute", capability="prepare_admin_booking_draft",
+        params=[{"name":"contact_key","value":"m:3"},{"name":"time","value":"14:00"}],
+        confidence=1,reply_text="").dispatcher_decision(prior)
+    assert independent.params == {"time":"14:00"}
 
 
 @pytest.mark.asyncio
