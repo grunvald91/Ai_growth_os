@@ -95,21 +95,32 @@ jobs:
                   {"role":"system","content":"Ты диспетчер ServGo. Используй ровно один нативный вызов функции. Для списка услуг вызови booking_options без параметров. Не возвращай текст."},
                   {"role":"user","content":"Покажи список услуг"}],
                   "max_completion_tokens":900,"tools":tools,"tool_choice":"auto",
-                  "parallel_tool_calls":False}
+                  "parallel_tool_calls":False,"stream":False}
               if model.lower().startswith("grok-"):
                   payload["reasoning_effort"] = "low"
               with httpx.Client(timeout=30, follow_redirects=False, trust_env=False) as client:
                   report["calls"] = 1
                   response = client.post(s.xai_base_url.rstrip("/")+"/chat/completions",
-                      headers={"Authorization":"Bearer "+s.xai_api_key,"Content-Type":"application/json"},
+                      headers={"Authorization":"Bearer "+s.xai_api_key,"Content-Type":"application/json","Accept":"application/json"},
                       json=payload)
               report["http_status"] = response.status_code
+              media = response.headers.get("content-type","").split(";",1)[0].strip().lower()
+              report["media"] = media if media in ("application/json","text/event-stream","text/html","text/plain","application/problem+json") else "other"
+              body = response.content
+              report["body_bytes"] = len(body)
+              sample = body.lstrip()
+              report["body_shape"] = ("empty" if not sample else "sse" if sample.startswith((b"data:",b"event:",b":")) else
+                                      "html" if sample.startswith(b"<") else "json_object" if sample.startswith(b"{") else
+                                      "json_array" if sample.startswith(b"[") else "other")
               report["reason"] = "http_status"
               if response.status_code != 200:
                   raise ValueError("http_status")
               report["stage"] = "validate"
               report["reason"] = "invalid_json"
               data = response.json()
+              report["reason"] = "invalid_envelope"
+              if not isinstance(data,dict):
+                  raise ValueError("envelope")
               usage = data.get("usage")
               if isinstance(usage,dict):
                   for key in ("prompt_tokens","completion_tokens"):
@@ -177,8 +188,13 @@ jobs:
               status = report.get("http_status",0)
               assert type(status) is int and 0 <= status <= 599
               reason = report["reason"]
-              assert reason in {"configuration","transport","http_status","invalid_json","invalid_choice","wrong_finish","wrong_call_count","invalid_call","invalid_arguments_json","invalid_arguments_schema","unexpected_filters","ok"}
+              assert reason in {"configuration","transport","http_status","invalid_json","invalid_envelope","invalid_choice","wrong_finish","wrong_call_count","invalid_call","invalid_arguments_json","invalid_arguments_schema","unexpected_filters","ok"}
               print(f"BOOKING_NATIVE_PROBE stage={stage} model={model} http_status={status} calls={report['calls']} reason={reason}")
+              if "media" in report:
+                  assert report["media"] in {"application/json","text/event-stream","text/html","text/plain","application/problem+json","other"}
+                  assert report["body_shape"] in {"empty","sse","html","json_object","json_array","other"}
+                  assert type(report["body_bytes"]) is int and report["body_bytes"] >= 0
+                  print(f"BOOKING_NATIVE_HTTP media={report['media']} shape={report['body_shape']} bytes={report['body_bytes']}")
               if "finish" in report:
                   assert report["finish"] in {"tool_calls","stop","length","content_filter","function_call","other"}
                   assert type(report["tool_count"]) is int and 0 <= report["tool_count"] <= 10
