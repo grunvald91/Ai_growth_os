@@ -34,6 +34,9 @@ class VisitPage(BaseModel):
 
 
 def _get(settings,scope,params):
+    if settings.servgo_booking_read_transport == "mcp":
+        from app.dispatcher.booking_mcp_client import read_tool_sync
+        return read_tool_sync(settings, scope[0], scope[1], "list_bookings", params)
     import httpx
     from app.sso import access
     key=settings.servgo_internal_key or ""
