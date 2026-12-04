@@ -474,7 +474,9 @@ def _confirm_block(confirmation: Confirmation, confirmation_id: str, capability_
             "details": [*confirmation.details, *(["Чтобы изменить параметры до подтверждения, скажите или напишите, что изменить."] if capability_id in EDIT_FIELDS else [])], "confirm_label": confirmation.confirm_label,
             "cancel_label": "Отмена", "paid": confirmation.paid, "state": "pending",
             "revision": 0, "editable": draft_view(capability_id, confirmation.params),
-            "change_preview": confirmation.change_preview}
+            "change_preview": confirmation.change_preview,
+            **({"booking_preview": confirmation.params["_mcp_preview"],
+                "booking_operation": capability_id} if "_mcp_preview" in confirmation.params else {})}
 
 
 async def act(ctx: Context, capability_id: str, raw_params: dict) -> tuple[Outcome, Confirmation | None, str]:
@@ -496,7 +498,10 @@ async def act(ctx: Context, capability_id: str, raw_params: dict) -> tuple[Outco
             Outcome("Это действие я сам не выполняю.", ok=False)
         return outcome, None, capability_id
     if decision == Verdict.CONFIRM_FIRST:
-        described = await executors.DESCRIBERS[capability_id](ctx, params)
+        from app.dispatcher import booking_mcp_actions
+        described = (await booking_mcp_actions.describe(ctx, capability_id, params)
+                     if capability_id in BOOKING_ACTIONS and booking_mcp_actions.enabled(ctx)
+                     else await executors.DESCRIBERS[capability_id](ctx, params))
         if isinstance(described, Outcome):
             return described, None, capability_id
         return Outcome(f"{described.title} Подтвердите кнопкой.", described.title), described, capability_id
@@ -1156,7 +1161,11 @@ async def edit_confirmation(db: Session, ctx: Context, edit, *, commit: bool = T
         params = await target_for_booking_edit(ctx, capability_id, card.params, edit)
     else:
         capability_id, params = target_for_edit(edit, card.params)
-    described = await executors.DESCRIBERS[capability_id](ctx, params)
+    from app.dispatcher import booking_mcp_actions
+    # Do not silently downgrade an already prepared MCP card on a mode change.
+    use_mcp = booking_edit and ("_mcp_preview" in (card.params or {}) or booking_mcp_actions.enabled(ctx))
+    described = (await booking_mcp_actions.describe(ctx, capability_id, params) if use_mcp
+                 else await executors.DESCRIBERS[capability_id](ctx, params))
     if not isinstance(described, Confirmation):
         raise ValueError("Не удалось подготовить подтверждение")
     replacement = _confirm_block(described, edit.confirmation_id, capability_id)
@@ -1183,7 +1192,7 @@ async def edit_confirmation(db: Session, ctx: Context, edit, *, commit: bool = T
 
 
 async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bool,
-                  via: str = "button", revision: int | None = None) -> dict:
+                  via: str = "button", revision: int | None = None, booking_display: dict | None = None) -> dict:
     """Answer a confirmation card. A card works once; a voice 'yes' only answers the latest open card."""
     conversation = open_conversation(db, ctx.product.id, ctx.account)
     card = db.scalar(select(DispatcherMessage).where(
@@ -1224,6 +1233,18 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
     stored.pop("_reply_to", None)
     if accept and capability_id in {"create_booking","move_booking","cancel_booking","change_booking_service"} and via != "button":
         raise PermissionError("Запись клиента подтверждается только кнопкой")
+    is_mcp_booking = capability_id in BOOKING_ACTIONS and "_mcp_preview" in stored
+    if is_mcp_booking and accept:
+        from app.dispatcher import booking_mcp_actions
+        if (ctx.admin_schedule is None or via != "button" or revision is None
+                or not booking_mcp_actions.verify_display(stored, booking_display)
+                or not booking_mcp_actions.verify_display(stored, current_block.get("booking_preview"))):
+            raise PermissionError("Подтвердите актуальную структурированную карточку записи")
+        latest = db.scalar(select(DispatcherMessage).where(
+            DispatcherMessage.conversation_id == conversation.id,
+            DispatcherMessage.role == "assistant").order_by(DispatcherMessage.seq.desc()).limit(1))
+        if latest is None or (latest.id != card.id and (latest.params or {}).get("_edited_card_id") != str(card.id)):
+            raise PermissionError("Карточка устарела. Откройте актуальную карточку")
     card.confirmation_state = "confirmed" if accept else "declined"
     card.decided_at = datetime.now(timezone.utc)
     card.blocks = [({**b, "state": card.confirmation_state} if b.get("type") == "confirm" else b) for b in card.blocks]
@@ -1278,9 +1299,15 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
     # Consume the user decision durably before any handler that may commit or roll back.
     # A failed or interrupted operation needs a fresh card, never a replay of this approval.
     db.commit()
+    booking_receipt = None
     if accept:
-        outcome = await executors.CONFIRMERS[capability_id](ctx, stored, via)
-        _record_tool_call(db, ctx, capability_id, stored, outcome)
+        if is_mcp_booking:
+            outcome, booking_receipt = await booking_mcp_actions.execute(ctx, capability_id, stored, action="confirm")
+            # Keep the original only in the conversation; do not copy private preview data into tool audit logs.
+            _record_tool_call(db, ctx, capability_id, {"confirmation_id": confirmation_id, "transport": "mcp"}, outcome)
+        else:
+            outcome = await executors.CONFIRMERS[capability_id](ctx, stored, via)
+            _record_tool_call(db, ctx, capability_id, stored, outcome)
     else:
         outcome = await _decline(ctx, capability_id, stored)
     db.commit()  # The card's answer is final before the reply is numbered.
@@ -1289,7 +1316,27 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
                            blocks=clean_blocks([{"type": "text", "text": outcome.text}, *outcome.blocks,
                                                 {"type": "chips", "items": FOLLOW_UP}]),
                            intent="answer", capability=capability_id, task_id=outcome.task_id)
-    return {"messages": [to_dict(card), to_dict(reply)], "replayed": False}
+    return {"messages": [to_dict(card), to_dict(reply)], "replayed": False,
+            **({"booking_receipt": booking_receipt} if is_mcp_booking and accept else {})}
+
+
+async def recover_mcp_booking(db: Session, ctx: Context, confirmation_id: str) -> dict:
+    """Read the exact receipt of an already accepted card, scoped to this conversation."""
+    from app.dispatcher import booking_mcp_actions
+    conversation = open_conversation(db, ctx.product.id, ctx.account)
+    card = db.scalar(select(DispatcherMessage).where(
+        DispatcherMessage.conversation_id == conversation.id,
+        DispatcherMessage.confirmation_id == confirmation_id,
+        DispatcherMessage.role == "assistant"))
+    if card is None:
+        raise LookupError("Карточка не найдена")
+    stored = dict(card.params or {})
+    capability = stored.get("_capability", card.capability)
+    if (ctx.admin_schedule is None or card.confirmation_state != "confirmed"
+            or capability not in BOOKING_ACTIONS or "_mcp_preview" not in stored):
+        raise PermissionError("Квитанция недоступна")
+    outcome, receipt = await booking_mcp_actions.execute(ctx, capability, stored, action="result")
+    return {"booking_receipt": receipt, "ok": outcome.ok, "text": outcome.text}
 
 
 async def _decline(ctx: Context, capability_id: str, stored: dict) -> Outcome:
