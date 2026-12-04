@@ -16,6 +16,7 @@ AUDIENCE = "servgo-booking-mcp"
 ISSUER = "servgo-trusted-host"
 # P4.1: only the already verified read operations are enabled in the host.
 READ_TOOLS = frozenset({"booking_options", "find_contacts", "list_bookings"})
+PREPARE_TOOLS = frozenset({"prepare_booking", "prepare_reschedule", "prepare_cancellation", "prepare_service_change"})
 ERROR_STATUS = {
     "authentication_required": 401, "permission_denied": 403,
     "not_found": 404, "conflict": 409, "expired": 410,
@@ -53,9 +54,9 @@ async def _call_tool(url, token, name, arguments):
                 return await client.call_tool(name, arguments=arguments)
 
 
-async def read_tool(settings, user_id, business_id, name, arguments):
+async def _agent_tool(settings, user_id, business_id, name, arguments, allowed):
     try:
-        if name not in READ_TOOLS or not isinstance(arguments, dict):
+        if name not in allowed or not isinstance(arguments, dict):
             return 422, None
         if {"business_id", "user_id", "phone", "request_id", "fingerprint", "operation_ref"} & arguments.keys():
             return 422, None
@@ -81,8 +82,16 @@ async def read_tool(settings, user_id, business_id, name, arguments):
             return 503, None
         return 200, data
     except Exception:
-        logger.warning("Booking MCP read failed")
+        logger.warning("Booking MCP tool failed")
         return 503, None
+
+
+async def read_tool(settings, user_id, business_id, name, arguments):
+    return await _agent_tool(settings,user_id,business_id,name,arguments,READ_TOOLS)
+
+
+async def prepare_tool(settings, user_id, business_id, name, arguments):
+    return await _agent_tool(settings,user_id,business_id,name,arguments,PREPARE_TOOLS)
 
 
 def read_tool_sync(settings, user_id, business_id, name, arguments):
