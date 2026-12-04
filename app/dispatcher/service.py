@@ -313,12 +313,19 @@ async def ask_model(db: Session, llm: LLMService, settings, ctx: Context, histor
         from app.ai_chat.specialists import specialist_catalog
         surface_prompt, surface_context = (booking_model_context(ctx, history)
             if ctx.admin_schedule is not None else (SYSTEM_PROMPT, None))
+        native = surface_context is not None and getattr(settings, "servgo_booking_native_tools_enabled", False) is True
+        if native:
+            from app.dispatcher import booking_native_tools
+            if (settings.llm_provider != "xai" or settings.servgo_booking_read_transport != "mcp"
+                    or not settings.servgo_booking_mcp_prepare_enabled):
+                raise ValueError("Native booking tools require the MCP transport, preview host and supported provider")
+            surface_prompt = booking_native_tools.native_prompt()
         request = LLMRequest(
             system_prompt=surface_prompt + ("\nПовторная проверка: первый ответ отсутствовал, был некорректным или не нашёл доступное действие. "
                 "Заново сопоставь исходную цель с разрешённым каталогом. Выбери точное действие с реальными параметрами, "
                 "либо предложи ближайшее доступное действие с пояснением, либо задай один предметный вопрос. "
                 "Не повторяй отказ автоматически. Не выдумывай возможностей и не обходи подтверждения." if recovery else ""),
-            messages=[*turns, LLMMessage(role="user", content=(booking_user_message(surface_context, text) if surface_context is not None else build_user_message({**snapshot(ctx.db, ctx.product),
+            messages=[*turns, LLMMessage(role="user", content=((booking_native_tools.native_message(surface_context, text) if native else booking_user_message(surface_context, text)) if surface_context is not None else build_user_message({**snapshot(ctx.db, ctx.product),
                     "pending_creation_cards": pending_creation_cards(history),
                     "pending_booking_cards": pending_booking_cards(history),
                     "recent_booking_choices": recent_booking_choices(history),
@@ -329,15 +336,19 @@ async def ask_model(db: Session, llm: LLMService, settings, ctx: Context, histor
                     "specialist_catalog": specialist_catalog()}, text)))],
             model=(settings.dispatcher_llm_model if settings.llm_provider == "xai" else settings.llm_model),
             max_tokens=900,
-            response_schema=deepcopy(_SCHEDULE_DECISION_SCHEMA if surface_context is not None else _DECISION_SCHEMA),
+            response_schema=None if native else deepcopy(_SCHEDULE_DECISION_SCHEMA if surface_context is not None else _DECISION_SCHEMA),
+            tools=booking_native_tools.native_tools() if native else [],
             metadata={"team_role": "dispatcher", "task_type": "dispatcher", "reasoning_effort": "low"},
         )
         reply = await asyncio.wait_for(llm.generate(request, on_observed=observed), timeout=min(12, DECISION_TIMEOUT_SECONDS) if recovery else DECISION_TIMEOUT_SECONDS)
-        data = json.loads(reply.content)
-        if isinstance(data, str):
-            data = json.loads(data)
-        decision = (ScheduleDecision.model_validate(data).dispatcher_decision(surface_context.get("pending_draft")) if surface_context is not None
-                    else DispatcherDecision.model_validate(relax(DispatcherDecision, data)))
+        if native:
+            decision = booking_native_tools.native_decision(reply, surface_context)
+        else:
+            data = json.loads(reply.content)
+            if isinstance(data, str):
+                data = json.loads(data)
+            decision = (ScheduleDecision.model_validate(data).dispatcher_decision(surface_context.get("pending_draft")) if surface_context is not None
+                        else DispatcherDecision.model_validate(relax(DispatcherDecision, data)))
         if surface_context is not None and decision.capability == "prepare_admin_booking_draft":
             # A model cannot choose a CRM identity on behalf of the administrator.
             # Only a previously explicitly selected contact may survive a voice edit.
