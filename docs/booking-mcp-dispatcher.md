@@ -59,7 +59,7 @@ checks sealed reference and performs authoritative idempotent commit.
 
 POST /studio/admin-schedule/service/receipt with the same trusted surface and
 confirmation_id recovers only an already accepted MCP card in that conversation.
-It never commits a booking. A confirmed dispatcher card is only an accepted
+It never commits a booking. A pending card returns not_accepted; explicit abandon=true atomically declines only a never-accepted card under the confirmation row lock. An accepted card is not cancelled by abandonment; it only checks the receipt. A confirmed dispatcher card is only an accepted
 decision, not necessarily a successful booking. The confirm and receipt
 responses carry booking_receipt (null if outcome unverified). Do not retry
 an unknown write. Read the receipt; persist unresolved card identity across
@@ -73,3 +73,7 @@ native model tool-call support before changing the decision layer. No new
 mode enabled or production deployment/secret provisioning in this PR.
 Current integration tests mock the booking server transport at the dispatcher
 boundary; cross-repository end-to-end testing remains required.
+
+## P4 architecture review gate
+
+The dispatcher still uses its typed structured JSON decision layer; it is not native model function calling. The host invokes MCP tools independently of the model. The two services must be tested together on the actual private deployment topology with separate credentials, including live role, original preview, confirmation and durable receipt. No production activation is implied by isolated CI success.
