@@ -150,6 +150,22 @@ async def test_abandon_never_cancels_accepted_booking(db,monkeypatch):
     assert [call.args[-1] for call in approval.await_args_list]==["confirm","result"]
 
 
+@pytest.mark.asyncio
+async def test_new_user_turn_invalidates_older_mcp_approval(db,monkeypatch):
+    ctx,_=await context(db,monkeypatch)
+    selection,preview=make_case("create_booking")
+    monkeypatch.setattr(transport,"prepare_tool",AsyncMock(return_value=(200,preview)))
+    approval=AsyncMock()
+    monkeypatch.setattr(actions,"_approval_http",approval)
+    card=await prepare(db,ctx,"create_booking",selection)
+    conversation=service.open_conversation(db,ctx.product.id,ctx.account)
+    service._add_committed(db,conversation,role="user",input_mode="voice",
+                           text="Измени время",client_key=uuid4().hex)
+    with pytest.raises(PermissionError):
+        await service.confirm(db,ctx,card["confirmation_id"],accept=True,revision=0,booking_display=preview)
+    approval.assert_not_awaited()
+
+
 def test_approval_token_attests_original_display_and_exact_scope():
     cfg=Settings(_env_file=None,servgo_booking_mcp_signing_key=READ_KEY,
                  servgo_booking_mcp_approval_key=APPROVAL_KEY)
