@@ -85,8 +85,8 @@ async def test_mcp_prepare_confirm_and_receipt(db,monkeypatch,capability):
         with pytest.raises(PermissionError):
             await service.confirm(db,ctx,cid,accept=True,**kwargs)
         db.rollback()
-    with pytest.raises(PermissionError):
-        await service.recover_mcp_booking(db,ctx,cid)
+    waiting=await service.recover_mcp_booking(db,ctx,cid)
+    assert waiting["recovery_state"]=="not_accepted" and not waiting["ok"]
     approval.assert_not_awaited()
     other=await api.context(db,ctx.settings,body.model_copy(update={"session_id":uuid4()}))
     with pytest.raises(LookupError):
@@ -114,6 +114,40 @@ async def test_superseded_preview_cannot_be_confirmed(db,monkeypatch):
     with pytest.raises(PermissionError):
         await service.confirm(db,ctx,old["confirmation_id"],accept=True,revision=0,booking_display=preview)
     approval.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_abandon_unaccepted_card_blocks_delayed_approval(db,monkeypatch):
+    ctx,_=await context(db,monkeypatch)
+    selection,preview=make_case("create_booking")
+    monkeypatch.setattr(transport,"prepare_tool",AsyncMock(return_value=(200,preview)))
+    approval=AsyncMock()
+    monkeypatch.setattr(actions,"_approval_http",approval)
+    card=await prepare(db,ctx,"create_booking",selection)
+    cid=card["confirmation_id"]
+    waiting=await service.recover_mcp_booking(db,ctx,cid)
+    assert waiting["recovery_state"]=="not_accepted"
+    cancelled=await service.recover_mcp_booking(db,ctx,cid,abandon=True)
+    assert cancelled["recovery_state"]=="declined" and not cancelled["ok"]
+    delayed=await service.confirm(db,ctx,cid,accept=True,revision=0,booking_display=preview)
+    assert delayed["replayed"]
+    assert (await service.recover_mcp_booking(db,ctx,cid))["recovery_state"]=="declined"
+    approval.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_abandon_never_cancels_accepted_booking(db,monkeypatch):
+    ctx,_=await context(db,monkeypatch)
+    selection,preview=make_case("create_booking")
+    monkeypatch.setattr(transport,"prepare_tool",AsyncMock(return_value=(200,preview)))
+    approval=AsyncMock(return_value=(503,None))
+    monkeypatch.setattr(actions,"_approval_http",approval)
+    card=await prepare(db,ctx,"create_booking",selection)
+    cid=card["confirmation_id"]
+    await service.confirm(db,ctx,cid,accept=True,revision=0,booking_display=preview)
+    result=await service.recover_mcp_booking(db,ctx,cid,abandon=True)
+    assert result["recovery_state"]=="unknown"
+    assert [call.args[-1] for call in approval.await_args_list]==["confirm","result"]
 
 
 def test_approval_token_attests_original_display_and_exact_scope():
