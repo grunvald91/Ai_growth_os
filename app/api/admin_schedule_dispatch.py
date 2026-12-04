@@ -64,6 +64,7 @@ class ScheduleConfirmation(Surface):
 
 class ScheduleReceipt(Surface):
     confirmation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    abandon: bool = Field(default=False, strict=True)
 
 
 async def context(db, settings, body):
@@ -140,7 +141,7 @@ async def receipt(request: Request, db: Session = Depends(get_db),
     body = await _json(request, ScheduleReceipt)
     ctx = await context(db, settings, body)
     try:
-        result = await service.recover_mcp_booking(db, ctx, body.confirmation_id)
+        result = await service.recover_mcp_booking(db, ctx, body.confirmation_id, abandon=body.abandon)
     except LookupError:
         raise HTTPException(404, "Карточка не найдена") from None
     except PermissionError:
