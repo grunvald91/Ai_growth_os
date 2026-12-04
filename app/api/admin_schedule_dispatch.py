@@ -59,6 +59,11 @@ class ScheduleConfirmation(Surface):
     confirmation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     revision: int = Field(ge=0)
     accept: bool
+    booking_display: dict | None = None
+
+
+class ScheduleReceipt(Surface):
+    confirmation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
 async def context(db, settings, body):
