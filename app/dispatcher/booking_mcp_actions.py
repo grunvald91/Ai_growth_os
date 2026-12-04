@@ -6,6 +6,7 @@ Only the authenticated admin confirmation endpoint may submit its attestation.
 """
 import hashlib
 import json
+import logging
 import re
 import time
 from typing import Literal
@@ -26,6 +27,7 @@ OPERATIONS = {
 }
 APPROVAL_BASE = "http://127.0.0.1:8091/internal/booking-approval/"
 REF = r"^[A-Za-z0-9_-]+={0,2}$"
+logger=logging.getLogger(__name__)
 
 
 class PublicPreview(BaseModel):
@@ -48,7 +50,7 @@ def _digest(data):
 
 
 def enabled(ctx):
-    return ctx.admin_schedule is not None and ctx.settings.servgo_booking_mcp_prepare_enabled
+    return ctx.admin_schedule is not None and getattr(ctx.settings, "servgo_booking_mcp_prepare_enabled", False) is True
 
 
 def _validate_preview(capability, scope, selection, raw, *, require_live=True):
@@ -57,13 +59,28 @@ def _validate_preview(capability, scope, selection, raw, *, require_live=True):
         raise ValueError("Invalid preview scope or private fields")
     if require_live and not int(time.time()) < checked.expires_at <= int(time.time())+660:
         raise ValueError("Invalid preview expiry")
+    base={"business_id","timezone","expires_at","operation_ref"}
+    visit_fields={"booking_id","client_name","service_id","service_name","resource_id","resource_name",
+                  "day","time","duration_minutes","status","version"}
     if capability == "create_booking":
+        if set(raw)!=base|set(selection)|{"business_name","client_name","phone_hint","service_name","resource_name","duration_minutes","price"}:
+            raise ValueError("Invalid preview fields")
+        if raw["phone_hint"] is not None and not (isinstance(raw["phone_hint"],str) and re.fullmatch(r"•••• [0-9]{4}",raw["phone_hint"])):
+            raise ValueError("Unmasked contact")
         target = raw
     else:
+        expected=base|{"old","new_status" if capability=="cancel_booking" else "new"}
+        if set(raw)!=expected:
+            raise ValueError("Invalid preview fields")
         old = raw["old"]
-        if not isinstance(old,dict) or old["booking_id"] != selection["booking_id"] or old["status"] not in ("pending","confirmed"):
+        expected_visit=visit_fields|({"price","estimated_price"} if capability=="change_booking_service" else set())
+        if not isinstance(old,dict) or set(old)!=expected_visit or old["booking_id"] != selection["booking_id"] or old["status"] not in ("pending","confirmed"):
             raise ValueError("Invalid selected visit")
         target = old if capability == "cancel_booking" else raw["new"]
+        if capability != "cancel_booking":
+            target_fields=set(selection)|({"resource_name"} if capability=="move_booking" else {"service_name","duration_minutes","price"})
+            if not isinstance(target,dict) or set(target)!=target_fields:
+                raise ValueError("Invalid changed fields")
         if capability == "cancel_booking" and raw["new_status"] != "cancelled":
             raise ValueError("Invalid cancellation")
     if any(type(target.get(k)) is not type(v) or target.get(k) != v for k,v in selection.items()):
@@ -148,5 +165,5 @@ async def execute(ctx,capability,stored,*,action):
                 and ("booking_id" not in selection or receipt["booking_id"]==selection["booking_id"])):
             return Outcome(f"BookingBot подтвердил операцию по записи №{receipt['booking_id']}."),receipt
     except Exception:
-        pass
+        logger.warning("Booking MCP approval or receipt could not be verified")
     return Outcome("Результат не подтверждён. Проверьте квитанцию этой карточки, не повторяйте операцию.",ok=False),None
