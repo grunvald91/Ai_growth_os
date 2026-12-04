@@ -116,7 +116,8 @@ async def confirm(request: Request, db: Session = Depends(get_db),
     ctx = await context(db, settings, body)
     try:
         result = await service.confirm(db, ctx, body.confirmation_id,
-                                       accept=body.accept, via="button", revision=body.revision)
+                                       accept=body.accept, via="button", revision=body.revision,
+                                       booking_display=body.booking_display)
     except LookupError:
         raise HTTPException(404, "Карточка не найдена") from None
     except PermissionError as exc:
@@ -131,3 +132,17 @@ async def state(request: Request, db: Session = Depends(get_db),
     ctx = await context(db, settings, body)
     conversation = service.open_conversation(db, ctx.product.id, ctx.account)
     return response({"messages": [service.to_dict(m) for m in service.messages(db, conversation)[-60:]]})
+
+
+@router.post("/receipt")
+async def receipt(request: Request, db: Session = Depends(get_db),
+                  settings: Settings = Depends(get_settings)):
+    body = await _json(request, ScheduleReceipt)
+    ctx = await context(db, settings, body)
+    try:
+        result = await service.recover_mcp_booking(db, ctx, body.confirmation_id)
+    except LookupError:
+        raise HTTPException(404, "Карточка не найдена") from None
+    except PermissionError:
+        raise HTTPException(409, "Квитанция недоступна") from None
+    return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
