@@ -266,6 +266,8 @@ class ConfirmBlock(_Block):
     revision: int = Field(default=0, ge=0)
     editable: dict | None = None
     change_preview: dict | None = None
+    booking_preview: dict | None = None
+    booking_operation: str | None = None
 
 
 class PlanResultStep(_Block):
