@@ -470,13 +470,14 @@ def _record_tool_call(db: Session, ctx: Context, capability_id: str, params: dic
 
 def _confirm_block(confirmation: Confirmation, confirmation_id: str, capability_id: str | None = None) -> dict:
     from app.dispatcher.editable import draft_view
+    from app.dispatcher.booking_mcp_actions import OPERATIONS
     return {"type": "confirm", "confirmation_id": confirmation_id, "title": confirmation.title,
             "details": [*confirmation.details, *(["Чтобы изменить параметры до подтверждения, скажите или напишите, что изменить."] if capability_id in EDIT_FIELDS else [])], "confirm_label": confirmation.confirm_label,
             "cancel_label": "Отмена", "paid": confirmation.paid, "state": "pending",
             "revision": 0, "editable": draft_view(capability_id, confirmation.params),
             "change_preview": confirmation.change_preview,
             **({"booking_preview": confirmation.params["_mcp_preview"],
-                "booking_operation": capability_id} if "_mcp_preview" in confirmation.params else {})}
+                "booking_operation": OPERATIONS[capability_id][0]} if "_mcp_preview" in confirmation.params else {})}
 
 
 async def act(ctx: Context, capability_id: str, raw_params: dict) -> tuple[Outcome, Confirmation | None, str]:
