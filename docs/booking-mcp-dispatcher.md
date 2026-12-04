@@ -37,14 +37,39 @@ failure/redaction, the three existing read adapters and their no-fallback
 policy. The real SDK transport test launches a local SDK server fixture and
 calls it using the actual client. It is not a two-repository production smoke.
 
+## P4.2 — structured preparation and trusted approval bridge
+
+Enable SERVGO_BOOKING_MCP_PREPARE_ENABLED only after the actual admin UI
+supports the structured preview contract. Default is false; the read transport
+must also be mcp. Set SERVGO_BOOKING_MCP_APPROVAL_KEY to the independent
+BookingBot approval signing secret, not the read signing or preview encryption
+key. The host does not need the preview encryption key.
+
+The original MCP structuredContent is persisted in the existing confirmation
+row. The confirm block carries booking_operation (canonical MCP tool name)
+and booking_preview (unaltered public payload). The client must display the
+original preview, submit it as booking_display with the existing explicit
+confirmation ID and current revision, and use only actual returned receipts
+as success. Legacy text-only approval cannot confirm these cards. The server
+checks conversation, active role/company, pending card state, latest card or
+its edit acknowledgement, revision and canonical equality of displayed data.
+It consumes the decision before calling the private approval endpoint, with
+separate action-bound signing key and display digest. The BookingBot server
+checks sealed reference and performs authoritative idempotent commit.
+
+POST /studio/admin-schedule/service/receipt with the same trusted surface and
+confirmation_id recovers only an already accepted MCP card in that conversation.
+It never commits a booking. A confirmed dispatcher card is only an accepted
+decision, not necessarily a successful booking. The confirm and receipt
+responses carry booking_receipt (null if outcome unverified). Do not retry
+an unknown write. Read the receipt; persist unresolved card identity across
+reloads in the eventual UI. BookingBot PR #256 adds the authenticated relay.
+
 ## Remaining P4
 
-P4.2: store original MCP structured previews with existing dispatcher
-confirmation IDs/revisions, bind trusted user approval to exact preview and
-use separate approval/receipt credential. No model-visible confirm action.
-Then render structured cards through Booking UI SDK, switch preparation and
-confirmation end to end, validate native model tool-call support before
-changing the decision layer, and remove legacy transport and draft logic only
-after equivalent tested behavior. P4.1 does not change confirmation or the
-current model decision schema. No deployment or secret provisioning is done
-by this PR.
+P4.3: activate the structured renderer and wire actual trusted confirmation
+clicks/receipt recovery, verify coordinated cross-repository deployment and
+native model tool-call support before changing the decision layer. No new
+mode enabled or production deployment/secret provisioning in this PR.
+Current integration tests mock the booking server transport at the dispatcher
+boundary; cross-repository end-to-end testing remains required.
