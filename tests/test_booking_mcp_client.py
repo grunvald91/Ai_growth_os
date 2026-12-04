@@ -37,7 +37,7 @@ async def test_mcp_scope_and_result_validation(monkeypatch):
     assert url==mcp_client.PRIVATE_URL and name=="find_contacts" and args=={"q":"1234"}
     assert claims["sub"]=="7" and claims["biz"]==17 and claims["exp"]-claims["iat"]==60
     call.reset_mock()
-    for name,args in [("confirm_booking",{}),("prepare_booking",{}),("find_contacts",{"business_id":18}),("find_contacts",{"phone":"1234"})]:
+    for name,args in [("confirm_booking",{}),("prepare_booking",{}),("find_contacts",{"business_id":18}),("find_contacts",{"phone":"1234"}),("find_contacts",{"q":"+79990000001"})]:
         assert await mcp_client.read_tool(cfg,7,17,name,args)==(422,None)
     call.assert_not_awaited()
     for data in [{"business_id":18},{"business_id":True},{"business_id":"17"},None]:
