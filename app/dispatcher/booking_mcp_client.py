@@ -59,6 +59,10 @@ async def read_tool(settings, user_id, business_id, name, arguments):
             return 422, None
         if {"business_id", "user_id", "phone", "request_id", "fingerprint", "operation_ref"} & arguments.keys():
             return 422, None
+        if name == "find_contacts":
+            query = arguments.get("q", "")
+            if not isinstance(query, str) or sum(ch.isdigit() for ch in query) > 4:
+                return 422, None
         if settings.servgo_booking_mcp_url != PRIVATE_URL:
             raise ValueError("Booking MCP requires the private loopback endpoint")
         token = _token(settings, user_id, business_id)
