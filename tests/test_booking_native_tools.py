@@ -9,7 +9,26 @@ from app.dispatcher import booking_native_tools as native, booking_mcp_client as
 from app.llm.schemas import LLMRequest, LLMMessage, LLMResponse, LLMToolCall
 from app.llm.xai import XAIProvider
 from app.llm.errors import ProviderMalformedResponseError
-from tests.test_booking_mcp_actions import context, make_case
+from uuid import uuid4
+from app.api import admin_schedule_dispatch as api
+from app.core.config import Settings
+from app.models.domain import Product
+from app.sso.models import StudioBusinessLink
+from app.sso import access
+
+
+async def context(db, monkeypatch):
+    product = Product(name="Native tool salon", slug="native-"+uuid4().hex)
+    db.add(product)
+    db.flush()
+    db.add(StudioBusinessLink(product_id=product.id, servgo_business_id=17))
+    db.commit()
+    cfg=Settings(_env_file=None, llm_provider="xai", servgo_booking_read_transport="mcp",
+                 servgo_booking_mcp_prepare_enabled=True, servgo_booking_native_tools_enabled=True,
+                 servgo_booking_mcp_signing_key="r"*40, servgo_booking_mcp_approval_key="a"*40)
+    monkeypatch.setattr(access,"servgo_role",lambda *a,**k:"administrator")
+    body=api.Surface(user_id=7,business_id=17,session_id=uuid4())
+    return await api.context(db,cfg,body),body
 
 
 def reply(name,arguments,*,stop="tool_calls"):
