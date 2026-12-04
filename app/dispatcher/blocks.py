@@ -337,7 +337,11 @@ def clean_blocks(raw: list[dict]) -> list[dict]:
     kept: list[dict] = []
     for item in raw:
         try:
-            kept.append(_adapter.validate_python(item).model_dump(mode="json"))
+            block = _adapter.validate_python(item).model_dump(mode="json")
+            if block.get("type") == "confirm" and block.get("booking_preview") is None:
+                block.pop("booking_preview", None)
+                block.pop("booking_operation", None)
+            kept.append(block)
         except (ValidationError, ValueError, TypeError):
             continue
     return kept
