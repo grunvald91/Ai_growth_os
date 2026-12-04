@@ -77,3 +77,37 @@ boundary; cross-repository end-to-end testing remains required.
 ## P4 architecture review gate
 
 The dispatcher still uses its typed structured JSON decision layer; it is not native model function calling. The host invokes MCP tools independently of the model. The two services must be tested together on the actual private deployment topology with separate credentials, including live role, original preview, confirmation and durable receipt. No production activation is implied by isolated CI success.
+
+
+## P4.4 — native function calling
+
+The scheduling surface can opt into native tool calls using
+SERVGO_BOOKING_NATIVE_TOOLS_ENABLED=true, in addition to the two MCP mode
+switches. The xAI-compatible Chat Completions adapter sends actual tools
+and consumes tool_calls. It does not send response_format in native mode.
+The existing provider routing, privacy gateway and cost observation remain
+in use. The Anthropic adapter is explicitly unsupported for this mode.
+The configured ClaudeHub/DeepSeek model needs a live compatibility smoke
+before enabling this switch; the public DeepSeek API contract alone is
+not proof that the configured gateway implements it.
+
+The tool catalogue is generated from the existing typed dispatcher
+capability schemas, with host-facing names for MCP-backed actions.
+These are not a raw remote MCP catalogue: the host adds draft, editing
+and clarification workflows and resolves dates/selection before invoking
+the actual MCP server. Only one function call is accepted per turn. No
+automatic JSON-decision fallback or second rendering model call. Invalid
+or undeclared calls cannot write anything. Private confirm, recovery,
+new-contact creation and new-booking approval stay in the trusted UI.
+For a new booking the model prepares a draft; explicit contact selection
+and preparation remain UI actions. Server-side booking permissions and
+receipt/idempotency are unchanged.
+
+The independent browser/HTTP and native provider fixture tests do not
+prove live model compatibility. Cross-repository CI starts BookingBot's
+real MCP server on a reserved loopback port using a disposable SQLite
+fixture, runs Growth's actual dispatcher/MCP transport in a separate
+process and asserts exactly one booking, receipt and notification.
+The LLM response is synthetic; no production database, real customer
+data, live notification or paid model call is used. See BookingBot
+scripts/check_booking_mcp_cross_repo.py for the runner.
