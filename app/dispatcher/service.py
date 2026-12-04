@@ -1196,6 +1196,8 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
                   via: str = "button", revision: int | None = None, booking_display: dict | None = None) -> dict:
     """Answer a confirmation card. A card works once; a voice 'yes' only answers the latest open card."""
     conversation = open_conversation(db, ctx.product.id, ctx.account)
+    if ctx.admin_schedule is not None:
+        db.scalar(select(DispatcherConversation).where(DispatcherConversation.id == conversation.id).with_for_update())
     card = db.scalar(select(DispatcherMessage).where(
         DispatcherMessage.conversation_id == conversation.id, DispatcherMessage.confirmation_id == confirmation_id,
         DispatcherMessage.role == "assistant").with_for_update().execution_options(populate_existing=True))
@@ -1242,9 +1244,8 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
                 or not booking_mcp_actions.verify_display(stored, current_block.get("booking_preview"))):
             raise PermissionError("Подтвердите актуальную структурированную карточку записи")
         latest = db.scalar(select(DispatcherMessage).where(
-            DispatcherMessage.conversation_id == conversation.id,
-            DispatcherMessage.role == "assistant").order_by(DispatcherMessage.seq.desc()).limit(1))
-        if latest is None or (latest.id != card.id and (latest.params or {}).get("_edited_card_id") != str(card.id)):
+            DispatcherMessage.conversation_id == conversation.id).order_by(DispatcherMessage.seq.desc()).limit(1))
+        if latest is None or latest.role != "assistant" or (latest.id != card.id and (latest.params or {}).get("_edited_card_id") != str(card.id)):
             raise PermissionError("Карточка устарела. Откройте актуальную карточку")
     card.confirmation_state = "confirmed" if accept else "declined"
     card.decided_at = datetime.now(timezone.utc)
@@ -1321,23 +1322,37 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
             **({"booking_receipt": booking_receipt} if is_mcp_booking and accept else {})}
 
 
-async def recover_mcp_booking(db: Session, ctx: Context, confirmation_id: str) -> dict:
-    """Read the exact receipt of an already accepted card, scoped to this conversation."""
+async def recover_mcp_booking(db: Session, ctx: Context, confirmation_id: str, *, abandon: bool = False) -> dict:
+    """Read the receipt, or explicitly decline a never-accepted card under the same row lock."""
     from app.dispatcher import booking_mcp_actions
     conversation = open_conversation(db, ctx.product.id, ctx.account)
     card = db.scalar(select(DispatcherMessage).where(
         DispatcherMessage.conversation_id == conversation.id,
         DispatcherMessage.confirmation_id == confirmation_id,
-        DispatcherMessage.role == "assistant"))
+        DispatcherMessage.role == "assistant").with_for_update().execution_options(populate_existing=True))
     if card is None:
         raise LookupError("Карточка не найдена")
     stored = dict(card.params or {})
     capability = stored.get("_capability", card.capability)
-    if (ctx.admin_schedule is None or card.confirmation_state != "confirmed"
-            or capability not in BOOKING_ACTIONS or "_mcp_preview" not in stored):
+    if (ctx.admin_schedule is None or capability not in BOOKING_ACTIONS or "_mcp_preview" not in stored):
         raise PermissionError("Квитанция недоступна")
+    if card.confirmation_state == "pending" and abandon:
+        # A concurrent delayed approval uses this same row lock. Once declined,
+        # it cannot invoke BookingBot even if the old HTTP request arrives later.
+        card.confirmation_state = "declined"
+        card.decided_at = datetime.now(timezone.utc)
+        card.blocks = [({**b, "state": "declined"} if b.get("type") == "confirm" else b) for b in card.blocks]
+        db.commit()
+    if card.confirmation_state in ("pending", "declined"):
+        state = "not_accepted" if card.confirmation_state == "pending" else "declined"
+        return {"booking_receipt": None, "ok": False, "recovery_state": state,
+                "text": "Подтверждение не принято." if state == "not_accepted" else "Неподтверждённая операция отменена."}
+    if card.confirmation_state != "confirmed":
+        raise PermissionError("Квитанция недоступна")
+    db.commit()  # No booking mutation is possible through recovery of an accepted card.
     outcome, receipt = await booking_mcp_actions.execute(ctx, capability, stored, action="result")
-    return {"booking_receipt": receipt, "ok": outcome.ok, "text": outcome.text}
+    return {"booking_receipt": receipt, "ok": outcome.ok, "text": outcome.text,
+            "recovery_state": "completed" if receipt else "unknown"}
 
 
 async def _decline(ctx: Context, capability_id: str, stored: dict) -> Outcome:
