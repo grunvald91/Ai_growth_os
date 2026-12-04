@@ -1,0 +1,114 @@
+"""Native tool calls exercise the same dispatcher and MCP preparation path."""
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.dispatcher import booking_native_tools as native, booking_mcp_client as transport, service
+from app.llm.schemas import LLMRequest, LLMMessage, LLMResponse, LLMToolCall
+from app.llm.xai import XAIProvider
+from app.llm.errors import ProviderMalformedResponseError
+from tests.test_booking_mcp_actions import context, make_case
+
+
+def reply(name,arguments,*,stop="tool_calls"):
+    return LLMResponse(content="",model="fixture",stop_reason=stop,
+        tool_calls=[LLMToolCall(id="call_1",name=name,arguments=json.dumps(arguments))])
+
+
+def test_native_catalogue_has_no_commit_or_private_contact_tool():
+    tools={t.name:t for t in native.native_tools()}
+    assert {"booking_options","find_contacts","list_bookings","prepare_admin_booking_draft",
+            "prepare_reschedule","prepare_cancellation","prepare_service_change",
+            "edit_booking_draft","edit_booking_card","clarify_booking"} <= tools.keys()
+    assert not any("confirm" in n or "result" in n or n=="prepare_booking" for n in tools)
+    for tool in tools.values():
+        assert not {"business_id","user_id","phone","request_id","fingerprint","operation_ref"} & tool.parameters["properties"].keys()
+    assert "contact_key" not in tools["prepare_admin_booking_draft"].parameters["properties"]
+    assert tools["booking_options"].parameters["additionalProperties"] is False
+    assert native.native_decision(reply("booking_options",{"resource_id":5}),{}).params=={"resource_id":"5"}
+
+
+@pytest.mark.parametrize("name,args",[
+    ("confirm_booking",{}),
+    ("prepare_booking",{}),
+    ("booking_options",{"business_id":17}),
+    ("booking_options",{"resource_id":"5"}),
+    ("booking_options",{"resource_id":True}),
+    ("prepare_admin_booking_draft",{"contact_key":"m:3"}),
+    ("edit_booking_draft",{"contact_key":"m:3"}),
+    ("prepare_cancellation",{"booking_id":9}),
+])
+def test_native_rejects_untrusted_calls(name,args):
+    with pytest.raises(ValueError):
+        native.native_decision(reply(name,args),{})
+
+
+def test_native_edit_keeps_selected_contact_and_checks_duplicate_args():
+    ctx={"pending_draft":{"client_name":"Марина","contact_key":"m:3","time":"12:00"}}
+    assert native.native_decision(reply("edit_booking_draft",{"time":"13:00"}),ctx).params=={
+        **ctx["pending_draft"],"time":"13:00"}
+    d=native.native_decision(reply("prepare_admin_booking_draft",{"client_name":"Ирина"}),ctx)
+    assert d.params=={"client_name":"Ирина"}
+    malformed=LLMResponse(content="",model="fixture",stop_reason="tool_calls",tool_calls=[
+        LLMToolCall(id="call",name="booking_options",arguments='{"resource_id":1,"resource_id":2}')])
+    with pytest.raises(ValueError):
+        native.native_decision(malformed,ctx)
+    with pytest.raises(ValueError):
+        native.native_decision(LLMResponse(content='{"intent":"execute"}',model="fixture"),ctx)
+
+
+@pytest.mark.asyncio
+async def test_real_native_provider_wire(monkeypatch):
+    captured=[]
+    raw={"id":"call_1","type":"function","function":{"name":"booking_options","arguments":"{}"}}
+    payload={"model":"fixture","choices":[{"message":{"content":None,"tool_calls":[raw]},"finish_reason":"tool_calls"}],
+             "usage":{"prompt_tokens":10,"completion_tokens":8}}
+    class Client:
+        def __init__(self,**kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self,*args): pass
+        async def post(self,path,**kwargs):
+            captured.append(kwargs["json"])
+            return SimpleNamespace(raise_for_status=lambda:None,json=lambda:payload)
+    monkeypatch.setattr("app.llm.xai.httpx.AsyncClient",Client)
+    request=LLMRequest(messages=[LLMMessage(role="user",content="Покажи услуги")],tools=native.native_tools())
+    provider=XAIProvider(api_key="test-key")
+    answer=await provider.generate(request)
+    assert answer.tool_calls[0].name=="booking_options" and answer.usage.output_tokens==8
+    sent=captured[-1]
+    assert sent["tool_choice"]=="auto" and sent["parallel_tool_calls"] is False
+    assert "response_format" not in sent
+    assert sent["tools"][0]["type"]=="function"
+    payload["choices"][0]["message"]["tool_calls"]=[raw,raw]
+    with pytest.raises(ProviderMalformedResponseError):
+        await provider.generate(request)
+    payload["choices"][0]["message"]["tool_calls"]=[{**raw,"function":{"name":"confirm_booking","arguments":"{}"}}]
+    with pytest.raises(ProviderMalformedResponseError):
+        await provider.generate(request)
+
+
+@pytest.mark.asyncio
+async def test_native_dispatcher_read_uses_mcp_without_json_fallback(db,monkeypatch):
+    ctx,_=await context(db,monkeypatch)
+    ctx.settings.servgo_booking_native_tools_enabled=True
+    monkeypatch.setattr(service,"record_llm_cost",lambda *a,**k:None)
+    read=AsyncMock(return_value=(200,{"business_id":17,"today":"2026-12-04","timezone":"Europe/Moscow",
+        "day":None,"service_id":None,"services":[{"id":11,"name":"Массаж","duration_minutes":60,"price_estimate":1500}],
+        "resources":[],"slots":[],"prepayment_enabled":False,"business_type":"salon"}))
+    monkeypatch.setattr(transport,"read_tool",read)
+    class Model:
+        async def generate(self,request,**kwargs):
+            assert request.tools and request.response_schema is None
+            return reply("booking_options",{})
+    result=await service.handle_message(db,ctx,Model(),text="Покажи услуги",client_key="native-read")
+    assert result["messages"][-1]["intent"]=="execute"
+    assert read.await_count==1 and read.await_args.args[1:4]==(7,17,"booking_options")
+    class Legacy:
+        async def generate(self,request,**kwargs):
+            assert request.tools and request.response_schema is None
+            return LLMResponse(content='{"intent":"execute","capability":"find_booking_options"}',model="fixture")
+    before=read.await_count
+    await service.handle_message(db,ctx,Legacy(),text="Покажи услуги ещё раз",client_key="native-no-fallback")
+    assert read.await_count==before
