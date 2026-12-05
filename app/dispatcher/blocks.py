@@ -224,6 +224,17 @@ class MaterialBlock(_Block):
             raise ValueError("Link target is not allowed")
 
 
+class AdminBookingDraftBlock(_Block):
+    type: Literal["admin_booking_draft"] = "admin_booking_draft"
+    params: dict[str, str]
+    contacts: list[dict] = Field(default_factory=list, max_length=10)
+    services: list[dict] = Field(default_factory=list, max_length=50)
+    resources: list[dict] = Field(default_factory=list, max_length=50)
+    missing: list[str] = Field(default_factory=list, max_length=6)
+    availability: Literal["incomplete", "available", "unavailable", "choose_time", "unknown"] = "incomplete"
+    suggested_times: list[Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]] = Field(default_factory=list, max_length=6)
+
+
 class NewBookingContactBlock(_Block):
     type: Literal["new_booking_contact"] = "new_booking_contact"
 
@@ -255,6 +266,8 @@ class ConfirmBlock(_Block):
     revision: int = Field(default=0, ge=0)
     editable: dict | None = None
     change_preview: dict | None = None
+    booking_preview: dict | None = None
+    booking_operation: str | None = None
 
 
 class PlanResultStep(_Block):
@@ -313,7 +326,7 @@ class WorkflowBlock(_Block):
 
 
 Block = Annotated[
-    TextBlock | ClarificationBlock | ToolFormBlock | ChipsBlock | LinksBlock | TableBlock | ChartBlock | MetricsSummaryBlock | CalendarBlock | ResourceListBlock | TaskBlock | MaterialBlock | NewBookingContactBlock | MailDraftsBlock | MailCampaignBlock | ConfirmBlock | WorkflowBlock,
+    TextBlock | ClarificationBlock | ToolFormBlock | ChipsBlock | LinksBlock | TableBlock | ChartBlock | MetricsSummaryBlock | CalendarBlock | ResourceListBlock | TaskBlock | MaterialBlock | AdminBookingDraftBlock | NewBookingContactBlock | MailDraftsBlock | MailCampaignBlock | ConfirmBlock | WorkflowBlock,
     Field(discriminator="type"),
 ]
 _adapter: TypeAdapter[Block] = TypeAdapter(Block)
@@ -324,7 +337,11 @@ def clean_blocks(raw: list[dict]) -> list[dict]:
     kept: list[dict] = []
     for item in raw:
         try:
-            kept.append(_adapter.validate_python(item).model_dump(mode="json"))
+            block = _adapter.validate_python(item).model_dump(mode="json")
+            if block.get("type") == "confirm" and block.get("booking_preview") is None:
+                block.pop("booking_preview", None)
+                block.pop("booking_operation", None)
+            kept.append(block)
         except (ValidationError, ValueError, TypeError):
             continue
     return kept

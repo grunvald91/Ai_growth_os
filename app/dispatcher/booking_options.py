@@ -51,6 +51,13 @@ class Options(BaseModel):
 
 
 def _fetch(settings, user_id, business_id, params):
+    if settings.servgo_booking_read_transport == "mcp":
+        from app.dispatcher.booking_mcp_client import read_tool_sync
+        code, data = read_tool_sync(settings, user_id, business_id, "booking_options", params)
+        try:
+            return code, Options.model_validate(data) if code == 200 else None
+        except ValidationError:
+            return 503, None
     key = settings.servgo_internal_key or ""
     if len(key)<32:
         return None,None

@@ -6,7 +6,8 @@ import httpx
 
 from app.llm.errors import ProviderEmptyResponseError, ProviderMalformedResponseError
 from app.llm.limits import output_ceiling, rejects_ceiling
-from app.llm.schemas import LLMRequest, LLMResponse, LLMUsage
+from app.llm.schemas import LLMRequest, LLMResponse, LLMUsage, LLMToolCall
+from pydantic import ValidationError
 from app.llm.timeouts import PROVIDER_TIMEOUT_SECONDS
 
 ReasoningEffort = Literal["low", "medium", "high", "xhigh"]
@@ -55,6 +56,10 @@ class XAIProvider:
             payload["reasoning_effort"] = reasoning_effort
         if request.temperature is not None:
             payload["temperature"] = request.temperature
+        if request.tools:
+            payload["tools"] = [{"type": "function", "function": tool.model_dump()} for tool in request.tools]
+            payload["tool_choice"] = "auto"
+            payload["parallel_tool_calls"] = False
         if request.response_schema is not None:
             payload["response_format"] = {
                 "type": "json_schema",
@@ -121,11 +126,30 @@ class XAIProvider:
 
         try:
             choice = data["choices"][0]
-            content = choice["message"]["content"]
+            message = choice["message"]
+            content = message.get("content")
+            raw_calls = message.get("tool_calls") or []
         except (KeyError, IndexError, TypeError) as exc:
             raise ProviderMalformedResponseError("provider_missing_assistant_content") from exc
-        if not isinstance(content, str) or not content.strip():
+        tool_calls = []
+        if raw_calls:
+            if not request.tools or not isinstance(raw_calls, list) or len(raw_calls) != 1 or choice.get("finish_reason") != "tool_calls":
+                raise ProviderMalformedResponseError("provider_unexpected_tool_calls")
+            try:
+                raw = raw_calls[0]
+                if raw["type"] != "function":
+                    raise ValueError("Unexpected tool type")
+                function = raw["function"]
+                call = LLMToolCall(id=raw["id"], name=function["name"], arguments=function["arguments"])
+                if call.name not in {tool.name for tool in request.tools}:
+                    raise ValueError("Undeclared tool")
+                tool_calls.append(call)
+            except (KeyError, TypeError, ValueError, ValidationError) as exc:
+                raise ProviderMalformedResponseError("provider_invalid_tool_call") from exc
+        if not tool_calls and (not isinstance(content, str) or not content.strip()):
             raise ProviderEmptyResponseError("provider_empty_assistant_content")
+        if not isinstance(content, str):
+            content = ""
 
         reported_usage = data.get("usage")
         # Absent or partial usage is UNKNOWN, not an observed 0/0 billable call.
@@ -143,6 +167,7 @@ class XAIProvider:
 
         return LLMResponse(
             content=content,
+            tool_calls=tool_calls,
             model=str(data.get("model") or request.model or self._model),
             usage=usage,
             stop_reason=stop_reason,
