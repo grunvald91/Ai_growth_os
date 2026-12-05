@@ -31,7 +31,7 @@ from app.dispatcher.policy import Cost, Verdict, verdict
 from app.dispatcher.readers import snapshot
 from app.dispatcher.seo_articles import SEO_CONFIRM_ACTIONS, recent_seo_choices, seo_recovery_chip
 from app.dispatcher.registry import CAPABILITIES
-from app.dispatcher.admin_surface import BOOKING_CAPABILITIES, booking_model_context, booking_user_message, restrict_decision, scoped_blocks
+from app.dispatcher.admin_surface import BOOKING_CAPABILITIES, booking_model_context, booking_user_message, restrict_decision, scoped_blocks, ScheduleDecision
 from app.llm.costing import usage_cost_details
 from app.llm.lenient import relax
 from app.llm.schemas import LLMMessage, LLMRequest
@@ -47,6 +47,7 @@ _logger = logging.getLogger(__name__)
 DECISION_TIMEOUT_SECONDS = 45
 # Static output schema, copied per request so a provider cannot mutate the template.
 _DECISION_SCHEMA = DispatcherDecision.model_json_schema()
+_SCHEDULE_DECISION_SCHEMA = ScheduleDecision.model_json_schema()
 # The model sees only the latest messages of the thread (owner's decision, 22.10.2026); the whole
 # thread stays stored and visible on the page.
 HISTORY_FOR_MODEL = 20
@@ -330,21 +331,35 @@ async def ask_model(db: Session, llm: LLMService, settings, ctx: Context, histor
                     "specialist_catalog": specialist_catalog()}, text)))],
             model=(settings.dispatcher_llm_model if settings.llm_provider == "xai" else settings.llm_model),
             max_tokens=900,
-            response_schema=deepcopy(_DECISION_SCHEMA),
+            response_schema=deepcopy(_SCHEDULE_DECISION_SCHEMA if surface_context is not None else _DECISION_SCHEMA),
             metadata={"team_role": "dispatcher", "task_type": "dispatcher", "reasoning_effort": "low"},
         )
         reply = await asyncio.wait_for(llm.generate(request, on_observed=observed), timeout=min(12, DECISION_TIMEOUT_SECONDS) if recovery else DECISION_TIMEOUT_SECONDS)
         data = json.loads(reply.content)
         if isinstance(data, str):
             data = json.loads(data)
-        return DispatcherDecision.model_validate(relax(DispatcherDecision, data)), (seen[-1] if seen else reply.model)
+        decision = (ScheduleDecision.model_validate(data).dispatcher_decision(surface_context.get("pending_draft")) if surface_context is not None
+                    else DispatcherDecision.model_validate(relax(DispatcherDecision, data)))
+        if surface_context is not None and decision.capability == "prepare_admin_booking_draft":
+            # A model cannot choose a CRM identity on behalf of the administrator.
+            # Only a previously explicitly selected contact may survive a voice edit.
+            prior = surface_context.get("pending_draft") or {}
+            if (decision.params.get("contact_key") != prior.get("contact_key")
+                    or any(key in decision.params and decision.params[key] != prior.get(key)
+                           for key in ("client_name", "phone_hint"))):
+                decision.params.pop("contact_key", None)
+        return decision, (seen[-1] if seen else reply.model)
     except (asyncio.TimeoutError, ValueError, ValidationError, TypeError):
         db.rollback()
-        _logger.warning("dispatcher_decision_failed", exc_info=True)
+        _logger.warning("dispatcher_decision_failed surface=%s model=%s",
+                        "admin_schedule" if ctx.admin_schedule is not None else "studio",
+                        seen[-1] if seen else settings.dispatcher_llm_model, exc_info=True)
         return None, (seen[-1] if seen else None)
     except Exception:  # A provider outage must never break the page; the owner still gets chips and links.
         db.rollback()
-        _logger.warning("dispatcher_provider_failed", exc_info=True)
+        _logger.warning("dispatcher_provider_failed surface=%s model=%s",
+                        "admin_schedule" if ctx.admin_schedule is not None else "studio",
+                        seen[-1] if seen else settings.dispatcher_llm_model, exc_info=True)
         return None, (seen[-1] if seen else None)
 
 
@@ -1005,6 +1020,14 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
                     outcome, confirmation, capability_id = await act(ctx, decision.capability, decision.params)
                 reply_text, spoken = outcome.text, outcome.spoken or outcome.text
                 blocks = outcome.blocks
+                if (ctx.admin_schedule is not None and capability_id == "create_booking"
+                        and confirmation is None and not outcome.ok):
+                    # Preview is read-only. Keep the last server-produced draft when
+                    # the slot/price changed; do not retain its stale approval action.
+                    latest = next((m for m in reversed(history) if m.role == "assistant"), None)
+                    prior = next((b for b in (latest.blocks or []) if b.get("type") == "admin_booking_draft"), None) if latest else None
+                    if prior and all(prior["params"].get(k) == v for k, v in decision.params.items()):
+                        blocks = [*blocks, {**prior, "availability": "unknown", "suggested_times": []}]
                 # Keep validated alternatives when the chosen action cannot run.
                 # They are opt-in chips, not additional executed operations.
                 chips = [] if confirmation else (chips or FOLLOW_UP)
@@ -1094,6 +1117,11 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
             else:
                 reply_text = decision.reply_text or "Прямого действия для этой просьбы нет. Вот доступные варианты."
                 spoken = reply_text
+    if ctx.admin_schedule is not None and confirmation is None and intent in ("clarify", "failed"):
+        previous = next((m for m in reversed(history) if m.role == "assistant"), None)
+        prior_draft = next((b for b in (previous.blocks or []) if b.get("type") == "admin_booking_draft"), None) if previous else None
+        if prior_draft and not any(b.get("type") == "admin_booking_draft" for b in blocks):
+            blocks.append({**prior_draft, "availability": "unknown", "suggested_times": []})
     blocks = [{"type": "text", "text": reply_text}, *blocks]
     if (decision is not None and decision.intent == "clarify" and intent == "clarify"
             and confirmation is None and outcome is None and decision.clarification_options):

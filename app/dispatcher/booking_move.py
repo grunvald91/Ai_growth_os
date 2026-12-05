@@ -87,7 +87,10 @@ async def list_booking_moves(ctx:Context,params):
         if v.status not in ("pending","confirmed"):
             return Outcome(f"Запись №{v.booking_id} имеет статус {v.status}. Изменение здесь недоступно.",blocks=blocks)
         resource=f" Мастер: {v.resource_name} (ID {v.resource_id})." if v.resource_id else ""
-        return Outcome(f"Выбрана запись №{v.booking_id}."+resource+" Для переноса укажите новую дату и время; для замены услуги назовите новую услугу; для отмены выберите действие. Изменение требует отдельного подтверждения.",blocks=blocks)
+        return Outcome(f"Выбрана запись №{v.booking_id}: {v.client_name}, {v.service_name}, "
+                       f"{v.day} в {v.time} (Москва)."+resource+
+                       " Для переноса укажите новую дату, время или мастера; неизменённые параметры сохраняются. "
+                       "Для замены услуги назовите новую услугу; для отмены выберите действие. Изменение требует отдельного подтверждения.",blocks=blocks)
     return Outcome("Выберите конкретную запись. Ничего не изменено."+(" Показаны первые 20, уточните дату или клиента." if page.has_more else ""),blocks=blocks)
 
 
