@@ -173,3 +173,74 @@ def test_403_is_attributed_to_the_provider_that_refused(host, code):
     request = httpx.Request('POST', f'https://{host}/v1/chat/completions')
     response = httpx.Response(403, text='denied', request=request)
     assert safe_error(httpx.HTTPStatusError('x', request=request, response=response)) == code
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('primary_listed,prefer,expected_region', [
+    (True, True, CLAUDEHUB_VISION_MODEL),
+    (False, False, 'grok-4.6'),
+])
+async def test_catalogue_selects_only_listed_vision_reserve(environment, primary_listed, prefer, expected_region):
+    _, settings, _, _ = environment
+    models, voice = generation_profile(settings, 'gemini_ru')
+    seen = []
+
+    def catalogue(request):
+        seen.append((request.method, request.url.path))
+        return httpx.Response(200, json={'data': [
+            {'id': models.image}, {'id': models.regions, 'available': primary_listed},
+            {'id': 'grok-4.6'},
+        ]})
+
+    async with httpx.AsyncClient(base_url=HUB + '/', transport=httpx.MockTransport(catalogue)) as http:
+        result = await preflight(scoped_settings(settings, models, voice), models, voice, skip_speech=True,
+                                 claudehub_client=http, vision_fallback=True, prefer_vision_reserve=prefer)
+    assert seen == [('GET', '/v1/models')]
+    assert result['critic_model'] == 'grok-4.6'
+    assert result['regions_model'] == expected_region
+
+
+@pytest.mark.asyncio
+async def test_vision_reserve_must_be_available_and_no_second_paid_call(environment):
+    _, settings, _, _ = environment
+    models, voice = generation_profile(settings, 'gemini_ru')
+    catalogue = httpx.MockTransport(lambda req: httpx.Response(200, json={'data': [
+        {'id': models.image}, {'id': models.regions}, {'id': 'grok-4.6', 'enabled': False}]}))
+    async with httpx.AsyncClient(base_url=HUB + '/', transport=catalogue) as http:
+        with pytest.raises(ReadinessError, match='claudehub_vision_reserve_unavailable'):
+            await preflight(scoped_settings(settings, models, voice), models, voice, skip_speech=True,
+                            claudehub_client=http, vision_fallback=True, prefer_vision_reserve=True)
+
+
+@pytest.mark.asyncio
+async def test_claudehub_critic_sends_review_only_copies_under_body_limit():
+    from io import BytesIO
+    from random import Random
+    import base64
+
+    from PIL import Image
+    from app.content.whiteboard.review import CLAUDEHUB_REVIEW_BODY_LIMIT, VisualReview
+    from test_whiteboard_visual_review import storyboard
+
+    original = BytesIO()
+    Image.frombytes('RGB', (1100, 1100), Random(146).randbytes(1100 * 1100 * 3)).save(original, 'PNG')
+    images = (original.getvalue(),) * 3
+    assert sum(map(len, images)) > CLAUDEHUB_REVIEW_BODY_LIMIT
+    bodies = []
+
+    def handler(request):
+        bodies.append(request.content)
+        assert len(request.content) < CLAUDEHUB_REVIEW_BODY_LIMIT
+        blocks = json.loads(request.content)['messages'][0]['content']
+        urls = [b['image_url']['url'] for b in blocks if b['type'] == 'image_url']
+        assert len(urls) == 3 and all(url.startswith('data:image/jpeg;base64,') for url in urls)
+        for url in urls:
+            with Image.open(BytesIO(base64.b64decode(url.split(',', 1)[1]))) as copy:
+                assert copy.size == (1100, 1100)
+        review = VisualReview(checked_scenes=[0, 1, 2], issues=[])
+        return httpx.Response(200, json={'choices': [{'message': {'content': review.model_dump_json()}}]})
+
+    async with httpx.AsyncClient(base_url=HUB + '/', transport=httpx.MockTransport(handler)) as http:
+        critic = ClaudeHubVisualCritic(api_key='test', base_url=HUB, model=CLAUDEHUB_VISION_MODEL, client=http)
+        await critic.review(storyboard(), images)
+    assert len(bodies) == 1 and images[0] == original.getvalue()

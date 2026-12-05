@@ -133,7 +133,7 @@ def test_audit_classifies_real_overdue_and_publication_mismatches(diagnostic_env
     assert statuses[late_approved.id]["issue_code"] == "approved_overdue"
     for task in (waiting_owner, future_task, recent):
         assert statuses[task.id]["issue_code"] is None
-    assert statuses[waiting_owner.id]["status"] == "Ждёт решения владельца"
+    assert statuses[waiting_owner.id]["status"] == "На автоматической проверке качества"
     assert foreign.id not in statuses
     assert len(audit.issues) == 10
     assert audit.counts["publication_mismatch"] == 4

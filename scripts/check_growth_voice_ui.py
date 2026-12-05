@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import socket
 import sys
+from tempfile import TemporaryDirectory
 import threading
 import time
 
@@ -17,7 +18,6 @@ import uvicorn
 from playwright.sync_api import sync_playwright
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
-from sqlalchemy.pool import StaticPool
 from app.main import app
 from app.core.config import Settings, get_settings
 from app.db.models import Base
@@ -29,7 +29,14 @@ OUT.mkdir(exist_ok=True)
 
 
 def main():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    with TemporaryDirectory(prefix="servgo-growth-voice-db-") as directory:
+        run_fixture(Path(directory) / "studio.sqlite")
+
+
+def run_fixture(db_path):
+    # Browser requests for the shell and briefing can overlap; isolate their
+    # sessions instead of sharing one SQLite connection across requests.
+    engine = create_engine(f"sqlite:///{db_path}")
     Base.metadata.create_all(engine)
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
@@ -62,7 +69,11 @@ def main():
                 "visual_prompt": "Frame prompt", "spoken_text": "Frame speech"}]}))
         session.add_all([script_material, post_material, creative_material])
         session.commit()
-        app.dependency_overrides[get_db] = lambda: session
+        def request_db():
+            with Session(engine) as db:
+                yield db
+
+        app.dependency_overrides[get_db] = request_db
         app.dependency_overrides[get_settings] = lambda: Settings(app_env="development", _env_file=None)
         server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
         thread = threading.Thread(target=lambda: server.run(sockets=[sock]), daemon=True)
@@ -195,6 +206,15 @@ def main():
                     'opens_once_per_day': True, 'close_on_outside_click': True})
                 # Navigation must work by clicking inside the mobile drawer;
                 # testing page.goto() alone would miss WebView link handling.
+                page.locator('#mobileNav details>summary').tap()
+                review_link=page.locator('#mobileNav .v4-more').get_by_role('link', name='Согласование', exact=True)
+                assert review_link.is_visible(), 'Approval Center link missing from mobile drawer'
+                assert review_link.get_attribute('href') == f'/studio/products/{product.id}/review'
+                with page.expect_navigation() as review_navigation:
+                    review_link.tap()
+                assert review_navigation.value.status==200
+                assert page.url.split('?')[0]==f'{origin}/studio/products/{product.id}/review'
+                page.goto(f'{origin}/studio/products/{product.id}?design=v4', wait_until='load')
                 page.locator('#mobileNav details>summary').click()
                 seo_link=page.locator('#mobileNav .v4-more a[href$="/seo"]')
                 assert seo_link.is_visible(), 'SEO-zavod link missing from mobile drawer'
@@ -234,7 +254,7 @@ def main():
                 assert page.locator('body').evaluate(
                     "e=>e.getAttribute('data-growth-design')")=='v4'
                 result['checks'].append({'page':'mobile-seo-and-video-links',
-                    'width':390,'seo_click_works':True,
+                    'width':390,'review_tap_works':True,'seo_click_works':True,
                     'video_notification_click_works':True,'same_tab_navigation':True,
                     'no_paid_provider_calls':True})
                 page.goto(f'{origin}/studio/products/{product.id}?design=v4', wait_until='load')

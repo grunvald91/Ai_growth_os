@@ -14,8 +14,9 @@ from uuid import UUID
 from sqlalchemy import select, or_
 from sqlalchemy.orm import Session
 
-from app.models.domain import AgentRun, Approval, Artifact, ArtifactStatus, Publication, Task, TaskStatus
+from app.models.domain import AgentRun, Artifact, ArtifactStatus, Publication, Task, TaskStatus
 from app.seo.activation import editorial_preferences
+from app.seo.failure_report import STAGES, safe_error
 
 SEO_AGENT = "seo_factory"
 SEO_KINDS = (
@@ -251,12 +252,26 @@ def _article_rows(db, product_id, article_tasks, plan_run, timezone_name):
     by_article = defaultdict(list)
     for publication in publications:
         by_article[publication.artifact_id].append(publication)
-    failures = list(db.scalars(select(AgentRun).where(
-        AgentRun.task_id.in_(article_ids), AgentRun.status == "failed",
-    ).order_by(AgentRun.created_at.desc(), AgentRun.id.desc())))
+    # Ignore unstarted downstream placeholders that may repeat the error.
     failed_by_task = {}
-    for failed_run in failures:
-        failed_by_task.setdefault(failed_run.task_id, failed_run)
+    failed_runs = db.scalars(select(AgentRun).where(
+        AgentRun.task_id.in_(article_ids), AgentRun.status.in_(("failed", "completed")),
+        AgentRun.started_at.is_not(None), AgentRun.error.is_not(None), AgentRun.error != "",
+    ).order_by(AgentRun.started_at.desc(), AgentRun.id.desc()))
+    for run in failed_runs:
+        failed_by_task.setdefault(run.task_id, run)
+
+    retry_by_task = {}
+    active_ids = [task.id for task in article_tasks if task.status in
+                  (TaskStatus.QUEUED, TaskStatus.RUNNING)]
+    if active_ids:
+        retry_records = db.execute(select(Artifact.task_id, Artifact.kind, Artifact.created_at).where(
+            Artifact.product_id == product_id, Artifact.task_id.in_(active_ids),
+            Artifact.kind.in_(("seo_article_retry_scheduled", "seo_article_auto_recovery",
+                               "seo_article_manual_retry")),
+        ).order_by(Artifact.created_at.desc(), Artifact.id.desc()))
+        for task_id, kind, created_at in retry_records:
+            retry_by_task.setdefault(task_id, (kind, created_at))
 
     # Batch-read latest final-editor runs and reviews. No model calls, changes
     # to article status, or hidden approval decisions during page rendering.
@@ -275,15 +290,6 @@ def _article_rows(db, product_id, article_tasks, plan_run, timezone_name):
     for review in reviews:
         review_by_run.setdefault(review.agent_run_id, review)
 
-    approvals = list(db.scalars(select(Approval).where(
-        Approval.product_id == product_id,
-        Approval.artifact_id.in_(completed_ids),
-        Approval.requested_by == "seo_factory",
-        Approval.action_type == "publish",
-    ).order_by(Approval.created_at.desc(), Approval.id.desc()))) if completed_ids else []
-    approval_by_article = {}
-    for approval in approvals:
-        approval_by_article.setdefault(approval.artifact_id, approval)
     company_timezone = ZoneInfo(timezone_name)
     by_run = defaultdict(list)
     for task in article_tasks:
@@ -298,7 +304,6 @@ def _article_rows(db, product_id, article_tasks, plan_run, timezone_name):
         critic = _critic_details(article, review_by_run.get(latest_runs.get(task.id))) if article else {
             "critic_status": "not_ready", "critic_findings": [],
         }
-        approval = approval_by_article.get(article.id) if article else None
         records = by_article.get(article.id, []) if article else []
         relevant = [p for p in records if p.status in ("published", "unpublished")]
         article_marked_published = bool(article and article.status == ArtifactStatus.PUBLISHED)
@@ -310,28 +315,33 @@ def _article_rows(db, product_id, article_tasks, plan_run, timezone_name):
                                     not (published_confirmed or publication_hidden))
         publish_record = single if published_confirmed else None
         failed_run = failed_by_task.get(task.id)
-        failure_code = None
-        if state == "failed" and failed_run is not None:
-            diagnostic = failed_run.error or ""
-            if "invalid_article_output" in diagnostic:
-                failure_code = "invalid_article_output"
-            elif "timeout" in diagnostic.casefold():
-                failure_code = "timeout"
-            else:
-                failure_code = "production_failed"
+        retry = retry_by_task.get(task.id)
+        if retry and failed_run:
+            failed_at = failed_run.finished_at or failed_run.started_at
+            if failed_at and failed_at > retry[1]:
+                retry = None
+        failure_code, failure_stage = safe_error(failed_run.error if failed_run else None)
+        if failure_code in ("TimeoutError", "ReadTimeout"):
+            failure_code = "timeout"
+        if not failure_stage and failed_run and failed_run.agent_name in STAGES:
+            failure_stage = failed_run.agent_name
+        retry_kind = ("manual" if retry[0] == "seo_article_manual_retry" else "automatic") if retry else None
         brief = request.get("seo_brief") or {}
         if not isinstance(brief, dict):
             brief = {}
         by_run[plan_run[parts_of_title[1]]].append({
             **critic,
-            "approval_reason": approval.reason if approval and approval.status == "pending" else None,
             "needs_fact_check": bool(_report_data(article.content).get("fact_check_required")) if article else False,
             "task_id": str(task.id),
             "title": title,
             "primary_query": str(brief.get("primary_query") or "")[:300],
             "reader_problem": str(brief.get("reader_problem") or "")[:1500],
             "task_status": state,
-            "failure_code": failure_code,
+            "failure_code": failure_code if state == "failed" or retry else None,
+            "failure_stage": failure_stage if state == "failed" or retry else None,
+            "failure_at": (failed_run.finished_at.isoformat()
+                           if failed_run and failed_run.finished_at and (state == "failed" or retry) else None),
+            "retry_kind": retry_kind,
             "scheduled_iso": task.due_at.isoformat() if task.due_at else None,
             "scheduled_at": (
                 (task.due_at.replace(tzinfo=timezone.utc) if task.due_at.tzinfo is None

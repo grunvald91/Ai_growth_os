@@ -26,6 +26,32 @@ def _when(value: str | None, zone: str) -> str:
         return "неизвестно"
 
 
+ARTICLE_FAILURE_LABELS = {
+    "invalid_article_output": "Ошибка формата ответа ИИ",
+    "timeout": "Истекло время ожидания",
+    "provider_request_failed": "Ошибка запроса к ИИ-провайдеру",
+    "provider_transient": "Временная ошибка ИИ-провайдера",
+    "ProviderEmptyResponseError": "ИИ-провайдер вернул пустой ответ",
+    "ProviderMalformedResponseError": "Некорректный ответ ИИ-провайдера",
+    "context_preparation_failed": "Не удалось подготовить данные",
+    "article_persistence_failed": "Не удалось сохранить результат",
+    "article_stage_failed": "Внутренняя ошибка подготовки",
+    "assembly_failed": "Не удалось собрать статью",
+}
+ARTICLE_STAGE_LABELS = {
+    "content_strategist": "Стратегия материала",
+    "seo_editor": "SEO-редактура",
+    "article_writer": "Написание статьи",
+    "conversion_editor": "Редактура призыва к действию",
+    "human_editor": "Редактура текста",
+    "marketing_editor": "Финальная проверка",
+    "article_assembly": "Сборка статьи",
+    "invalid_article_assembly": "Сборка статьи",
+    "invalid_derivative_assembly": "Сборка адаптаций",
+    "invalid_marketing_editor_grounding": "Финальная проверка",
+}
+
+
 def _state(item: dict) -> tuple[str, str]:
     if item.get("publication_mismatch"):
         return "mismatch", "Проверить запись публикации"
@@ -34,14 +60,9 @@ def _state(item: dict) -> tuple[str, str]:
     if item.get("publication_hidden"):
         return "hidden", "Скрыта"
     if item.get("task_status") == "failed":
-        reason = item.get("failure_code")
-        if reason == "invalid_article_output":
-            return "failed", "Ошибка формата ответа ИИ"
-        if reason == "timeout":
-            return "failed", "Истекло время ожидания"
-        return "failed", "Ошибка генерации"
+        return "failed", ARTICLE_FAILURE_LABELS.get(item.get("failure_code"), "Ошибка генерации")
     if item.get("article_status") == "awaiting_approval":
-        return "review", "Ждёт проверки"
+        return "review", "На автоматической проверке"
     if item.get("task_status") == "completed":
         return "ready", "Текст подготовлен"
     if item.get("task_status") == "running":
@@ -141,6 +162,26 @@ def seo_plan_board(run: dict | None, product_id: UUID, *, autorun: bool,
             '<span>Плановая дата выхода: ' + _esc(preparation) + '</span>'
             if preparation else '<span>Дата выхода не назначена</span>'
         )
+        retry_kind = item.get("retry_kind")
+        failure_stage = ARTICLE_STAGE_LABELS.get(item.get("failure_stage"))
+        failure_label = ARTICLE_FAILURE_LABELS.get(item.get("failure_code"))
+        evidence = ""
+        if state == "failed" or (state in ("queued", "running") and retry_kind in ("manual", "automatic")):
+            details = [failure_label] if failure_label and state != "failed" else []
+            if failure_stage:
+                details.append("Этап: " + failure_stage)
+            if item.get("failure_at"):
+                details.append(_when(item["failure_at"], tz))
+            if details:
+                evidence += "<small>Последний сбой: " + _esc(" · ".join(details)) + "</small>"
+            elif state == "failed":
+                evidence += "<small>Подробности сбоя не записаны.</small>"
+            if state == "failed":
+                evidence += "<small>Сейчас повтора в очереди нет.</small>"
+            else:
+                retry_label = "Ручной повтор" if retry_kind == "manual" else "Автоповтор"
+                retry_state = "в очереди" if state == "queued" else "выполняется"
+                evidence += "<small>" + _esc(retry_label + " " + retry_state) + ".</small>"
         retry = (
             '<form class="seo-board-retry" method="post" action="'
             + _esc(f"{base}/seo/articles/{task_id}/retry") + '">'
@@ -153,7 +194,7 @@ def seo_plan_board(run: dict | None, product_id: UUID, *, autorun: bool,
             '<li class="seo-board-item" data-state="' + _esc(state) + '">'
             '<div class="seo-board-date">' + (_esc(preparation[:10]) if preparation else "Без даты") + '</div>'
             '<div class="seo-board-copy"><a href="' + _esc(href) + '">' + title + '</a>'
-            + query_html + '<div class="seo-board-dates">' + prepare_html
+            + query_html + evidence + '<div class="seo-board-dates">' + prepare_html
             + '<span>' + publication + '</span></div></div>'
             + '<span class="seo-board-state state-' + _esc(state) + '">' + _esc(label) + '</span>'
             + retry + '</li>'
@@ -167,8 +208,8 @@ def seo_plan_board(run: dict | None, product_id: UUID, *, autorun: bool,
         next_actions = (
             ("Есть ошибки генерации. Откройте соответствующие задания и повторите только "
              "те статьи, причина сбоя которых устранена.") if failed else
-            ("Есть материалы на проверке: они не будут выпущены до прохождения "
-             "контроля качества.") if review else
+            ("Статьи на проверке выйдут автоматически после контроля качества. "
+             "Подтверждение владельца не требуется.") if review else
             ("Подготовка продолжается по указанным заданиям.") if running or waiting else
             ("Все задания плана обработаны. Проверьте результаты публикаций.")
         )

@@ -30,7 +30,7 @@ def source_store(db, settings, product_id, source_id):
     return source, json.loads(state.content), payload, store
 
 
-def queue_visual_repair(db, settings, product_id, source_id, *, image_model=None):
+def queue_visual_repair(db, settings, product_id, source_id, *, image_model=None, image_recovery=None):
     """Queue a fresh, visible visual regeneration with a separate paid approval.
 
     The source MP3s/storyboard are immutable; source call history does not consume
@@ -59,11 +59,12 @@ def queue_visual_repair(db, settings, product_id, source_id, *, image_model=None
         if candidate.status == TaskStatus.WAITING_APPROVAL:
             _, pending_state, consent, pending_payload = records(db, candidate, lock=True)
             if consent.status == 'pending' and (not pending_payload.repair_regenerate_images
-                    or pending_payload.models.image != chosen):
+                    or pending_payload.models.image != chosen
+                    or (image_recovery is not None and pending_payload.image_recovery != image_recovery)):
                 consent.status = 'rejected'
                 consent.decided_at = datetime.now(timezone.utc)
                 consent.decided_by = ('policy:legacy_repair_upgrade' if not pending_payload.repair_regenerate_images
-                                      else 'owner:repair_model_changed')
+                                      else 'owner:repair_options_changed')
                 candidate.status = TaskStatus.CANCELLED
                 prior = json.loads(pending_state.content)
                 prior.update(stage='cancelled', error='cancelled',
@@ -73,7 +74,7 @@ def queue_visual_repair(db, settings, product_id, source_id, *, image_model=None
                 continue
         # Never return or modify an active paid job for a different model.
         _, _, _, current = records(db, candidate, lock=True)
-        if current.models.image != chosen:
+        if current.models.image != chosen or (image_recovery is not None and current.image_recovery != image_recovery):
             raise ReadinessError('repair_model_busy')
         # Repeated clicks must be idempotent for the active replacement.
         existing = candidate
@@ -92,6 +93,7 @@ def queue_visual_repair(db, settings, product_id, source_id, *, image_model=None
         saved_state = json.loads(saved.content)
         if (consent.status == 'approved' and old_payload.repair_regenerate_images
                 and old_payload.models.image == chosen
+                and (image_recovery is None or old_payload.image_recovery == image_recovery)
                 and (can_resume(failed.status, saved_state, old_payload)
                      or can_top_up(failed.status, saved_state, old_payload))):
             if superseded:
@@ -113,7 +115,8 @@ def queue_visual_repair(db, settings, product_id, source_id, *, image_model=None
         models=original.models.model_copy(update={'image': chosen,
                                                'regions': CLAUDEHUB_VISION_MODEL}),
         max_api_calls=repair_limit, visual_review=True, visual_repair_from=UUID(str(source_id)),
-        image_provider='claudehub', repair_regenerate_images=True, image_recovery=True,
+        image_provider='claudehub', repair_regenerate_images=True,
+        image_recovery=True if image_recovery is None else image_recovery, vision_fallback=True,
         repair_source_digest=digest(source.content),
         repair_manifest_sha256=hashlib.sha256((store.directory / 'manifest.json').read_bytes()).hexdigest(),
         inherited_calls=value['calls'])

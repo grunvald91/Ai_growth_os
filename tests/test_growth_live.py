@@ -64,6 +64,50 @@ def test_switch_both_ways_preserves_query_and_real_forms(live):
 
 
 
+def test_studio_and_chat_share_mobile_menu_order_without_owner_mail(live):
+    from app.api.growth_v4 import Document
+
+    client, _, product = live
+    base = f"/studio/products/{product.id}"
+    studio = Document(client.get(base + "/work?design=v4").text)
+    chat = Document(client.get(f"/studio/chat?product_id={product.id}").text)
+    menus = [
+        Document(studio.outer(studio.find(cls="v4-more"))),
+        Document(chat.outer(chat.find(cls="ai-nav-more-links"))),
+    ]
+    hrefs = []
+    for menu in menus:
+        links = sorted((element for element in menu.elements if element[0] == "a"), key=lambda el: el[2])
+        company_links = [element[1]["href"] for element in links if element[1].get("href", "").startswith(base)]
+        hrefs.append(company_links)
+    assert hrefs[0] == hrefs[1]
+    assert f"{base}/brand-kit" in hrefs[0]
+    assert f"{base}/speed" in hrefs[0]
+    assert '/workspace/mail' not in menus[1].source
+    assert 'placeholder="Найти задание"' in studio.source
+
+
+@pytest.mark.parametrize(
+    ("route", "anchor", "label", "form_path"),
+    [
+        ("plan", "plan-requirements", "Новый контент-план", "plan/generate"),
+        ("channels", "telegram-channel-name", "Подключить Telegram", "channels/connect"),
+    ],
+)
+def test_primary_studio_actions_are_shortcuts_to_the_existing_forms(live, route, anchor, label, form_path):
+    client, _, product = live
+    base = f"/studio/products/{product.id}"
+    response = client.get(f"{base}/{route}?design=v4")
+    assert response.status_code == 200
+    heading, content = response.text.split('<div class="route-content">', 1)
+    assert f'href="#{anchor}">{label}</a>' in heading
+    assert content.count(f'id="{anchor}"') == 1
+    assert content.count(f'method="post" action="{base}/{form_path}"') == 1
+    if route == "channels":
+        assert f'href="{base}/vk">Управлять VK</a>' in heading
+        assert 'Управлять VK' not in content
+
+
 def test_daily_drawer_and_compact_navigation_use_v4_real_routes(live):
     client, _, product = live
     base = f"/studio/products/{product.id}"
@@ -214,7 +258,7 @@ def test_create_has_bottom_dispatcher_and_real_voice_controls(live):
     assert 'id="sg-create-audience"' in page.text
     assert 'id="sg-create-brief"' in page.text
     assert 'id="sg-create-form"' not in page.text
-    assert '/studio/assets/create-studio.js?v=create-first-paint-20261202-r2' in page.text
+    assert '/studio/assets/create-studio.js?v=create-topic-first-20261202-r3' in page.text
     assert '/studio/assets/dispatcher-review.css?v=2' in page.text
     assert page.text.count('/studio/assets/dispatcher.js?v=') == 1
     assert page.text.count('href="/studio/assets/resource-widgets.css') == 1
@@ -239,9 +283,9 @@ def test_create_v4_layout_follows_visible_task_flow(live):
     assert 'class="sg-create-main"' in html
     assert 'class="sg-create-aside"' in html
     assert '1. Что создаём?' in html
-    assert '2. Площадка' in html
-    assert '3. О чём материал?' in html
-    assert html.index('id="sg-create-platform-slot"') < html.index('id="dp-input"')
+    assert '3. Площадка' in html
+    assert '2. О чём материал?' in html
+    assert html.index('class="sg-create-picks"') < html.index('id="sg-create-topic-label"') < html.index('id="dp-input"') < html.index('id="sg-create-platform-slot"')
     assert 'aria-label="Проверить задание"' in html
     assert html.count('data-sg-suggest') == 1
     assert 'Статья · SEO-завод</' not in html
@@ -249,12 +293,12 @@ def test_create_v4_layout_follows_visible_task_flow(live):
     assert html.index('Нужна SEO-статья?') < html.index('id="sg-create-primary-platform"')
     assert 'id="sg-create-topic-label"' in html
     js = client.get('/studio/assets/create-studio.js').text
-    assert "topicLabel.textContent=platformRow.hidden" in js
+    assert 'topicLabel.textContent' not in js
     assert 'platformSlot.appendChild(platformRow)' not in js
     assert 'data-create-format="post"' in html
     assert 'data-sg-format="post" aria-pressed="true"' in html
     assert '<option value="telegram" selected>Telegram</option>' in html
-    assert html.index('id="sg-create-platform-slot"') < html.index('id="sg-create-platform"') < html.index('id="dp-input"')
+    assert html.index('id="dp-input"') < html.index('id="sg-create-platform-slot"') < html.index('id="sg-create-platform"') < html.index('id="dp-send"')
     assert "target.scrollIntoView" in js
     assert "sg:dispatcher:response" in js
     assert 'id="sg-create-extra-settings-slot"' in html
@@ -284,7 +328,7 @@ def test_create_v4_layout_follows_visible_task_flow(live):
     assert 'type="checkbox" role="switch" id="sg-create-video-science"' in html
     assert '.sg-create-toggle input' in client.get('/studio/assets/growth-live.css').text
     assert "formatOptionsSlot.appendChild(row)" not in js
-    assert html.index('id="sg-create-format-options-slot"') < html.index('id="sg-create-video-settings"') < html.index('id="dp-input"')
+    assert html.index('id="dp-input"') < html.index('id="sg-create-format-options-slot"') < html.index('id="sg-create-video-settings"') < html.index('id="dp-send"')
     assert "Math.abs(velocity)>.65" in js
     assert "translate3d(0," in js
     css = client.get('/studio/assets/growth-live.css').text
@@ -308,10 +352,10 @@ def test_create_v4_layout_follows_visible_task_flow(live):
     assert 'id="sg-create-vk-image-slot"' in html
     assert 'id="sg-create-format-help"' in html
     assert 'data-sg-description="' in html
-    assert 'create-first-paint-20261202-r2' in html
-    assert 'growth-live.css?v=33-create-first-paint' in html
+    assert 'create-topic-first-20261202-r3' in html
+    assert 'growth-live.css?v=34-primary-route-actions' in html
     assert "vkImageSlot.appendChild(vkReviewTip)" not in js
-    assert html.index('id="sg-create-vk-image-slot"') < html.index('id="sg-create-vk-review-tip"') < html.index('id="dp-input"')
+    assert html.index('id="dp-input"') < html.index('id="sg-create-vk-image-slot"') < html.index('id="sg-create-vk-review-tip"') < html.index('id="dp-send"')
     assert "vkImageRow" not in js
     assert "vkImageModel.value" not in js
     assert "event.target instanceof Node && !history.contains(event.target)" not in js
@@ -381,7 +425,7 @@ def test_home_keeps_real_dispatcher_and_voice(live):
     assert page.text.count('id="dp-new"') == 1
     assert 'class="command-topicbar"' in page.text
     assert page.text.index('id="dp-feed"') < page.text.index('id="dp-new"')
-    assert '/studio/assets/growth-live.css?v=33-create-first-paint' in page.text
+    assert '/studio/assets/growth-live.css?v=34-primary-route-actions' in page.text
     assert '/studio/assets/dispatcher-review.css?v=2' in page.text
     assert '/studio/assets/dispatcher.js?v=ui-sdk-create-first-paint-20261202-r3' in page.text
     assert page.text.count('href="/studio/assets/resource-widgets.css') == 1

@@ -656,6 +656,14 @@ def test_unified_review_queue_filters_all_reviewable_types_and_scopes_company(st
                  title="Уже утверждённый пост", content='{"body":"Не в очереди"}',
                  status=ArtifactStatus.APPROVED),
     ])
+    factory_task = Task(product_id=own.id, title="SEO-ARTICLE:test:a001",
+                        assigned_agent="content_factory", status=TaskStatus.COMPLETED)
+    studio_db.add(factory_task)
+    studio_db.flush()
+    factory_article = Artifact(product_id=own.id, task_id=factory_task.id, kind="article",
+                               title="Автоматическая статья SEO-завода", content='{"full_article":"Текст"}',
+                               status=ArtifactStatus.AWAITING_APPROVAL)
+    studio_db.add(factory_article)
     studio_db.commit()
     client = client_for(studio_db)
     base = f"/studio/products/{own.id}"
@@ -666,6 +674,11 @@ def test_unified_review_queue_filters_all_reviewable_types_and_scopes_company(st
         assert "ЕДИНЫЙ ЦЕНТР СОГЛАСОВАНИЯ" in all_reviews.text
         assert "5 на проверке" in all_reviews.text
         assert "ЧУЖОЙ СЕКРЕТ" not in all_reviews.text
+        assert factory_article.title not in all_reviews.text
+        detail = client.get(f"{base}/materials/{factory_article.id}")
+        assert detail.status_code == 200
+        assert "Подтверждение владельца не требуется." in detail.text
+        assert f'action="{base}/review/{factory_article.id}/approve"' not in detail.text
         assert "Уже утверждённый пост" not in all_reviews.text
         assert all(title in all_reviews.text for _, title, _ in kinds)
         assert all_reviews.text.count('data-sg-resource-widget="material"') == 5

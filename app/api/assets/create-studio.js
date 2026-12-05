@@ -166,8 +166,6 @@
     platformRow.hidden=!channels[key] || channels[key].length===0;
     const platformShell=document.getElementById('sg-create-primary-platform');
     if(platformShell)platformShell.hidden=platformRow.hidden;
-    const topicLabel=document.getElementById('sg-create-topic-label');
-    if(topicLabel)topicLabel.textContent=platformRow.hidden ? '2. О чём материал?' : '3. О чём материал?';
     if(videoSettings)videoSettings.hidden=key!=='whiteboard';
     countRow.hidden=key!=='story';
     modelRow.hidden=key!=='story' && key!=='static_image';
@@ -189,7 +187,7 @@
     const context=document.getElementById('sg-create-context');
     const formatHelp=document.getElementById('sg-create-format-help');
     if(formatHelp)formatHelp.textContent=selected.dataset.sgDescription || '';
-    // Format and platform already appear immediately above the editor;
+    // The chosen format already appears above the editor;
     // repeat only special information that changes the decision to proceed.
     context.textContent=key==='whiteboard'
       ? 'Готовое видео MP4. Платный запуск — только после подтверждения.'

@@ -46,6 +46,7 @@ def scoped_settings(settings, models: WhiteboardModels, voice: str):
 STORYBOARD_ROLE = 'whiteboard_storyboard'
 # Everything except speech goes through ClaudeHub; OpenRouter ids always contain a slash.
 CLAUDEHUB_VISION_MODEL = 'gemini-flash-3.8'
+CLAUDEHUB_VISION_RESERVE = 'grok-4.6'
 DEFAULT_IMAGE_MODEL = 'gemini-3.1-flash-image'
 GPT_IMAGE_MODEL = 'gpt-image-2.5-sunburst'
 CLAUDEHUB_IMAGE_MODELS = frozenset({DEFAULT_IMAGE_MODEL, GPT_IMAGE_MODEL})
@@ -99,6 +100,10 @@ def generation_profile(settings, profile: str, image_model: str = DEFAULT_IMAGE_
     raise ValueError('Unknown generation profile')
 
 
+class ProviderRequestNotSent(RuntimeError):
+    """The direct HTTP transport could not establish a connection or get a connection slot."""
+
+
 class ReadinessError(RuntimeError):
     def __init__(self, code: str):
         self.code = code
@@ -137,10 +142,13 @@ MESSAGES = {
     'science_sources_missing': 'Не удалось найти подходящие научные источники. Нейросети и изображения не запускались. Добавьте ссылку на научную публикацию или уточните тему.',
     'repair_source_invalid': 'Исходный сценарий или озвучка не прошли проверку сохранённых файлов. Визуальная правка остановлена; новая озвучка не запускается.',
     'repair_model_invalid': 'Выберите поддерживаемую модель новых рисунков: Gemini или GPT Image.',
-    'repair_model_busy': 'Перерисовка другой моделью уже запущена. Откройте её в заданиях и дождитесь завершения или остановите её перед новым запуском.',
+    'repair_retry_budget_invalid': 'Выберите обычный лимит или явно включите расширенный резерв.',
+    'repair_model_busy': 'Перерисовка с другими настройками уже запущена. Откройте её в заданиях и дождитесь завершения или остановите её перед новым запуском.',
     'repair_budget': 'В подтверждённом лимите исходного ролика осталось меньше 8 вызовов для визуальной правки. Повтор автоматически не запускается.',
     'image_provider_required': 'Новые рисунки разрешены только через поддерживаемые модели Gemini и GPT Image в ClaudeHub. Автоматической замены нет.',
     'claudehub_vision_unavailable': 'Модель ClaudeHub для разметки и проверки рисунков недоступна с текущим ключом. Платная генерация не началась.',
+    'visual_review_too_large': 'Кадры не удалось уместить в один запрос критика. Оригинальные изображения сохранены.',
+    'claudehub_vision_reserve_unavailable': 'Основной критик не ответил, а резервный недоступен с текущим ключом. Кадры сохранены.',
     'claudehub_rejected': 'ClaudeHub отклонил запрос (HTTP 401/403). Новые вызовы остановлены; администратору нужно проверить ключ и доступ модели.',
     'claudehub_image_unavailable': 'Выбранная модель изображений недоступна с текущим ключом ClaudeHub. Новые изображения не заказаны; замены модели нет.',
 }
@@ -184,7 +192,9 @@ def safe_error(exc) -> str:
     return 'generation_failed'
 
 
-async def preflight(settings, models: WhiteboardModels, voice: str, *, client=None, claudehub_client=None, skip_speech=False, fish_client=None, speechify_client=None):
+async def preflight(settings, models: WhiteboardModels, voice: str, *, client=None, claudehub_client=None,
+                    skip_speech=False, fish_client=None, speechify_client=None,
+                    vision_fallback=False, prefer_vision_reserve=False):
     """Only GETs. Fail before any paid call, using the actual adapter's HTTP client."""
     fish_required = not skip_speech and speech_on_fish(models)
     speechify_required = not skip_speech and speech_on_speechify(models)
@@ -247,25 +257,38 @@ async def preflight(settings, models: WhiteboardModels, voice: str, *, client=No
             entries = response.json()['data']
             if not isinstance(entries, list):
                 raise ValueError('Invalid model catalogue')
-            identifiers = {item.get('id') for item in entries if isinstance(item, dict)}
+            identifiers = {item['id'] for item in entries if isinstance(item, dict)
+                           and isinstance(item.get('id'), str) and item.get('available') is not False
+                           and item.get('enabled') is not False}
         except (KeyError, ValueError, TypeError):
             raise ReadinessError('claudehub_unavailable') from None
         if models.image not in identifiers:
             raise ReadinessError('claudehub_image_unavailable')
-        if regions_on_claudehub(models) and models.regions not in identifiers:
+        primary = models.regions
+        if not regions_on_claudehub(models):
+            return {}
+        allow_reserve = vision_fallback and primary == CLAUDEHUB_VISION_MODEL
+        if allow_reserve and (prefer_vision_reserve or primary not in identifiers):
+            if CLAUDEHUB_VISION_RESERVE not in identifiers:
+                raise ReadinessError('claudehub_vision_reserve_unavailable')
+            return {'critic_model': CLAUDEHUB_VISION_RESERVE,
+                    'regions_model': primary if primary in identifiers else CLAUDEHUB_VISION_RESERVE}
+        if primary not in identifiers:
             raise ReadinessError('claudehub_vision_unavailable')
+        return {'critic_model': primary, 'regions_model': primary}
     try:
+        selected = {}
         if models.image in CLAUDEHUB_IMAGE_MODELS:
             from urllib.parse import urlsplit
             url = urlsplit(settings.xai_base_url)
             if url.scheme != 'https' or url.hostname != 'api.claudehub.fun' or url.path.rstrip('/') != '/v1' or url.username or url.password or url.query or url.fragment:
                 raise ReadinessError('claudehub_image_unavailable')
             if claudehub_client is not None:
-                await check_claudehub(claudehub_client)
+                selected = await check_claudehub(claudehub_client)
             else:
                 async with httpx.AsyncClient(base_url=settings.xai_base_url.rstrip('/')+'/', timeout=15,
                         follow_redirects=False, trust_env=False) as connection:
-                    await check_claudehub(connection)
+                    selected = await check_claudehub(connection)
         if fish_required:
             async def check_fish(connection):
                 try:
@@ -291,12 +314,12 @@ async def preflight(settings, models: WhiteboardModels, voice: str, *, client=No
                     await check_speechify_voice(connection, settings.speechify_api_key, voice)
         # Independent speech providers do not require OpenRouter.
         if not openrouter_required:
-            return {'ready': True, 'code': 'ready'}
+            return {'ready': True, 'code': 'ready', **selected}
         if client is not None:
-            return await check(client)
+            return {**await check(client), **selected}
         async with httpx.AsyncClient(base_url='https://openrouter.ai/api/v1/', timeout=15, follow_redirects=False,
                                      proxy=settings.whiteboard_proxy_url, trust_env=False) as connection:
-            return await check(connection)
+            return {**await check(connection), **selected}
     except ReadinessError:
         raise
     except (httpx.HTTPError, ValueError, TypeError, AttributeError):

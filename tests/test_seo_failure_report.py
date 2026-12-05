@@ -3,7 +3,7 @@ import json
 from datetime import datetime, timezone
 
 from app.models.domain import AgentRun, Artifact, Product, Task, TaskStatus
-from app.seo.failure_report import failure_report, safe_error
+from app.seo.failure_report import failure_report, safe_detail, safe_error
 from test_seo_factory import env  # noqa: F401
 
 
@@ -13,6 +13,15 @@ def test_allowlist_never_exposes_raw_provider_text():
     assert safe_error("provider_request_failed:customer-secret") == ("provider_request_failed", None)
     assert safe_error("secret:customer") == ("unclassified", None)
     assert safe_error(None) == ("not_recorded", None)
+
+
+def test_provider_detail_only_exposes_recognized_safe_codes():
+    assert safe_detail("provider_request_failed:article_writer:repair_call:http_429") == ("repair_call", "http_429")
+    assert safe_detail("provider_request_failed:article_writer:repair_call:http_429:secret") == (None, None)
+    assert safe_detail("provider_request_failed:article_writer:repair_call:secret") == (None, None)
+    assert safe_detail("provider_request_failed:article_writer:repair_call:http_4xx") == (None, None)
+    assert safe_detail("invalid_article_output:article_writer:repair_output:incomplete_or_oversized") == (
+        "repair_output", "incomplete_or_oversized")
 
 
 def test_failed_article_report_is_scoped_and_preserves_state(env):

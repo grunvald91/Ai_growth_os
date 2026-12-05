@@ -58,6 +58,9 @@ def approve_material(db: Session, products_root: Path, product_id: UUID, artifac
     ).with_for_update().execution_options(populate_existing=True))
     if row is None:
         raise ReviewError(404, "Материал не найден")
+    from app.seo.publishing import is_factory_article
+    if is_factory_article(db, row):
+        raise ReviewError(409, "Статьи SEO-завода выходят автоматически после проверки качества")
     if row.status == ArtifactStatus.APPROVED:
         return row
     if row.status != ArtifactStatus.AWAITING_APPROVAL:

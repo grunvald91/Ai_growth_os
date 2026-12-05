@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 from tempfile import SpooledTemporaryFile
 
+from app.seo.publishing import factory_article_filter, is_factory_article
 from app.api.content_studio_design import STUDIO_CSS, STUDIO_JS
 from app.api.studio_servgo_org_js import JS as STUDIO_SERVGO_ORG_JS
 from app.api.content_studio_brand import SERVGO_FAVICON_SVG, servgo_brand_html
@@ -977,6 +978,7 @@ def product_dashboard(db: Session, product: Product) -> str:
         Artifact.product_id == product.id,
         Artifact.kind.in_(["channel_text", "creative_brief", "article", "video_script", "video_render"]),
         Artifact.status == ArtifactStatus.AWAITING_APPROVAL,
+        ~factory_article_filter(),
     )) or 0
     publishing_counts = dict(db.execute(
         select(Publication.status, func.count(Publication.id))
@@ -1143,7 +1145,7 @@ def product_dashboard(db: Session, product: Product) -> str:
   </main>
 </div></div>
 {dialogs}
-<script src="/studio/assets/studio.js?v=14"></script>
+<script src="/studio/assets/studio.js?v=15"></script>
 </body></html>"""
 
 
@@ -1267,7 +1269,7 @@ def studio_page_shell(
   </main>
 </div></div>
 {dialogs}
-<script src="/studio/assets/studio.js?v=14"></script>
+<script src="/studio/assets/studio.js?v=15"></script>
 {resource_js}
 </body></html>"""
 
@@ -1365,6 +1367,11 @@ def plan_page(db: Session, product: Product, status: str = "all", view: str = "c
                 '<button class="btn ghost" type="submit">Ⅱ Поставить на паузу</button></form>'
             )
 
+    new_plan_style = "secondary" if action_html else "primary"
+    action_html += (
+        f'<a class="btn {new_plan_style} sg-route-primary-shortcut" href="#plan-requirements">Новый контент-план</a>'
+    )
+
     cards = []
     for index, (key, group) in enumerate(sorted(
         groups.items(), key=lambda item: min((s.get("publish_at") or "" for s in item[1]), default="")
@@ -1422,7 +1429,7 @@ def plan_page(db: Session, product: Product, status: str = "all", view: str = "c
       <p>Напишите свободно, что важно компании. ИИ предложит новый черновик; действующий план не изменится до утверждения.</p></div></div>
       <form class="sg-inline-form" method="post" action="/studio/products/{product.id}/plan/generate">
         <label class="sg-field"><span>Пожелания к следующему плану <em>· необязательно</em></span>
-          <textarea name="requirements" maxlength="6000" rows="3" placeholder="Например: 4 поста в Telegram в неделю, короткие ролики для тёплой аудитории, акцент на преимуществах"></textarea>
+          <textarea id="plan-requirements" name="requirements" maxlength="6000" rows="3" placeholder="Например: 4 поста в Telegram в неделю, короткие ролики для тёплой аудитории, акцент на преимуществах"></textarea>
         </label><button class="btn secondary" type="submit">✦ Подготовить новый контент-план</button>
         <small class="sg-duration-note">{esc(duration_notice(task_durations(db), "plan"))}</small>
       </form>
@@ -1855,7 +1862,12 @@ def material_detail_page(db: Session, product: Product, record: Artifact, *, roo
         content += '<section class="sg-surface"><h3>История материала</h3><div class="preview-actions">' + ''.join(
             f'<a class="btn ghost small" href="/studio/products/{product.id}/materials/{item.id}">Версия {index}</a>'
             for index, item in enumerate(versions, 1)) + '</div></section>'
-    if record.kind in {"channel_text", "creative_brief", "article", "video_script", "video_render"}:
+    if is_factory_article(db, record):
+        if record.status in {ArtifactStatus.AWAITING_APPROVAL, ArtifactStatus.APPROVED}:
+            content += ('<section class="sg-surface"><h2>Проверка SEO-заводом</h2>'
+                        '<p>Статья выйдет автоматически по расписанию, когда пройдёт '
+                        'проверки. Подтверждение владельца не требуется.</p></section>')
+    elif record.kind in {"channel_text", "creative_brief", "article", "video_script", "video_render"}:
         status = record.status
         form_actions = ""
         if status in {ArtifactStatus.AWAITING_APPROVAL, ArtifactStatus.APPROVED}:
@@ -3126,6 +3138,7 @@ def studio_review_page(product_id: UUID, kind: str = "all", page: int = 1,
         Artifact.product_id == product.id,
         Artifact.kind.in_(REVIEW_KINDS_BY_FILTER["all"]),
         Artifact.status == ArtifactStatus.AWAITING_APPROVAL,
+        ~factory_article_filter(),
     ).group_by(Artifact.kind)).all()
     counts = {name: int(count) for name, count in rows}
     total = sum(counts.values())
@@ -3137,6 +3150,7 @@ def studio_review_page(product_id: UUID, kind: str = "all", page: int = 1,
         Artifact.product_id == product.id,
         Artifact.kind.in_(REVIEW_KINDS_BY_FILTER[kind]),
         Artifact.status == ArtifactStatus.AWAITING_APPROVAL,
+        ~factory_article_filter(),
     ).order_by(Artifact.created_at.desc(), Artifact.id.desc())
         .offset((page - 1) * page_size).limit(page_size)))
     response = HTMLResponse(studio_page_shell(
@@ -3272,6 +3286,10 @@ def studio_channels(product_id: UUID, added: bool = False, scheduled: bool = Fal
     response = HTMLResponse(studio_page_shell(
         product, active="channels", title="Каналы и публикации",
         subtitle="Подключения, назначенные отправки и реальные результаты Telegram.",
+        actions=(
+            '<a class="btn primary sg-route-primary-shortcut" href="#telegram-channel-name">Подключить Telegram</a>'
+            f'<a class="btn secondary" href="/studio/products/{product.id}/vk">Управлять VK</a>'
+        ),
         body=channels_html(product.id, connections, publications, approved_posts,
                            added=added, scheduled=scheduled, selected_post=post_id,
                            autopost_enabled=get_settings().content_telegram_autopost_enabled,

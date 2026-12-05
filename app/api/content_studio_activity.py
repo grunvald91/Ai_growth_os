@@ -1016,7 +1016,7 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
         '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
         ' stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg></button>'
         f'<input type="search" id="sg-work-q" name="q" maxlength="120"'
-        f' placeholder="Поиск по названию или теме" value="{safe(q)}" enterkeyhint="search"></div>'
+        f' placeholder="Найти задание" value="{safe(q)}" enterkeyhint="search"></div>'
         '<details class="sg-task-filters">'
         '<summary aria-label="Дополнительные фильтры">'
         '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"'

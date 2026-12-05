@@ -11,6 +11,9 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 
+from app.api.studio_mobile_nav import STUDIO_MOBILE_GROUPS
+
+
 ASSETS = Path(__file__).parent / 'assets'
 
 
@@ -229,7 +232,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
       <div class="sg-create-scroll">
         <header class="sg-create-intro">
           <h1>Создать материал</h1>
-          <p>Выберите формат, площадку и тему. Подготовку и проверку выполнит ИИ-команда.</p>
+          <p>Выберите формат, укажите тему и настройте площадку, если она нужна. Подготовку и проверку выполнит ИИ-команда.</p>
           <div class="sg-create-intro-links">
             <button type="button" data-sg-about aria-controls="sg-create-info-panel" aria-expanded="false">Как это работает <span aria-hidden="true">ⓘ</span></button>
           </div>
@@ -249,38 +252,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
                 <a href="{base}/seo" aria-label="Нужна SEO-статья? Открыть SEO-завод">SEO-статья →</a>
               </div>
             </div>
-            <div class="sg-create-primary-platform" id="sg-create-primary-platform">
-              <div class="sg-create-label">2. Площадка</div>
-              <div id="sg-create-platform-slot">{platform}</div>
-              <div class="sg-create-platform-state" id="sg-create-platform-state">
-                <span id="sg-create-platform-status">Статус публикации неизвестен · черновик доступен.</span>
-                <a href="{base}/channels">Настроить публикацию</a>
-              </div>
-            </div>
-            <div class="sg-create-vk-image-primary" id="sg-create-vk-image-primary" hidden>
-              <div class="sg-create-label">Изображение к посту ВКонтакте</div>
-              <div class="sg-create-vk-image-choice" role="radiogroup" aria-label="Нужно ли изображение">
-                <label><input type="radio" name="vk_image_enabled" value="yes" checked>
-                  С изображением</label>
-                <label><input type="radio" name="vk_image_enabled" value="no">
-                  Только текст</label>
-              </div>
-              <label class="sg-create-vk-model-choice" id="sg-create-vk-model-choice-row">
-                Модель изображения
-                <select id="sg-create-vk-model-choice" name="vk_image_model" form="dp-form" aria-label="Модель изображения к посту">
-                  <option value="auto">Автоматически</option>
-                  <option value="none" hidden selected>Без изображения</option>
-                  <option value="gemini">Gemini</option>
-                  <option value="openai">ChatGPT Image</option>
-                </select>
-              </label>
-              <div id="sg-create-vk-image-slot">{vk_tip}</div>
-            </div>
-            <div id="sg-create-format-options" class="sg-create-format-options" hidden>
-              <div class="sg-create-label">Параметры материала</div>
-              <div id="sg-create-format-options-slot">{duration}{count}{model}{aspect}{vk_ratio}{story_ratio}</div>
-            </div>
-            <label class="sg-create-label sg-create-topic-label" id="sg-create-topic-label" for="dp-input">3. О чём материал?</label>
+            <label class="sg-create-label sg-create-topic-label" id="sg-create-topic-label" for="dp-input">2. О чём материал?</label>
         <div class="sg-create-context" id="sg-create-context" aria-live="polite"></div>
         <section class="dp-home sg-create-dispatch" data-create-format="post"
           data-api="{base}/dispatch" data-voice-url="/studio/voice/dictate"
@@ -320,6 +292,37 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
                 <button type="button" data-sg-suggest>✦ Предложить тему</button>
               </div>
               <div class="sg-create-suggestions" id="sg-create-suggestions" hidden></div>
+              <div class="sg-create-primary-platform" id="sg-create-primary-platform">
+                <div class="sg-create-label">3. Площадка</div>
+                <div id="sg-create-platform-slot">{platform}</div>
+                <div class="sg-create-platform-state" id="sg-create-platform-state">
+                  <span id="sg-create-platform-status">Статус публикации неизвестен · черновик доступен.</span>
+                  <a href="{base}/channels">Настроить публикацию</a>
+                </div>
+              </div>
+              <div class="sg-create-vk-image-primary" id="sg-create-vk-image-primary" hidden>
+                <div class="sg-create-label">Изображение к посту ВКонтакте</div>
+                <div class="sg-create-vk-image-choice" role="radiogroup" aria-label="Нужно ли изображение">
+                  <label><input type="radio" name="vk_image_enabled" value="yes" checked>
+                    С изображением</label>
+                  <label><input type="radio" name="vk_image_enabled" value="no">
+                    Только текст</label>
+                </div>
+                <label class="sg-create-vk-model-choice" id="sg-create-vk-model-choice-row">
+                  Модель изображения
+                  <select id="sg-create-vk-model-choice" name="vk_image_model" form="dp-form" aria-label="Модель изображения к посту">
+                    <option value="auto">Автоматически</option>
+                    <option value="none" hidden selected>Без изображения</option>
+                    <option value="gemini">Gemini</option>
+                    <option value="openai">ChatGPT Image</option>
+                  </select>
+                </label>
+                <div id="sg-create-vk-image-slot">{vk_tip}</div>
+              </div>
+              <div id="sg-create-format-options" class="sg-create-format-options" hidden>
+                <div class="sg-create-label">Параметры материала</div>
+                <div id="sg-create-format-options-slot">{duration}{count}{model}{aspect}{vk_ratio}{story_ratio}</div>
+              </div>
               <div id="sg-create-extra-settings-slot" class="sg-create-extra-settings-slot">
                 <details class="sg-create-advanced" id="sg-create-advanced">
                   <summary>Дополнительные пожелания</summary>
@@ -603,16 +606,10 @@ def render_v4(page, request, pid, switch):
     by_key = {r[0]: r for r in links}
     primary_keys = ('home', 'chat', 'create', 'work') if pid else ('companies', 'chat', 'team')
     nav = ''.join(link(by_key[key], True) for key in primary_keys if key in by_key)
-    more_groups = [
-        ('Контент и продвижение', ('calendar','seo','plan','materials','channels','campaigns','mail','comments')),
-        ('Аналитика и исследования', ('analytics','intelligence')),
-        ('ИИ-инструменты', ('team','tune','speed')),
-        ('Компания и управление', ('profile','accounts','servgo','logout')),
-    ]
     more_html = ''.join(
         '<section class="sg-v4-more-group"><strong>'+html.escape(title)+'</strong>'
         + ''.join(link(by_key[key]) for key in keys if key in by_key)+'</section>'
-        for title,keys in more_groups
+        for title,keys in STUDIO_MOBILE_GROUPS
     ) if pid else ''.join(link(r) for r in links)
     theme_button = ('<button type="button" class="nav-btn sg-theme-action" data-sg-theme>'
                     + icon('sun') + '<span>Тема оформления</span></button>')
@@ -669,7 +666,7 @@ def render_v4(page, request, pid, switch):
     if home:
         extras = re.sub(r'(/studio/assets/dispatcher\.js\?v=)[^"&]+', r'\g<1>ui-sdk-create-first-paint-20261202-r3', extras)
     if pid and current == base+'/create':
-        extras += '<script src="/studio/assets/create-studio.js?v=create-first-paint-20261202-r2"></script>'
+        extras += '<script src="/studio/assets/create-studio.js?v=create-topic-first-20261202-r3"></script>'
         extras += '<script src="/studio/assets/dispatcher.js?v=ui-sdk-create-first-paint-20261202-r3"></script>'
     if pid and (home or current == base+'/create'):
         if '/studio/assets/resource-widgets.js' not in extras:
@@ -713,7 +710,7 @@ def render_v4(page, request, pid, switch):
     extras += '<script src="/studio/assets/servgo-organisations.js?v=3"></script>'
     extras += '<script src="/studio/assets/growth-daily.js?v=4"></script>'
     template = template.replace('</head>', (
-        '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=33-create-first-paint">'
+        '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=34-primary-route-actions">'
         '<link rel="stylesheet" href="/studio/assets/servgo-air-tokens.css?v=1">'
         '<style>html[data-theme]{background:var(--s-bg)}</style>'
         '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=24-create-shell-isolation">'

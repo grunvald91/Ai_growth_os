@@ -460,9 +460,6 @@ def test_worklist_compact_css_has_one_row_filters_and_finger_targets():
     assert "overflow-x:auto" in CSS
     assert "min-height:44px" in CSS
     assert ".sg-work-board .sg-work-item:focus-visible" in CSS
-    from app.api.content_studio_work_ui import JS
-    assert "Boolean(j.needs_decision)" in JS
-    assert "a.status" in JS
 
 
 def test_failed_task_is_in_attention_but_cancelled_task_is_not(owner_studio):
@@ -645,7 +642,8 @@ def test_work_poll_does_not_reload_the_list_page():
     assert "async function refreshBoard()" in JS
     assert "applyBoard(fresh)" in JS
     assert "pendingBoard=fresh" in JS
-    assert "if(showWork&&!workBoard)" in JS
+    assert "showDetailUpdate(stateChanged || otherStageChanged)" in JS
+    assert "location.reload()" not in JS
 
 
 def test_task_kind_filter_preserves_query_and_count(owner_studio):

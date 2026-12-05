@@ -331,11 +331,18 @@ def test_running_job_shows_progress_and_blocks_a_second_build(studio):
     company._JOBS[str(task.id)] = {"running": True, "started": time.time(), "stage": "Собираю профиль",
                                    "notes": [], "error": None}
     page = client.get(base).text
-    assert "Собираю профиль…" in page and 'http-equiv="refresh"' in page
+    assert "Собираю профиль…" in page and 'http-equiv="refresh"' not in page
+    assert f'data-sg-profile-progress="{base}/progress"' in page
+    progress = client.get(base + "/progress")
+    assert progress.status_code == 200 and progress.headers["cache-control"] == "private, no-store"
+    data = progress.json()
+    assert data["running"] is True and data["stage"] == "Собираю профиль"
+    assert isinstance(data["seconds"], int) and data["seconds"] >= 0
     assert "Добавить материалы" not in page
     blocked = client.post(base + "/build", data={"go": "1"}, follow_redirects=False)
     assert blocked.status_code == 409 and "Уже работаю" in blocked.text
     company._JOBS[str(task.id)]["started"] -= company.JOB_STALE_SECONDS + 1
+    assert client.get(base + "/progress").json() == {"running": False}
     stale = client.get(base).text
     assert "Работа прервалась" in stale and 'http-equiv="refresh"' not in stale
     assert "Добавить материалы" in stale  # The owner can act again.

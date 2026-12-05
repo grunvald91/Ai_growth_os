@@ -1453,3 +1453,16 @@ body[data-growth-design="v4"] .sg-create-screen .sg-create-setting textarea {
 body[data-growth-design="v4"] .sg-create-screen .sg-create-setting textarea::placeholder {
   text-align:start;font-size:inherit;font-weight:400;
 }
+
+/* These route shortcuts need room below the title on narrow phones. */
+@media(max-width:780px) {
+  #main > .route-page-head:has(.sg-route-primary-shortcut) {
+    flex-direction:column;gap:8px;
+  }
+  #main > .route-page-head:has(.sg-route-primary-shortcut) > .route-actions {
+    max-width:none;justify-content:flex-start;
+  }
+  #main > .route-page-head:has(.sg-route-primary-shortcut) .btn {
+    min-height:44px;white-space:normal;
+  }
+}

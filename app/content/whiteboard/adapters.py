@@ -327,14 +327,24 @@ class ClaudeHubGeminiImageProvider(OpenRouterImageProvider):
         if is_gpt:
             body['n'] = 1
         headers = {'Authorization': 'Bearer ' + self.key}
+        from .runtime import ProviderRequestNotSent
+
+        async def send(client):
+            try:
+                return await client.post('images/generations', json=body, headers=headers)
+            except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
+                # One direct POST, with no redirects or upstream retries. A read or
+                # write failure is intentionally excluded: the model might have run.
+                raise ProviderRequestNotSent() from exc
+
         if self.client is not None:
-            response = await self.client.post('images/generations', json=body, headers=headers)
+            response = await send(self.client)
         else:
             # Gemini image generation at ClaudeHub regularly takes longer than two
             # minutes; a client-side ReadTimeout loses an image that is still billed.
             async with httpx.AsyncClient(base_url=self.base_url, timeout=IMAGE_TIMEOUT,
                     trust_env=False, follow_redirects=False) as client:
-                response = await client.post('images/generations', json=body, headers=headers)
+                response = await send(client)
         response.raise_for_status()
         return response
 

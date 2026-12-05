@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app.models.domain import Approval, Artifact, ArtifactStatus, Publication, Task
 from app.seo.held_repair import ATTEMPT, run_held_repair_once
-from app.seo.publishing import critic_verdict, publish_if_clear
+from app.seo.publishing import critic_verdict, publish_if_clear, publish_pending
 from app.workflows.article_contracts import ArticleArtifact
 from test_articles import SequenceProvider, build_article_production, Settings
 from test_seo_article import outputs_with_geo, request_for
@@ -35,9 +35,12 @@ async def test_held_repair_is_bounded_and_preserves_original_on_failure(env, tmp
         db.commit()
         assert not publish_if_clear(db, article_id).published
         if case == "owner_veto":
-            approval = db.scalar(select(Approval).where(Approval.artifact_id == article_id))
-            approval.status = "rejected"
+            db.add(Approval(product_id=product_id, artifact_id=article_id,
+                            action_type="publish", risk_level="high", status="rejected",
+                            requested_by="seo_factory", decided_by="owner:studio"))
             db.commit()
+        else:
+            assert db.scalar(select(Approval).where(Approval.artifact_id == article_id)) is None
         assert row.status == ArtifactStatus.AWAITING_APPROVAL
     settings = settings.model_copy(update={"seo_held_repair_enabled": case != "disabled"})
     response = original_article.reader_article.model_dump(mode="json")
@@ -68,7 +71,13 @@ async def test_held_repair_is_bounded_and_preserves_original_on_failure(env, tmp
             assert critic_verdict(db, row.task_id, candidate.reader_article) == "no_material_issues"
             backup = db.scalar(select(Artifact).where(Artifact.kind == "seo_article_revision_backup"))
             assert backup.content == original
-            assert publish_if_clear(db, article_id).published
+            publish_pending(db)
+            assert db.get(Artifact, article_id).status == ArtifactStatus.PUBLISHED
+            receipt = db.scalar(select(Publication).where(Publication.artifact_id == article_id))
+            assert receipt is not None
+            approval = db.get(Approval, receipt.approval_id)
+            assert approval.decided_by == "policy:critic_reviewed"
+            assert approval.status == "approved"
         else:
             assert row.content == original
             assert row.status == ArtifactStatus.AWAITING_APPROVAL

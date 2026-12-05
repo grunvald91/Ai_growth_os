@@ -6,6 +6,7 @@ CI: python scripts/check_ai_chat_floating_header.py
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import re
 
 from playwright.sync_api import sync_playwright
@@ -13,6 +14,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "app/api/ai_chat_assets/chat.html"
 STYLES = ROOT / "app/api/ai_chat_assets/ai-chat.css"
+SCRIPT = ROOT / "app/api/ai_chat_assets/ai-chat.js"
 TOKENS = ROOT / "app/api/assets/servgo-air-tokens.css"
 CAPTURES = Path("/tmp/servgo-growth-voice-ui")
 
@@ -30,10 +32,96 @@ def _static_html() -> str:
     ), 1)
 
 
+
+def _check_mobile_keyboard(browser, html: str) -> None:
+    def boot(page) -> None:
+        def serve(route) -> None:
+            if route.request.url == "https://studio.test/":
+                route.fulfill(content_type="text/html; charset=utf-8", body=html)
+            else:
+                route.fulfill(json={"specialists": [], "models": [], "conversations": []})
+
+        page.route("https://studio.test/**", serve)
+        page.goto("https://studio.test/")
+        page.add_script_tag(content=SCRIPT.read_text(encoding="utf-8"))
+
+    def viewport(page, height, offset=0, scale=1, signal="resize"):
+        page.evaluate("""async ({height, offset, scale, signal}) => {
+          Object.defineProperties(window.visualViewport, {
+            height: {value: height, configurable: true},
+            offsetTop: {value: offset, configurable: true},
+            scale: {value: scale, configurable: true},
+          });
+          window.visualViewport.dispatchEvent(new Event(signal));
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        }""", dict(height=height, offset=offset, scale=scale, signal=signal))
+
+    page = browser.new_page(viewport={"width": 390, "height": 800}, is_mobile=True, has_touch=True)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    boot(page)
+    nav = page.locator(".ai-mobile-nav")
+    field = page.locator("#composer-input")
+    root = page.locator("html")
+    shell = page.locator(".ai-app")
+    composer = page.locator("#composer-dropzone")
+    page.evaluate("""() => {
+      const root=document.documentElement;
+      root.dataset.pwaMode="installed";
+      // Emulate the global runtime callback before the chat initializes or
+      // after a resume. A stale shared flag cannot hide the chat footer.
+      root.dataset.sgKeyboard="open";
+      root.style.setProperty("--sg-keyboard-height","400px");
+      window.dispatchEvent(new Event("pageshow"));
+    }""")
+    assert nav.is_visible()
+    assert nav.bounding_box()["y"] + nav.bounding_box()["height"] <= 801
+    viewport(page, 480)
+    assert nav.is_visible(), "No keyboard without composer focus."
+    assert nav.bounding_box()["y"] + nav.bounding_box()["height"] <= 481
+    viewport(page, 800)
+    box = field.bounding_box()
+    assert box
+    page.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    assert field.evaluate("e => e === document.activeElement")
+    viewport(page, 730)
+    assert nav.is_visible(), "Small browser chrome changes are not a keyboard."
+    viewport(page, 480, 20, 1.4)
+    assert nav.is_visible(), "Pinch zoom is not a keyboard."
+    viewport(page, 480, 20)
+    assert shell.get_attribute("data-ai-keyboard") == "open"
+    assert root.get_attribute("data-sg-keyboard") == "open"
+    assert not nav.is_visible()
+    assert abs(page.locator(".ai-app").evaluate("e => e.getBoundingClientRect().top") - 20) <= 1
+    assert abs(composer.evaluate("e => e.getBoundingClientRect().bottom") - 500) <= 1
+    viewport(page, 480, 45, signal="scroll")
+    assert abs(composer.evaluate("e => e.getBoundingClientRect().bottom") - 525) <= 1
+    viewport(page, 800)
+    assert field.evaluate("e => e === document.activeElement")
+    assert nav.is_visible(), "Android Back may dismiss the keyboard without blurring the textarea."
+    viewport(page, 480)
+    assert not nav.is_visible()
+    field.blur()
+    page.wait_for_function('!document.querySelector(".ai-app").hasAttribute("data-ai-keyboard")')
+    assert nav.is_visible()
+    assert shell.evaluate('e => e.style.getPropertyValue("--ai-keyboard-height")') == ""
+    assert root.evaluate('e => e.style.getPropertyValue("--sg-keyboard-height")') == "400px"
+    assert not errors, errors
+    page.close()
+
+    desktop = browser.new_page(viewport={"width": 800, "height": 800})
+    boot(desktop)
+    desktop.locator("#composer-input").focus()
+    viewport(desktop, 480)
+    assert desktop.locator(".ai-app").get_attribute("data-ai-keyboard") is None
+    assert desktop.locator(".ai-mobile-nav").is_visible()
+    desktop.close()
+
+
 def main() -> None:
     CAPTURES.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = p.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
         page = browser.new_page(viewport={"width": 390, "height": 800})
         page.emulate_media(reduced_motion="reduce")
         html = _static_html()
@@ -97,7 +185,7 @@ def main() -> None:
                 assert result["controlHit"],result
                 assert result["composeBottom"]<=801,result
                 # Exercise the actual catalog renderer with deterministic mixed access rows.
-                js = (ROOT / "app/api/ai_chat_assets/ai-chat.js").read_text(encoding="utf-8")
+                js = SCRIPT.read_text(encoding="utf-8")
                 renderer = js.split("  function renderCatalog() {", 1)[1].split("  function updateSelectedModelDisplay()", 1)[0]
                 picker = page.evaluate("""(body) => {
                   const el = {catalogWarning:document.getElementById("catalog-warning"),modelTabs:document.getElementById("model-tabs"),modelList:document.getElementById("model-list")};
@@ -147,9 +235,10 @@ def main() -> None:
                 if width in (320,390,861,1440):
                     page.screenshot(path=str(CAPTURES/f"ai-chat-header-{width}-{mode}.png"),
                                     animations="disabled")
+        _check_mobile_keyboard(browser, html)
         browser.close()
     print("PASS standalone AI Chat: floating translucent controls and scroll-under on "
-          "8 phone/tablet/desktop widths, both themes; no horizontal overflow")
+          "8 phone/tablet/desktop widths, both themes; no horizontal overflow; keyboard viewport and dismissal")
 
 
 if __name__=="__main__":

@@ -5,8 +5,10 @@ from datetime import datetime, timedelta, timezone
 from .runtime import DEFAULT_IMAGE_MODEL, GPT_IMAGE_MODEL, CLAUDEHUB_IMAGE_MODELS, TRANSIENT_STATUSES
 
 IMAGE_RECOVERY_RESERVE = 105  # Initial failure plus 104 scheduled attempts; explicitly approved.
+# Permit the existing 24h fallback window, then bound purely technical retries too.
+MAX_UNSENT_IMAGE_STREAK = IMAGE_RECOVERY_RESERVE + 12
 NETWORK_FAILURES = frozenset({'ConnectError', 'ConnectTimeout', 'ReadTimeout', 'WriteTimeout',
-                              'PoolTimeout', 'RemoteProtocolError', 'ReadError', 'TimeoutError'})
+                              'PoolTimeout', 'RemoteProtocolError', 'ReadError', 'TimeoutError', 'ProviderRequestNotSent'})
 
 
 @dataclass(frozen=True)
@@ -41,7 +43,12 @@ def schedule_image_recovery(value, payload, code, *, now=None):
         or diagnostic.get('exception_type') in NETWORK_FAILURES)
     if not (preflight or image_failure):
         return None
-    if image_failure:
+    if diagnostic.get('exception_type') == 'ProviderRequestNotSent':
+        if int(value.get('image_requests_not_sent_streak', 0)) >= MAX_UNSENT_IMAGE_STREAK:
+            return None
+        # The call ledger already released this reservation; do not also increase
+        # the owner-approved paid recovery reserve for the same failure.
+    elif image_failure:
         value['image_recovery_failures'] = min(IMAGE_RECOVERY_RESERVE,
                                                int(value.get('image_recovery_failures', 0)) + 1)
     since = datetime.fromisoformat(value.setdefault('image_outage_since', now.isoformat()))

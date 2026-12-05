@@ -311,6 +311,7 @@ async def ask_model(db: Session, llm: LLMService, settings, ctx: Context, histor
         while turns and turns[0].role != "user":
             turns.pop(0)  # Start the shortened thread with the owner's message, as models expect.
         from app.ai_chat.specialists import specialist_catalog
+        from app.dispatcher.video_draft_edit import pending_video_cards
         surface_prompt, surface_context = (booking_model_context(ctx, history)
             if ctx.admin_schedule is not None else (SYSTEM_PROMPT, None))
         native = surface_context is not None and getattr(settings, "servgo_booking_native_tools_enabled", False) is True
@@ -327,6 +328,7 @@ async def ask_model(db: Session, llm: LLMService, settings, ctx: Context, histor
                 "Не повторяй отказ автоматически. Не выдумывай возможностей и не обходи подтверждения." if recovery else ""),
             messages=[*turns, LLMMessage(role="user", content=((booking_native_tools.native_message(surface_context, text) if native else booking_user_message(surface_context, text)) if surface_context is not None else build_user_message({**snapshot(ctx.db, ctx.product),
                     "pending_creation_cards": pending_creation_cards(history),
+                    "pending_video_cards": pending_video_cards(ctx, history),
                     "pending_booking_cards": pending_booking_cards(history),
                     "recent_booking_choices": recent_booking_choices(history),
                     "recent_seo_choices": recent_seo_choices(history),
@@ -482,8 +484,13 @@ def _record_tool_call(db: Session, ctx: Context, capability_id: str, params: dic
 def _confirm_block(confirmation: Confirmation, confirmation_id: str, capability_id: str | None = None) -> dict:
     from app.dispatcher.editable import draft_view
     from app.dispatcher.booking_mcp_actions import OPERATIONS
+    details = list(confirmation.details)
+    if capability_id in EDIT_FIELDS:
+        details.append("Чтобы изменить параметры до подтверждения, скажите или напишите, что изменить.")
+    if capability_id == "whiteboard_video":
+        details.append("До запуска можно изменить тему, длительность, голос, рисунки или проверки прямо в чате.")
     return {"type": "confirm", "confirmation_id": confirmation_id, "title": confirmation.title,
-            "details": [*confirmation.details, *(["Чтобы изменить параметры до подтверждения, скажите или напишите, что изменить."] if capability_id in EDIT_FIELDS else [])], "confirm_label": confirmation.confirm_label,
+            "details": details, "confirm_label": confirmation.confirm_label,
             "cancel_label": "Отмена", "paid": confirmation.paid, "state": "pending",
             "revision": 0, "editable": draft_view(capability_id, confirmation.params),
             "change_preview": confirmation.change_preview,
@@ -788,6 +795,22 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
         db.rollback()
         return {"messages": [], "replayed": True}
 
+    if chip is None and creation is None and ctx.admin_schedule is None:
+        from app.dispatcher.video_draft_edit import image_model_edit, focused_pending_video, video_card
+        if (image_model := image_model_edit(text)) is not None:
+            card = focused_pending_video(history)
+            if card is not None:
+                return _apply_video_draft_patch(
+                    db, ctx, conversation, user, card.id, video_card(card).get("revision", 0),
+                    {"image_model": image_model},
+                )
+            if any(row.confirmation_state == "pending" and row.capability == "whiteboard_video" for row in history):
+                reply = "Уточните, к какому черновику относится правка: откройте нужную карточку видео и повторите команду."
+                answer = _add_committed(db, conversation, role="assistant", input_mode="text",
+                                        text=reply, spoken=reply, blocks=[{"type": "text", "text": reply}],
+                                        intent="clarify", params={"_reply_to": str(user.id)})
+                return {"messages": [to_dict(user), to_dict(answer)], "replayed": False}
+
     selected_topic_request = (
         chip is None and creation is not None
         and creation.topic is not None and creation.format is not None
@@ -959,6 +982,19 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
                 reply_text = spoken = "Уточните, какой параметр открытой карточки изменить."
             else:
                 try:
+                    if ctx.admin_schedule is None:
+                        from app.dispatcher.video_draft_edit import pending_video_cards
+                        video = next((item for item in pending_video_cards(ctx, history)
+                                      if item["confirmation_id"] == decision.params.get("confirmation_id")), None)
+                        if video is not None:
+                            expected = video["revision"]
+                            patch = {key: value for key, value in decision.params.items()
+                                     if key not in {"confirmation_id", "revision"}}
+                            if decision.params.get("revision") != str(expected):
+                                raise ValueError("Outdated video card")
+                            return _apply_video_draft_patch(
+                                db, ctx, conversation, user, UUID(video["message_id"]), expected, patch, model_name=model_name,
+                            )
                     if any(c["confirmation_id"]==decision.params.get("confirmation_id") for c in booking_snapshot):
                         edit = booking_edit_request(decision, booking_snapshot)
                     else:
@@ -1139,6 +1175,69 @@ def _fallback_chips() -> list[Chip]:
 
 # ---- confirmations ----------------------------------------------------------------------
 
+def _apply_video_draft_patch(db, ctx, conversation, user, card_id, revision, raw, *, model_name=None):
+    from app.api.whiteboard import job_state
+    from app.content.whiteboard.jobs import replace_pending_video_draft
+    from app.content.whiteboard.runtime import ReadinessError
+    from app.dispatcher.video_draft_edit import VideoDraftPatchError, parse_video_patch, revised_video, video_change_rows
+
+    # Same lock order as confirmation; never edit a stale or consumed card.
+    card = db.scalar(select(DispatcherMessage).where(
+        DispatcherMessage.id == card_id, DispatcherMessage.conversation_id == conversation.id,
+        DispatcherMessage.product_id == ctx.product.id, DispatcherMessage.role == "assistant",
+    ).with_for_update().execution_options(populate_existing=True))
+    edited = []
+    reply = "Черновик не изменился: карточка уже обновлена, запущена или недоступна."
+    try:
+        if (card is None or card.confirmation_state != "pending"
+                or (card.params or {}).get("_capability", card.capability) != "whiteboard_video"):
+            raise LookupError("Not a pending video draft")
+        current = next((b for b in (card.blocks or []) if b.get("type") == "confirm"
+                        and b.get("confirmation_id") == card.confirmation_id
+                        and b.get("state") == "pending"), None)
+        if current is None or current.get("revision", 0) != revision:
+            raise LookupError("Pending confirmation not found")
+        old_id = UUID(card.params["task_id"])
+        patch = parse_video_patch(raw)
+        task = replace_pending_video_draft(
+            db, ctx.product.id, old_id, request_digest=card.params["request_digest"],
+            revise=lambda original: revised_video(original, ctx.settings, patch), decided_by=ctx.account,
+        )
+        if task.id != old_id:
+            state = job_state(db, ctx.product.id, task.id)
+            described = executors.whiteboard_confirmation(task.id, state)
+            described.change_preview = {"rows": video_change_rows(job_state(db, ctx.product.id, old_id), state)}
+            replacement = _confirm_block(described, card.confirmation_id, "whiteboard_video")
+            replacement["revision"] = int(current.get("revision", 0)) + 1
+            if set(patch) == {"image_model"}:
+                label = "GPT Image" if patch["image_model"] == "gpt-image-2.5-sunburst" else "Gemini"
+                reply = f"Поменял модель рисунков на {label}. Остальные настройки прежние. Видео не запущено."
+            else:
+                reply = "Изменил только указанные параметры. Проверьте обновлённую карточку. Видео не запущено."
+            href = f"/studio/products/{ctx.product.id}/whiteboard/{task.id}"
+            resource = executors.task_block(ctx, task, f"Видео: {state['request']['topic']}", href)
+            card.blocks = clean_blocks([{"type": "text", "text": reply}, resource, replacement])
+            card.params = {**card.params, **described.params}
+            card.task_id = task.id
+            card.text = card.spoken = reply
+            edited = [card]
+        else:
+            reply = "Эти параметры уже указаны. Видео не запущено."
+    except VideoDraftPatchError as exc:
+        db.rollback()
+        reply = str(exc)
+    except ValidationError:
+        db.rollback()
+        reply = "Указанные параметры не подходят для этого видео. Черновик не изменён."
+    except (LookupError, ReadinessError, ValueError, KeyError, TypeError):
+        db.rollback()
+    answer = _add(db, conversation, role="assistant", input_mode="text", text=reply, spoken=reply,
+                  blocks=[{"type": "text", "text": reply}], intent="edit_card" if edited else "clarify",
+                  params={"_reply_to": str(user.id), **({"_edited_card_id": str(card.id)} if edited else {})},
+                  confidence=1.0, model=model_name)
+    db.commit()
+    return {"messages": [to_dict(user), *(to_dict(m) for m in edited), to_dict(answer)], "replayed": False}
+
 async def edit_confirmation(db: Session, ctx: Context, edit, *, commit: bool = True) -> dict:
     """Edit a content request under the same conversation lock as confirmation.
 
@@ -1228,7 +1327,8 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
             raise PermissionError("Карточка SEO недоступна")
         if accept and (via != "button" or ctx.studio_role not in (None, "owner", "co_owner")):
             raise PermissionError("Изменение SEO подтверждается владельцем кнопкой")
-    if current_block and (current_block.get("editable") or current_capability in BOOKING_ACTIONS):
+    if current_block and (current_block.get("editable") or current_capability in BOOKING_ACTIONS
+                          or current_capability == "whiteboard_video"):
         saved_revision = int(current_block.get("revision", 0))
         # Legacy clients can approve unedited cards, but a modified card
         # must carry its current revision. A stale phone/tab cannot approve

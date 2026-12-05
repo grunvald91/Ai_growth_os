@@ -22,7 +22,8 @@ ASSEMBLY_STAGES = frozenset({
 })
 ERROR_FAMILIES = frozenset({
     "assembly_failed", "invalid_article_output", "provider_request_failed",
-    "context_preparation_failed", "provider_transient", "TimeoutError",
+    "context_preparation_failed", "article_persistence_failed", "article_stage_failed",
+    "provider_transient", "TimeoutError",
     "ReadTimeout", "ProviderEmptyResponseError", "ProviderMalformedResponseError",
 })
 
@@ -37,6 +38,26 @@ def safe_error(error: str | None) -> tuple[str, str | None]:
         return "unclassified", None
     stage = parts[1] if len(parts) > 1 else None
     return family, stage if stage in STAGES | ASSEMBLY_STAGES else None
+
+
+def safe_detail(error: str | None) -> tuple[str | None, str | None]:
+    parts = (error or "").removeprefix("upstream_failed:").split(":")
+    if len(parts) != 4 or parts[1] not in STAGES:
+        return None, None
+    family, _, phase, code = parts
+    calls = {"initial_call", "normalize_call", "repair_call"}
+    outputs = {"initial_output", "repair_output"}
+    if family == "provider_request_failed" and phase in calls and (
+            code in {"timeout", "transport", "empty_response", "malformed_response", "http_error"}
+            or (len(code) == 8 and code.startswith(("http_4", "http_5"))
+                and all(char in "0123456789" for char in code[6:]))):
+        return phase, code
+    if family == "invalid_article_output" and phase in outputs and code in {
+            "incomplete_or_oversized", "schema_validation", "invalid_payload"}:
+        return phase, code
+    if family == "article_persistence_failed" and phase in calls | outputs | {"persist_review"} and code == "database_or_audit":
+        return phase, code
+    return None, None
 
 
 def failure_report(db: Session, product_id: UUID, *, limit: int = 100) -> dict:
@@ -63,7 +84,9 @@ def failure_report(db: Session, product_id: UUID, *, limit: int = 100) -> dict:
         latest = runs[0] if runs else None
         recorded = next((r for r in runs if r.error and r.started_at is not None
                          and r.status in {"failed", "completed"}), None)
-        family, stage = safe_error(recorded.error if recorded else None)
+        recorded_error = recorded.error if recorded else None
+        family, stage = safe_error(recorded_error)
+        phase, code = safe_detail(recorded_error)
         checkpoint_count = db.scalar(select(func.count()).select_from(Artifact).where(
             Artifact.product_id == product_id, Artifact.task_id == task.id,
             Artifact.kind == "content_stage_output",
@@ -76,6 +99,8 @@ def failure_report(db: Session, product_id: UUID, *, limit: int = 100) -> dict:
             "task_id": str(task.id),
             "updated_at": task.updated_at.isoformat() if task.updated_at else None,
             "last_recorded_error_family": family,
+            "last_recorded_error_phase": phase,
+            "last_recorded_error_code": code,
             "last_recorded_error_stage": stage or (
                 recorded.agent_name if recorded and recorded.agent_name in STAGES else None),
             "last_recorded_error_at": recorded.finished_at.isoformat()

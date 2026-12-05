@@ -15,7 +15,7 @@ from urllib.parse import quote, urlsplit
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.api.content_studio import (
@@ -504,13 +504,59 @@ def _questions_html(base: str, review: dict | None) -> str:
   <div class="sg-intake-actions"><button class="btn primary">Ответить и пересобрать профиль</button></div></form></section>"""
 
 
-def _working_html(job: dict) -> str:
-    seconds = int(time.time() - job["started"])
-    return f"""<section class="sg-surface sg-intake-section sg-intake-working" role="status" aria-live="polite">
-<meta http-equiv="refresh" content="5">
-<h2><span class="sg-intake-spinner" aria-hidden="true"></span>{esc(job['stage'])}…</h2>
-<p>Обычно это 1–3 минуты. Страница обновится сама — её можно закрыть и вернуться позже.</p>
-<p class="sg-muted">Идёт {seconds // 60} мин {seconds % 60:02d} с.</p></section>"""
+def _job_progress(job: dict | None) -> dict:
+    if not running_job(job):
+        return {"running": False}
+    return {"running": True, "stage": job["stage"],
+            "seconds": max(0, int(time.time() - job["started"]))}
+
+
+PROFILE_PROGRESS_SCRIPT = r"""<script>
+(() => {
+  const panel = document.querySelector('[data-sg-profile-progress]');
+  if (!panel) return;
+  const title = panel.querySelector('[data-sg-profile-stage]');
+  const elapsed = panel.querySelector('[data-sg-profile-elapsed]');
+  const message = panel.querySelector('[data-sg-profile-message]');
+  let busy = false, done = false;
+  async function check() {
+    if (busy || done || document.hidden) return;
+    busy = true;
+    try {
+      const response = await fetch(panel.dataset.sgProfileProgress, {
+        credentials:'same-origin', cache:'no-store', headers:{Accept:'application/json'}
+      });
+      if (!response.ok || !(response.headers.get('content-type') || '').includes('application/json')) return;
+      const progress = await response.json();
+      if (progress.running === false) {
+        done = true;
+        clearInterval(timer);
+        title.textContent = 'Обработка завершена';
+        elapsed.hidden = true;
+        message.textContent = 'Результат готов к просмотру.';
+        panel.querySelector('.sg-intake-spinner').hidden = true;
+      } else if (progress.running === true) {
+        title.textContent = progress.stage + '…';
+        elapsed.textContent = 'Идёт ' + Math.floor(progress.seconds / 60) + ' мин '
+          + String(progress.seconds % 60).padStart(2, '0') + ' с.';
+      }
+    } catch (_) { /* Preserve the page and its open menus when offline. */ }
+    finally { busy = false; }
+  }
+  const timer = setInterval(check, 5000);
+  document.addEventListener('visibilitychange', check);
+})();
+</script>"""
+
+
+def _working_html(job: dict, base: str) -> str:
+    seconds = _job_progress(job)["seconds"]
+    return f"""<section class="sg-surface sg-intake-section sg-intake-working"
+ data-sg-profile-progress="{base}/profile/progress">
+<h2 role="status"><span class="sg-intake-spinner" aria-hidden="true"></span><span data-sg-profile-stage>{esc(job['stage'])}…</span></h2>
+<p data-sg-profile-message>Обычно это 1–3 минуты. Статус обновляется без перезагрузки страницы.</p>
+<p class="sg-muted" data-sg-profile-elapsed>Идёт {seconds // 60} мин {seconds % 60:02d} с.</p>
+<a class="btn secondary" href="{base}/profile">Проверить результат</a></section>{PROFILE_PROGRESS_SCRIPT}"""
 
 
 def _profile_body(product: Product, state: dict | None, error: str | None, notice: str | None,
@@ -534,7 +580,7 @@ def _profile_body(product: Product, state: dict | None, error: str | None, notic
         return "".join(parts)
     sources = "".join(_source_line(s, base, removable=not running) for s in state["sources"])
     if running:
-        parts.append(_working_html(job))
+        parts.append(_working_html(job, base))
     parts.append(f"""<section class="sg-surface sg-intake-section"><h2>Материалы · {len(state['sources'])}</h2>
 <ul class="sg-intake-sources">{sources or '<li>Пока ничего не добавлено.</li>'}</ul></section>""")
     if running:
@@ -597,6 +643,14 @@ def company_profile(product_id: UUID, request: Request, error: str | None = None
                     db: Session = Depends(get_db)):
     return _render_profile(_owner_product(db, product_id), db, error[:300] if error else None,
                            notice=notice[:400] if notice else None, request=request)
+
+
+@router.get("/studio/products/{product_id}/profile/progress")
+def company_profile_progress(product_id: UUID, db: Session = Depends(get_db)):
+    product = _owner_product(db, product_id)
+    active = _service(db).active(product.id, ACTOR)
+    return JSONResponse(_job_progress(_job(active.id) if active else None),
+                        headers={"Cache-Control": "private, no-store"})
 
 
 def _form_page(product: Product, *, title: str, subtitle: str, body: str, status_code: int = 200) -> HTMLResponse:
