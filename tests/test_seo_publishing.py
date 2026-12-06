@@ -798,3 +798,25 @@ async def test_dispatcher_visibility_confirmations(env, tmp_path):
         change_article_visibility(db, product_id=product.id, article_id=article_id, action="restore", actor="owner")
     db.rollback()
     assert pub.status == "unpublished" and pub.external_reference == original_url
+
+
+@pytest.mark.asyncio
+async def test_servgo_legacy_draft_cannot_publish_just_by_rephrasing_booking_automation(env, tmp_path):
+    from app.seo.publishing import duplicate_page_problems
+    db, product = env
+
+    async def with_query(query):
+        article_id = await make_article(db, product, tmp_path)
+        row = db.get(Artifact, article_id)
+        article = ArticleArtifact.model_validate_json(row.content)
+        article.seo.primary_query = query
+        row.content = article.model_dump_json()
+        db.commit()
+        return row, article
+
+    old, _ = await with_query("Автоматизация записи клиентов")
+    assert publish_if_clear(db, old.id).published
+    repeated, article = await with_query("Как автоматизировать запись клиентов")
+    assert duplicate_page_problems(db, repeated, article) == [
+        "search query already has a published page for this company"]
+    assert not publish_if_clear(db, repeated.id).published
