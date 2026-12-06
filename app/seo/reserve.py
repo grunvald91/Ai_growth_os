@@ -17,7 +17,7 @@ from app.seo.clustering import normalize
 from app.seo.contracts import SeoContentPlan
 from app.seo.publishing import (
     CLEAN_CRITIC_STATUSES, critic_verdict, duplicate_page_problems,
-    public_blog_ready, servgo_buyer_intent_problems, static_problems,
+    public_blog_ready, publication_query_key, servgo_buyer_intent_problems, static_problems,
     unsupported_servgo_pricing,
 )
 from app.seo.schedule import day, db_time, utc
@@ -107,8 +107,10 @@ def coverage(db, product_id, *, now=None, timezone_name="Europe/Moscow", daily_l
         Artifact.kind == "article").order_by(Artifact.created_at, Artifact.id)))
     article_tasks = {a.task_id for a in articles}
     seen_queries, seen_bodies, seen_tasks = set(), set(), set()
+    topic_key = publication_query_key(db, product_id)
+
     def remember_published(article):
-        seen_queries.add(normalize(article.seo.primary_query))
+        seen_queries.add(topic_key(article.seo.primary_query))
         if article.reader_article:
             body = ' '.join(' '.join(section.body.casefold().split()) for section in article.reader_article.sections)
             if body:
@@ -148,7 +150,7 @@ def coverage(db, product_id, *, now=None, timezone_name="Europe/Moscow", daily_l
                     or duplicate_page_problems(db, row, article)
                     or critic_verdict(db, task.id, article.reader_article) not in CLEAN_CRITIC_STATUSES):
                 continue
-            query = normalize(article.seo.primary_query)
+            query = topic_key(article.seo.primary_query)
             body = " ".join(" ".join(s.body.casefold().split()) for s in article.reader_article.sections)
             if not query or query in seen_queries or body in seen_bodies:
                 continue
@@ -197,7 +199,7 @@ def coverage(db, product_id, *, now=None, timezone_name="Europe/Moscow", daily_l
                     or normalize(data.seo_brief.primary_query) != normalize(item.primary_query)
                     or data.seo_brief.stage != item.stage or data.seo_brief.intent != item.intent):
                 continue
-            query = normalize(data.seo_brief.primary_query)
+            query = topic_key(data.seo_brief.primary_query)
             if not query or query in seen_queries:
                 continue
         except (ValueError, TypeError):
