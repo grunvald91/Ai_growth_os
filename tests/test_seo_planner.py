@@ -494,3 +494,17 @@ async def test_booking_query_variants_do_not_replan_same_topic_or_discard_differ
                        products_root=tmp_path / "products", model="fake")
     sent = json.loads(next_provider.requests[0].messages[0].content)
     assert sent["clusters"][0]["queries"] == ["как вести запись клиентов в салоне"]
+
+
+@pytest.mark.asyncio
+async def test_exact_duplicates_and_bad_headline_leave_good_candidate_without_retry(db, product, tmp_path):
+    source = _dikidi_core()
+    q = source.clusters[0].head_query
+    wrong = item(id="a009", primary_query=q, working_title="Как настроить запись в YClients")
+    right = item(id="a008", primary_query=q, working_title="Онлайн-запись в DIKIDI: настройка")
+    repeated = item(id="a007", primary_query=q, working_title="Настройка записи в Дикиди")
+    provider = Provider({"items": [wrong, right, repeated, item()]})
+    article_plan = await plan_content(db, service(provider), PrivacyGateway(), product.id, source,
+                                      products_root=tmp_path / "products", model="fake")
+    assert [row.id for row in SeoContentPlan.model_validate_json(article_plan.content).items] == ["a008", "a001"]
+    assert len(provider.requests) == 1
