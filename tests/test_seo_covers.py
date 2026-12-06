@@ -1,4 +1,4 @@
-"""Public SEO cover opt-in, explicit spend cap and publication boundaries."""
+"""ServGo-only production SEO covers, explicit spend cap and publication boundaries."""
 import io
 import json
 from datetime import datetime, timedelta, timezone
@@ -26,7 +26,8 @@ def env(tmp_path, monkeypatch):
     eng = create_engine(f"sqlite:///{tmp_path / 'test.db'}")
     Base.metadata.create_all(eng)
     session_factory = sessionmaker(eng, expire_on_commit=False)
-    settings = Settings(products_root=tmp_path, seo_servgo_cover_enabled=True, xai_api_key="not-real")
+    monkeypatch.delenv("SEO_SERVGO_COVER_ENABLED", raising=False)
+    settings = Settings(_env_file=None, app_env="production", products_root=tmp_path, xai_api_key="not-real")
     monkeypatch.setattr(public_blog, "get_settings", lambda: settings)
 
     def dependency():
@@ -45,6 +46,24 @@ def env(tmp_path, monkeypatch):
     finally:
         app.dependency_overrides.pop(get_db, None)
         eng.dispose()
+
+
+@pytest.mark.parametrize(("environment", "flag", "active"), [
+    ("production", None, True),
+    ("production", "false", False),
+    ("production", "true", True),
+    ("staging", None, False),
+    ("test", None, False),
+    ("development", None, False),
+    ("development", "true", False),
+])
+def test_cover_pilot_environment(monkeypatch, environment, flag, active):
+    monkeypatch.setenv("APP_ENV", environment)
+    if flag is None:
+        monkeypatch.delenv("SEO_SERVGO_COVER_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("SEO_SERVGO_COVER_ENABLED", flag)
+    assert Settings(_env_file=None).seo_servgo_cover_active is active
 
 
 NOW = datetime(2026, 12, 6, 13, tzinfo=timezone.utc)

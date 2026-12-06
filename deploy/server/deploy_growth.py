@@ -205,7 +205,7 @@ def overlay_document(settings: dict, image: str, sha: str) -> dict:
     seo_defaults = {
         "SEO_AUTORUN_ENABLED": "false",
         "SEO_SERVGO_AUTORUN_ENABLED": "true",
-        "SEO_SERVGO_COVER_ENABLED": "false",
+        "SEO_SERVGO_COVER_ENABLED": "true",
         "SEO_SERVGO_COVER_MODEL": "gemini",
         "SEO_SCHEMA_RECOVERY_ENABLED": "true",
         "SEO_HELD_REPAIR_ENABLED": "true",

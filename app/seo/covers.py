@@ -256,7 +256,7 @@ def _finish(session_factory, root, claim, data):
 
 async def generate_cover_once(session_factory, settings, *, now=None, image_request=None):
     """Independent worker tick. A failed cover never affects text or publication."""
-    if not settings.seo_servgo_cover_enabled or not features.check("webp"):
+    if not settings.seo_servgo_cover_active or not features.check("webp"):
         return False
     try:
         model = resolve_model(settings, settings.seo_servgo_cover_model)
