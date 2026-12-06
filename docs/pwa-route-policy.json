@@ -1186,6 +1186,14 @@
     },
     {
       "source": "app/api/public_blog.py",
+      "path": "/servgo/articles/{slug}/cover/{digest}.webp",
+      "category": "network-resource",
+      "access": "public",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/public_blog.py",
       "path": "/{product_slug}/articles/{slug}",
       "category": "data-api",
       "access": "public",
