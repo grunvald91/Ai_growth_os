@@ -112,6 +112,11 @@ def test_every_private_route_requires_studio_login(studio):
         concrete = re.sub(r"\{[^}]*id\}", "00000000-0000-0000-0000-000000000001", path)
         concrete = re.sub(r"\{[^}]*\}", "x", concrete)
         for method in methods:
+            # Intentional public network-only resource in docs/pwa-route-policy.json.
+            # tests/test_seo_covers.py verifies anonymous reads require the exact digest
+            # of a still-public ServGo article. Do not exempt any write or other path.
+            if path == "/public/blog/servgo/articles/{slug}/cover/{digest}.webp" and method in {"get", "head"}:
+                continue
             response = studio.client.request(method.upper(), concrete)
             # The team API also accepts a bearer token; without one it fails closed (503).
             guarded = response.status_code == 401 or (path.startswith("/api/admin/") and response.status_code == 503)
