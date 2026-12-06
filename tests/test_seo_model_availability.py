@@ -189,3 +189,25 @@ async def test_configuration_error_breaks_previous_outage(tmp_path):
     with pytest.raises(ModelDeferred) as wait:
         await p.generate(("main", "reserve"), call)
     assert wait.value.retry_at == clock.now + 300
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("both_bad", [False, True])
+async def test_seo_unusable_reply_tries_at_most_one_reserve(tmp_path, both_bad):
+    from app.llm.errors import ProviderMalformedResponseError
+    calls = []
+
+    async def call(model):
+        calls.append(model)
+        if model == "primary" or both_bad:
+            raise ProviderMalformedResponseError("unusable envelope")
+        return "reserve result"
+
+    policy = AvailabilityPolicy(tmp_path, "same-gateway", recover_response=True)
+    if both_bad:
+        with pytest.raises(ProviderMalformedResponseError):
+            await policy.generate(("primary", "reserve", "third"), call)
+    else:
+        assert await policy.generate(("primary", "reserve", "third"), call) == "reserve result"
+    assert calls == ["primary", "reserve"]
+    assert not list(policy.root.glob("*.json"))

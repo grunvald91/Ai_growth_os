@@ -14,6 +14,8 @@ from pathlib import Path
 
 import httpx
 
+from app.llm.errors import ProviderEmptyResponseError, ProviderMalformedResponseError
+
 WAIT_KIND = "seo_model_wait"
 DAY = 24 * 60 * 60
 HOUR = 60 * 60
@@ -58,9 +60,10 @@ def defer_task(db, *, task, deferred):
 
 
 class AvailabilityPolicy:
-    def __init__(self, root: Path, namespace: str, *, clock=None):
+    def __init__(self, root: Path, namespace: str, *, clock=None, recover_response=False):
         self.root = Path(root) / ".seo-model-availability"
         self.namespace = namespace
+        self.recover_response = recover_response
         self.clock = clock or (lambda: datetime.now(timezone.utc).timestamp())
 
     def _key(self, model):
@@ -101,6 +104,7 @@ class AvailabilityPolicy:
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         key = self._key(primary)
         path = self.root / (key + ".json")
+        response_error = None
         # One primary request per model at once across workers. Never wait
         # synchronously on a lock held during asynchronous provider IO.
         with open(self.root / (key + ".lock"), "a") as lock:
@@ -119,26 +123,39 @@ class AvailabilityPolicy:
                         # continuous model unavailability. Restart the outage
                         # clock only on a subsequent genuine availability error.
                         self._save(path, None)
-                        raise
-                    now = self.clock()
-                    first = min(state["first"], now) if state else now
-                    age = now - first
-                    interval = 300 if age < HOUR else 900
-                    next_check = now + interval
-                    if age < HOUR:
-                        next_check = min(next_check, first + HOUR)
-                    elif age < DAY:
-                        next_check = min(next_check, first + DAY)
-                    state = {"first": first, "last": now, "next": next_check}
-                    self._save(path, state)
+                        if (not self.recover_response or not fallbacks
+                                or not isinstance(exc, (ProviderEmptyResponseError, ProviderMalformedResponseError))):
+                            raise
+                        response_error = exc
+                    else:
+                        now = self.clock()
+                        first = min(state["first"], now) if state else now
+                        age = now - first
+                        interval = 300 if age < HOUR else 900
+                        next_check = now + interval
+                        if age < HOUR:
+                            next_check = min(next_check, first + HOUR)
+                        elif age < DAY:
+                            next_check = min(next_check, first + DAY)
+                        state = {"first": first, "last": now, "next": next_check}
+                        self._save(path, state)
                 else:
                     self._save(path, None)
                     return result
             # A clock reaching 24h alone is NOT sufficient. A real failed
             # primary probe at or beyond 24h must have been recorded.
-            if state["last"] - state["first"] < DAY or not fallbacks:
-                raise ModelDeferred(state["next"])
-            retry_at = state["next"]
+            if response_error is None:
+                if state["last"] - state["first"] < DAY or not fallbacks:
+                    raise ModelDeferred(state["next"])
+                retry_at = state["next"]
+        if response_error is not None:
+            # One alternative for an unusable reply, not an outage probe. Do
+            # not walk the whole chain or defer the task indefinitely if that
+            # one model is already unavailable.
+            try:
+                return await self.generate((fallbacks[0],), call)
+            except ModelDeferred:
+                raise response_error from None
         # The reserve is itself a model, subject to exactly the same outage
         # cadence. Never jump straight from a newly unavailable reserve to
         # the third model. Keep the primary's next check in the schedule too.
@@ -154,4 +171,5 @@ def policy_for(settings, *, seo=False, endpoint=None, provider=None):
         return None
     provider = provider or settings.llm_provider
     endpoint = endpoint or (settings.xai_base_url if provider == "xai" else settings.anthropic_base_url)
-    return AvailabilityPolicy(settings.products_root, provider + ":" + str(endpoint).rstrip("/"))
+    return AvailabilityPolicy(settings.products_root, provider + ":" + str(endpoint).rstrip("/"),
+                              recover_response=seo)
