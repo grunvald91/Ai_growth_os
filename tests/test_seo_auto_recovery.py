@@ -12,7 +12,7 @@ from test_seo_article import BRIEF
 from test_seo_factory import env  # noqa: F401
 
 
-@pytest.mark.parametrize("case", ["schema", "grounding", "unknown_assembly", "provider", "article_exists", "disabled", "manual", "old_manual", "recent"])
+@pytest.mark.parametrize("case", ["schema", "grounding", "unknown_assembly", "provider", "malformed_envelope", "http_401", "article_exists", "disabled", "manual", "old_manual", "recent"])
 def test_auto_recovery_is_bounded_and_preserves_schedule(env, case):
     factory, _, company = env
     old = datetime.now(timezone.utc) - timedelta(hours=2)
@@ -32,7 +32,9 @@ def test_auto_recovery_is_bounded_and_preserves_schedule(env, case):
             started_at=old, finished_at=old, error=("provider_request_failed:article_writer"
                 if case == "provider" else "assembly_failed:invalid_marketing_editor_grounding"
                 if case == "grounding" else "assembly_failed:invalid_derivative_assembly"
-                if case == "unknown_assembly" else "invalid_article_output:article_writer:sections.0.kind")))
+                if case == "unknown_assembly" else "provider_request_failed:article_writer:initial_call:malformed_response"
+                if case == "malformed_envelope" else "provider_request_failed:article_writer:initial_call:http_401"
+                if case == "http_401" else "invalid_article_output:article_writer:sections.0.kind")))
         if case in {"article_exists", "manual", "old_manual"}:
             db.add(Artifact(product_id=company, task_id=task_id,
                 kind="article" if case == "article_exists" else "seo_article_manual_retry",
@@ -44,11 +46,11 @@ def test_auto_recovery_is_bounded_and_preserves_schedule(env, case):
         if case == "disabled":
             set_enabled(db, company, enabled=False, actor="test")
         assert recover_failed_schema_once(db, enabled=False) == 0
-        assert recover_failed_schema_once(db, enabled=True) == int(case in {"schema", "grounding", "old_manual"})
+        assert recover_failed_schema_once(db, enabled=True) == int(case in {"schema", "grounding", "old_manual", "malformed_envelope"})
         task = db.get(Task, task_id)
-        assert task.status == (TaskStatus.QUEUED if case in {"schema", "grounding", "old_manual"} else TaskStatus.FAILED)
+        assert task.status == (TaskStatus.QUEUED if case in {"schema", "grounding", "old_manual", "malformed_envelope"} else TaskStatus.FAILED)
         assert task.due_at.replace(tzinfo=timezone.utc) == old
-        if case in {"schema", "grounding", "old_manual"}:
+        if case in {"schema", "grounding", "old_manual", "malformed_envelope"}:
             assert db.scalar(select(Artifact).where(Artifact.task_id == task_id, Artifact.kind == AUTO_RECOVERY))
             assert bool(db.scalar(select(Artifact).where(
                 Artifact.task_id == task_id, Artifact.kind == "seo_article_manual_retry"))) == (case == "old_manual")

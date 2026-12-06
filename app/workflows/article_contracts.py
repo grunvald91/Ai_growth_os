@@ -110,7 +110,9 @@ class ArticleBodyDraft(Contract):
 
 
 class ArticleDraft(Contract):
-    sections: list[ArticleSection] = Field(min_length=1, max_length=25)
+    # Internal audit copy: up to 25 body sections and one audit section
+    # per verified fact in the worst case. The public reader limit stays 25.
+    sections: list[ArticleSection] = Field(min_length=1, max_length=55)
     claims: list[GroundedClaim] = Field(default_factory=list, max_length=30)
     proof_needed_notes: list[Text] = Field(default_factory=list, max_length=20)
 
