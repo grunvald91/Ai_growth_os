@@ -99,6 +99,17 @@ PLAN_PROMPT = (
 )
 
 
+SERVGO_ANGLE_PROMPT = (
+    " For this ServGo pilot, give the reader a real decision or operating constraint, "
+    "not generic benefits such as improving efficiency or saving time. For example, "
+    "a studio rents three rooms with different evening rates and a projector add-on: "
+    "the article can show a timetable and explain how to avoid overlap. Treat examples "
+    "as hypothetical unless supported by company facts. Vary the useful treatment "
+    "(worked example, comparison, checklist or troubleshooting) rather than repeating "
+    "the same general guide. Don't invent a search query to match the example."
+)
+
+
 class PlanError(ValueError):
     pass
 
@@ -144,8 +155,23 @@ _BOOKING_QUERY = re.compile(
 )
 
 
-def _topic_key(query: str) -> str:
+_AUTOMATION_QUERY = re.compile(
+    r"^(?:(?:как\s+)?автоматизировать\s+|автоматизация\s+)"
+    r"(?P<online>онлайн\s+)?запис(?:ь|и)\s+клиент(?:ов|а)?(?P<qualifiers>\b.*)$"
+)
+_STOCK_READER_PROBLEMS = frozenset({
+    "автоматизация бизнеса", "как автоматизировать бизнес", "улучшить бизнес",
+    "повысить эффективность", "как повысить эффективность",
+    "повысить эффективность бизнеса", "экономия времени", "сэкономить время",
+    "как сэкономить время", "экономия времени и денег", "сэкономить время и деньги",
+    "оптимизация бизнес процессов", "оптимизировать бизнес процессы",
+})
+
+
+def _topic_key(query: str, *, servgo_pilot: bool = False) -> str:
     words = _terms(query)
+    if servgo_pilot and (automation := _AUTOMATION_QUERY.fullmatch(words)):
+        return f"автоматизация {automation['online'] or ''}записи клиентов{automation['qualifiers']}"
     match = _BOOKING_QUERY.fullmatch(words)
     if not match:
         return words
@@ -194,12 +220,13 @@ def planned_queries(db: Session, product_id: UUID) -> set[str]:
     return _planned_topics(db, product_id)[0]
 
 
-def fresh_core(core: SemanticCore, taken: set[str]) -> SemanticCore:
+def fresh_core(core: SemanticCore, taken: set[str], *, servgo_pilot: bool = False) -> SemanticCore:
     """Drops clusters an earlier article already covers, so a new run never repeats a topic."""
-    covered = {_topic_key(query) for query in taken}
+    covered = {_topic_key(query, servgo_pilot=servgo_pilot) for query in taken}
     remaining_clusters = []
     for cluster in core.clusters:
-        queries = [query for query in cluster.queries if _topic_key(query) not in covered]
+        queries = [query for query in cluster.queries
+                   if _topic_key(query, servgo_pilot=servgo_pilot) not in covered]
         if queries:
             head = cluster.head_query if cluster.head_query in queries else queries[0]
             remaining_clusters.append(cluster.model_copy(update={"queries": queries, "head_query": head}))
@@ -245,9 +272,10 @@ def validate_plan(plan: SeoContentPlan, core: SemanticCore, taken: frozenset[str
             raise PlanError("Plan offers an unavailable product as a ready-to-buy CTA")
 
 
-def _select_distinct_topics(plan: SeoContentPlan, taken: set[str], titles: set[str], validate) -> SeoContentPlan:
+def _select_distinct_topics(plan: SeoContentPlan, taken: set[str], titles: set[str], validate,
+                            *, servgo_pilot: bool = False) -> SeoContentPlan:
     """Keep individually valid and distinct items instead of losing the whole schedule."""
-    seen_topics = {_topic_key(query) for query in taken}
+    seen_topics = {_topic_key(query, servgo_pilot=servgo_pilot) for query in taken}
     seen_titles = set(titles)
     seen_ids: set[str] = set()
     selected = []
@@ -261,7 +289,13 @@ def _select_distinct_topics(plan: SeoContentPlan, taken: set[str], titles: set[s
             continue
         if not _named_platforms(item.primary_query) <= _named_platforms(item.working_title):
             continue
-        topic = _topic_key(item.primary_query)
+        # Only known exact placeholders are blocked. A short query or problem
+        # can still be useful, and no other company inherits ServGo's rules.
+        if servgo_pilot and _terms(item.reader_problem) in _STOCK_READER_PROBLEMS:
+            if first_invalid is None:
+                first_invalid = PlanError("Describe a concrete buyer decision or operational constraint in reader_problem")
+            continue
+        topic = _topic_key(item.primary_query, servgo_pilot=servgo_pilot)
         title = _terms(item.working_title)
         if item.id in seen_ids or topic in seen_topics or title in seen_titles:
             continue
@@ -509,7 +543,8 @@ async def plan_content(db: Session, llm: LLMService, privacy: PrivacyGateway, pr
     if product is None:
         raise LookupError("Product not found")
     taken, titles = _planned_topics(db, product_id)
-    core = fresh_core(core, taken)
+    servgo_pilot = product.slug == "servgo"
+    core = fresh_core(core, taken, servgo_pilot=servgo_pilot)
     if not core.clusters:
         raise PlanError("Every collected query is already covered by an earlier article")
     clusters = sorted(core.clusters, key=lambda c: (-len(c.engines), -len(c.queries), c.id))
@@ -531,9 +566,11 @@ async def plan_content(db: Session, llm: LLMService, privacy: PrivacyGateway, pr
     task_id = task.id
     db.commit()
     try:
-        plan = await _ask(llm, model=model, prompt=PLAN_PROMPT, payload=payload, schema=SeoContentPlan,
+        prompt = PLAN_PROMPT + (SERVGO_ANGLE_PROMPT if servgo_pilot else "")
+        plan = await _ask(llm, model=model, prompt=prompt, payload=payload, schema=SeoContentPlan,
                           role="seo_editor", bind=lambda data: bind_plan_classification(data, core),
-                          select_plan=lambda p, validate: _select_distinct_topics(p, taken, titles, validate),
+                          select_plan=lambda p, validate: _select_distinct_topics(
+                              p, taken, titles, validate, servgo_pilot=servgo_pilot),
                           validate=lambda p: validate_plan(
                               p, core, frozenset(taken), tuple(company["buyer_segments"]),
                               b2b_provider=("b2b" in str(company["industry"] or "").casefold()
