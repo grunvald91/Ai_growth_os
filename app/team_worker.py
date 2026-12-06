@@ -480,7 +480,7 @@ async def main() -> None:
     comment_tasks = [asyncio.create_task(_dispatcher_recovery_loop(settings)),
                      asyncio.create_task(_vk_booking_status_loop(settings)),
                      asyncio.create_task(_vk_auto_faq_loop(settings))]
-    if settings.seo_servgo_cover_enabled:
+    if settings.seo_servgo_cover_active:
         comment_tasks.append(asyncio.create_task(_seo_cover_loop(settings)))
     if settings.seo_watchdog_enabled:
         comment_tasks.append(asyncio.create_task(_seo_watchdog_loop(settings)))

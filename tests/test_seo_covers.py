@@ -66,6 +66,42 @@ def test_cover_pilot_environment(monkeypatch, environment, flag, active):
     assert Settings(_env_file=None).seo_servgo_cover_active is active
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("environment", "flag", "expected"), [
+    ("production", None, True),
+    ("production", False, False),
+    ("production", True, True),
+    ("staging", True, False),
+])
+async def test_worker_starts_cover_loop_only_when_pilot_is_active(
+    monkeypatch, environment, flag, expected,
+):
+    import asyncio
+
+    from app import team_worker
+
+    settings = Settings(
+        _env_file=None, app_env=environment, seo_servgo_cover_enabled=flag,
+    )
+    monkeypatch.setattr(team_worker, "get_settings", lambda: settings)
+    original_create_task = asyncio.create_task
+    requested = []
+
+    def spy_create_task(coro, *args, **kwargs):
+        requested.append(coro.cr_code.co_name)
+        return original_create_task(coro, *args, **kwargs)
+
+    async def stop_worker(*args, **kwargs):
+        # Stop on entry, before any task can make network or billing calls.
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(team_worker.asyncio, "create_task", spy_create_task)
+    monkeypatch.setattr(team_worker, "run_once", stop_worker)
+    with pytest.raises(asyncio.CancelledError):
+        await team_worker.main()
+    assert requested.count("_seo_cover_loop") == int(expected)
+
+
 NOW = datetime(2026, 12, 6, 13, tzinfo=timezone.utc)
 
 
