@@ -245,23 +245,34 @@ def validate_plan(plan: SeoContentPlan, core: SemanticCore, taken: frozenset[str
             raise PlanError("Plan offers an unavailable product as a ready-to-buy CTA")
 
 
-def _select_distinct_topics(plan: SeoContentPlan, taken: set[str], titles: set[str]) -> SeoContentPlan:
-    """Keep good items; a single off-topic row must not sink the schedule."""
+def _select_distinct_topics(plan: SeoContentPlan, taken: set[str], titles: set[str], validate) -> SeoContentPlan:
+    """Keep individually valid and distinct items instead of losing the whole schedule."""
     seen_topics = {_topic_key(query) for query in taken}
     seen_titles = set(titles)
+    seen_ids: set[str] = set()
     selected = []
+    first_invalid: PlanError | None = None
     for item in plan.items:
+        try:
+            validate(plan.model_copy(update={"items": [item]}))
+        except PlanError as exc:
+            if first_invalid is None:
+                first_invalid = exc
+            continue
         if not _named_platforms(item.primary_query) <= _named_platforms(item.working_title):
             continue
         topic = _topic_key(item.primary_query)
         title = _terms(item.working_title)
-        if topic in seen_topics or title in seen_titles:
+        if item.id in seen_ids or topic in seen_topics or title in seen_titles:
             continue
         selected.append(item)
+        seen_ids.add(item.id)
         seen_topics.add(topic)
         seen_titles.add(title)
     if not selected:
         # Use the existing single correction pass, without publishing an empty plan.
+        if first_invalid is not None:
+            raise first_invalid
         raise PlanError("No distinct topics with titles answering their named-platform queries")
     return plan.model_copy(update={"items": selected})
 
@@ -341,8 +352,10 @@ async def _ask(llm: LLMService, *, model: str, prompt: str, payload: dict, schem
                role: str, validate, bind=None, select_plan=None) -> BaseModel:
     def parse(data) -> BaseModel:
         parsed = schema.model_validate(bind(data) if bind else data)
+        if select_plan:
+            parsed = select_plan(parsed, validate)
         validate(parsed)
-        return select_plan(parsed) if select_plan else parsed
+        return parsed
 
     def check(data: dict) -> None:
         parse(data)
@@ -520,7 +533,7 @@ async def plan_content(db: Session, llm: LLMService, privacy: PrivacyGateway, pr
     try:
         plan = await _ask(llm, model=model, prompt=PLAN_PROMPT, payload=payload, schema=SeoContentPlan,
                           role="seo_editor", bind=lambda data: bind_plan_classification(data, core),
-                          select_plan=lambda p: _select_distinct_topics(p, taken, titles),
+                          select_plan=lambda p, validate: _select_distinct_topics(p, taken, titles, validate),
                           validate=lambda p: validate_plan(
                               p, core, frozenset(taken), tuple(company["buyer_segments"]),
                               b2b_provider=("b2b" in str(company["industry"] or "").casefold()
