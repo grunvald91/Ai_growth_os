@@ -25,8 +25,8 @@ ORIGIN = "https://servgo.ru"
 SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
-def article_urls(db: Session, product_id: UUID) -> list[str]:
-    """Only URLs that THIS tenant currently publishes; no guessed company IDs."""
+def _published_articles(db: Session, product_id: UUID) -> list[dict]:
+    """Only own-site URLs this tenant currently publishes, with display titles."""
     business_id = db.scalar(select(StudioBusinessLink.servgo_business_id).where(
         StudioBusinessLink.product_id == product_id).limit(1))
     product_slug = db.scalar(select(Product.slug).where(Product.id == product_id))
@@ -34,22 +34,28 @@ def article_urls(db: Session, product_id: UUID) -> list[str]:
         return []
     prefix = (f"{ORIGIN}/business/{business_id}/blog/"
               if business_id is not None else f"{ORIGIN}/blog/")
-    refs = db.scalars(select(Publication.external_reference)
+    refs = db.execute(select(Publication.external_reference, Artifact.title)
         .join(Artifact, Artifact.id == Publication.artifact_id)
         .where(Publication.product_id == product_id,
                Artifact.product_id == product_id,
                Publication.status == "published",
                Publication.channel == "own_site",
                Artifact.kind == "article",
-               Artifact.status == ArtifactStatus.PUBLISHED)).all()
-    urls = set()
-    for ref in refs:
+               Artifact.status == ArtifactStatus.PUBLISHED)
+        .order_by(Publication.published_at.desc(), Artifact.id)).all()
+    articles = {}
+    for ref, title in refs:
         if not isinstance(ref, str) or not ref.startswith("/blog/"):
             continue
         slug = ref.removeprefix("/blog/")
         if SLUG.fullmatch(slug):
-            urls.add(prefix + slug)
-    return sorted(urls)
+            url = prefix + slug
+            articles.setdefault(url, {"url": url, "title": title})
+    return list(articles.values())
+
+
+def article_urls(db: Session, product_id: UUID) -> list[str]:
+    return sorted(row["url"] for row in _published_articles(db, product_id))
 
 
 def _empty(status: str, *, period_days: int) -> dict:
@@ -68,15 +74,33 @@ def _number(raw) -> float:
     return value
 
 
-def _rows_permitted(rows: list[dict], urls: list[str]) -> tuple[list[dict], float, float]:
+def _sum_observed(values: list[float]) -> float | None:
+    return sum(values) if values else None
+
+
+def _rows_permitted(rows: list[dict], urls: list[str], *,
+                    optional_metrics: bool = False) -> tuple[list[dict], float | None, float | None]:
     allowed = set(urls)
     found = []
+    seen = set()
     for raw in rows:
-        if not isinstance(raw, dict) or raw.get("url") not in allowed:
+        if not isinstance(raw, dict):
             continue
-        clicks, impressions = _number(raw.get("clicks")), _number(raw.get("impressions"))
-        found.append({"url": raw["url"], "clicks": clicks, "impressions": impressions})
-    return found, sum(row["clicks"] for row in found), sum(row["impressions"] for row in found)
+        url = raw.get("url")
+        if not isinstance(url, str) or url not in allowed:
+            continue
+        if url in seen:
+            raise ValueError("Duplicate search metric page")
+        seen.add(url)
+        row = {"url": url}
+        for field in ("clicks", "impressions"):
+            value = raw.get(field)
+            row[field] = None if value is None and optional_metrics else _number(value)
+        if any(row[field] is not None for field in ("clicks", "impressions")):
+            found.append(row)
+    return (found,
+            _sum_observed([row["clicks"] for row in found if row["clicks"] is not None]),
+            _sum_observed([row["impressions"] for row in found if row["impressions"] is not None]))
 
 
 async def google_metrics(urls: list[str], *, days: int, client: httpx.AsyncClient,
@@ -151,27 +175,34 @@ async def yandex_metrics(urls: list[str], *, days: int, client: httpx.AsyncClien
             raise ValueError("Invalid Yandex result")
         # Only metrics for URLs explicitly returned from our own public publications.
         observations = []
-        start = datetime.now(timezone.utc).date() - timedelta(days=period - 1)
+        end = datetime.now(timezone.utc).date()
+        start = end - timedelta(days=period - 1)
+        allowed = set(urls)
         for record in data["text_indicator_to_statistics"]:
             if not isinstance(record, dict):
                 continue
             indicator = record.get("text_indicator")
             if not isinstance(indicator, dict) or indicator.get("type") != "URL":
                 continue
-            row = {"url": indicator.get("value"), "clicks": 0.0, "impressions": 0.0}
+            url = indicator.get("value")
+            if not isinstance(url, str) or url not in allowed:
+                continue
+            observed = {"clicks": [], "impressions": []}
             for stat in record.get("statistics", []):
                 if not isinstance(stat, dict):
                     continue
                 date = stat.get("date", "")
-                if not isinstance(date, str) or not (start.isoformat() <= date[:10] <= datetime.now(timezone.utc).date().isoformat()):
+                if not isinstance(date, str) or not (start.isoformat() <= date[:10] <= end.isoformat()):
                     continue
                 if stat.get("field") == "CLICKS":
-                    row["clicks"] += _number(stat.get("value"))
+                    observed["clicks"].append(_number(stat.get("value")))
                 elif stat.get("field") == "IMPRESSIONS":
-                    row["impressions"] += _number(stat.get("value"))
-            observations.append(row)
-        pages, clicks, impressions = _rows_permitted(observations, urls)
-        return {"status": "connected", "period_days": period, "clicks": clicks,
+                    observed["impressions"].append(_number(stat.get("value")))
+            observations.append({"url": url, **{
+                key: _sum_observed(values) for key, values in observed.items()}})
+        pages, clicks, impressions = _rows_permitted(observations, urls, optional_metrics=True)
+        return {"status": "connected", "period_days": period,
+                "date_from": start.isoformat(), "date_to": end.isoformat(), "clicks": clicks,
                 "impressions": impressions, "pages": pages,
                 "coverage": "first_500_url_rows_14_day_limit"}
     except (httpx.HTTPError, ValueError, TypeError):
@@ -252,7 +283,8 @@ async def company_search_metrics(db: Session, product_id: UUID, *,
                                  env: dict | None = None) -> dict:
     if not 1 <= days <= 90:
         raise ValueError("days must be between 1 and 90")
-    urls = article_urls(db, product_id)
+    articles = _published_articles(db, product_id)
+    urls = [row["url"] for row in articles]
     if client is not None:
         google = await google_metrics(urls, days=days, client=client, env=env)
         yandex = await yandex_metrics(urls, days=days, client=client, env=env)
@@ -260,8 +292,19 @@ async def company_search_metrics(db: Session, product_id: UUID, *,
         async with httpx.AsyncClient(follow_redirects=False) as c:
             google = await google_metrics(urls, days=days, client=c, env=env)
             yandex = await yandex_metrics(urls, days=days, client=c, env=env)
+    providers = {"google_search_console": google, "yandex_webmaster": yandex}
+    for key, report in providers.items():
+        by_url = {row["url"]: row for row in report["pages"]}
+        for article in articles:
+            row = by_url.get(article["url"])
+            article[key] = {
+                "status": report["status"] if report["status"] != "connected"
+                else "reported" if row else "not_reported",
+                "clicks": row["clicks"] if row else None,
+                "impressions": row["impressions"] if row else None,
+            }
     return {"product_id": str(product_id), "published_url_count": len(urls),
-            "google_search_console": google, "yandex_webmaster": yandex,
+            "articles": articles, **providers,
             "indexnow_delivery": indexnow_delivery_metrics(db, product_id, env=env),
             "bing_ai_performance": {"status": "no_verified_api_integration",
                                     "citations": None},
