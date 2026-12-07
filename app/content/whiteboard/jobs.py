@@ -345,6 +345,28 @@ def prefers_vision_reserve(value, payload):
         for item in value.get('errors') or [] if isinstance(item, dict))
 
 
+def science_transport_failure(details):
+    """Retry only transport/rate failures, never a factual rejection."""
+    return (details.get('http_status') in TRANSIENT_STATUSES
+            or details.get('exception_type') in PROVIDER_EXCEPTIONS)
+
+
+def science_review_model(value, payload):
+    """Reuse the approved structured-text model as the fact-check reserve.
+
+    A legacy failure lacks a model field because it could only use regions.
+    Stay on the selected reserve during the same recovery; a different-stage
+    failure must not change the cause or the checkpoint identity.
+    """
+    primary, reserve = payload.models.regions, payload.models.storyboard
+    if primary == reserve:
+        return primary
+    for item in reversed(value.get('errors') or []):
+        if item.get('stage') == 'science_review' and science_transport_failure(item):
+            return reserve
+    return primary
+
+
 def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, now=None) -> bool:
     """Requeue a transient failure after a short fixed pause, inside the approved call limit.
 
@@ -352,6 +374,12 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
     already confirmed, completed stages are reused, and every automatic attempt
     is recorded as its own policy Approval row.
     """
+    if value.get('failed_stage') == 'science_review' and science_transport_failure(value.get('diagnostic') or {}):
+        # The primary already failed. One actual attempt on the reserve is
+        # useful; repeating the same request there (or with no reserve) is not.
+        primary, reserve = payload.models.regions, payload.models.storyboard
+        if primary == reserve or value['diagnostic'].get('model') == reserve:
+            return False
     if value.get('failed_stage') == 'visual_review' and payload.image_provider == 'claudehub':
         # Do not keep charging attempts for identical vision failures. Only a
         # transient/invalid primary response may continue once, on an approved reserve.
@@ -601,12 +629,15 @@ class CallLedger:
                            provider=provider_name,
                            model=(effective_image_model(value, payload) if model_stage == 'image' else
                                   speech_model if model_stage == 'speech' else
+                                  science_review_model(value, payload) if stage == 'science_review' else
                                   actual_vision_model(value, payload, stage) if stage in {'regions', 'visual_review'} else
                                   getattr(payload.models, model_stage)), status='running',
                            started_at=datetime.now(timezone.utc), input_references=[str(source.id)])
             db.add(run); db.flush()
             if 'attempts_started' in value:
                 value['attempts_started'] += 1  # Never decremented on HTTP 502.
+            if stage == 'science_review':
+                value['science_review_model'] = run.model
             value.update(calls=value['calls'] + 1, stage=stage, error=None,
                          last_call_started_at=datetime.now(timezone.utc).isoformat())
             state.content = json.dumps(value)

@@ -810,3 +810,73 @@ async def test_due_job_after_twenty_delayed_jobs_is_not_starved(environment):
         delayed_status, delayed_state = _state(factory, product_id, delayed_id)
         assert delayed_status == TaskStatus.QUEUED
         assert delayed_state['stage'] == 'retry_wait'
+
+
+@pytest.mark.asyncio
+async def test_fact_check_outage_switches_once_with_separate_ledger_entries(environment, monkeypatch):
+    from app.content.whiteboard import worker
+
+    factory, settings, product_id, _ = environment
+    with factory() as db:
+        task_id = queue_job(
+            db, WhiteboardRequest(product_id=product_id, topic='Почему шины накачивают азотом',
+                                  science_mode='scientific', voice='Kore'),
+            configured_models(settings), max_api_calls=27,
+        ).id
+    approve(environment, task_id)
+    chosen = []
+
+    class Reviewer:
+        async def review(self):
+            response = httpx.Response(502, request=httpx.Request('POST', 'https://provider.test/completions'))
+            response.raise_for_status()
+
+    class Pipeline:
+        storyboard = images = speech = regions = None
+        science_reviewer = Reviewer()
+
+        async def produce(self, *_args, **_kwargs):
+            await self.science_reviewer.review()
+
+    def fake_build(_settings, _payload, _store, *, critic_model, science_model):
+        chosen.append(science_model)
+        return Pipeline()
+
+    monkeypatch.setattr(worker, 'build_pipeline', fake_build)
+    assert await run_whiteboard_once(factory, settings, readiness=ready) == 1
+    with factory() as db:
+        task = owner_task(db, product_id, task_id)
+        _, state, _, payload = records(db, task)
+        value = json.loads(state.content)
+        assert task.status == TaskStatus.QUEUED
+        assert value['errors'][-1]['model'] == payload.models.regions
+        value['retry_at'] = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+        state.content = json.dumps(value)
+        db.commit()
+
+    assert await run_whiteboard_once(factory, settings, readiness=ready) == 1
+    with factory() as db:
+        task = owner_task(db, product_id, task_id)
+        _, state, _, payload = records(db, task)
+        value = json.loads(state.content)
+        assert task.status == TaskStatus.FAILED
+        assert value['errors'][-1]['model'] == payload.models.storyboard
+        assert value['errors'][-1]['auto_resume'] is None
+        assert chosen == [payload.models.regions, payload.models.storyboard]
+        runs = list(db.scalars(select(AgentRun).where(AgentRun.task_id == task_id).order_by(AgentRun.started_at)))
+        assert [run.model for run in runs] == chosen
+        assert [run.agent_name for run in runs] == ['whiteboard_science_review'] * 2
+        assert value['attempts_started'] == 2  # A gateway 502 does not prove no billing.
+    assert await run_whiteboard_once(factory, settings, readiness=ready) == 0
+
+
+def test_legacy_fact_check_gateway_failure_uses_reserve_but_factual_block_does_not(environment):
+    from types import SimpleNamespace
+    from app.content.whiteboard.jobs import science_review_model
+
+    models = configured_models(environment[1])
+    payload = SimpleNamespace(models=models)
+    assert models.regions != models.storyboard
+    assert science_review_model({'errors': [{'stage': 'image', 'http_status': 502}]}, payload) == models.regions
+    assert science_review_model({'errors': [{'stage': 'science_review', 'code': 'science_unsupported'}]}, payload) == models.regions
+    assert science_review_model({'errors': [{'stage': 'science_review', 'http_status': 504}]}, payload) == models.storyboard
