@@ -128,9 +128,10 @@ jobs:
           sources=ScienceSources.model_validate_json(cached('science-sources')).sources
           story= root/'storyboard.data'
           for i,path in enumerate(sorted(root.glob('storyboard-response-*.json'),key=lambda f:f.stat().st_mtime,reverse=True)[:8],1):
-              if path.stat().st_mtime <= story.stat().st_mtime: continue
+              print('candidate',i,'after_storyboard',path.stat().st_mtime > story.stat().st_mtime)
               try:
                   sample=json.loads(read(path.name,120000))
+                  print('record_http',sample['http_status'])
                   if sample['http_status'] != 200: continue
                   envelope=json.loads(sample['body'])
                   raw=envelope['choices'][0]['message']['content']
@@ -140,7 +141,12 @@ jobs:
                   actual=Counter(" ".join(f.claim.split()) for f in result.findings)
                   print('record',i,'parsed',True,'verdict_counts',Counter(f.verdict for f in result.findings),'audit',result.status,'gate_passed',evidence_supported(result,payload.request,script),'count_script',sum(expected.values()),'count_review',sum(actual.values()),'count_exact',sum((expected & actual).values()))
               except ValidationError as ex:
-                  print('validation_categories',Counter(e['type'] for e in ex.errors(include_input=False)))
+                  allow={'findings','status','summary','claim','verdict','explanation','reference_id','evidence_quote'}
+                  for e in ex.errors():
+                      field=next((str(a) for a in reversed(e['loc']) if a in allow),'root')
+                      label=e.get('input')
+                      known={'supported','unsupported','confirmed','contradicted','unverified','not_factual','blocked','passed','pass','approved','verified','needs_revision','fail','failed','mixed','partial','partially_supported','true','false','ok','not_applicable','not_a_fact','not_applicable','factual','rejected'}
+                      print('validation_field',field,'category',e['type'],'known_label',label.lower() if isinstance(label,str) and label.lower() in known else 'not_in_known_set')
               except (ValueError, KeyError, TypeError, IndexError):
                   print('record_unreadable')
           PY
