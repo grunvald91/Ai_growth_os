@@ -54,6 +54,7 @@ jobs:
           j=UUID('59a1fb37-ba6b-43c6-9b28-21f6c0d4131d')
           assert get_settings().release_sha == 'ffef22220f16ebd221651dce4140040a732a6b0f'
           with SessionLocal() as db:
+              db.autoflush=True  # The draft helper immediately reads the replacement rows it adds.
               task=owner_task(db,p,j)
               source, state, approval, payload=records(db,task)
               assert payload.max_api_calls == 27 and payload.image_recovery and not payload.visual_review
