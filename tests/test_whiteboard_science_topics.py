@@ -604,3 +604,46 @@ async def test_new_unchecked_science_skips_all_science_calls_and_renders(tmp_pat
 def test_missing_evidence_retry_waits_five_minutes():
     from app.content.whiteboard.jobs import resume_delay
     assert resume_delay("science_sources_missing", {}) == 300
+
+
+def test_fact_review_accepts_fenced_json_but_does_not_invent_claims_or_evidence():
+    import json
+    from pydantic import ValidationError
+    from app.content.whiteboard.science import parse_fact_review
+
+    payload = {'status': 'blocked', 'summary': 'A substantive review summary.',
+               'findings': [{'claim': 'The complete narrated claim.', 'verdict': 'unverified',
+                             'explanation': 'The evidence does not establish this claim.',
+                             'reference_id': None, 'evidence_quote': None}]}
+    fenced = '```json\n' + json.dumps(payload) + '\n```'
+    assert parse_fact_review(fenced).findings[0].verdict == 'unverified'
+    with pytest.raises(ValidationError):
+        parse_fact_review(fenced + ' unexpected trailing text')
+    payload['findings'][0].pop('claim')
+    with pytest.raises(ValidationError):
+        parse_fact_review(json.dumps(payload))
+
+
+def test_unparseable_science_result_never_repeats_a_paid_call():
+    from app.content.whiteboard.jobs import schedule_auto_resume
+
+    state = {'failed_stage': 'science_review', 'diagnostic': {'exception_type': 'ValidationError'}}
+    assert not schedule_auto_resume(None, None, None, state, None, 'generation_failed', attempts=12)
+
+
+def test_fact_review_normalizes_observed_shape_without_inventing_a_source():
+    import json
+    from pydantic import ValidationError
+    from app.content.whiteboard.science import parse_fact_review
+
+    data = {'status': 'blocked', 'summary': 'A lengthy review summary. ' * 60, 'foreign': 'drop',
+            'verified_source_ids': ['made-up'],
+            'findings': [{'claim': 'The complete narrated claim.', 'verdict': 'unverified',
+                          'rationale': 'The supplied source does not establish this.', 'confidence': .8}]}
+    review = parse_fact_review('```json\n' + json.dumps(data) + '\n```')
+    assert review.findings[0].explanation == data['findings'][0]['rationale']
+    assert review.findings[0].reference_id is None and review.findings[0].evidence_quote is None
+    assert review.verified_source_ids == [] and len(review.summary) <= 800
+    data['status'] = 'supported'
+    with pytest.raises(ValidationError):
+        parse_fact_review(json.dumps(data))

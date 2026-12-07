@@ -371,6 +371,61 @@ def science_response_schema() -> dict:
     }
 
 
+def parse_fact_review(raw: str) -> FactReview:
+    """Normalize presentation only; never supply missing claims or evidence."""
+    envelope = re.fullmatch(r"\s*```(?:json)?[ \t]*\r?\n(.*?)\r?\n[ \t]*```\s*", raw,
+                            flags=re.IGNORECASE | re.DOTALL)
+    candidate = envelope.group(1) if envelope else raw
+    try:
+        data = json.loads(candidate)
+    except ValueError:
+        # Keep the existing, safely summarized parser exception category.
+        return FactReview.model_validate_json(candidate)
+    if not isinstance(data, dict):
+        return FactReview.model_validate(data)
+    result = {k: data[k] for k in ("status", "findings", "summary") if k in data}
+    summary = result.get("summary")
+    if isinstance(summary, str) and len(summary) > 800:
+        result["summary"] = summary[:799].rstrip() + "…"
+    if isinstance(result.get("findings"), list):
+        findings = []
+        for item in result["findings"]:
+            if not isinstance(item, dict):
+                findings.append(item)
+                continue
+            finding = {k: item[k] for k in (
+                "claim", "verdict", "explanation", "reference_id", "evidence_quote") if k in item}
+            if "explanation" not in finding:
+                # The explanation is an audit annotation, not evidence. Make
+                # its absence explicit without inventing the model's rationale.
+                alternative = next((item[k].strip() for k in ("reason", "rationale")
+                                    if isinstance(item.get(k), str) and len(item[k].strip()) >= 12), None)
+                finding["explanation"] = (alternative or "Модель не предоставила пояснение.")[:600]
+            findings.append(finding)
+        result["findings"] = findings
+    return FactReview.model_validate(result)
+
+
+def assess_fact_review(raw: str, sources: list[dict[str, str]], request: WhiteboardRequest) -> FactReview:
+    assessment = parse_fact_review(raw)
+    # Require that any quoted evidence is actually present in the published
+    # excerpt rather than fabricated; the model's semantic verdict remains advisory.
+    source_text = {item["id"]: " ".join(item["claim"].split()).casefold()
+                   for item in sources}
+    for finding in assessment.findings:
+        if finding.verdict != "supported":
+            continue
+        quote = " ".join((finding.evidence_quote or "").split()).casefold()
+        if not quote or quote not in source_text.get(finding.reference_id, ""):
+            assessment = assessment.model_copy(update={"status": "blocked"})
+            break
+    return assessment.model_copy(update={
+        "verified_source_ids": [item["id"] for item in sources],
+        "source_links": [{"id":item["id"], "url":item["url"]} for item in sources],
+        "evidence_request_digest": _evidence_digest(request),
+    })
+
+
 class FactReviewer:
     def __init__(self, service, model: str):
         self.service, self.model = service, model
@@ -424,20 +479,4 @@ class FactReviewer:
             messages=[LLMMessage(role="user", content=json.dumps(data, ensure_ascii=False))],
             max_tokens=3800, response_schema=science_response_schema(),
         ))
-        assessment = FactReview.model_validate_json(response.content)
-        # Require that any quoted evidence is actually present in the published
-        # excerpt rather than fabricated; the model's semantic verdict remains advisory.
-        source_text = {item["id"]: " ".join(item["claim"].split()).casefold()
-                       for item in sources}
-        for finding in assessment.findings:
-            if finding.verdict != "supported":
-                continue
-            quote = " ".join((finding.evidence_quote or "").split()).casefold()
-            if not quote or quote not in source_text.get(finding.reference_id, ""):
-                assessment = assessment.model_copy(update={"status": "blocked"})
-                break
-        return assessment.model_copy(update={
-            "verified_source_ids": [item["id"] for item in sources],
-            "source_links": [{"id":item["id"], "url":item["url"]} for item in sources],
-            "evidence_request_digest": _evidence_digest(request),
-        })
+        return assess_fact_review(response.content, sources, request)

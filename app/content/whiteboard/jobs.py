@@ -374,6 +374,10 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
     already confirmed, completed stages are reused, and every automatic attempt
     is recorded as its own policy Approval row.
     """
+    if (value.get('failed_stage') == 'science_review'
+            and (value.get('diagnostic') or {}).get('exception_type') == 'ValidationError'):
+        # Another identical paid request cannot repair the response parser.
+        return False
     if value.get('failed_stage') == 'science_review' and science_transport_failure(value.get('diagnostic') or {}):
         # The primary already failed. One actual attempt on the reserve is
         # useful; repeating the same request there (or with no reserve) is not.
