@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from app.models.domain import AgentRun, Approval, Artifact, ArtifactStatus, Product, Task, TaskStatus
 from app.privacy import PrivacyGateway
 from .contracts import Contract, WhiteboardRequest
+from .provider_trace import attempts as provider_attempts
 from .science import requires_science_review
 from .runtime import TRANSIENT_STATUSES, ReadinessError, WhiteboardModels, regions_on_claudehub, CLAUDEHUB_IMAGE_MODELS, FISH_SPEECH_MODEL, speech_on_fish
 from .runtime import CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE, ProviderRequestNotSent
@@ -674,7 +675,7 @@ class CallLedger:
             db.commit()
             return run.id
 
-    def finish(self, run_id, *, error=None, not_sent=False, outage_status=None):
+    def finish(self, run_id, *, error=None, not_sent=False, outage_status=None, trace=()):
         with self.session_factory() as db:
             task = owner_task(db, self.product_id, self.task_id, lock=True)
             run = db.scalar(select(AgentRun).where(AgentRun.id == run_id,
@@ -712,6 +713,8 @@ class CallLedger:
                         value['provider_outage_attempts'] = count + 1
                         state.content = json.dumps(value)
                         error = f'provider_outage_billing_unknown:{outage_status}'
+            if trace:
+                run.output_references = [*(run.output_references or []), *trace]
             run.status = 'failed' if error else 'completed'
             run.error = error
             run.finished_at = datetime.now(timezone.utc)
@@ -734,6 +737,8 @@ class GuardedStage:
                 run_id = self.ledger.begin(self.stage, minimum_remaining=kwargs.pop('_minimum_remaining'))
             else:
                 run_id = self.ledger.begin(self.stage)
+            trace = []
+            scope = provider_attempts.set(trace)
             try:
                 result = await method(*args, **kwargs)
             except BaseException as exc:
@@ -741,8 +746,10 @@ class GuardedStage:
                 not_sent = isinstance(exc, ProviderRequestNotSent)
                 self.ledger.finish(run_id, error=('provider_request_not_sent' if not_sent
                                                  else f'provider_call_failed_billing_unknown:{type(exc).__name__}'),
-                                   not_sent=not_sent, outage_status=pilot_outage_status(exc))
+                                   not_sent=not_sent, outage_status=pilot_outage_status(exc), trace=trace)
                 raise
-            self.ledger.finish(run_id)
+            finally:
+                provider_attempts.reset(scope)
+            self.ledger.finish(run_id, trace=trace)
             return result
         return guarded

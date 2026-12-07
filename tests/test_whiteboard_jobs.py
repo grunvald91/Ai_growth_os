@@ -887,6 +887,8 @@ def test_legacy_fact_check_gateway_failure_uses_reserve_but_factual_block_does_n
 async def test_gateway_outages_do_not_use_servgo_generation_pool(environment, slug):
     from app.content.whiteboard.jobs import GuardedStage, budgeted_attempts, outage_attempts, started_attempts
 
+    from app.content.whiteboard.provider_trace import traced_post
+
     factory, _, product_id, _ = environment
     task_id = new_job(environment)
     approve(environment, task_id)
@@ -902,9 +904,11 @@ async def test_gateway_outages_do_not_use_servgo_generation_pool(environment, sl
 
     class Provider:
         async def generate(self, code):
-            if code is not None:
-                httpx.Response(code, request=httpx.Request(
-                    'POST', 'https://provider.test/v1/images')).raise_for_status()
+            transport = httpx.MockTransport(lambda request: httpx.Response(
+                code, headers={'x-request-id': f'req-{code}-test'}))
+            async with httpx.AsyncClient(base_url='https://provider.test', transport=transport) as client:
+                response = await traced_post(client, '/v1/images')
+                response.raise_for_status()
 
     guarded = GuardedStage(Provider(), 'image', ledger)
     for code in (502, 503, 504):
@@ -919,6 +923,9 @@ async def test_gateway_outages_do_not_use_servgo_generation_pool(environment, sl
         assert started_attempts(value) == 14
         assert outage_attempts(value) == (3 if slug == 'servgo' else 0)
         assert budgeted_attempts(value) == (11 if slug == 'servgo' else 14)
+        trace = failure.output_references[0]
+        assert trace['kind'] == 'whiteboard_provider_attempt'
+        assert trace['response_ids'] == {'x-request-id': f"req-{trace['http_status']}-test"}
         failed_id = failure.id
     ledger.finish(failed_id, error='duplicate', outage_status=502)
     if slug != 'servgo':

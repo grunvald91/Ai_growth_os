@@ -6,6 +6,8 @@ from urllib.parse import quote
 
 import httpx
 
+from .provider_trace import traced_post
+
 from .runtime import ReadinessError, TRANSIENT_STATUSES
 
 MODEL = 'simba-3.5'
@@ -62,7 +64,7 @@ class SpeechifySpeechProvider:
 
         async def request(connection):
             try:
-                response = await connection.post('audio/speech', json=payload, headers={
+                response = await traced_post(connection, 'audio/speech', json=payload, headers={
                     'Authorization': 'Bearer ' + self.api_key, 'Speechify-Version': '2026-09-21'})
             except (httpx.ConnectError, httpx.ConnectTimeout):
                 raise ReadinessError('speechify_unavailable') from None
