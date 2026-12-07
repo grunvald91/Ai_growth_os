@@ -241,9 +241,13 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                     await prime_visual_repair(session_factory, job_settings, product_id, payload, store)
                 except (CheckpointError, ValueError):
                     raise ReadinessError('repair_source_invalid') from None
-            pipeline = (factory(job_settings, execution_payload, store) if factory else
-                        build_pipeline(job_settings, execution_payload, store, critic_model=critic_model,
-                                       science_model=science_review_model(value, payload)))
+            if factory:
+                pipeline = factory(job_settings, execution_payload, store)
+            else:
+                models = {'critic_model': critic_model}
+                if requires_science_review(payload.request):
+                    models['science_model'] = science_review_model(value, payload)
+                pipeline = build_pipeline(job_settings, execution_payload, store, **models)
             pipeline.cached_audio_only = payload.visual_repair_from is not None
             def progress(update):
                 with session_factory() as db:
