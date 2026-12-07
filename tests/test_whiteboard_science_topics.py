@@ -657,3 +657,20 @@ def test_incognito_sources_use_vendor_docs_without_allowing_arbitrary_vendor_url
     assert [row['id'] for row in science.reference_anchors(request)] == ['CHROME_INCOGNITO_DOC', 'FIREFOX_PRIVATE_DOC']
     assert not science.reference_anchors(WhiteboardRequest(product_id=uuid4(), topic='Инкогнито как псевдоним художника'))
     assert not science._source_url_allowed('https://support.google.com/chrome/arbitrary-user-path')
+
+
+def test_fact_review_positive_status_alias_does_not_weaken_evidence_gate():
+    from pydantic import ValidationError
+    from app.content.whiteboard.science import assess_fact_review, parse_fact_review
+
+    data = {'status': 'ok', 'summary': 'A completed independent review.',
+            'findings': [{'claim': 'The complete narrated claim.', 'verdict': 'supported',
+                          'reference_id': 'SRC', 'evidence_quote': 'wrong quote',
+                          'explanation': 'The source discusses this claim.'}]}
+    request = WhiteboardRequest(product_id=uuid4(), topic='Проверка формата рецензии')
+    sources = [{'id': 'SRC', 'url': 'https://example.test', 'claim': 'Different evidence text'}]
+    assert parse_fact_review(json.dumps(data)).status == 'supported'
+    assert assess_fact_review(json.dumps(data), sources, request).status == 'blocked'
+    data['findings'][0]['verdict'] = 'unverified'
+    with pytest.raises(ValidationError):
+        parse_fact_review(json.dumps(data))

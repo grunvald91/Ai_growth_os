@@ -411,6 +411,11 @@ def parse_fact_review(raw: str) -> FactReview:
     if not isinstance(data, dict):
         return FactReview.model_validate(data)
     result = {k: data[k] for k in ("status", "findings", "summary") if k in data}
+    # Some JSON-capable providers return "ok" for a completed affirmative
+    # review. The strict model and evidence gate still require every explicit
+    # verdict, narrated claim, source ID and exact supporting quote.
+    if result.get("status") == "ok":
+        result["status"] = "supported"
     summary = result.get("summary")
     if isinstance(summary, str) and len(summary) > 800:
         result["summary"] = summary[:799].rstrip() + "…"
