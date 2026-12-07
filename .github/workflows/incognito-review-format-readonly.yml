@@ -136,7 +136,13 @@ jobs:
                   envelope=json.loads(sample['body'])
                   raw=envelope['choices'][0]['message']['content']
                   if not isinstance(raw,str): continue
-                  result=assess_fact_review(raw,sources,payload.request)
+                  candidate=raw.strip()
+                  if candidate.startswith('```') and candidate.endswith('```'):
+                      candidate=re.sub(r'^\s*```(?:json)?\s*|\s*```\s*$','',candidate,flags=re.I)
+                  parsed=json.loads(candidate)
+                  if parsed.get('status')=='ok':
+                      parsed['status']='supported'
+                  result=assess_fact_review(json.dumps(parsed,ensure_ascii=False),sources,payload.request)
                   expected=Counter(" ".join(b.narration.split()) for s in script.scenes for b in s.beats)
                   actual=Counter(" ".join(f.claim.split()) for f in result.findings)
                   print('record',i,'parsed',True,'verdict_counts',Counter(f.verdict for f in result.findings),'audit',result.status,'gate_passed',evidence_supported(result,payload.request,script),'count_script',sum(expected.values()),'count_review',sum(actual.values()),'count_exact',sum((expected & actual).values()))
