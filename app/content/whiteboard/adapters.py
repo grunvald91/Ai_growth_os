@@ -16,6 +16,8 @@ from typing import Any
 
 import httpx
 
+from .provider_trace import traced_post
+
 from app.content.whiteboard.contracts import (
     DEFAULT_CALL_TO_ACTION, DEFAULT_CALL_TO_ACTION_VISUAL, WhiteboardBeat,
     WhiteboardRegionPlan, WhiteboardRequest, WhiteboardScene, WhiteboardStoryboard,
@@ -198,7 +200,7 @@ class OpenRouterBase:
     async def post(self, endpoint: str, payload: dict[str, Any]) -> httpx.Response:
         headers = {"Authorization": f"Bearer {self.key}"}
         if self.client is not None:
-            response = await self.client.post(endpoint, json=payload, headers=headers)
+            response = await traced_post(self.client, endpoint, json=payload, headers=headers)
         else:
             async with httpx.AsyncClient(
                 base_url="https://openrouter.ai/api/v1/",
@@ -206,7 +208,7 @@ class OpenRouterBase:
                 timeout=httpx.Timeout(600.0, connect=15.0),
                 proxy=self.proxy_url, trust_env=False, follow_redirects=False,
             ) as client:
-                response = await client.post(endpoint, json=payload, headers=headers)
+                response = await traced_post(client, endpoint, json=payload, headers=headers)
         response.raise_for_status()
         return response
 
@@ -331,7 +333,7 @@ class ClaudeHubGeminiImageProvider(OpenRouterImageProvider):
 
         async def send(client):
             try:
-                return await client.post('images/generations', json=body, headers=headers)
+                return await traced_post(client, 'images/generations', json=body, headers=headers)
             except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
                 # One direct POST, with no redirects or upstream retries. A read or
                 # write failure is intentionally excluded: the model might have run.
@@ -394,12 +396,12 @@ class ClaudeHubChat(OpenRouterBase):
             raise ValueError('Only chat completions are used for image understanding')
         headers = {'Authorization': 'Bearer ' + self.key}
         if self.client is not None:
-            response = await self.client.post(endpoint, json=payload, headers=headers)
+            response = await traced_post(self.client, endpoint, json=payload, headers=headers)
         else:
             # A slow answer may already be billed; do not abort it early.
             async with httpx.AsyncClient(base_url=self.base_url, timeout=httpx.Timeout(600.0, connect=15.0),
                                          trust_env=False, follow_redirects=False) as client:
-                response = await client.post(endpoint, json=payload, headers=headers)
+                response = await traced_post(client, endpoint, json=payload, headers=headers)
         response.raise_for_status()
         return response
 
@@ -426,7 +428,7 @@ class FishSpeechProvider:
                    'model': 's2.1-pro-free'}
         async def request(connection):
             try:
-                response = await connection.post('v1/tts', json=payload, headers=headers)
+                response = await traced_post(connection, 'v1/tts', json=payload, headers=headers)
             except httpx.HTTPError:
                 # Avoid leaking request headers through diagnostics.
                 from .runtime import ReadinessError
