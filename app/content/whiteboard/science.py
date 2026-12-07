@@ -37,7 +37,34 @@ def requires_science_review(request: WhiteboardRequest) -> bool:
     )
 
 
+def incognito_reference_anchors(request: WhiteboardRequest) -> list[dict[str, str]]:
+    # Browser behavior is documented by its vendor, not the closest-ranked
+    # paper mentioning the word “private.” Restrict to the confirmed subject.
+    topic = request.topic.casefold()
+    if not (re.search(r"инкогнито|\bincognito\b", topic)
+            and re.search(r"браузер|режим|хром|chrome|browser|mode", topic)):
+        return []
+    return [
+        {"id": "CHROME_INCOGNITO_DOC", "url": "https://support.google.com/chrome/answer/95464",
+         "claim": "Chrome Incognito opens a separate browsing session. Chrome keeps cookies and site data "
+                  "temporarily for navigation. Closing every Incognito window ends the session and removes "
+                  "its temporary site data; visited pages are not retained in local browsing history. "
+                  "Saved bookmarks, reading list entries and downloaded files remain. Chrome does not "
+                  "automatically sign the user into websites; signing in can still identify the user. "
+                  "Websites, employers, schools and internet service providers may still observe activity. "
+                  "Incognito is local privacy, not anonymity."},
+        {"id": "FIREFOX_PRIVATE_DOC", "url": "https://support.mozilla.org/en-US/kb/common-myths-about-private-browsing",
+         "claim": "Firefox Private Windows limit records retained by the browser. Downloaded files remain on "
+                  "the computer. Sites, search engines, network providers and employers may still see "
+                  "activity. Sites can use browser and device characteristics to recognize visitors "
+                  "even when cookies are cleared."},
+    ]
+
+
 def reference_anchors(request: WhiteboardRequest) -> list[dict[str, str]]:
+    browser_anchors = incognito_reference_anchors(request)
+    if browser_anchors:
+        return browser_anchors
     topic = (request.topic + " " + request.source_script[:500]).casefold()
     if ("масс" in topic or "тяжел" in topic) and any(
         x in topic for x in ("горяч", "нагрет", "холод", "теплот", "энерги")
@@ -445,7 +472,16 @@ class FactReviewer:
             checkpoints.reset_empty_science_sources()
         result = (await checkpoints.json_stage("science-sources", gather, ScienceSources)
                   if checkpoints is not None else await gather())
+        # Supplement legacy checkpoints with exact-topic, vendor-verified
+        # material. Nothing supplied by the model is promoted to a source.
+        browser_anchors = incognito_reference_anchors(request)
         self._sources = result.sources
+        if browser_anchors:
+            browser_ids = {row["id"] for row in browser_anchors}
+            browser_urls = {row["url"] for row in browser_anchors}
+            self._sources = (browser_anchors + [
+                row for row in result.sources if row["id"] not in browser_ids and row["url"] not in browser_urls
+            ])[:5]
         if not self._sources:
             raise ReadinessError("science_sources_missing")
 

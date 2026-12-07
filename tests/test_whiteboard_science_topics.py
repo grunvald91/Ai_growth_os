@@ -647,3 +647,13 @@ def test_fact_review_normalizes_observed_shape_without_inventing_a_source():
     data['status'] = 'supported'
     with pytest.raises(ValidationError):
         parse_fact_review(json.dumps(data))
+
+
+def test_incognito_sources_use_vendor_docs_without_allowing_arbitrary_vendor_urls():
+    from app.content.whiteboard import science
+    from app.content.whiteboard.contracts import WhiteboardRequest
+
+    request = WhiteboardRequest(topic='Что на самом деле скрывает режим «Инкогнито» в браузере?')
+    assert [row['id'] for row in science.reference_anchors(request)] == ['CHROME_INCOGNITO_DOC', 'FIREFOX_PRIVATE_DOC']
+    assert not science.reference_anchors(WhiteboardRequest(topic='Инкогнито как псевдоним художника'))
+    assert not science._source_url_allowed('https://support.google.com/chrome/arbitrary-user-path')
