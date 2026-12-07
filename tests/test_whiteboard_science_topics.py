@@ -653,7 +653,7 @@ def test_incognito_sources_use_vendor_docs_without_allowing_arbitrary_vendor_url
     from app.content.whiteboard import science
     from app.content.whiteboard.contracts import WhiteboardRequest
 
-    request = WhiteboardRequest(topic='Что на самом деле скрывает режим «Инкогнито» в браузере?')
+    request = WhiteboardRequest(product_id=uuid4(), topic='Что на самом деле скрывает режим «Инкогнито» в браузере?')
     assert [row['id'] for row in science.reference_anchors(request)] == ['CHROME_INCOGNITO_DOC', 'FIREFOX_PRIVATE_DOC']
-    assert not science.reference_anchors(WhiteboardRequest(topic='Инкогнито как псевдоним художника'))
+    assert not science.reference_anchors(WhiteboardRequest(product_id=uuid4(), topic='Инкогнито как псевдоним художника'))
     assert not science._source_url_allowed('https://support.google.com/chrome/arbitrary-user-path')
