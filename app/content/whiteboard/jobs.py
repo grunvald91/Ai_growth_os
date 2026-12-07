@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import UUID
 from typing import Literal
 
+import httpx
 from sqlalchemy import func, select
 
 from app.models.domain import AgentRun, Approval, Artifact, ArtifactStatus, Product, Task, TaskStatus
@@ -25,6 +26,11 @@ ACTION = 'paid_whiteboard_video_generation'
 # The most API calls one video job may be approved for (the one-minute video needs more).
 MAX_API_CALLS = 60
 TOP_UP_TOTAL = 25  # Maximum additional owner-authorized calls for a job.
+# Owner-authorized pilot for the ServGo workspace only. A 5xx gateway
+# outcome can still be billed: allow a small separate bounded pool.
+OUTAGE_PILOT_SLUG = 'servgo'
+OUTAGE_HTTP_STATUSES = frozenset({502, 503, 504})
+OUTAGE_ATTEMPT_LIMIT = 12
 
 
 def required_calls(request: WhiteboardRequest, *, visual_review: bool = False) -> int:
@@ -272,9 +278,22 @@ def not_sent_attempts(value) -> int:
     return count if type(count) is int and type(recorded) is int and 0 <= count <= recorded else 0
 
 
+def outage_attempts(value) -> int:
+    count = value.get('provider_outage_attempts', 0)
+    recorded = value.get('attempts_started')
+    return count if (type(count) is int and type(recorded) is int
+                     and 0 <= count <= min(OUTAGE_ATTEMPT_LIMIT, recorded - not_sent_attempts(value))) else 0
+
+
 def budgeted_attempts(value) -> int:
-    """Reserve unknown outcomes; release only direct image POSTs known not to have left us."""
-    return started_attempts(value) - not_sent_attempts(value)
+    """Generation pool; technical outages in the pilot have a separate, bounded pool."""
+    return started_attempts(value) - not_sent_attempts(value) - outage_attempts(value)
+
+
+def pilot_outage_status(exc) -> int | None:
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in OUTAGE_HTTP_STATUSES:
+        return exc.response.status_code
+    return None
 
 
 def can_resume(task_status, value, payload) -> bool:
@@ -415,7 +434,14 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
     # attempt, so a prolonged outage must not require an operator to click Resume.
     provider_wait = (value.get('failed_stage') == 'preflight'
                      and code in {'openrouter_unavailable', 'claudehub_unavailable', 'fish_unavailable', 'speechify_unavailable'})
-    if (code not in RESUMABLE_ERRORS or (used >= limit and not provider_wait)
+    pilot_gateway_failure = ((value.get('diagnostic') or {}).get('http_status') in OUTAGE_HTTP_STATUSES
+                             and outage_attempts(value) > 0)
+    if pilot_gateway_failure and outage_attempts(value) >= OUTAGE_ATTEMPT_LIMIT:
+        # Never roll a prolonged outage over into the normal reserve by
+        # automatically scheduling another ambiguous billable request.
+        return False
+    pilot_wait = pilot_gateway_failure
+    if (code not in RESUMABLE_ERRORS or (used >= limit and not (provider_wait or pilot_wait))
             or (payload.visual_repair_from is not None and not payload.repair_regenerate_images)
             or not (budgeted_attempts(value) < call_limit(value, payload) or provider_wait
                     or value.get('failed_stage') == 'rendering')):
@@ -648,7 +674,7 @@ class CallLedger:
             db.commit()
             return run.id
 
-    def finish(self, run_id, *, error=None, not_sent=False):
+    def finish(self, run_id, *, error=None, not_sent=False, outage_status=None):
         with self.session_factory() as db:
             task = owner_task(db, self.product_id, self.task_id, lock=True)
             run = db.scalar(select(AgentRun).where(AgentRun.id == run_id,
@@ -669,6 +695,23 @@ class CallLedger:
                     if image_recovery_enabled(payload) and run.model == payload.models.image:
                         value.pop('image_outage_since', None)
                     state.content = json.dumps(value)
+            if error and not not_sent and outage_status in OUTAGE_HTTP_STATUSES:
+                # The locked run is finalized once. Do not double-credit the
+                # legacy, explicitly approved extended image recovery pool.
+                product = db.get(Product, task.product_id)
+                if product is not None and product.slug == OUTAGE_PILOT_SLUG:
+                    _, state, _, payload = records(db, task, lock=True)
+                    value = json.loads(state.content)
+                    expanded_image = (run.agent_name in {'whiteboard_image', 'whiteboard_image_revision'}
+                                      and image_recovery_enabled(payload))
+                    recorded = value.get('attempts_started')
+                    count = outage_attempts(value)
+                    if (not expanded_image and value.get('owner_chat_paid_attempt_cap') is None
+                            and type(recorded) is int
+                            and count < min(OUTAGE_ATTEMPT_LIMIT, recorded - not_sent_attempts(value))):
+                        value['provider_outage_attempts'] = count + 1
+                        state.content = json.dumps(value)
+                        error = f'provider_outage_billing_unknown:{outage_status}'
             run.status = 'failed' if error else 'completed'
             run.error = error
             run.finished_at = datetime.now(timezone.utc)
@@ -698,7 +741,7 @@ class GuardedStage:
                 not_sent = isinstance(exc, ProviderRequestNotSent)
                 self.ledger.finish(run_id, error=('provider_request_not_sent' if not_sent
                                                  else f'provider_call_failed_billing_unknown:{type(exc).__name__}'),
-                                   not_sent=not_sent)
+                                   not_sent=not_sent, outage_status=pilot_outage_status(exc))
                 raise
             self.ledger.finish(run_id)
             return result
