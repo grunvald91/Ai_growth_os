@@ -880,3 +880,127 @@ def test_legacy_fact_check_gateway_failure_uses_reserve_but_factual_block_does_n
     assert science_review_model({'errors': [{'stage': 'image', 'http_status': 502}]}, payload) == models.regions
     assert science_review_model({'errors': [{'stage': 'science_review', 'code': 'science_unsupported'}]}, payload) == models.regions
     assert science_review_model({'errors': [{'stage': 'science_review', 'http_status': 504}]}, payload) == models.storyboard
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('slug', ['servgo', 'another-company'])
+async def test_gateway_outages_do_not_use_servgo_generation_pool(environment, slug):
+    from app.content.whiteboard.jobs import GuardedStage, budgeted_attempts, outage_attempts, started_attempts
+
+    factory, _, product_id, _ = environment
+    task_id = new_job(environment)
+    approve(environment, task_id)
+    with factory() as db:
+        db.get(Product, product_id).slug = slug
+        owner_task(db, product_id, task_id).status = TaskStatus.RUNNING
+        db.commit()
+
+    ledger = CallLedger(factory, product_id, task_id)
+    baseline = 11
+    for _ in range(baseline):
+        ledger.finish(ledger.begin('storyboard'))
+
+    class Provider:
+        async def generate(self, code):
+            if code is not None:
+                httpx.Response(code, request=httpx.Request(
+                    'POST', 'https://provider.test/v1/images')).raise_for_status()
+
+    guarded = GuardedStage(Provider(), 'image', ledger)
+    for code in (502, 503, 504):
+        with pytest.raises(httpx.HTTPStatusError):
+            await guarded.generate(code)
+
+    with factory() as db:
+        task = owner_task(db, product_id, task_id)
+        value = json.loads(records(db, task)[1].content)
+        failure = db.scalar(select(AgentRun).where(AgentRun.task_id == task_id,
+                                                  AgentRun.status == 'failed').limit(1))
+        assert started_attempts(value) == 14
+        assert outage_attempts(value) == (3 if slug == 'servgo' else 0)
+        assert budgeted_attempts(value) == (11 if slug == 'servgo' else 14)
+        failed_id = failure.id
+    ledger.finish(failed_id, error='duplicate', outage_status=502)
+    if slug != 'servgo':
+        with pytest.raises(ReadinessError, match='call_limit'):
+            ledger.begin('speech')
+        return
+    for _ in range(3):
+        ledger.finish(ledger.begin('speech'))
+    with pytest.raises(ReadinessError, match='call_limit'):
+        ledger.begin('speech')
+
+
+def test_whiteboard_outage_pool_is_bounded_and_not_for_model_output_errors(environment):
+    from app.content.whiteboard.jobs import budgeted_attempts, outage_attempts, OUTAGE_ATTEMPT_LIMIT
+
+    factory, _, product_id, _ = environment
+    task_id = new_job(environment)
+    approve(environment, task_id)
+    with factory() as db:
+        db.get(Product, product_id).slug = 'servgo'
+        owner_task(db, product_id, task_id).status = TaskStatus.RUNNING
+        db.commit()
+    ledger = CallLedger(factory, product_id, task_id)
+    for _ in range(OUTAGE_ATTEMPT_LIMIT + 1):
+        ledger.finish(ledger.begin('image'), error='HTTPStatusError', outage_status=502)
+    ledger.finish(ledger.begin('storyboard'), error='invalid_output')
+    ledger.finish(ledger.begin('image'), error='HTTPStatusError', outage_status=403)
+    with factory() as db:
+        task = owner_task(db, product_id, task_id)
+        value = json.loads(records(db, task)[1].content)
+    assert outage_attempts(value) == OUTAGE_ATTEMPT_LIMIT
+    assert budgeted_attempts(value) == 3
+
+
+@pytest.mark.asyncio
+async def test_servgo_video_finishes_after_image_gateway_recovers_without_topup(environment):
+    from app.content.whiteboard.jobs import budgeted_attempts, outage_attempts, started_attempts
+
+    factory, settings, product_id, _ = environment
+    task_id = new_job(environment)
+    approve(environment, task_id)
+    with factory() as db:
+        db.get(Product, product_id).slug = 'servgo'
+        db.commit()
+
+    attempts = 0
+
+    def flaky_images(settings, payload, store):
+        pipeline = fake_factory(settings, payload, store)
+        good = pipeline.images
+
+        class TemporaryOutage:
+            async def generate(self, *args, **kwargs):
+                nonlocal attempts
+                attempts += 1
+                if attempts <= 3:
+                    response = httpx.Response((502, 503, 504)[attempts - 1], request=httpx.Request(
+                        'POST', 'https://provider.test/v1/images'))
+                    response.raise_for_status()
+                return await good.generate(*args, **kwargs)
+
+        pipeline.images = TemporaryOutage()
+        return pipeline
+
+    for expected in range(1, 4):
+        assert await run_whiteboard_once(factory, settings, factory=flaky_images, readiness=ready) == 1
+        with factory() as db:
+            task = owner_task(db, product_id, task_id)
+            _, state, _, payload = records(db, task)
+            value = json.loads(state.content)
+            assert task.status == TaskStatus.QUEUED
+            assert outage_attempts(value) == expected
+            value['retry_at'] = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+            state.content = json.dumps(value)
+            db.commit()
+
+    assert await run_whiteboard_once(factory, settings, factory=flaky_images, readiness=ready) == 1
+    with factory() as db:
+        task = owner_task(db, product_id, task_id)
+        _, state, _, payload = records(db, task)
+        value = json.loads(state.content)
+        assert task.status == TaskStatus.COMPLETED
+        assert started_attempts(value) == budgeted_attempts(value) + 3 > payload.max_api_calls
+        assert not value.get('extra_calls')
+    assert (job_directory(settings.products_root, product_id, task_id) / 'output/video.mp4').is_file()

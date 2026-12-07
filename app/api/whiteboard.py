@@ -20,7 +20,7 @@ from app.content.whiteboard.topics import suggest_company_video_topics, suggest_
 from app.content.whiteboard.selector_ui import topic_picker_html
 from app.content.whiteboard.image_recovery import IMAGE_RECOVERY_RESERVE
 from app.content.whiteboard.jobs import (AGENT, MAX_API_CALLS, TOP_UP_STEP, TOP_UP_TOTAL, approve_job, call_limit, can_resume, can_top_up, cancel_job,
-                                         digest, job_directory, owner_task, queue_job, records, required_calls, resume_job, can_switch_to_fish, resume_with_fish, started_attempts, budgeted_attempts, not_sent_attempts)
+                                         digest, job_directory, owner_task, queue_job, records, required_calls, resume_job, can_switch_to_fish, resume_with_fish, started_attempts, budgeted_attempts, not_sent_attempts, outage_attempts)
 from app.content.whiteboard.runtime import (MESSAGES, ReadinessError, generation_profile, preflight, scoped_settings,
                                             DEFAULT_IMAGE_MODEL, GPT_IMAGE_MODEL, CLAUDEHUB_IMAGE_MODELS)
 from app.content.whiteboard.checkpoints import CheckpointError
@@ -296,9 +296,11 @@ def job_html(state, product_id, *, error=None):
              f'Зарезервировано вызовов: {budgeted_attempts(state)} из {limit}</p>')
     attempts = started_attempts(state)
     unsent = not_sent_attempts(state)
+    outages = outage_attempts(state)
     if type(state.get('attempts_started')) is int:
         body += (f'<p class="wb-attempt-line">Технических попыток: {attempts}. '
                  + (f'Не отправлено провайдеру: {unsent}. ' if unsent else '')
+                 + (f'В отдельном резерве сбоев провайдера: {outages}. ' if outages else '')
                  + 'Тайм-ауты и ошибки HTTP 5xx могут быть в резерве: '
                  'по ним списание не подтверждено. Фактические списания определяет провайдер.</p>')
     scene = state.get('scene_index')
