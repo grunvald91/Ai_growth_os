@@ -1,0 +1,105 @@
+name: Restore verified Incognito review and continue within its existing cap
+
+on:
+  push:
+    branches: [ops/incognito-bounded-20261207]
+    paths: [.github/workflows/incognito-restore-verified-review-once.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: whiteboard-incognito-draft-20261207
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    env:
+      SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+      HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+      HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate pinned production host identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS" || { echo "::error::Missing SERVER_SSH_PASSWORD"; exit 1; }
+          sudo apt-get install -y -qq sshpass >/dev/null
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > /tmp/whiteboard-host-keys
+          while IFS= read -r line; do
+            printf '%s\n' "$line" > /tmp/whiteboard-one-key
+            if ssh-keygen -lf /tmp/whiteboard-one-key 2>/dev/null | grep -q "SHA256:$HOST_FP "; then
+              printf '%s\n' "$line" >> ~/.ssh/known_hosts
+            fi
+          done < /tmp/whiteboard-host-keys
+          test -s ~/.ssh/known_hosts || { echo "::error::Pinned host identity mismatch"; exit 1; }
+      - name: Reuse the same paid response only after the actual source and script gate passes
+        shell: bash
+        run: |
+          set -euo pipefail
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-worker-1 python -' <<'PY'
+          import asyncio, json, re
+          from datetime import timezone
+          from uuid import UUID
+          from sqlalchemy import select
+          from app.core.config import get_settings
+          from app.db.session import SessionLocal
+          from app.content.whiteboard.checkpoints import CheckpointStore, _Lock
+          from app.content.whiteboard.contracts import WhiteboardStoryboard
+          from app.content.whiteboard.jobs import owner_task, records, resume_job, budgeted_attempts, call_limit, job_directory
+          from app.content.whiteboard.science import FactReview, ScienceSources, assess_fact_review, evidence_supported
+          from app.models.domain import AgentRun, TaskStatus
+          p=UUID('04392041-ea09-4853-874e-8060bee7286c')
+          j=UUID('501c1cbd-b664-4cc2-a0a7-596ddabdec16')
+          settings=get_settings()
+          assert settings.release_sha=='ffef22220f16ebd221651dce4140040a732a6b0f'
+          job_dir=job_directory(settings.products_root,p,j)
+          def ts(d): return d.replace(tzinfo=timezone.utc).timestamp() if d.tzinfo is None else d.timestamp()
+          with _Lock(job_dir/'job.lock'), SessionLocal() as db:
+              task=owner_task(db,p,j)
+              _, state, approval, payload=records(db,task)
+              value=json.loads(state.content)
+              assert approval.status=='approved' and payload.max_api_calls==27 and not payload.image_recovery
+              assert task.status==TaskStatus.FAILED and value['failed_stage']=='science_review'
+              assert value['error']=='generation_failed' and budgeted_attempts(value)==3 and call_limit(value,payload)==27
+              assert value['errors'][-1].get('validation_types')==['literal_error']
+              runs=list(db.scalars(select(AgentRun).where(AgentRun.task_id==j,
+                AgentRun.agent_name=='whiteboard_science_review').order_by(AgentRun.started_at.desc())))
+              assert len(runs)==2
+              run=runs[0]
+              assert run.model==payload.models.storyboard and run.status=='failed'
+              assert run.error=='provider_call_failed_billing_unknown:ValidationError'
+              root=job_dir/'stages'
+              store=CheckpointStore(root,payload.request,models=payload.models.model_dump(),
+                                    visual_review=payload.visual_review,image_provider='claudehub')
+              script=WhiteboardStoryboard.model_validate_json(store.load('storyboard',limit=64000))
+              sources=ScienceSources.model_validate_json(store.load('science-sources',limit=64000)).sources
+              assert {'CHROME_INCOGNITO_DOC','FIREFOX_PRIVATE_DOC'} <= {s['id'] for s in sources}
+              candidates=[]
+              for f in root.glob('storyboard-response-*.json'):
+                  if not f.is_file() or f.is_symlink() or f.stat().st_size>120000: continue
+                  if not ts(run.started_at) <= f.stat().st_mtime <= ts(run.finished_at): continue
+                  info=json.loads(f.read_text())
+                  if info.get('http_status')==200: candidates.append(info)
+              assert len(candidates)==1
+              envelope=json.loads(candidates[0]['body'])
+              raw=envelope['choices'][0]['message']['content'].strip()
+              if raw.startswith('```') and raw.endswith('```'):
+                  raw=re.sub(r'^\s*```(?:json)?\s*|\s*```\s*$','',raw,flags=re.I)
+              decoded=json.loads(raw)
+              assert decoded['status']=='ok'
+              decoded['status']='supported'
+              checked=assess_fact_review(json.dumps(decoded,ensure_ascii=False),sources,payload.request)
+              assert evidence_supported(checked,payload.request,script)
+              assert store.reset_unfinished()==['science-review']
+              async def reuse_exact_review(): return checked
+              saved=asyncio.run(store.json_stage('science-review',reuse_exact_review,FactReview))
+              assert saved==checked and evidence_supported(saved,payload.request,script)
+              resume_job(db,p,j,confirmed=True,decided_by='owner-chat:verified-review-reuse')
+              print('review_gate_passed=true already_paid_response_reused=true new_paid_requests_here=0 queued=true total_limit=27')
+          PY
