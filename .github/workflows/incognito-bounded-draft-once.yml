@@ -1,0 +1,78 @@
+name: Narrow Incognito draft before any generation
+
+on:
+  push:
+    branches: [ops/incognito-bounded-20261207]
+    paths: [.github/workflows/incognito-bounded-draft-once.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: whiteboard-incognito-draft-20261207
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    env:
+      SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+      HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+      HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate pinned production host identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS" || { echo "::error::Missing SERVER_SSH_PASSWORD"; exit 1; }
+          sudo apt-get install -y -qq sshpass >/dev/null
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > /tmp/whiteboard-host-keys
+          while IFS= read -r line; do
+            printf '%s\n' "$line" > /tmp/whiteboard-one-key
+            if ssh-keygen -lf /tmp/whiteboard-one-key 2>/dev/null | grep -q "SHA256:$HOST_FP "; then
+              printf '%s\n' "$line" >> ~/.ssh/known_hosts
+            fi
+          done < /tmp/whiteboard-host-keys
+          test -s ~/.ssh/known_hosts || { echo "::error::Pinned host identity mismatch"; exit 1; }
+      - name: Supersede only the unapproved draft with its original 27-call cap
+        shell: bash
+        run: |
+          set -euo pipefail
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' <<'PY'
+          import json
+          from uuid import UUID
+          from app.core.config import get_settings
+          from app.db.session import SessionLocal
+          from app.content.whiteboard.jobs import owner_task, records, replace_pending_video_draft, digest
+          from app.content.whiteboard.science import requires_science_review
+          from app.models.domain import TaskStatus
+          p=UUID('04392041-ea09-4853-874e-8060bee7286c')
+          j=UUID('59a1fb37-ba6b-43c6-9b28-21f6c0d4131d')
+          assert get_settings().release_sha == 'ffef22220f16ebd221651dce4140040a732a6b0f'
+          with SessionLocal() as db:
+              task=owner_task(db,p,j)
+              source, state, approval, payload=records(db,task)
+              assert payload.max_api_calls == 27 and payload.image_recovery and not payload.visual_review
+              assert requires_science_review(payload.request) and payload.request.duration_seconds==60
+              assert 'Chrome удаляет временные данные' not in payload.request.source_script
+              assert 'Когда закрыты все окна инкогнито' in payload.request.source_script
+              assert 'https://support.google.com/chrome/answer/95464' in payload.request.reference_materials
+              prior=json.loads(state.content).get('superseded_by')
+              if prior:
+                  revised=owner_task(db,p,UUID(prior))
+              else:
+                  assert task.status==TaskStatus.WAITING_APPROVAL and approval.status=='pending'
+                  revised=replace_pending_video_draft(db,p,j,request_digest=digest(source.content),
+                    revise=lambda old: old.model_copy(update={'image_recovery':False}),
+                    decided_by='owner-chat:limit-image-recovery')
+              _, _, checked_approval, checked=records(db,revised)
+              assert checked.request==payload.request and checked.models==payload.models
+              assert checked.max_api_calls==27 and not checked.image_recovery
+              assert revised.status==TaskStatus.WAITING_APPROVAL and checked_approval.status=='pending'
+              db.commit()
+              print('bounded_draft_saved=true pending=true hard_initial_limit=27 image_recovery=false paid_requests=0')
+          PY
