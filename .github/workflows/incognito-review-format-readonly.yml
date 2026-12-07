@@ -1,0 +1,79 @@
+name: Incognito review validation shape only
+
+on:
+  push:
+    branches: [diag/incognito-fact-20261207]
+    paths: [.github/workflows/incognito-review-format-readonly.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: whiteboard-prod-diagnosis
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    env:
+      SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+      HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+      HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate pinned production host identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS" || { echo "::error::Missing SERVER_SSH_PASSWORD"; exit 1; }
+          sudo apt-get install -y -qq sshpass >/dev/null
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > /tmp/whiteboard-host-keys
+          while IFS= read -r line; do
+            printf '%s\n' "$line" > /tmp/whiteboard-one-key
+            if ssh-keygen -lf /tmp/whiteboard-one-key 2>/dev/null | grep -q "SHA256:$HOST_FP "; then
+              printf '%s\n' "$line" >> ~/.ssh/known_hosts
+            fi
+          done < /tmp/whiteboard-host-keys
+          test -s ~/.ssh/known_hosts || { echo "::error::Pinned host identity mismatch"; exit 1; }
+      - name: Summarize validation categories without model output
+        shell: bash
+        run: |
+          set -euo pipefail
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-worker-1 python -' <<'PY'
+          import json, re
+          from collections import Counter
+          from uuid import UUID
+          from app.core.config import get_settings
+          from app.db.session import SessionLocal
+          from app.content.whiteboard.jobs import owner_task, records, job_directory
+          from app.content.whiteboard.science import FactReview
+          from pydantic import ValidationError
+          p=UUID('04392041-ea09-4853-874e-8060bee7286c')
+          j=UUID('0a2f1a6f-6e12-4a31-8a2e-34e9e6815741')
+          with SessionLocal() as db:
+              _, state, _, payload = records(db, owner_task(db,p,j))
+              value=json.loads(state.content)
+              print('validation_categories', Counter(x for e in value.get('errors',[])[-5:] for x in e.get('validation_types',[]) if re.fullmatch(r'[a-z_]{3,48}',x)))
+              print('reserve_distinct',payload.models.regions != payload.models.storyboard)
+          root=job_directory(get_settings().products_root,p,j)/'stages'
+          for path in sorted(root.glob('storyboard-response-*.json'),key=lambda f:f.stat().st_mtime,reverse=True)[:5]:
+              if path.is_symlink() or path.stat().st_size>120000: continue
+              try:
+                  sample=json.loads(path.read_text())
+                  if sample['http_status'] != 200: continue
+                  response=json.loads(sample['body'])
+                  raw=response['choices'][0]['message']['content']
+                  if not isinstance(raw,str): print('non_text'); continue
+                  for form, candidate in [('original',raw),('single_fence', re.sub(r'^\s*```(?:json)?\s*|\s*```\s*$','',raw,flags=re.I))]:
+                      try:
+                          FactReview.model_validate_json(candidate)
+                          print(form,'valid')
+                      except ValidationError as ex:
+                          allow={'findings','status','summary','claim','verdict','explanation','reference_id','evidence_quote'}
+                          print(form,Counter((next((str(a) for a in reversed(e['loc']) if a in allow),'root'), e['type']) for e in ex.errors(include_input=False)))
+              except (ValueError, KeyError, TypeError, IndexError):
+                  print('record_unreadable')
+          PY
