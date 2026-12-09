@@ -10,18 +10,20 @@ DEFAULT_IMAGE_MODEL = "gemini-3.1-flash-image"
 GPT_IMAGE_MODEL = "gpt-image-2.5-sunburst"  # Legacy recovery and saved jobs.
 VideoImageModel = Literal[
     "gemini-3.1-flash-image",
+    "gpt-image-2.6",
     "gpt-image-2.6-flare",
     "gpt-image-2.6-sunburst",
     "gpt-image-2.5-sunburst",
 ]
 IMAGE_MODEL_LABELS = {
     DEFAULT_IMAGE_MODEL: "Gemini 3.1 Flash Image",
+    "gpt-image-2.6": "GPT Image 2.6",
     "gpt-image-2.6-flare": "GPT Image 2.6 Flare",
     "gpt-image-2.6-sunburst": "GPT Image 2.6 Sunburst",
     GPT_IMAGE_MODEL: "GPT Image 2.5",
 }
 CLAUDEHUB_IMAGE_MODELS = frozenset(IMAGE_MODEL_LABELS)
-GPT_IMAGE_MODELS = CLAUDEHUB_IMAGE_MODELS - {DEFAULT_IMAGE_MODEL}
+GPT_IMAGE_MODELS = frozenset(model for model in IMAGE_MODEL_LABELS if model.startswith("gpt-image-"))
 
 
 def image_model_options(selected=DEFAULT_IMAGE_MODEL, *, provider=False):

@@ -78,6 +78,10 @@ def quick_video_request(text: str) -> dict[str, str] | None:
         return None
     if re.search(r"\b(?:не\s+(?:делай|создавай|запускай)|не\s+надо)\b", words):
         return None
+    # A topic/duration shortcut must not discard an explicit image-model choice.
+    # Leave all named-model requests to the parameter-aware dispatcher.
+    if re.search(r"\b(?:chat\s*gpt|gpt[-\s]*image|чат\s*гпт|gemini|джемини|джеминай|nano[-\s]*banana|нано[-\s]*банан\w*)\b", words):
+        return None
     # Explicit scientific checking instructions need the semantic router;
     # the narrow topic/duration extractor must not silently discard them.
     if re.search(r"\b(?:фактчекинг\w*|факт-чек\w*|научн\w*\s+(?:провер\w*|подтвержд\w*|источник\w*|обоснован\w*)|провер\w*\s+(?:факт\w*|достоверност\w*))\b", words):

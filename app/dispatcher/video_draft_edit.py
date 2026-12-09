@@ -6,7 +6,8 @@ import re
 _IMAGE = r"(?:рисунк\w*|картинк\w*|изображени\w*|иллюстраци\w*)"
 _GPT_PREFIX = r"(?:chat\s*gpt|gpt[-\s]*image|чат\s*гпт)"
 _GPT_26_FLARE = rf"{_GPT_PREFIX}[-\s]*2\.6[-\s]*flare"
-_GPT_26_SUNBURST = rf"{_GPT_PREFIX}[-\s]*2\.6(?:[-\s]*sunburst)?(?![-\s]*flare)"
+_GPT_26_SUNBURST = rf"{_GPT_PREFIX}[-\s]*2\.6[-\s]*sunburst"
+_GPT_26 = rf"{_GPT_PREFIX}[-\s]*2\.6(?![-\s]*(?:flare|sunburst)|\.\d)"
 _CHATGPT = rf"{_GPT_PREFIX}(?:[-\s]*2\.5(?:[-\s]*sunburst)?)?(?![-\s]*2\.)"
 _GEMINI = r"(?:gemini(?:[-\s]*3\.1[-\s]*flash[-\s]*image)?|джемини)"
 _CHANGE = r"(?:пусть|замени\w*|поменяй\w*|выбери\w*|используй\w*|поставь\w*|возьми\w*|генерируй\w*|делай\w*|делает|рисуй\w*)"
@@ -26,7 +27,7 @@ def image_model_edit(text: str) -> str | None:
         return None
     # The shortcut may handle only a single-field request. Leave the entire
     # utterance to edit_card whenever there are words outside this narrow grammar.
-    remainder = re.sub(rf"\b(?:{_GPT_26_FLARE}|{_GPT_26_SUNBURST}|{_CHATGPT}|{_GEMINI}|{_IMAGE}|{_CHANGE}|"
+    remainder = re.sub(rf"\b(?:{_GPT_26_FLARE}|{_GPT_26_SUNBURST}|{_GPT_26}|{_CHATGPT}|{_GEMINI}|{_IMAGE}|{_CHANGE}|"
                        r"нет|не|вместо|для|модель|моделью|на|через|пожалуйста|лучше)\b",
                        "", words)
     if re.search(r"\w", remainder):
@@ -34,7 +35,7 @@ def image_model_edit(text: str) -> str | None:
     choices = []
     for model, alias in (
         ("gpt-image-2.6-flare", _GPT_26_FLARE), ("gpt-image-2.6-sunburst", _GPT_26_SUNBURST),
-        ("gpt-image-2.5-sunburst", _CHATGPT), ("gemini-3.1-flash-image", _GEMINI)
+        ("gpt-image-2.6", _GPT_26), ("gpt-image-2.5-sunburst", _CHATGPT), ("gemini-3.1-flash-image", _GEMINI)
     ):
         for match in re.finditer(rf"\b{alias}\b", words):
             if not re.search(r"\b(?:не|без|вместо)\s+(?:через\s+)?$", words[:match.start()]):

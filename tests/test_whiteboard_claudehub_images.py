@@ -96,7 +96,7 @@ async def test_readiness_uses_claudehub_for_image_catalogue_and_openrouter_only_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("model", ["gpt-image-2.5-sunburst", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst"])
+@pytest.mark.parametrize("model", ["gpt-image-2.5-sunburst", "gpt-image-2.6", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst"])
 async def test_gpt_image_uses_claudehub_exact_model_and_portrait_size(model):
     seen = []
     def handler(req):
@@ -120,10 +120,10 @@ async def test_gpt_image_uses_claudehub_exact_model_and_portrait_size(model):
 
 
 @pytest.mark.asyncio
-async def test_gpt_image_missing_from_claudehub_is_not_replaced(environment):
-    from app.content.whiteboard.runtime import GPT_IMAGE_MODEL
+@pytest.mark.parametrize("model", ["gpt-image-2.5-sunburst", "gpt-image-2.6", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst"])
+async def test_gpt_image_missing_from_claudehub_is_not_replaced(environment, model):
     _, settings, _, _ = environment
-    models, voice = generation_profile(settings,'gemini_ru',GPT_IMAGE_MODEL)
+    models, voice = generation_profile(settings,'gemini_ru',model)
     scoped = scoped_settings(settings,models,voice)
     seen = []
     def hub(req):
@@ -136,7 +136,7 @@ async def test_gpt_image_missing_from_claudehub_is_not_replaced(environment):
     assert len(seen) == 1 and seen[0].method == 'GET'
 
 
-@pytest.mark.parametrize("model", ["gpt-image-2.5-sunburst", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst"])
+@pytest.mark.parametrize("model", ["gpt-image-2.5-sunburst", "gpt-image-2.6", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst"])
 def test_gpt_image_is_persisted_and_preserved_for_redraw(environment, model):
     from app.content.whiteboard.runtime import repair_image_model
     from uuid import UUID
@@ -155,3 +155,17 @@ def test_gpt_image_is_persisted_and_preserved_for_redraw(environment, model):
                 models=payload.models.model_dump(),image_provider='claudehub')
             pipeline=build_pipeline(scoped_settings(settings,payload.models,payload.request.voice),payload,store)
             assert pipeline.images.model == model
+
+
+def test_video_image_catalog_and_schema_are_consistent():
+    from typing import get_args
+    from app.content.whiteboard.image_models import (
+        VideoImageModel, IMAGE_MODEL_LABELS, DEFAULT_IMAGE_MODEL, image_model_options,
+    )
+    from app.dispatcher.registry import VideoSettings
+    assert set(get_args(VideoImageModel)) == set(IMAGE_MODEL_LABELS)
+    assert api.CreateJob(topic="Проверка моделей рисунков").image_model == DEFAULT_IMAGE_MODEL
+    assert VideoSettings().image_model == DEFAULT_IMAGE_MODEL
+    for model in IMAGE_MODEL_LABELS:
+        assert api.CreateJob(topic="Проверка моделей рисунков", image_model=model).image_model == model
+        assert f'value="{model}" selected' in image_model_options(model)
