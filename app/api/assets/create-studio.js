@@ -269,7 +269,7 @@
   const videoProfile=document.getElementById('sg-create-video-profile');
   const videoImage=document.getElementById('sg-create-video-image');
   function updateVideoSummary(){
-    videoSummary.textContent=videoLength.value+' с · '+(videoImage.value==='gpt-image-2.5-sunburst'?'GPT Image':'Gemini')+' · '+
+    videoSummary.textContent=videoLength.value+' с · '+(videoImage.selectedOptions?.[0]?.textContent?.split(' · ')[0]||videoImage.value)+' · '+
       (({gemini_ru:'Авто',speechify:'Speechify · Егор',fish:'Fish Audio',grok:'Grok Voice'})[videoProfile.value]||'Озвучка сервера');
   }
   videoLength.addEventListener('change',()=>{updateVideoSummary();updateSummary();});

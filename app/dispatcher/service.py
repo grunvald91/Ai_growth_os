@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.dispatcher import executors
+from app.content.whiteboard.image_models import IMAGE_MODEL_LABELS
 from app.dispatcher.blocks import Chip, clean_blocks
 from app.dispatcher.decision import (CONFIDENCE_TO_ACT, SYSTEM_PROMPT, DispatcherDecision, PlannedStep, build_user_message)
 from app.dispatcher.executors import Confirmation, Context, Outcome
@@ -1165,7 +1166,7 @@ def _apply_video_draft_patch(db, ctx, conversation, user, card_id, revision, raw
             replacement = _confirm_block(described, card.confirmation_id, "whiteboard_video")
             replacement["revision"] = int(current.get("revision", 0)) + 1
             if set(patch) == {"image_model"}:
-                label = "GPT Image" if patch["image_model"] == "gpt-image-2.5-sunburst" else "Gemini"
+                label = IMAGE_MODEL_LABELS[patch["image_model"]]
                 reply = f"Поменял модель рисунков на {label}. Остальные настройки прежние. Видео не запущено."
             else:
                 reply = "Изменил только указанные параметры. Проверьте обновлённую карточку. Видео не запущено."

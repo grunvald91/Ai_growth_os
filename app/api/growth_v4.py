@@ -12,6 +12,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from app.api.studio_mobile_nav import STUDIO_MOBILE_GROUPS
+from app.content.whiteboard.image_models import image_model_options
 
 
 ASSETS = Path(__file__).parent / 'assets'
@@ -133,8 +134,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
             <div class="sg-create-video-advanced-fields">
           <label class="sg-create-setting"><span>Модель рисунков</span>
             <select id="sg-create-video-image" form="dp-form">
-              <option value="gemini-3.1-flash-image">Gemini 3.1 Flash Image · ClaudeHub</option>
-              <option value="gpt-image-2.5-sunburst">GPT Image 2.5 · ClaudeHub</option>
+              ''' + image_model_options(provider=True) + '''
             </select>
           </label>
           <label class="sg-create-setting"><span>Модель озвучки</span>

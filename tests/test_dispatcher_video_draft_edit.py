@@ -229,3 +229,12 @@ async def test_foreign_video_card_id_cannot_be_edited_by_semantic_route(db, tmp_
     assert result["messages"][-1]["intent"] == "clarify"
     assert task.status == TaskStatus.WAITING_APPROVAL and records(db, task)[3].request.duration_seconds == 60
     assert not db.scalars(select(Task).where(Task.product_id == ctx.product.id)).all()
+
+
+@pytest.mark.parametrize("name,model", [
+    ("GPT Image 2.6 Flare", "gpt-image-2.6-flare"),
+    ("GPT Image 2.6 Sunburst", "gpt-image-2.6-sunburst"),
+    ("GPT Image 2.6", "gpt-image-2.6-sunburst"),
+])
+def test_explicit_new_image_model_alias(name, model):
+    assert image_model_edit(f"Пусть рисунки делает {name}.") == model

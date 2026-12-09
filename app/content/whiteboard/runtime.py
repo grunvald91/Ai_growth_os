@@ -15,6 +15,7 @@ from .provider_trace import traced_post
 from pydantic import field_validator
 
 from .contracts import Contract
+from .image_models import DEFAULT_IMAGE_MODEL, GPT_IMAGE_MODEL, CLAUDEHUB_IMAGE_MODELS
 from app.llm.schemas import LLMResponse, LLMUsage
 
 
@@ -49,9 +50,6 @@ STORYBOARD_ROLE = 'whiteboard_storyboard'
 # Everything except speech goes through ClaudeHub; OpenRouter ids always contain a slash.
 CLAUDEHUB_VISION_MODEL = 'gemini-flash-3.8'
 CLAUDEHUB_VISION_RESERVE = 'grok-4.6'
-DEFAULT_IMAGE_MODEL = 'gemini-3.1-flash-image'
-GPT_IMAGE_MODEL = 'gpt-image-2.5-sunburst'
-CLAUDEHUB_IMAGE_MODELS = frozenset({DEFAULT_IMAGE_MODEL, GPT_IMAGE_MODEL})
 
 def repair_image_model(models):
     return models.image if models.image in CLAUDEHUB_IMAGE_MODELS else DEFAULT_IMAGE_MODEL

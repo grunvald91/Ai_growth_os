@@ -319,8 +319,8 @@ class ClaudeHubGeminiImageProvider(OpenRouterImageProvider):
         if endpoint != 'images' or payload['model'] != self.model:
             raise ValueError('No alternative image model or transport is permitted')
         # ClaudeHub documents model/prompt/size, not OpenRouter's resolution/image_config.
-        from .runtime import GPT_IMAGE_MODEL
-        is_gpt = self.model == GPT_IMAGE_MODEL
+        from .image_models import GPT_IMAGE_MODELS
+        is_gpt = self.model in GPT_IMAGE_MODELS
         size = payload.get('size', '1008x1792' if is_gpt else '1024x1792')
         allowed = {'1008x1792', '1024x1024'} if is_gpt else {'1024x1792', '1024x1024'}
         if size not in allowed:
