@@ -34,8 +34,10 @@ def private_socket(settings):
 def _token(settings, user_id, business_id):
     secret = settings.servgo_booking_mcp_signing_key
     key = secret.get_secret_value() if secret else ""
+    approval = settings.servgo_booking_mcp_approval_key
     if (len(key) < 32 or key in (settings.servgo_internal_key, settings.servgo_sso_secret,
-                                 settings.studio_session_secret)
+                                 settings.studio_session_secret,
+                                 approval.get_secret_value() if approval else None)
             or type(user_id) is not int or user_id <= 0
             or type(business_id) is not int or business_id <= 0):
         raise ValueError("Invalid Booking MCP credentials or scope")

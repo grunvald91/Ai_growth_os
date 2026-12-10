@@ -234,6 +234,23 @@ def test_booking_mcp_key_provisioning_is_idempotent_and_private(tmp_path, capsys
 def test_booking_mcp_key_provisioning_rejects_bad_existing_values(tmp_path, line):
     env = tmp_path / ".env"
     env.write_text(line)
+    env.chmod(0o600)
     with pytest.raises(ValueError):
         deploy_growth.provision_booking_mcp_keys(env, tmp_path / "handoff")
     assert env.read_text() == line
+
+
+def test_booking_mcp_key_provisioning_refuses_readable_secret_files(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("OTHER_KEY=keep\n")
+    env.chmod(0o644)
+    handoff = tmp_path / "handoff"
+    with pytest.raises(ValueError, match="environment permissions"):
+        deploy_growth.provision_booking_mcp_keys(env, handoff)
+    assert not handoff.exists()
+    assert env.read_text() == "OTHER_KEY=keep\n"
+    env.chmod(0o600)
+    deploy_growth.provision_booking_mcp_keys(env, handoff)
+    handoff.chmod(0o400)
+    with pytest.raises(ValueError, match="handoff permissions"):
+        deploy_growth.provision_booking_mcp_keys(env, handoff)

@@ -56,7 +56,8 @@ async def test_mcp_rejects_bad_config_before_network(monkeypatch):
     monkeypatch.setattr(mcp_client,"_call_tool",call)
     for cfg in [settings(servgo_booking_mcp_url="https://example.test/mcp"),
                 settings(servgo_booking_mcp_signing_key=None),
-                settings(servgo_internal_key=KEY)]:
+                settings(servgo_internal_key=KEY),
+                settings(servgo_booking_mcp_approval_key=KEY)]:
         assert await mcp_client.read_tool(cfg,7,17,"booking_options",{})==(503,None)
     call.assert_not_awaited()
 

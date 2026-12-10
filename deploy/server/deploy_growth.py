@@ -349,9 +349,15 @@ def provision_booking_mcp_keys(env_file: Path = ENV_FILE, handoff: Path = BOOKIN
     names = dict(zip(BOOKING_KEYS, ("BOOKING_MCP_SIGNING_KEY", "BOOKING_MCP_APPROVAL_KEY")))
     if env_file.is_symlink() or handoff.is_symlink():
         raise ValueError("Booking MCP secret files must not be symlinks")
+    if env_file.exists():
+        info = env_file.stat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o077):
+            raise ValueError("Unsafe Booking MCP server environment permissions")
     if handoff.exists():
         info = handoff.stat()
-        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or stat.S_IMODE(info.st_mode) != 0o600):
             raise ValueError("Unsafe Booking MCP handoff permissions")
     existing = {}
     if env_file.exists():
