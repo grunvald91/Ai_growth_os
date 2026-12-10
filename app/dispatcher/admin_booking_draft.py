@@ -33,9 +33,11 @@ async def prepare_admin_booking_draft(ctx, params):
             raw.pop("phone_hint", None)
             if contacts[0]["phone_hint"]:
                 raw["phone_hint"] = contacts[0]["phone_hint"][-4:]
+    # Only the trusted scheduling surface supplies the private context binding.
+    binding = {"admin_business_id":ctx.admin_business_id} if ctx.admin_business_id is not None else {}
     # Read live catalogue once. Resolve unique name matches without inventing IDs.
     try:
-        catalogue = await read_booking_options(ctx.db, ctx.settings, ctx.product.id, f"servgo:{user_id}")
+        catalogue = await read_booking_options(ctx.db, ctx.settings, ctx.product.id, f"servgo:{user_id}", **binding)
     except ValueError:
         return Outcome("Не удалось проверить услуги и мастеров. Запись не создана.", ok=False)
     services = [s.model_dump(mode="json") for s in catalogue.services]
@@ -70,7 +72,7 @@ async def prepare_admin_booking_draft(ctx, params):
     if all(raw.get(key) for key in ("service_id", "resource_id", "day")):
         try:
             live = await read_booking_options(ctx.db, ctx.settings, ctx.product.id, f"servgo:{user_id}",
-                service_id=int(raw["service_id"]), resource_id=int(raw["resource_id"]), day=raw["day"])
+                service_id=int(raw["service_id"]), resource_id=int(raw["resource_id"]), day=raw["day"], **binding)
             times = sorted({slot_time for row in live.slots if row.resource_id == int(raw["resource_id"])
                             for slot_time in row.times})
             requested = raw.get("time")

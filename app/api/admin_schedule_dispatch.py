@@ -12,7 +12,6 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.dispatcher import ChipIn, _json, get_dispatcher_llm
@@ -22,10 +21,8 @@ from app.dispatcher import service
 from app.dispatcher.admin_surface import BOOKING_CAPABILITIES, scoped_blocks
 from app.dispatcher.outcome import Context
 from app.llm.service import LLMService
-from app.models.domain import Product
-from app.schedule.source import linked_business_ids
 from app.sso import access
-from app.sso.models import StudioBusinessLink
+from app.sso.schedule_context import resolve_schedule_product, ScheduleContextConflict
 
 
 def require_schedule_key(x_studio_key: str = Header(default=""),
@@ -67,21 +64,22 @@ class ScheduleReceipt(Surface):
     abandon: bool = Field(default=False, strict=True)
 
 
-async def context(db, settings, body):
+async def context(db, settings, body, *, provision=False):
     role = await asyncio.to_thread(access.servgo_role, settings, body.user_id,
                                    body.business_id, fresh=True)
     if role not in ("owner", "co_owner", "administrator"):
         raise HTTPException(403, "Нет доступа к расписанию")
-    link = db.scalar(select(StudioBusinessLink).where(
-        StudioBusinessLink.servgo_business_id == body.business_id))
-    product = db.get(Product, link.product_id) if link else None
-    if product is None or linked_business_ids(db, product.id) != [body.business_id]:
-        raise HTTPException(409, "Не найдена однозначная связь компании с ServGo")
+    try:
+        product = resolve_schedule_product(db, body.business_id, provision=provision)
+    except ScheduleContextConflict:
+        raise HTTPException(409, "Не найдена однозначная связь компании с ServGo") from None
+    if product is None:
+        raise HTTPException(409, "Контекст расписания не инициализирован")
     # Separate dialogue history, not separate execution logic. The namespace
     # cannot be chosen by a normal Studio user or another business.
     account = f"admin-schedule:{body.user_id}:{body.business_id}:{body.session_id.hex}"
     return Context(db=db, product=product, settings=settings, account=account,
-                   studio_role=role, servgo_user_id=body.user_id,
+                   studio_role=role, servgo_user_id=body.user_id, admin_business_id=body.business_id,
                    admin_schedule={"selected_date": body.selected_date.isoformat() if body.selected_date else None,
                                    "employee_id": body.employee_id})
 
@@ -97,12 +95,12 @@ async def message(request: Request, db: Session = Depends(get_db),
                   settings: Settings = Depends(get_settings),
                   llm: LLMService | None = Depends(get_dispatcher_llm)):
     body = await _json(request, ScheduleMessage)
-    ctx = await context(db, settings, body)
     text = body.text.strip()
     if (body.chip is None) == (not text):
         raise HTTPException(422, "Передайте команду или выбранную кнопку")
     if body.chip is not None and body.chip.capability not in BOOKING_CAPABILITIES:
         raise HTTPException(403, "Действие недоступно в расписании")
+    ctx = await context(db, settings, body, provision=True)
     result = await service.handle_message(
         db, ctx, llm, text=text, client_key=body.client_key.hex,
         mode="chip" if body.chip else body.mode,
@@ -130,7 +128,7 @@ async def confirm(request: Request, db: Session = Depends(get_db),
 async def state(request: Request, db: Session = Depends(get_db),
                 settings: Settings = Depends(get_settings)):
     body = await _json(request, Surface)
-    ctx = await context(db, settings, body)
+    ctx = await context(db, settings, body, provision=True)
     conversation = service.open_conversation(db, ctx.product.id, ctx.account)
     return response({"messages": [service.to_dict(m) for m in service.messages(db, conversation)[-60:]]})
 

@@ -20,6 +20,8 @@ class Context:
     servgo_user_id: int | None = None
     # Server-only launch surface; None preserves the Studio dispatcher contract.
     admin_schedule: dict | None = None
+    # Verified by the private schedule entrypoint, never a model/UI parameter.
+    admin_business_id: int | None = None
 
 
 @dataclass
