@@ -314,9 +314,7 @@ def _reject_private_schedule_product(request: Request, db) -> None:
         raise HTTPException(404, "Компания не найдена")
 
 
-def _apply_scope(request: Request, login: str, allowed: list[str] | None, users: dict | None = None, db=None) -> str:
-    if db is not None:
-        _reject_private_schedule_product(request, db)
+def _apply_scope(request: Request, login: str, allowed: list[str] | None, users: dict | None = None) -> str:
     request.state.studio_product_ids = allowed
     request.state.studio_account_role = "admin" if allowed is None else "company"
     request.state.studio_login = login
@@ -342,6 +340,15 @@ def require_studio_auth(
     settings: Settings = Depends(get_settings),
     db=Depends(get_db),
 ):
+    def apply_checked_scope(login, allowed, *, users):
+        result = _apply_scope(request, login, allowed, users=users)
+        if request.path_params.get("product_id") is not None:
+            # Authenticate first, then reject unsafe origins before querying
+            # the private context mapping. Existing router CSRF guards remain.
+            require_studio_csrf(request, settings)
+            _reject_private_schedule_product(request, db)
+        return result
+
     # The canonical PWA uses only ServGo SSO. Legacy passwords may be
     # unconfigured here, but a missing SSO configuration must never bypass auth.
     # The canonical PWA is authenticated only by the active ServGo account.
@@ -361,12 +368,14 @@ def require_studio_auth(
                          operator_accounts_healthy=operator_accounts_healthy)
         if sso is None:
             _login_required(request)
-        return _apply_scope(request, *sso, users=users, db=db)
+        return apply_checked_scope(*sso, users=users)
 
     # Legacy host keeps strict account-file and password validation.
     users = _load_users(settings)
     if not _auth_configured(settings, users):
-        _reject_private_schedule_product(request, db)
+        if request.path_params.get("product_id") is not None:
+            require_studio_csrf(request, settings)
+            _reject_private_schedule_product(request, db)
         request.state.studio_product_ids = None
         return None  # Developer loopback only; never a production exemption.
 
@@ -376,16 +385,16 @@ def require_studio_auth(
     # studio owner out of their own account (the landing page drops a narrower session instead).
     session = _session_login(request, settings, users)
     if session is not None:
-        return _apply_scope(request, *session, users=users, db=db)
+        return apply_checked_scope(*session, users=users)
     sso = _sso_login(request, settings, db, users=users)
     if sso is not None:
-        return _apply_scope(request, *sso, users=users, db=db)
+        return apply_checked_scope(*sso, users=users)
     if not credentials:
         _login_required(request)
     result = check_credentials(settings, users, credentials.username, credentials.password)
     if result is None:
         raise HTTPException(401, "Incorrect credentials", headers={"WWW-Authenticate": "Basic"})
-    return _apply_scope(request, *result, users=users, db=db)
+    return apply_checked_scope(*result, users=users)
 
 
 def require_studio_csrf(
