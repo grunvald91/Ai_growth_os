@@ -1,0 +1,5 @@
+# Motion Lite phase 3 — visual direction (offline)
+
+One existing storyboard request gains an explicitly selected per-beat effect: fade, camera or focus. The dedicated MotionStoryboardProvider uses the same service, privacy boundary, call count and token limits. The existing storyboard schema and legacy provider behavior remain unchanged. The renderer uses measured narration time, detected regions and bounded deterministic effects. No arbitrary code, motion parameters, new model, dependency or network call in the renderer.
+
+The new pipeline contract is opt-in. Cached motion storyboards are decoded with their matching strict schema; do not reuse a legacy job for a motion job. Production integration must bind the format to the approval/checkpoint identity, worker routing, replay/repair and separate Create entry. This phase intentionally does not activate that routing. Actual model structured-output compatibility, visual quality and resource budget still require validation. One flattened image cannot provide independent object motion; layered assets are a later phase.
