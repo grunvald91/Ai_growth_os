@@ -34,7 +34,10 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     # Optional: company registry lookup by ИНН/ОГРН during company intake.
     dadata_api_key: str | None = None
-    motion_lite_enabled: bool = False  # Enable only after production resource validation.
+    # Released feature: Growth deploys the app on retained server Compose files.
+    # Default on in the application, not only in the repository Compose template.
+    # An explicit MOTION_LITE_ENABLED=false still disables the UI and worker.
+    motion_lite_enabled: bool = True
     whiteboard_storyboard_model: str = ""
     # Company data collection: if an attempt gives no usable result, models of OTHER providers are
     # tried in this order, up to the attempt limit (the first attempt is the normal model).
