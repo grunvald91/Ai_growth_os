@@ -87,7 +87,8 @@ async def test_motion_provider_uses_one_call_and_pipeline_keeps_contract(tmp_pat
     service = LLMService(privacy_gateway=PrivacyGateway(), provider=provider)
     planner = MotionStoryboardProvider(service, model="test-model")
     req = request(request_generation=True)
-    store = CheckpointStore(tmp_path / "run", req, models={"storyboard": "test-model"})
+    store = CheckpointStore(tmp_path / "run", req, models={"storyboard": "test-model", "image": "test-image",
+        "speech": "test-speech", "regions": "test-vision"})
     pipeline = WhiteboardPipeline(
         storyboard=planner, storyboard_contract=MotionStoryboard, images=FakeImages(),
         speech=FakeSpeech(), regions=Regions(), renderer=Renderer(), sanitizer=PrivacyGateway(),
