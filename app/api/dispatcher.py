@@ -21,7 +21,7 @@ from app.core.config import Settings, get_settings
 from app.db.session import get_db
 from app.dispatcher import service, workflows
 from app.dispatcher.decision import PlannedStep
-from app.dispatcher.blocks import Chip
+from app.dispatcher.blocks import Chip, MAX_TOOL_FORM_FIELDS
 from app.dispatcher.executors import Context
 from app.dispatcher.hints import compute_hints
 from app.llm.service import LLMService
@@ -31,7 +31,7 @@ from app.voice.dictionary import SLUG
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
 ASSETS = Path(__file__).parent / "dispatcher_assets"
-ASSET_VERSION = "37"
+ASSET_VERSION = "38"
 MAX_BODY_BYTES = 1_000_000  # same guard as the Studio forms
 
 
@@ -74,7 +74,7 @@ class FormSubmissionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message_id: UUID
     revision: int = Field(default=0, ge=0)
-    params: dict[str, str] = Field(default_factory=dict, max_length=12)
+    params: dict[str, str] = Field(default_factory=dict, max_length=MAX_TOOL_FORM_FIELDS)
 
 
 class MessageIn(BaseModel):

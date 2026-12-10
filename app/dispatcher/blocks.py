@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 # Pages outside Studio that a link block may open. Everything else must be a Studio path.
 EXTERNAL_HOSTS = frozenset({"servgo.ru", "growth.servgo.ru"})
+MAX_TOOL_FORM_FIELDS = 13
 
 
 def safe_href(href: str) -> bool:
@@ -73,7 +74,7 @@ class ToolFormBlock(_Block):
     type: Literal["tool_form"] = "tool_form"
     capability: Literal["list_tasks", "list_publications", "show_schedule", "show_insights", "create_post", "create_package", "whiteboard_video", "create_creative"]
     title: str = Field(min_length=1, max_length=100)
-    fields: list[ToolFormField] = Field(min_length=1, max_length=13)
+    fields: list[ToolFormField] = Field(min_length=1, max_length=MAX_TOOL_FORM_FIELDS)
     revision: int = Field(default=0, ge=0)
     submit_label: Literal["Показать результат", "Подготовить подтверждение"] = "Показать результат"
 

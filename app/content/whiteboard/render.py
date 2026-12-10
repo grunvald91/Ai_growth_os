@@ -188,6 +188,10 @@ class MarkerSweepRenderer:
                 watchdog = threading.Timer(self.timeout, process.kill)
                 watchdog.start()
                 try:
+                    # At most one immutable RGB frame in memory. Long silent
+                    # tails do not need repeated resize, typography or conversion.
+                    held_scene = -1
+                    held_bytes = b""
                     for index in range(seconds * self.fps):
                         elapsed = index / self.fps
                         scene_index = min(bisect.bisect_right(ends, elapsed), len(scenes) - 1)
@@ -195,10 +199,15 @@ class MarkerSweepRenderer:
                         # Frame sampling can skip the final 15% of a short beat.
                         # Keep one complete frame immediately before each switch.
                         if elapsed + 1 / self.fps >= ends[scene_index]:
-                            frame = self.complete_frame(images[scene_index], scenes[scene_index])
+                            if held_scene != scene_index:
+                                held_bytes = self.complete_frame(images[scene_index], scenes[scene_index]).tobytes()
+                                held_scene = scene_index
+                            process.stdin.write(held_bytes)
                         else:
+                            held_bytes = b""
+                            held_scene = -1
                             frame = self.frame(images[scene_index], scenes[scene_index], durations[scene_index], elapsed - offset)
-                        process.stdin.write(frame.tobytes())
+                            process.stdin.write(frame.tobytes())
                     process.stdin.close()
                     if process.wait(timeout=10) != 0:
                         raise RuntimeError("Video encoding failed or timed out")

@@ -14,6 +14,9 @@ from app.tools import ToolOperation
 READ_FORMS = frozenset({"list_tasks", "list_publications", "show_schedule", "show_insights"})
 PREPARE_FORMS = frozenset({"create_post", "create_package", "whiteboard_video", "create_creative"})
 VIDEO_EDIT_FIELDS = frozenset({"topic", "length", "call_to_action", "profile", "image_model", "visual_review", "science_mode"})
+# Before submission the owner may choose a format. Existing confirmation cards
+# retain their bound format and use the narrower VIDEO_EDIT_FIELDS.
+VIDEO_FORM_EDIT_FIELDS = VIDEO_EDIT_FIELDS | {"video_format"}
 FORM_CAPABILITIES = READ_FORMS | PREPARE_FORMS
 FIELD_LABELS = {
     "tab": "Статус задания", "kind": "Тип задания", "query": "Название или тема",
