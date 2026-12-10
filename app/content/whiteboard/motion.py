@@ -1,0 +1,77 @@
+"""Experimental CPU-only motion renderer; not registered with production jobs.
+
+The shared encoder, audio timeline, input validation and atomic output bundle are
+inherited unchanged. Only the frame composition changes. No AI or network calls.
+"""
+from __future__ import annotations
+
+import bisect
+import math
+
+from PIL import Image, ImageDraw
+
+from .contracts import WhiteboardSceneAssets
+from .render import MarkerSweepRenderer
+
+
+def ease(value: float) -> float:
+    x = max(0.0, min(1.0, value))
+    return x * x * (3.0 - 2.0 * x)
+
+
+class MotionLiteRenderer(MarkerSweepRenderer):
+    """Gentle region fade, focus overlay and bounded camera motion.
+
+    The first version uses the original flattened image, not separate object
+    layers. It preserves complete illustrations at scene boundaries. All visual
+    effects are deterministic and synchronized to measured audio beat durations.
+    """
+    renderer_id = "motion_lite_v1"
+    completion_policy = "full_canvas_at_scene_boundary"
+
+    def frame(self, image: Image.Image, assets: WhiteboardSceneAssets,
+              durations: tuple[float, ...], elapsed: float) -> Image.Image:
+        boundaries = [0.0]
+        for duration in durations:
+            boundaries.append(boundaries[-1] + duration)
+        if elapsed >= boundaries[-1]:
+            return image.copy()
+        beat = max(0, bisect.bisect_right(boundaries, max(0.0, elapsed)) - 1)
+        progress = max(0.0, (elapsed - boundaries[beat]) / durations[beat])
+        w, h = image.size
+        # The final beat fades in the rest of the artwork, retaining all prior
+        # regions. Unlike the marker renderer there is no horizontal sweep.
+        reveal = ease(progress / 0.6)
+        is_final = beat == len(durations) - 1
+        mask = Image.new("L", image.size, round(255 * reveal) if is_final else 0)
+        draw = ImageDraw.Draw(mask)
+        active = []
+        for region in assets.regions.regions:
+            if region.beat_index > beat:
+                continue
+            x1, y1, x2, y2 = region.box
+            box = (x1 * w // 1000, y1 * h // 1000,
+                   max(0, math.ceil(x2 * w / 1000) - 1),
+                   max(0, math.ceil(y2 * h / 1000) - 1))
+            opacity = 255 if region.beat_index < beat else round(255 * reveal)
+            draw.rectangle(box, fill=opacity)
+            if region.beat_index == beat:
+                active.append(box)
+        canvas = Image.composite(image, Image.new("RGB", image.size, "white"), mask)
+        # Subtle camera move within the full image; no crop at beat boundaries.
+        # The target is the first active region. Never expose a future beat.
+        phase = math.sin(math.pi * min(1.0, progress)) ** 2
+        if not active or phase < 0.01:
+            return canvas
+        # Zoom OUT into a small white margin, rather than crop illustration
+        # edges. It also permits a small pan towards the current region.
+        scale = 1.0 - 0.045 * phase
+        size = (max(1, round(w * scale)), max(1, round(h * scale)))
+        x1, y1, x2, y2 = active[0]
+        center_x, center_y = (x1 + x2) / 2, (y1 + y2) / 2
+        slack_x, slack_y = w - size[0], h - size[1]
+        left = round(slack_x * (1.0 - center_x / max(1, w)))
+        top = round(slack_y * (1.0 - center_y / max(1, h)))
+        composed = Image.new("RGB", image.size, "white")
+        composed.paste(canvas.resize(size, Image.Resampling.BILINEAR), (left, top))
+        return composed
