@@ -14,7 +14,7 @@ import secrets
 import json
 import logging
 from urllib.parse import quote
-from uuid import uuid4
+from uuid import UUID, uuid4
 from urllib.parse import urlsplit
 
 from fastapi import Depends, HTTPException, Request
@@ -301,7 +301,22 @@ def _login_required(request: Request):
     raise HTTPException(401, "Authentication required", headers={"WWW-Authenticate": "Basic"})
 
 
-def _apply_scope(request: Request, login: str, allowed: list[str] | None, users: dict | None = None) -> str:
+def _reject_private_schedule_product(request: Request, db) -> None:
+    raw = request.path_params.get("product_id")
+    if raw is None:
+        return
+    try:
+        product_id = UUID(str(raw))
+    except ValueError:
+        return  # FastAPI validates the parameter type.
+    from app.sso.schedule_context import is_private_product
+    if is_private_product(db, product_id):
+        raise HTTPException(404, "Компания не найдена")
+
+
+def _apply_scope(request: Request, login: str, allowed: list[str] | None, users: dict | None = None, db=None) -> str:
+    if db is not None:
+        _reject_private_schedule_product(request, db)
     request.state.studio_product_ids = allowed
     request.state.studio_account_role = "admin" if allowed is None else "company"
     request.state.studio_login = login
@@ -346,11 +361,12 @@ def require_studio_auth(
                          operator_accounts_healthy=operator_accounts_healthy)
         if sso is None:
             _login_required(request)
-        return _apply_scope(request, *sso, users=users)
+        return _apply_scope(request, *sso, users=users, db=db)
 
     # Legacy host keeps strict account-file and password validation.
     users = _load_users(settings)
     if not _auth_configured(settings, users):
+        _reject_private_schedule_product(request, db)
         request.state.studio_product_ids = None
         return None  # Developer loopback only; never a production exemption.
 
@@ -360,16 +376,16 @@ def require_studio_auth(
     # studio owner out of their own account (the landing page drops a narrower session instead).
     session = _session_login(request, settings, users)
     if session is not None:
-        return _apply_scope(request, *session, users=users)
+        return _apply_scope(request, *session, users=users, db=db)
     sso = _sso_login(request, settings, db, users=users)
     if sso is not None:
-        return _apply_scope(request, *sso, users=users)
+        return _apply_scope(request, *sso, users=users, db=db)
     if not credentials:
         _login_required(request)
     result = check_credentials(settings, users, credentials.username, credentials.password)
     if result is None:
         raise HTTPException(401, "Incorrect credentials", headers={"WWW-Authenticate": "Basic"})
-    return _apply_scope(request, *result, users=users)
+    return _apply_scope(request, *result, users=users, db=db)
 
 
 def require_studio_csrf(

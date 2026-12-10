@@ -2196,7 +2196,8 @@ def _canonical_servgo_user(request: Request, settings) -> int | None:
 @router.get("/studio")
 def studio(request: Request, choose: bool = False, db: Session = Depends(get_db),
            settings=Depends(get_settings)):
-    query = select(Product)
+    from app.sso.schedule_context import private_product_ids
+    query = select(Product).where(Product.id.not_in(private_product_ids()))
     allowed = getattr(request.state, "studio_product_ids", None)
     if allowed is not None:
         query = query.where(Product.id.in_([UUID(value) for value in allowed]))

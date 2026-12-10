@@ -104,7 +104,8 @@ def resolve_authorized_product_id(
     if principal.allowed_product_ids is not None and str(requested_product_id) not in principal.allowed_product_ids:
         raise ChatNotFoundError("Компания не найдена")
     product = db.get(Product, requested_product_id)
-    if product is None:
+    from app.sso.schedule_context import is_private_product
+    if product is None or is_private_product(db, product.id):
         raise ChatNotFoundError("Компания не найдена")
     return product.id
 

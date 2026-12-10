@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models.domain import Product
 from app.sso.models import StudioBusinessLink
+from app.sso.schedule_context import is_private_product
 
 
 class LinkError(ValueError):
@@ -26,7 +27,7 @@ def connect(db: Session, business_id_text: str, product_id: str) -> StudioBusine
         product = db.get(Product, UUID(product_id))
     except ValueError:
         product = None
-    if product is None:
+    if product is None or is_private_product(db, product.id):
         raise LinkError("Выберите компанию из списка")
     link = db.scalar(select(StudioBusinessLink).where(StudioBusinessLink.servgo_business_id == int(text)))
     if link is None:
