@@ -167,3 +167,90 @@ def test_overlay_passes_consistent_seo_rollout_configuration():
                     "SEO_MODEL_AVAILABILITY_ENABLED", "SEO_RESERVE_ENABLED", "SEO_WATCHDOG_ENABLED"):
             assert env[key] == "${" + key + ":-true}"
         assert env["LLM_AVAILABILITY_ENABLED"] == "${LLM_AVAILABILITY_ENABLED:-false}"
+
+
+@pytest.mark.parametrize("mode,read,prepare,native", [
+    ("disabled", "rest", "false", "false"),
+    ("staged", "rest", "false", "false"),
+    ("read", "mcp", "false", "false"),
+    ("prepare", "mcp", "true", "false"),
+    ("native", "mcp", "true", "true"),
+])
+def test_booking_mcp_rollout_overlay(mode, read, prepare, native):
+    overlay = deploy_growth.overlay_document({"overlay_env": {}, "booking_mcp_mode": mode}, "image", "sha")
+    api = overlay["services"]["api"]
+    env = api["environment"]
+    assert env["SERVGO_BOOKING_READ_TRANSPORT"] == read
+    assert env["SERVGO_BOOKING_MCP_PREPARE_ENABLED"] == prepare
+    assert env["SERVGO_BOOKING_NATIVE_TOOLS_ENABLED"] == native
+    assert env["SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED"] == str(mode != "disabled").lower()
+    if mode == "disabled":
+        assert "volumes" not in api
+        assert all(env[key] == "" for key in deploy_growth.BOOKING_KEYS)
+    else:
+        assert api["volumes"] == [{"type": "bind", "source": deploy_growth.BOOKING_SOCKET_DIR,
+                                   "target": deploy_growth.BOOKING_SOCKET_DIR, "read_only": True,
+                                   "bind": {"create_host_path": False}}]
+        assert all(env[key] == "${" + key + ":?Booking MCP key required}" for key in deploy_growth.BOOKING_KEYS)
+    for name in ("worker", "telegram"):
+        service = overlay["services"][name]
+        assert "volumes" not in service
+        assert service["environment"]["SERVGO_BOOKING_READ_TRANSPORT"] == "rest"
+        assert all(service["environment"][key] == "" for key in deploy_growth.BOOKING_KEYS)
+
+
+def test_booking_mcp_rollout_rejects_ambiguous_config():
+    with pytest.raises(ValueError):
+        deploy_growth.overlay_document({"overlay_env": {}, "booking_mcp_mode": "unknown"}, "image", "sha")
+    with pytest.raises(ValueError):
+        deploy_growth.overlay_document({"overlay_env": {"SERVGO_BOOKING_READ_TRANSPORT": "mcp"}}, "image", "sha")
+    with pytest.raises(ValueError):
+        deploy_growth.overlay_document({"overlay_env": {"SERVGO_BOOKING_MCP_SIGNING_KEY": "secret"}}, "image", "sha")
+
+
+def test_booking_mcp_key_provisioning_is_idempotent_and_private(tmp_path, capsys):
+    env = tmp_path / ".env"
+    env.write_text("OTHER_KEY=keep\n")
+    env.chmod(0o600)
+    handoff = tmp_path / "deploy" / "booking_mcp.env"
+    deploy_growth.provision_booking_mcp_keys(env, handoff)
+    values = dict(line.split("=", 1) for line in env.read_text().splitlines())
+    assert values["OTHER_KEY"] == "keep"
+    assert len({values[k] for k in deploy_growth.BOOKING_KEYS}) == 2
+    assert all(len(values[k]) == 64 for k in deploy_growth.BOOKING_KEYS)
+    assert handoff.stat().st_mode & 0o777 == 0o600
+    before = (env.read_bytes(), handoff.read_bytes())
+    deploy_growth.provision_booking_mcp_keys(env, handoff)
+    assert before == (env.read_bytes(), handoff.read_bytes())
+    assert all(values[k] not in capsys.readouterr().out for k in deploy_growth.BOOKING_KEYS)
+    handoff.write_text("mismatch")
+    with pytest.raises(ValueError, match="does not match"):
+        deploy_growth.provision_booking_mcp_keys(env, handoff)
+    assert env.read_bytes() == before[0]
+
+
+@pytest.mark.parametrize("line", ["SERVGO_BOOKING_MCP_SIGNING_KEY=short\n",
+                                "SERVGO_BOOKING_MCP_SIGNING_KEY=\nSERVGO_BOOKING_MCP_SIGNING_KEY=\n"])
+def test_booking_mcp_key_provisioning_rejects_bad_existing_values(tmp_path, line):
+    env = tmp_path / ".env"
+    env.write_text(line)
+    env.chmod(0o600)
+    with pytest.raises(ValueError):
+        deploy_growth.provision_booking_mcp_keys(env, tmp_path / "handoff")
+    assert env.read_text() == line
+
+
+def test_booking_mcp_key_provisioning_refuses_readable_secret_files(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("OTHER_KEY=keep\n")
+    env.chmod(0o644)
+    handoff = tmp_path / "handoff"
+    with pytest.raises(ValueError, match="environment permissions"):
+        deploy_growth.provision_booking_mcp_keys(env, handoff)
+    assert not handoff.exists()
+    assert env.read_text() == "OTHER_KEY=keep\n"
+    env.chmod(0o600)
+    deploy_growth.provision_booking_mcp_keys(env, handoff)
+    handoff.chmod(0o400)
+    with pytest.raises(ValueError, match="handoff permissions"):
+        deploy_growth.provision_booking_mcp_keys(env, handoff)

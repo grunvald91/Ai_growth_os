@@ -84,3 +84,15 @@ def test_pg_backup_refuses_invalid_pg_dump(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="not a custom-format"):
         prepare.backup_database("0012", "0013")
     assert list(tmp_path.iterdir()) == []
+
+
+def test_booking_mcp_only_exact_reviewed_requirements_are_allowed(tmp_path):
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "test"\ndependencies = ["mcp==2.3.0", "httpx2>=2,<3", "PyJWT>=2.10,<3", "unrelated>=1"]\n')
+    unmet = ["mcp==2.3.0 (not installed)", "httpx2>=2,<3 (not installed)",
+             "PyJWT>=2.10,<3 (not installed)", "unrelated>=1 (not installed)"]
+    assert prepare.installable_requirements(tmp_path, unmet) == [
+        "mcp==2.3.0", "httpx2>=2,<3", "PyJWT>=2.10,<3"]
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "test"\ndependencies = ["mcp==9.9.9"]\n')
+    assert prepare.installable_requirements(tmp_path, ["mcp==9.9.9 (not installed)"]) == []

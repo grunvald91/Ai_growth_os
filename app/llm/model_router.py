@@ -201,6 +201,8 @@ class ModelRouter:
         parts.extend(msg.content for msg in request.messages)
         if request.response_schema is not None:
             parts.append(json.dumps(request.response_schema, ensure_ascii=False))
+        if request.tools:
+            parts.append(json.dumps([tool.model_dump() for tool in request.tools], ensure_ascii=False))
         return sum(len(part.encode("utf-8")) for part in parts) + 512 + 32 * len(request.messages)
 
     def _max_cost(self, profile: ModelProfile, request: LLMRequest) -> Decimal | None:

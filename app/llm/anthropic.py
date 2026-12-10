@@ -13,6 +13,8 @@ class AnthropicProvider:
         self._base_url = base_url
 
     async def generate(self, request: LLMRequest) -> LLMResponse:
+        if request.tools:
+            raise ValueError("Native dispatcher tools are not enabled for the Anthropic adapter")
         from anthropic import AsyncAnthropic
 
         client = AsyncAnthropic(api_key=self._api_key, base_url=self._base_url)

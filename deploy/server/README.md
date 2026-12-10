@@ -57,3 +57,31 @@ The workflow runs the script that is *installed* on the server, not the one in t
 image if migrations were added, applies them, and installs the commit's `deploy_growth.py` (old copy kept as
 `.bak.<time>`). Later deploys use the new script. (Found 23.10.2026: the ServGo sign-in secrets reached `.env`
 but not the containers until the script with the `${SERVGO_...}` references was installed.)
+
+
+## Booking MCP staged rollout
+
+The top-level `booking_mcp_mode` is disabled by default (including old deploy.json files).
+Only the API container receives the socket directory and required secret references when
+staged or enabled. The worker and Telegram services remain on REST without MCP credentials.
+Modes: disabled (REST), staged (socket mounted, REST), read (MCP reads), prepare (MCP
+previews and trusted approvals), native (native tool calling). Do not advance the mode until
+the corresponding live checks pass. The directory must exist before Compose starts; it is
+not created by Compose. Keep both keys in the existing server .env, never in overlay_env.
+The host-side deploy script must be updated using the existing preparation workflow before
+this configuration is effective. Do not select staged mode until the host service, directory
+ownership and API container identity have been verified.
+
+
+The explicit server command `python3 /opt/ai_growth_os/deploy/deploy_growth.py provision-booking-mcp`
+creates the two independent signing/approval keys in the existing .env and a root-only
+`/opt/ai_growth_os/deploy/booking_mcp.env` handoff. It never logs key values or silently
+rotates a nonempty key. Run only on the server after installing the reviewed script;
+the normal deploy command does not create these credentials or enable MCP.
+
+
+The existing manual `prepare=true` path supports the reviewed Booking MCP dependency
+set (mcp==2.3.0, httpx2>=2,<3, PyJWT>=2.10,<3). It constrains the install to the release
+manifest, runs pip check and validates the resulting image before changing deploy.json.
+A dependency-only image receives a distinct tag even when the schema revision is
+unchanged. No migration or MCP activation is authorized just by adding these packages.
