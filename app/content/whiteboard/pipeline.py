@@ -115,6 +115,9 @@ class WhiteboardPipeline:
             raise ValueError('Storyboard contract mismatch')
         if len(storyboard.scenes) != request.scenes:
             raise ValueError("Storyboard scene count mismatch")
+        if request.visual_style == "motion_lite":
+            if [len(scene.beats) for scene in storyboard.scenes] != [2] * (request.scenes - 1) + [3]:
+                raise ValueError("Motion storyboard does not match the approved beat budget")
         total = 2 + 2 * len(storyboard.scenes) + sum(len(scene.beats) for scene in storyboard.scenes)
         if science_required:
             total += 1

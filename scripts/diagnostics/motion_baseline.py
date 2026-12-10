@@ -78,17 +78,21 @@ def blocked_reasons(info):
     return reasons
 
 
-def benchmark(seconds, workdir):
+def benchmark(seconds, workdir, renderer_kind='marker'):
     from PIL import Image, ImageDraw
     from app.content.whiteboard.contracts import (
         WhiteboardBeat, WhiteboardRegion, WhiteboardRegionPlan, WhiteboardRequest,
         WhiteboardScene, WhiteboardSceneAssets,
     )
     from app.content.whiteboard.render import MarkerSweepRenderer
+    from app.content.whiteboard.motion_direction import MotionScene
+    from app.content.whiteboard.motion_style import MotionStyledRenderer
+    if renderer_kind not in ('marker', 'motion'):
+        raise ValueError('Unknown renderer')
 
     tone = subprocess.run(
         ["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
-         "sine=frequency=440:sample_rate=24000", "-t", "4.7",
+         "sine=frequency=440:sample_rate=24000", "-t", "4.0",
          "-c:a", "libmp3lame", "-f", "mp3", "pipe:1"],
         capture_output=True, check=True, timeout=30,
     ).stdout
@@ -112,20 +116,37 @@ def benchmark(seconds, workdir):
             WhiteboardRegion(beat_index=0, box=(0, 0, 1000, 500)),
             WhiteboardRegion(beat_index=1, box=(0, 500, 1000, 1000)),
         ])
-        scenes.append(WhiteboardSceneAssets(scene, buf.getvalue(), (tone, tone), plan))
+        if i == seconds // 10 - 1:
+            # Match the locally appended closing beat in production jobs.
+            scene = WhiteboardScene(title=scene.title, beats=[*scene.beats,
+                WhiteboardBeat(label="Summary", narration="Synthetic benchmark closing beat.",
+                               visual="Final geometric illustration")])
+            plan = WhiteboardRegionPlan(regions=[
+                WhiteboardRegion(beat_index=0, box=(0, 0, 1000, 500)),
+                WhiteboardRegion(beat_index=1, box=(0, 500, 1000, 850)),
+                WhiteboardRegion(beat_index=2, box=(0, 850, 1000, 1000)),
+            ])
+        if renderer_kind == "motion":
+            effects = ("layer", "camera", "focus")
+            scene = MotionScene.model_validate({"title": scene.title, "beats": [
+                {**beat.model_dump(), "motion": effects[(i + j) % len(effects)]}
+                for j, beat in enumerate(scene.beats)]})
+        scenes.append(WhiteboardSceneAssets(scene, buf.getvalue(), (tone,) * len(scene.beats), plan))
     request = WhiteboardRequest(product_id=UUID(int=0), topic="Synthetic render capacity test",
-                                duration_seconds=seconds, scenes=len(scenes))
+                                duration_seconds=seconds, scenes=len(scenes),
+                                visual_style='motion_lite' if renderer_kind == 'motion' else 'whiteboard_marker')
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
     start_cpu = time.process_time()
     start = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="motion-baseline-", dir=workdir) as temp:
         output = Path(temp) / "baseline.mp4"
-        duration = MarkerSweepRenderer().render_sync(tuple(scenes), output, request)
+        renderer = MotionStyledRenderer() if renderer_kind == 'motion' else MarkerSweepRenderer()
+        duration = renderer.render_sync(tuple(scenes), output, request)
         elapsed = time.monotonic() - start
         after = resource.getrusage(resource.RUSAGE_CHILDREN)
         child_cpu = after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
         return {
-            "requested_seconds": seconds, "actual_seconds": duration,
+            "renderer": renderer_kind, "requested_seconds": seconds, "actual_seconds": duration,
             "wall_seconds": round(elapsed, 2),
             "python_cpu_seconds": round(time.process_time() - start_cpu, 2),
             "child_cpu_seconds": round(child_cpu, 2),
@@ -140,6 +161,7 @@ def benchmark(seconds, workdir):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--render", type=int, choices=(30, 60))
+    parser.add_argument("--renderer", choices=("marker", "motion"), default="marker")
     parser.add_argument("--workdir", type=Path, default=Path(tempfile.gettempdir()))
     args = parser.parse_args()
     info = snapshot(args.workdir)
@@ -152,7 +174,7 @@ def main():
         return 2
     os.nice(10)
     try:
-        print(json.dumps({"status": "complete", "benchmark": benchmark(args.render, args.workdir)}), flush=True)
+        print(json.dumps({"status": "complete", "benchmark": benchmark(args.render, args.workdir, args.renderer)}), flush=True)
     except Exception as exc:
         print(json.dumps({"status": "failed", "error_type": type(exc).__name__}), flush=True)
         return 1

@@ -34,6 +34,8 @@ def motion_storyboard_schema(scenes: int) -> dict:
         raise ValueError("Unsupported motion scene count")
     schema = MotionStoryboard.model_json_schema()
     schema["properties"]["scenes"].update(minItems=scenes, maxItems=scenes)
+    # The request budget includes exactly two model-authored beats per scene.
+    schema["$defs"]["MotionScene"]["properties"]["beats"].update(minItems=2, maxItems=2)
     return schema
 
 
@@ -44,11 +46,13 @@ def parse_motion_storyboard(content: str, request: WhiteboardRequest) -> MotionS
     storyboard = MotionStoryboard.model_validate(json.loads(value))
     if len(storyboard.scenes) != request.scenes:
         raise ValueError("Motion storyboard scene count mismatch")
+    if any(len(scene.beats) != 2 for scene in storyboard.scenes):
+        raise ValueError("Motion storyboard requires exactly two authored beats per scene")
     # Keep the existing locally appended closing beat. It needs no model call.
     last = storyboard.scenes[-1]
     closing = MotionBeat(**closing_beat(request).model_dump(), motion="fade")
     return MotionStoryboard(scenes=[*storyboard.scenes[:-1],
-        MotionScene(title=last.title, beats=[*last.beats[:5], closing])])
+        MotionScene(title=last.title, beats=[*last.beats, closing])])
 
 
 class MotionStoryboardProvider(LLMStoryboardProvider):

@@ -39,8 +39,8 @@ def queue_visual_repair(db, settings, product_id, source_id, *, image_model=None
     """
     db.scalar(select(Product).where(Product.id == product_id).with_for_update())
     source, value, original, store = source_store(db, settings, product_id, source_id)
-    if original.request.visual_style == 'motion_lite':
-        raise ReadinessError('repair_source_invalid')  # Motion-specific repair is a later release gate.
+    if original.request.visual_style == 'motion_lite' and not getattr(settings, 'motion_lite_enabled', False):
+        raise ReadinessError('motion_lite_disabled')
     chosen = repair_image_model(original.models) if image_model is None else image_model
     if chosen not in CLAUDEHUB_IMAGE_MODELS:
         raise ReadinessError('repair_model_invalid')
@@ -101,7 +101,9 @@ def queue_visual_repair(db, settings, product_id, source_id, *, image_model=None
             if superseded:
                 db.commit()
             return failed
-    story = WhiteboardStoryboard.model_validate_json(store.load('storyboard', limit=64_000))
+    from .motion_direction import MotionStoryboard
+    contract = MotionStoryboard if original.request.visual_style == 'motion_lite' else WhiteboardStoryboard
+    story = contract.model_validate_json(store.load('storyboard', limit=64_000))
     audio_hashes = []
     for index, scene in enumerate(story.scenes):
         store.load(f'scene-{index:02}-image')
@@ -193,9 +195,11 @@ async def prime_visual_repair(session_factory, settings, product_id, payload, de
                 or payload.image_provider != 'claudehub'
                 or value['calls'] != payload.inherited_calls):
             raise ReadinessError('repair_source_invalid')
-        story = WhiteboardStoryboard.model_validate_json(store.load('storyboard',limit=64_000))
+        from .motion_direction import MotionStoryboard
+        contract = MotionStoryboard if original.request.visual_style == 'motion_lite' else WhiteboardStoryboard
+        story = contract.model_validate_json(store.load('storyboard',limit=64_000))
         async def saved_story():return story
-        await destination.json_stage('storyboard',saved_story,WhiteboardStoryboard)
+        await destination.json_stage('storyboard',saved_story,contract)
         destination.record_import('storyboard',source_job_id=payload.visual_repair_from,source_model_id=original.models.storyboard)
         await reuse_verified_science(store, destination, request=payload.request, storyboard=story,
                                      source_job_id=payload.visual_repair_from,

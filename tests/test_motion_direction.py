@@ -35,6 +35,7 @@ def test_motion_schema_is_separate_and_strict():
     assert "motion" not in legacy["$defs"]["WhiteboardBeat"]["properties"]
     schema = motion_storyboard_schema(3)
     assert schema["properties"]["scenes"]["minItems"] == 3
+    assert schema["$defs"]["MotionScene"]["properties"]["beats"]["maxItems"] == 2
     assert schema["$defs"]["MotionBeat"]["properties"]["motion"]["enum"] == ["fade", "camera", "focus", "pointer", "layer"]
     value = payload()
     value["scenes"][0]["beats"][0]["motion"] = "eval"
@@ -55,6 +56,11 @@ def test_motion_closing_and_checkpoint_roundtrip():
     assert planned.scenes[0].beats[0].motion == "camera"
     assert planned.scenes[-1].beats[-1].motion == "fade"
     assert MotionStoryboard.model_validate_json(planned.model_dump_json()) == planned
+    assert [len(scene.beats) for scene in planned.scenes] == [2, 2, 3]
+    value = payload()
+    value["scenes"][0]["beats"].append(value["scenes"][0]["beats"][0].copy())
+    with pytest.raises(ValueError, match="exactly two"):
+        parse_motion_storyboard(json.dumps(value), request())
 
 
 @pytest.mark.asyncio
