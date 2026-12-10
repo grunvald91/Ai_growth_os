@@ -46,6 +46,8 @@ def quick_capability(text: str) -> str | None:
         return None
 
     video = bool(re.search(r"\bвидео\b|\bвидеоролик\w*\b|\bролик\w*\b|\bанимаци\w*\b", words))
+    if video and re.search(r"\b(?:настройк\w*|параметр\w*)\b", words):
+        return None  # The user wants configuration, not recent videos.
     creation = bool(re.match(r"^(сделай|создай|сгенерируй|запусти|нарисуй|подготовь)\s+(?:мне\s+)?(?:нов\w+\s+)?(?:видео|видеоролик|ролик|анимаци)", words))
     viewing = bool(re.search(r"\b(покажи|показать|посмотреть|посмотри|найди|открой|увидеть|где|готов\w*|последн\w*|недавн\w*|сделанн\w*|созданн\w*|запущенн\w*|мои|моих|своих|статус)\b", words))
     diagnostic = bool(re.search(r"\b(?:почему|ошиб\w*|сломал\w*|не\s+готов\w*|не\s+додел\w*|перерис\w*|передел\w*|перегенер\w*|возобнов\w*|повтори|исправ\w*|продолж\w*|додел\w*)\b", words))

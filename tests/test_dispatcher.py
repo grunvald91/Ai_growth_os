@@ -2215,10 +2215,12 @@ async def test_motion_full_ui_sdk_form_voice_edit_and_submit(db, product):
     initial = await service.handle_message(db, ctx, initial_model, text="Открой настройки видео",
                                            client_key="motion-full-form")
     original = initial["messages"][-1]
+    assert original["intent"] == "form", original["text"]
     editor, _ = llm({"intent": "edit_form", "confidence": 1, "params": {
-        "message_id": original["id"], "revision": 0, "video_format": "motion_lite"}})
-    changed = await service.handle_message(db, ctx, editor, text="Сделай анимационное видео",
+        "message_id": original["id"], "revision": 0, "video_format": "motion_lite"}}
+    changed = await service.handle_message(db, ctx, editor, text="В этой форме выбери анимационное видео",
                                            client_key="motion-form-edit", mode="voice")
+    assert changed["messages"][-1]["intent"] == "edit_form", changed["messages"][-1]["text"]
     block = next(b for b in changed["messages"][1]["blocks"] if b["type"] == "tool_form")
     fields = {f["name"]: f["value"] for f in block["fields"] if f["value"] != ""}
     assert len(fields) == 13 and fields["video_format"] == "motion_lite"
