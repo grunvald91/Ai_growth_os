@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw
 
 from .contracts import WhiteboardSceneAssets
 from .render import MarkerSweepRenderer
+from .motion_layers import move_isolated_region
 
 
 def ease(value: float) -> float:
@@ -94,6 +95,10 @@ class MotionLiteRenderer(MarkerSweepRenderer):
             draw.polygon([(target_x, tip), (max(0, target_x - half), max(0, tip - half)),
                           (min(w - 1, target_x + half), max(0, tip - half))], fill=color)
             return canvas
+        if effect == 'layer':
+            if len(active) != 1:
+                return canvas
+            return move_isolated_region(image, canvas, assets, beat, active[0], phase)
         if effect != 'camera':
             raise ValueError('Unsupported motion effect')
         # Zoom OUT into a small white margin, rather than crop illustration

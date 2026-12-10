@@ -251,6 +251,8 @@ class OpenRouterImageProvider(OpenRouterBase):
                 "mechanisms scientifically accurate. Separate the diagrams by narration order, "
                 "avoid small text and decorative lettering; any necessary labels are in Russian. "
                 "Every object and necessary annotation must be entirely visible, with safe margins. "
+                "When depicting isolated objects, surround each complete icon with a generous pure white gutter; "
+                "never split connected mechanisms into disconnected parts for animation. "
                 f"Scene title: {scene.title}. Diagrams in narration order: {elements}"
             )
         if len(scene.beats) == 2:
