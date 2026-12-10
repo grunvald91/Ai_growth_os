@@ -1,0 +1,43 @@
+name: Booking company link production audit
+on:
+  push:
+    branches: [ops/booking-company-link-audit-20261210]
+    paths:
+      - 'deploy/ops/20261210/booking_company_link_audit.py'
+      - '.github/workflows/booking-company-link-audit.yml'
+permissions:
+  contents: read
+jobs:
+  cutover:
+    if: github.actor == github.repository_owner && github.ref == 'refs/heads/ops/booking-company-link-audit-20261210'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: growth-production
+      cancel-in-progress: false
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate release script
+        run: |
+          python3 -m py_compile deploy/ops/20261210/booking_company_link_audit.py
+          python3 -c 'import runpy; m=runpy.run_path("deploy/ops/20261210/booking_company_link_audit.py"); compile(m["AUDIT"], "AUDIT", "exec")'
+      - name: Read-only owner scope and company link inventory
+        env:
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+          HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          sudo apt-get install -y -qq sshpass >/dev/null
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > /tmp/scanned
+          while read -r line; do
+            printf '%s\n' "$line" > /tmp/one
+            ssh-keygen -lf /tmp/one 2>/dev/null | grep -q "SHA256:$HOST_FP " && printf '%s\n' "$line" >> ~/.ssh/known_hosts
+          done < /tmp/scanned
+          test -s ~/.ssh/known_hosts
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "python3 -B -" < deploy/ops/20261210/booking_company_link_audit.py
