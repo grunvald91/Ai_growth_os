@@ -2217,7 +2217,7 @@ async def test_motion_full_ui_sdk_form_voice_edit_and_submit(db, product):
     original = initial["messages"][-1]
     assert original["intent"] == "form", original["text"]
     editor, _ = llm({"intent": "edit_form", "confidence": 1, "params": {
-        "message_id": original["id"], "revision": 0, "video_format": "motion_lite"}}
+        "message_id": original["id"], "revision": 0, "video_format": "motion_lite"}})
     changed = await service.handle_message(db, ctx, editor, text="В этой форме выбери анимационное видео",
                                            client_key="motion-form-edit", mode="voice")
     assert changed["messages"][-1]["intent"] == "edit_form", changed["messages"][-1]["text"]

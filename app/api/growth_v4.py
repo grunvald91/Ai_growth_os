@@ -669,7 +669,7 @@ def render_v4(page, request, pid, switch):
     extras += original.outer(original.find(ident='authOverlay'))
     # Bust the voice controller cache only in v4; the classic Studio UX is unchanged.
     if home:
-        extras = re.sub(r'(/studio/assets/dispatcher\.js\?v=)[^"&]+', r'\g<1>ui-sdk-create-first-paint-20261202-r3', extras)
+        extras = re.sub(r'(/studio/assets/dispatcher\.js\?v=)[^"&]+', r'\g<1>motion-lite-20261210-r1', extras)
     if pid and current == base+'/create':
         extras += '<script src="/studio/assets/create-studio.js?v=motion-lite-20261210-r1"></script>'
         extras += '<script src="/studio/assets/dispatcher.js?v=motion-lite-20261210-r1"></script>'
