@@ -63,6 +63,21 @@ class MotionLiteRenderer(MarkerSweepRenderer):
         phase = math.sin(math.pi * min(1.0, progress)) ** 2
         if not active or phase < 0.01:
             return canvas
+        effect = getattr(assets.scene.beats[beat], 'motion', 'camera')
+        if effect == 'fade':
+            return canvas
+        if effect == 'focus':
+            # One bounded outline around the first active region; no new assets.
+            x1, y1, x2, y2 = active[0]
+            pad = max(2, w // 100)
+            bounds = (max(0, x1 - pad), max(0, y1 - pad),
+                      min(w - 1, x2 + pad), min(h - 1, y2 + pad))
+            ImageDraw.Draw(canvas, 'RGBA').rounded_rectangle(
+                bounds, radius=pad, outline=(20, 118, 180, round(210 * phase * reveal)),
+                width=max(1, w // 240))
+            return canvas
+        if effect != 'camera':
+            raise ValueError('Unsupported motion effect')
         # Zoom OUT into a small white margin, rather than crop illustration
         # edges. It also permits a small pan towards the current region.
         scale = 1.0 - 0.045 * phase

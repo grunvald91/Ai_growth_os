@@ -50,11 +50,14 @@ class WhiteboardPipeline:
         speech: SpeechProvider, regions: RegionProvider, renderer: VideoRenderer,
         sanitizer=None, checkpoints=None, progress=None,
         critic=None, visual_author=None, visual_review=False, max_api_calls=25,
-        science_reviewer=None,
+        science_reviewer=None, storyboard_contract=WhiteboardStoryboard,
     ) -> None:
         if sanitizer is None or not callable(getattr(sanitizer, "sanitize_text", None)):
             raise ValueError("PrivacyGateway is required for outbound AI stages")
         self.storyboard = storyboard
+        if not isinstance(storyboard_contract, type) or not issubclass(storyboard_contract, WhiteboardStoryboard):
+            raise TypeError('Storyboard contract must extend WhiteboardStoryboard')
+        self.storyboard_contract = storyboard_contract
         self.images = images
         self.speech = speech
         self.regions = regions
@@ -104,10 +107,12 @@ class WhiteboardPipeline:
             if self.checkpoints.identity['request'] != request.model_dump(mode='json'):
                 raise ValueError('Checkpoint request does not match this job')
             storyboard = await self.checkpoints.json_stage(
-                'storyboard', lambda: self.storyboard.plan(request), WhiteboardStoryboard,
+                'storyboard', lambda: self.storyboard.plan(request), self.storyboard_contract,
             )
         else:
             storyboard = await self.storyboard.plan(request)
+        if type(storyboard) is not self.storyboard_contract:
+            raise ValueError('Storyboard contract mismatch')
         if len(storyboard.scenes) != request.scenes:
             raise ValueError("Storyboard scene count mismatch")
         total = 2 + 2 * len(storyboard.scenes) + sum(len(scene.beats) for scene in storyboard.scenes)

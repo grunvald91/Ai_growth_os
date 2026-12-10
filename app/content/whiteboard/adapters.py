@@ -152,13 +152,22 @@ class LLMStoryboardProvider:
     def __init__(self, service: LLMService, *, model: str) -> None:
         self.service, self.model = service, model
 
+    format_instruction = (
+        'Return exactly one JSON object: {"scenes":[{"title":"...","beats":[{"label":"...","narration":"...","visual":"..."}]}]}. '
+        "Use these exact keys; no headings, prose or Markdown outside the JSON. "
+        "Write a natural Russian-language whiteboard explainer. "
+    )
+
+    def response_schema(self, scenes: int) -> dict:
+        return storyboard_schema(scenes)
+
+    def decode(self, content: str, request: WhiteboardRequest) -> WhiteboardStoryboard:
+        return with_call_to_action(parse_storyboard(content), request)
+
     async def plan(self, request: WhiteboardRequest) -> WhiteboardStoryboard:
         length_rules, max_tokens = STORYBOARD_LENGTHS[request.scenes]
         prompt = (
-            'Return exactly one JSON object: {"scenes":[{"title":"...","beats":[{"label":"...","narration":"...","visual":"..."}]}]}. '
-            "Use these exact keys; no headings, prose or Markdown outside the JSON. "
-            "Write a natural Russian-language whiteboard explainer. "
-            + length_rules +
+            self.format_instruction + length_rules +
             "Each beat requires a short label, one spoken sentence (narration), "
             "and a precise description of one clean educational diagram (visual). "
             "Fill in every field completely: each scene has a title of at least three characters and EXACTLY "
@@ -185,9 +194,9 @@ class LLMStoryboardProvider:
                 "science_mode": request.science_mode,
             }, ensure_ascii=False))],
             max_tokens=max_tokens,
-            response_schema=storyboard_schema(request.scenes),
+            response_schema=self.response_schema(request.scenes),
         ))
-        return with_call_to_action(parse_storyboard(response.content), request)
+        return self.decode(response.content, request)
 
 
 class OpenRouterBase:
