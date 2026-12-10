@@ -169,7 +169,8 @@ def main(release: Path) -> None:
             # Apply the entire reviewed manifest as constraints: a transitive
             # SDK dependency must not silently break the existing runtime.
             declared = tomllib.loads((release / "pyproject.toml").read_text())["project"]["dependencies"]
-            constraints = "\n".join(declared) + "\n"
+            # pip constraints cannot contain extras; preserve the version bound.
+            constraints = "\n".join(re.sub(r"^([A-Za-z0-9_.-]+)\[[^\]]+\]", r"\1", req) for req in declared) + "\n"
             command = ("printf %s " + shlex.quote(constraints) + " > /tmp/servgo-release-constraints.txt && "
                        "python -m pip install --no-cache-dir -c /tmp/servgo-release-constraints.txt "
                        + " ".join(shlex.quote(req) for req in allowed)
