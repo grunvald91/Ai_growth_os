@@ -261,3 +261,80 @@ def test_indexnow_local_receipts_are_servgo_scoped_and_not_indexing(env):
     assert enabled["status"] == "configured"
     assert "test-key-not-secret" not in str(enabled)
     assert indexnow_delivery_metrics(db, other_id, env={})["events_total"] is None
+
+
+@pytest.mark.asyncio
+async def test_empty_rows_and_missing_fields_are_not_zero(env):
+    db, one, _ = env
+    mine = "https://servgo.ru/business/64/blog/main-topic"
+    date = datetime.now(timezone.utc).date().isoformat()
+
+    def fake(request):
+        if request.url.host == "www.googleapis.com":
+            return httpx.Response(200, json={})
+        return httpx.Response(200, json={"text_indicator_to_statistics": [
+            {"text_indicator": {"type": "URL", "value": mine},
+             "statistics": [{"date": date, "field": "IMPRESSIONS", "value": 0}]},
+        ]})
+
+    creds = {"SERVGO_GSC_READONLY_TOKEN": "google",
+             "SERVGO_GSC_SITE_URL": "sc-domain:servgo.ru",
+             "SERVGO_YANDEX_WEBMASTER_TOKEN": "yandex",
+             "SERVGO_YANDEX_WEBMASTER_USER_ID": "123",
+             "SERVGO_YANDEX_WEBMASTER_HOST_ID": "https:servgo.ru:443"}
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as client:
+        report = await company_search_metrics(db, one, client=client, env=creds)
+    assert report["google_search_console"]["status"] == "connected"
+    assert report["google_search_console"]["clicks"] is None
+    assert report["google_search_console"]["impressions"] is None
+    assert report["yandex_webmaster"]["impressions"] == 0
+    assert report["yandex_webmaster"]["clicks"] is None
+    assert report["articles"] == [{
+        "url": mine, "title": "main-topic",
+        "google_search_console": {"status": "not_reported", "clicks": None, "impressions": None},
+        "yandex_webmaster": {"status": "reported", "clicks": None, "impressions": 0},
+    }]
+
+
+def test_studio_links_report_and_inspection_even_without_performance_rows(env, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.api import growth_live
+    from app.db.session import get_db
+    from app.main import app
+
+    db, one, _ = env
+    url = f"/studio/products/{one}/seo"
+
+    def session_override():
+        yield db
+
+    async def report(session, product_id, *, days):
+        assert product_id == one
+        assert days == 7
+        async def handler(request):
+            return httpx.Response(200, json={"rows": []})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await company_search_metrics(session, product_id, days=days, client=client, env={
+                "SERVGO_GSC_READONLY_TOKEN": "google",
+                "SERVGO_GSC_SITE_URL": "sc-domain:servgo.ru",
+            })
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, session_override)
+    monkeypatch.setattr(growth_live, "company_search_metrics", report)
+    with TestClient(app) as client:
+        entry = client.get(url)
+        assert entry.status_code == 200
+        assert f'href="{url}/search-metrics"' in entry.text.split("SEO-план и календарь")[0]
+        page = client.get(url + "/search-metrics?days=7")
+        assert page.status_code == 200
+        assert "main-topic" in page.text and "hidden-topic" not in page.text
+        assert "other-topic" not in page.text
+        assert "Нет строки за выбранный период" in page.text
+        assert "Источник пока не подключён" in page.text
+        assert "Проверить индекс Google" in page.text
+        assert f'action="{url}/inspect"' in page.text
+        assert "поисковый клик не означает заявку" in page.text
+        api = client.get(url + "/search-metrics.json?days=7")
+        assert api.headers["Cache-Control"] == "private, no-store"
+        assert api.json()["articles"][0]["google_search_console"]["clicks"] is None

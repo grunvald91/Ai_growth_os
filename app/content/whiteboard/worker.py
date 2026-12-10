@@ -17,7 +17,7 @@ from .adapters import (ClaudeHubGeminiImageProvider, ClaudeHubRegionProvider, LL
 from .speechify import SpeechifySpeechProvider
 from .checkpoints import CheckpointStore, CheckpointError, _Lock
 from .jobs import (AGENT, CallLedger, GuardedStage, job_directory, owner_task, record_error, records, refund_unanswered,
-                   retry_due, schedule_auto_resume, effective_speech, vision_fallback_allowed, prefers_vision_reserve)
+                   retry_due, schedule_auto_resume, effective_speech, vision_fallback_allowed, prefers_vision_reserve, science_review_model)
 from .pipeline import WhiteboardPipeline
 from .image_recovery import effective_image_model, image_recovery_enabled
 from .render import MarkerSweepRenderer
@@ -33,7 +33,7 @@ class CachedAudioOnlySpeech:
         raise PermissionError('New speech generation is forbidden during image regeneration')
 
 
-def build_pipeline(settings, payload, store, *, critic_model=None):
+def build_pipeline(settings, payload, store, *, critic_model=None, science_model=None):
     if payload.image_provider != 'claudehub' or payload.models.image not in CLAUDEHUB_IMAGE_MODELS:
         raise ReadinessError('image_provider_required')
     privacy = PrivacyGateway()
@@ -67,7 +67,7 @@ def build_pipeline(settings, payload, store, *, critic_model=None):
         regions=regions,
         renderer=MarkerSweepRenderer(), sanitizer=privacy, checkpoints=store,
         visual_review=payload.visual_review, max_api_calls=payload.max_api_calls,
-        science_reviewer=FactReviewer(science_service, payload.models.regions) if science_service else None,
+        science_reviewer=FactReviewer(science_service, science_model or payload.models.regions) if science_service else None,
         critic=critic if payload.visual_review else None,
         visual_author=LLMVisualAuthor(service, model=payload.models.storyboard) if payload.visual_review else None)
 
@@ -111,6 +111,8 @@ def _failure(session_factory, product_id, task_id, code, *, exception=None, dire
             if (value.get('failed_stage') == 'visual_review' and
                     value.get('critic_model') in {CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE}):
                 details['model'] = value['critic_model']
+            if value.get('failed_stage') == 'science_review' and value.get('science_review_model'):
+                details['model'] = value['science_review_model']
             entry = record_error(value, code, details=details)
             refund_unanswered(value)
             value.update(stage='failed', error=code)
@@ -239,8 +241,13 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                     await prime_visual_repair(session_factory, job_settings, product_id, payload, store)
                 except (CheckpointError, ValueError):
                     raise ReadinessError('repair_source_invalid') from None
-            pipeline = (factory(job_settings, execution_payload, store) if factory else
-                        build_pipeline(job_settings, execution_payload, store, critic_model=critic_model))
+            if factory:
+                pipeline = factory(job_settings, execution_payload, store)
+            else:
+                models = {'critic_model': critic_model}
+                if requires_science_review(payload.request):
+                    models['science_model'] = science_review_model(value, payload)
+                pipeline = build_pipeline(job_settings, execution_payload, store, **models)
             pipeline.cached_audio_only = payload.visual_repair_from is not None
             def progress(update):
                 with session_factory() as db:

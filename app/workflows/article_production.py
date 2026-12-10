@@ -1333,15 +1333,26 @@ class ArticleProduction:
                     + (SERVGO_EDITORIAL_RULES if product.slug == 'servgo' and safe_request.seo_brief and name in GEO_STAGES else '')
                     + '\nSchema: ' + json.dumps(schema.model_json_schema())
                 )
-                # Only resume planned, lightweight SEO work. The final editor is
-                # deliberately rerun so its independent critic is tied to this attempt.
+                # Only resume planned lightweight SEO. ServGo may also reuse
+                # its exact critic-approved final text after a later assembly
+                # failure; changed content or editorial rules require review.
                 resume_key = None
+                final_checkpoint = name == 'marketing_editor' and product.slug == 'servgo'
                 if (request.task_id and safe_request.seo_brief and safe_request.light
-                        and task.title.startswith('SEO-ARTICLE:') and name != 'marketing_editor'):
-                    resume_key = hashlib.sha256(json.dumps({
+                        and task.title.startswith('SEO-ARTICLE:')
+                        and (name != 'marketing_editor' or final_checkpoint)):
+                    identity = {
                         'version': 1, 'stage': name, 'prompt': prompt,
                         'inputs': stage_inputs, 'model': self.model,
-                    }, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()
+                    }
+                    if final_checkpoint:
+                        from app.llm.critic import SEO_CRITIC_RULES, SERVGO_CRITIC_RULES
+                        identity['review_policy'] = [
+                            prompt_text('critic.marketing'), prompt_text('critic.marketing_author'),
+                            SEO_CRITIC_RULES, SERVGO_CRITIC_RULES,
+                        ]
+                    resume_key = hashlib.sha256(json.dumps(
+                        identity, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()
                 fallback_reason = None
                 strategist_twice_invalid = False
 
@@ -1401,7 +1412,18 @@ class ArticleProduction:
                             AgentRun.status == 'completed',
                         ).order_by(Artifact.created_at.desc(), Artifact.id.desc())
                     ).all()
+                    if final_checkpoint:
+                        # Only the last editor that actually started can be
+                        # replayed. Never revive a superseded editor/review.
+                        prior_editor = self.db.scalar(select(AgentRun.id).where(
+                            AgentRun.task_id == task_id, AgentRun.agent_name == name,
+                            AgentRun.id != run_id, AgentRun.started_at.is_not(None),
+                        ).order_by(AgentRun.created_at.desc(), AgentRun.id.desc()).limit(1))
+                        previous = [(saved, source) for saved, source in previous
+                                    if source.id == prior_editor
+                                    and (source.error or '').startswith('assembly_failed:')]
                     for saved, source_run in previous:
+                        review = None
                         try:
                             payload = json.loads(saved.content)
                             if (not isinstance(payload, dict)
@@ -1410,9 +1432,22 @@ class ArticleProduction:
                                     or payload.get('schema') != schema.__name__
                                     or payload.get('fallback_used')):
                                 continue
-                            candidate = validate_stage_revision(payload['output'])
+                            parsed_checkpoint = validate_stage_revision(payload['output'])
+                            if final_checkpoint:
+                                from app.seo.publishing import CLEAN_CRITIC_STATUSES, critic_evidence
+                                verdict, review = critic_evidence(
+                                    self.db, task_id, parsed_checkpoint, source_run_id=source_run.id,
+                                    product_id=product_id,
+                                )
+                                if verdict not in CLEAN_CRITIC_STATUSES or review is None:
+                                    continue
+                            candidate = parsed_checkpoint
                         except (ValueError, TypeError, KeyError, AttributeError):
                             continue
+                        if review is not None:
+                            ArtifactService(self.db).create(product_id=product_id, task_id=task_id,
+                                agent_run_id=run_id, kind='seo_final_review', title='Verified reader review reused',
+                                content=json.dumps(review))
                         # Keep the original evidence and identify this as reuse,
                         # not another provider call or another billed generation.
                         run.status = 'completed'

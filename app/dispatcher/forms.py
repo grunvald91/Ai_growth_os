@@ -6,6 +6,7 @@ Submissions are resolved against the persisted form, then use the existing dispa
 from __future__ import annotations
 
 from app.dispatcher.registry import CAPABILITIES
+from app.content.whiteboard.image_models import IMAGE_MODEL_LABELS
 from app.dispatcher.policy import Cost
 from app.tools import ToolOperation
 
@@ -49,8 +50,7 @@ OPTION_LABELS = {
     "instagram_reels": "Instagram", "youtube_shorts": "YouTube Shorts", "vk_clips": "VK Клипы",
     "30": "30 секунд", "60": "60 секунд", "configured": "Настроенный профиль",
     "gemini_ru": "Автоматический выбор озвучки", "speechify": "Speechify Simba 3.5 — Егор", "fish": "Fish Audio", "grok": "Grok",
-    "gemini-3.1-flash-image": "Gemini",
-    "gpt-image-2.5-sunburst": "GPT Image", "general": "Общий", "scientific": "Научный",
+    **IMAGE_MODEL_LABELS, "general": "Общий", "scientific": "Научный",
 }
 
 

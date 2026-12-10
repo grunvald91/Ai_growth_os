@@ -368,6 +368,16 @@ async def _seo_generation_loop(settings):
                             else settings.team_worker_idle_poll_seconds)
 
 
+async def _seo_cover_loop(settings):
+    from app.seo.covers import generate_cover_once
+    while True:
+        try:
+            await generate_cover_once(SessionLocal, settings)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("seo_cover_tick_failed type=%s", type(exc).__name__)
+        await asyncio.sleep(600)
+
+
 async def _seo_watchdog_loop(settings):
     from app.seo.watchdog import run_watchdog_once
     while True:
@@ -470,6 +480,8 @@ async def main() -> None:
     comment_tasks = [asyncio.create_task(_dispatcher_recovery_loop(settings)),
                      asyncio.create_task(_vk_booking_status_loop(settings)),
                      asyncio.create_task(_vk_auto_faq_loop(settings))]
+    if settings.seo_servgo_cover_active:
+        comment_tasks.append(asyncio.create_task(_seo_cover_loop(settings)))
     if settings.seo_watchdog_enabled:
         comment_tasks.append(asyncio.create_task(_seo_watchdog_loop(settings)))
         comment_tasks.append(asyncio.create_task(_seo_generation_loop(settings)))

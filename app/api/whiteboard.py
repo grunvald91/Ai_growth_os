@@ -20,9 +20,10 @@ from app.content.whiteboard.topics import suggest_company_video_topics, suggest_
 from app.content.whiteboard.selector_ui import topic_picker_html
 from app.content.whiteboard.image_recovery import IMAGE_RECOVERY_RESERVE
 from app.content.whiteboard.jobs import (AGENT, MAX_API_CALLS, TOP_UP_STEP, TOP_UP_TOTAL, approve_job, call_limit, can_resume, can_top_up, cancel_job,
-                                         digest, job_directory, owner_task, queue_job, records, required_calls, resume_job, can_switch_to_fish, resume_with_fish, started_attempts, budgeted_attempts, not_sent_attempts)
+                                         digest, job_directory, owner_task, queue_job, records, required_calls, resume_job, can_switch_to_fish, resume_with_fish, started_attempts, budgeted_attempts, not_sent_attempts, outage_attempts)
 from app.content.whiteboard.runtime import (MESSAGES, ReadinessError, generation_profile, preflight, scoped_settings,
-                                            DEFAULT_IMAGE_MODEL, GPT_IMAGE_MODEL, CLAUDEHUB_IMAGE_MODELS)
+                                            DEFAULT_IMAGE_MODEL, CLAUDEHUB_IMAGE_MODELS)
+from app.content.whiteboard.image_models import VideoImageModel, image_model_options
 from app.content.whiteboard.checkpoints import CheckpointError
 from app.content.durations import duration_notice, task_durations
 from app.core.config import get_settings
@@ -47,7 +48,7 @@ class CreateJob(Contract):
     # An optional extra five calls are included in the *upfront* approval, never added later.
     recovery_budget: bool = False
     profile: Literal['configured', 'gemini_ru', 'speechify', 'fish', 'grok'] = 'gemini_ru'
-    image_model: Literal['gemini-3.1-flash-image', 'gpt-image-2.5-sunburst'] = 'gemini-3.1-flash-image'
+    image_model: VideoImageModel = DEFAULT_IMAGE_MODEL
     visual_review: bool = False
     source_script: str = Field(default='', max_length=12000)
     background_notes: str = Field(default='', max_length=6000)
@@ -296,9 +297,11 @@ def job_html(state, product_id, *, error=None):
              f'Зарезервировано вызовов: {budgeted_attempts(state)} из {limit}</p>')
     attempts = started_attempts(state)
     unsent = not_sent_attempts(state)
+    outages = outage_attempts(state)
     if type(state.get('attempts_started')) is int:
         body += (f'<p class="wb-attempt-line">Технических попыток: {attempts}. '
                  + (f'Не отправлено провайдеру: {unsent}. ' if unsent else '')
+                 + (f'В отдельном резерве сбоев провайдера: {outages}. ' if outages else '')
                  + 'Тайм-ауты и ошибки HTTP 5xx могут быть в резерве: '
                  'по ним списание не подтверждено. Фактические списания определяет провайдер.</p>')
     scene = state.get('scene_index')
@@ -493,14 +496,6 @@ def job_html(state, product_id, *, error=None):
                      '});})();</script>')
     body += f'<p class="wb-return"><a href="/studio/products/{product_id}/whiteboard">К списку видео</a></p></section>'
     return body
-
-
-def image_model_options(selected=DEFAULT_IMAGE_MODEL):
-    return ''.join(
-        f'<option value="{value}"' + (' selected' if selected == value else '') + f'>{label}</option>'
-        for value, label in [(DEFAULT_IMAGE_MODEL, 'Gemini 3.1 Flash Image'),
-                             (GPT_IMAGE_MODEL, 'GPT Image 2.5')]
-    )
 
 
 def creation_form(product_id, *, fields=None, error=None, durations=None):
@@ -810,7 +805,7 @@ async def studio_create(product_id: UUID, request: Request, db: Session = Depend
                          duration_seconds=int(fields.get('duration_seconds') or 30),
                          call_to_action=(fields.get('call_to_action') or '').strip(),
                          profile=fields.get('profile', 'gemini_ru'),
-                         image_model=fields.get('image_model', 'gemini-3.1-flash-image'), visual_review=fields.get('visual_review') == 'once',
+                         image_model=fields.get('image_model', DEFAULT_IMAGE_MODEL), visual_review=fields.get('visual_review') == 'once',
                          source_script=fields.get('source_script', ''),
                          background_notes=fields.get('background_notes', ''),
                          reference_materials=fields.get('reference_materials', ''),

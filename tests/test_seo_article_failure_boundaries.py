@@ -51,3 +51,13 @@ async def test_seo_writer_repair_gets_normal_provider_deadline_and_completes(db,
     requests = [r for r in provider.requests if r.metadata.get("team_role") == "article_writer"]
     assert len(requests) == 2
     assert all(r.metadata["provider_timeout_seconds"] == PROVIDER_TIMEOUT_SECONDS for r in requests)
+
+
+def test_seo_internal_audit_sections_do_not_displace_reader_sections():
+    from app.workflows.article_contracts import ArticleBodyDraft
+    facts = {f"product:test:L{i}": f"Факт {i}" for i in range(30)}
+    body = ArticleBodyDraft(sections=[{"heading": f"Совет {i}", "body": "Практический совет.",
+                                     "kind": "advice"} for i in range(25)])
+    draft = module.assemble_verified_draft(product_name="ServGo", language="ru",
+        body_draft=body, facts=facts, selected_source_ids=list(facts))
+    assert len(draft.sections) == 28 and len(draft.claims) == 30

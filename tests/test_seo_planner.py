@@ -118,7 +118,7 @@ async def test_seeds_use_company_profile(db, product, tmp_path):
 
 def c002_item():
     return item(id="a002", cluster_ids=["c002"], primary_query="программа для записи клиентов цена",
-                stage="consideration", intent="commercial")
+                stage="consideration", intent="commercial", working_title="Сколько стоит программа для записи клиентов")
 
 
 @pytest.mark.asyncio
@@ -147,7 +147,8 @@ async def test_next_plan_skips_topics_already_written(db, product, tmp_path):
 async def test_plan_stops_when_everything_is_covered(db, product, tmp_path):
     # Include BOTH distinct queries of c001; using only its first query
     # must no longer discard the remaining buyer query as already covered.
-    extra_item = item(id="a003", primary_query="как вести запись клиентов в салоне")
+    extra_item = item(id="a003", primary_query="как вести запись клиентов в салоне",
+                      working_title="Как вести запись клиентов в салоне: распределение смен")
     saved = await plan_content(db, service(Provider({"items": [item(), extra_item, c002_item()]})), PrivacyGateway(), product.id, core(),
                        products_root=tmp_path / "products", model="fake")
     from app.seo.queue import queue_plan
@@ -435,3 +436,136 @@ def test_reference_plan_rejects_unknown_or_uncited_query(ref, cluster_ids):
     proposal["primary_query_ref"] = ref
     with pytest.raises(PlanError, match="Primary query"):
         bind_plan_classification({"items": [proposal]}, core())
+
+
+def _dikidi_core():
+    source = core()
+    base = source.clusters[0]
+    q = "как настроить онлайн запись дикиди"
+    return source.model_copy(update={"clusters": [
+        base.model_copy(update={"head_query": q, "queries": [q, *base.queries]}),
+        source.clusters[1],
+    ]})
+
+
+@pytest.mark.asyncio
+async def test_named_platform_mismatch_drops_only_that_item(db, product, tmp_path):
+    source = _dikidi_core()
+    wrong = item(id="a009", primary_query=source.clusters[0].head_query,
+                 working_title="Как настроить онлайн запись в YClients, Masters и Яндекс.Картах")
+    provider = Provider({"items": [wrong, item()]})
+    artifact = await plan_content(db, service(provider), PrivacyGateway(), product.id, source,
+                                  products_root=tmp_path / "products", model="fake")
+    assert [row.id for row in SeoContentPlan.model_validate_json(artifact.content).items] == ["a001"]
+    assert len(provider.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_all_platform_mismatches_get_one_correction_and_accept_alias(db, product, tmp_path):
+    source = _dikidi_core()
+    wrong = item(primary_query=source.clusters[0].head_query, working_title="Как настроить запись в YClients")
+    right = wrong | {"working_title": "Как настроить онлайн-запись в DIKIDI"}
+    provider = Provider({"items": [wrong]}, {"items": [right]})
+    artifact = await plan_content(db, service(provider), PrivacyGateway(), product.id, source,
+                                  products_root=tmp_path / "products", model="fake")
+    assert SeoContentPlan.model_validate_json(artifact.content).items[0].working_title == right["working_title"]
+    assert len(provider.requests) == 2
+
+
+@pytest.mark.asyncio
+async def test_booking_query_variants_do_not_replan_same_topic_or_discard_different_intent(db, product, tmp_path):
+    from app.seo.queue import queue_plan
+    source = core()
+    q = "ведение записи клиентов"
+    c = source.clusters[0]
+    source = source.model_copy(update={"clusters": [
+        c.model_copy(update={"queries": [*c.queries, q]}), source.clusters[1],
+    ]})
+    dup = item(id="a009", primary_query=q, working_title="Ведение записи клиентов без переписки")
+    provider = Provider({"items": [item(), dup, c002_item()]})
+    saved = await plan_content(db, service(provider), PrivacyGateway(), product.id, source,
+                               products_root=tmp_path / "products", model="fake")
+    assert [row.id for row in SeoContentPlan.model_validate_json(saved.content).items] == ["a001", "a002"]
+    queue_plan(db, saved, {c.id: c for c in source.clusters})
+    distinct = item(primary_query="как вести запись клиентов в салоне",
+                    working_title="Запись в салоне: как составить график смен")
+    next_provider = Provider({"items": [distinct]})
+    await plan_content(db, service(next_provider), PrivacyGateway(), product.id, source,
+                       products_root=tmp_path / "products", model="fake")
+    sent = json.loads(next_provider.requests[0].messages[0].content)
+    assert sent["clusters"][0]["queries"] == ["как вести запись клиентов в салоне"]
+
+
+@pytest.mark.asyncio
+async def test_exact_duplicates_and_bad_headline_leave_good_candidate_without_retry(db, product, tmp_path):
+    source = _dikidi_core()
+    q = source.clusters[0].head_query
+    wrong = item(id="a009", primary_query=q, working_title="Как настроить запись в YClients")
+    right = item(id="a008", primary_query=q, working_title="Онлайн-запись в DIKIDI: настройка")
+    repeated = item(id="a007", primary_query=q, working_title="Настройка записи в Дикиди")
+    provider = Provider({"items": [wrong, right, repeated, item()]})
+    article_plan = await plan_content(db, service(provider), PrivacyGateway(), product.id, source,
+                                      products_root=tmp_path / "products", model="fake")
+    assert [row.id for row in SeoContentPlan.model_validate_json(article_plan.content).items] == ["a008", "a001"]
+    assert len(provider.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_servgo_skips_stock_problem_without_discarding_usable_query_slot(db, product, tmp_path):
+    generic = item(id="a009", reader_problem="Повысить эффективность бизнеса.")
+    concrete = item(reader_problem="Администратор теряет брони, когда два человека отвечают в одном чате.")
+    provider = Provider({"items": [generic, concrete]})
+    saved = await plan_content(db, service(provider), PrivacyGateway(), product.id, core(),
+                               products_root=tmp_path / "products", model="fake")
+    assert [row.id for row in SeoContentPlan.model_validate_json(saved.content).items] == ["a001"]
+    assert len(provider.requests) == 1
+    assert "worked example" in provider.requests[0].system_prompt
+
+
+@pytest.mark.asyncio
+async def test_servgo_stock_problem_gets_only_the_existing_correction(db, product, tmp_path):
+    generic = item(reader_problem="Как сэкономить время?")
+    concrete = item(reader_problem="Кто подтвердит перенос, если администратор не работает вечером?")
+    provider = Provider({"items": [generic]}, {"items": [concrete]})
+    saved = await plan_content(db, service(provider), PrivacyGateway(), product.id, core(),
+                              products_root=tmp_path / "products", model="fake")
+    assert SeoContentPlan.model_validate_json(saved.content).items[0].reader_problem == concrete["reader_problem"]
+    assert len(provider.requests) == 2
+    assert "concrete buyer decision or operational constraint" in provider.requests[1].messages[-1].content
+
+
+@pytest.mark.asyncio
+async def test_servgo_automation_paraphrase_and_distinct_qualifier(db, product, tmp_path):
+    from app.seo.queue import queue_plan
+    source = core()
+    base = source.clusters[0]
+    primary = "автоматизация записи клиентов"
+    duplicate = "как автоматизировать запись клиентов"
+    qualified = "как автоматизировать запись клиентов после рабочего дня"
+    source = source.model_copy(update={"clusters": [
+        base.model_copy(update={"head_query": primary, "queries": [primary, duplicate, qualified]}),
+        source.clusters[1],
+    ]})
+    first = item(primary_query=primary, working_title="Автоматизация записи: единый календарь")
+    dup = item(id="a009", primary_query=duplicate, working_title="Автоматизируем бронирование без переписки")
+    provider = Provider({"items": [first, dup]})
+    saved = await plan_content(db, service(provider), PrivacyGateway(), product.id, source,
+                               products_root=tmp_path / "products", model="fake")
+    assert [row.primary_query for row in SeoContentPlan.model_validate_json(saved.content).items] == [primary]
+    queue_plan(db, saved, {c.id: c for c in source.clusters})
+    distinct = item(primary_query=qualified, working_title="Как принимать записи вечером без администратора")
+    later = Provider({"items": [distinct]})
+    await plan_content(db, service(later), PrivacyGateway(), product.id, source,
+                       products_root=tmp_path / "products", model="fake")
+    sent = json.loads(later.requests[0].messages[0].content)
+    assert sent["clusters"][0]["queries"] == [qualified]
+
+
+def test_servgo_pilot_does_not_change_other_company_selection():
+    from app.seo.planner import _select_distinct_topics, _topic_key
+    vague = item(reader_problem="Сэкономить время.")
+    chosen = _select_distinct_topics(plan(vague), set(), set(), lambda _: None)
+    assert len(chosen.items) == 1
+    assert _topic_key("автоматизация записи клиентов") != _topic_key("как автоматизировать запись клиентов")
+    assert _topic_key("как автоматизировать онлайн-запись клиентов", servgo_pilot=True) != _topic_key(
+        "как автоматизировать запись клиентов", servgo_pilot=True)

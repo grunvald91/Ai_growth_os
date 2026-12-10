@@ -78,6 +78,10 @@ class Settings(BaseSettings):
     seo_watchdog_enabled: bool = False
     seo_autorun_interval_days: int = Field(default=7, ge=1, le=90)
     seo_servgo_autorun_enabled: bool = False
+    # Existing production workers need no new environment wiring for the pilot.
+    # Explicit false disables generation; other environments never spend.
+    seo_servgo_cover_enabled: bool | None = None
+    seo_servgo_cover_model: Literal["gemini", "openai"] = "gemini"
     seo_model_availability_enabled: bool = False
     # Shared rollout for all configured text-model chains; no model allowlist.
     llm_availability_enabled: bool = False
@@ -215,6 +219,10 @@ class Settings(BaseSettings):
     ai_chat_max_message_chars: int = Field(default=32000, ge=1000, le=200000)
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    @property
+    def seo_servgo_cover_active(self) -> bool:
+        return self.app_env == "production" and self.seo_servgo_cover_enabled is not False
 
     @field_validator("studio_users_file", "whiteboard_proxy_url", mode="before")
     @classmethod

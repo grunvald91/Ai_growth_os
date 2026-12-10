@@ -1,10 +1,11 @@
 """Read-only public feed of published articles. The blog on servgo.ru renders pages from it."""
 import re
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.db.session import get_db
 from app.models.domain import Artifact, ArtifactStatus, Product, Publication
 from app.sso.models import StudioBusinessLink
@@ -260,10 +261,16 @@ def get_business_article(business_id: int, slug: str, db: Session = Depends(get_
 
 @router.get("/{product_slug}/articles")
 def list_articles(product_slug: str, db: Session = Depends(get_db)) -> dict:
+    from app.seo.covers import cover_records, public_cover
     items = []
-    for row, publication in _published(db, product_slug):
+    rows = _published(db, product_slug)
+    records = cover_records(db, rows) if product_slug == "servgo" else {}
+    for row, publication in rows:
         full = _article(row, publication)
-        items.append({k: full[k] for k in ("slug", "title", "description", "category", "stage", "lead", "published_at", "updated_at")})
+        item = {k: full[k] for k in ("slug", "title", "description", "category", "stage", "lead", "published_at", "updated_at")}
+        if records and (digest := public_cover(db, get_settings().products_root, row, publication, records=records)):
+            item["cover_version"] = digest
+        items.append(item)
     return {"articles": items}
 
 
@@ -271,5 +278,25 @@ def list_articles(product_slug: str, db: Session = Depends(get_db)) -> dict:
 def get_article(product_slug: str, slug: str, db: Session = Depends(get_db)) -> dict:
     for row, publication in _published(db, product_slug):
         if publication.external_reference == f"/blog/{slug}":
-            return _article(row, publication)
+            article = _article(row, publication)
+            if product_slug == "servgo":
+                from app.seo.covers import public_cover
+                digest = public_cover(db, get_settings().products_root, row, publication)
+                if digest:
+                    article["cover_version"] = digest
+            return article
     raise HTTPException(404, "Not found")
+
+
+@router.api_route("/servgo/articles/{slug}/cover/{digest}.webp", methods=["GET", "HEAD"])
+def get_servgo_cover(slug: str, digest: str, request: Request,
+                     db: Session = Depends(get_db)) -> Response:
+    from app.seo.covers import DIGEST, get_cover_bytes
+    if not DIGEST.fullmatch(digest):
+        raise HTTPException(404, "Not found")
+    data = get_cover_bytes(db, get_settings().products_root, slug, digest)
+    if data is None:
+        raise HTTPException(404, "Not found")
+    return Response(content=data if request.method == "GET" else b"", media_type="image/webp",
+        headers={"Cache-Control": "public, no-cache", "X-Content-Type-Options": "nosniff",
+                 "Content-Length": str(len(data))})

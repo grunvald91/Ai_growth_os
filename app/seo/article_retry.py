@@ -113,7 +113,7 @@ def _retry(db: Session, *, product_id: UUID, task_id: UUID, actor: str,
         raise RecoveryBlocked("agent_still_running", "Исполнитель статьи ещё работает")
     if automatic:
         from app.seo.failure_guard import paused_products
-        from app.seo.failure_report import safe_error
+        from app.seo.failure_report import safe_detail, safe_error
         from app.seo.schedule import db_time
         now = datetime.now(timezone.utc)
         cutoff = db_time(db, now - timedelta(minutes=30))
@@ -148,6 +148,12 @@ def _retry(db: Session, *, product_id: UUID, task_id: UUID, actor: str,
             "content_strategist", "seo_editor", "article_writer", "conversion_editor",
             "human_editor", "marketing_editor"}) or
             (family == "assembly_failed" and stage == "invalid_marketing_editor_grounding"))
+        # A known unusable provider envelope did not produce an article.
+        # Retry it once on the same task so it can use the bounded reserve
+        # model and its prior checkpoints. Auth/quota errors aren't eligible.
+        if latest and family == "provider_request_failed":
+            _, code = safe_detail(latest.error)
+            eligible = code in {"malformed_response", "empty_response"}
         if (latest is None or latest.status not in {"failed", "completed"}
                 or latest.finished_at is None or not eligible):
             raise RecoveryBlocked("failure_evidence_not_eligible", "Failure is not eligible for automatic schema recovery")

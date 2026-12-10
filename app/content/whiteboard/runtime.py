@@ -10,9 +10,12 @@ from pathlib import Path
 from uuid import uuid4
 
 import httpx
+
+from .provider_trace import traced_post
 from pydantic import field_validator
 
 from .contracts import Contract
+from .image_models import DEFAULT_IMAGE_MODEL, GPT_IMAGE_MODEL, CLAUDEHUB_IMAGE_MODELS
 from app.llm.schemas import LLMResponse, LLMUsage
 
 
@@ -47,9 +50,6 @@ STORYBOARD_ROLE = 'whiteboard_storyboard'
 # Everything except speech goes through ClaudeHub; OpenRouter ids always contain a slash.
 CLAUDEHUB_VISION_MODEL = 'gemini-flash-3.8'
 CLAUDEHUB_VISION_RESERVE = 'grok-4.6'
-DEFAULT_IMAGE_MODEL = 'gemini-3.1-flash-image'
-GPT_IMAGE_MODEL = 'gpt-image-2.5-sunburst'
-CLAUDEHUB_IMAGE_MODELS = frozenset({DEFAULT_IMAGE_MODEL, GPT_IMAGE_MODEL})
 
 def repair_image_model(models):
     return models.image if models.image in CLAUDEHUB_IMAGE_MODELS else DEFAULT_IMAGE_MODEL
@@ -379,14 +379,14 @@ class SingleCallStoryboardLLM:
             payload = {'model': model, 'messages': messages, 'max_completion_tokens': output_ceiling(request.max_tokens),
                        'response_format': {'type': 'json_schema', 'json_schema': {
                            'name': 'whiteboard_storyboard', 'strict': True, 'schema': request.response_schema}}}
-            response = await connection.post('chat/completions', json=payload,
+            response = await traced_post(connection, 'chat/completions', json=payload,
                                              headers={'Authorization': 'Bearer ' + settings.xai_api_key})
             self.record_response(response)
             if (self.allow_ceiling_retry and payload['max_completion_tokens'] != request.max_tokens
                     and rejects_ceiling(response.status_code, response.text)):
                 # This model has a smaller output limit: retry once with the caller's value.
                 payload['max_completion_tokens'] = request.max_tokens
-                response = await connection.post('chat/completions', json=payload,
+                response = await traced_post(connection, 'chat/completions', json=payload,
                                                  headers={'Authorization': 'Bearer ' + settings.xai_api_key})
                 self.record_response(response)
             response.raise_for_status()

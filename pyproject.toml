@@ -20,8 +20,9 @@ dependencies = [
   "anthropic>=0.40,<1",
   "fastapi>=0.115,<1",
   # FastAPI 0.165.1 passes logger provider positionally; OTel 1.46.0 rejects it.
-  # Remove this temporary pin after a compatible FastAPI release passes CI.
-  "opentelemetry-api==1.45.3",
+  # This known-compatible version also matches the production base image.
+  # Remove the pin after a compatible FastAPI release passes CI and base preflight.
+  "opentelemetry-api==1.45.1",
   "httpx>=0.27,<1",
   "mcp==2.3.0",
   "httpx2>=2,<3",

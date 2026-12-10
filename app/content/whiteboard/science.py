@@ -37,7 +37,34 @@ def requires_science_review(request: WhiteboardRequest) -> bool:
     )
 
 
+def incognito_reference_anchors(request: WhiteboardRequest) -> list[dict[str, str]]:
+    # Browser behavior is documented by its vendor, not the closest-ranked
+    # paper mentioning the word “private.” Restrict to the confirmed subject.
+    topic = request.topic.casefold()
+    if not (re.search(r"инкогнито|\bincognito\b", topic)
+            and re.search(r"браузер|режим|хром|chrome|browser|mode", topic)):
+        return []
+    return [
+        {"id": "CHROME_INCOGNITO_DOC", "url": "https://support.google.com/chrome/answer/95464",
+         "claim": "Chrome Incognito opens a separate browsing session. Chrome keeps cookies and site data "
+                  "temporarily for navigation. Closing every Incognito window ends the session and removes "
+                  "its temporary site data; visited pages are not retained in local browsing history. "
+                  "Saved bookmarks, reading list entries and downloaded files remain. Chrome does not "
+                  "automatically sign the user into websites; signing in can still identify the user. "
+                  "Websites, employers, schools and internet service providers may still observe activity. "
+                  "Incognito is local privacy, not anonymity."},
+        {"id": "FIREFOX_PRIVATE_DOC", "url": "https://support.mozilla.org/en-US/kb/common-myths-about-private-browsing",
+         "claim": "Firefox Private Windows limit records retained by the browser. Downloaded files remain on "
+                  "the computer. Sites, search engines, network providers and employers may still see "
+                  "activity. Sites can use browser and device characteristics to recognize visitors "
+                  "even when cookies are cleared."},
+    ]
+
+
 def reference_anchors(request: WhiteboardRequest) -> list[dict[str, str]]:
+    browser_anchors = incognito_reference_anchors(request)
+    if browser_anchors:
+        return browser_anchors
     topic = (request.topic + " " + request.source_script[:500]).casefold()
     if ("масс" in topic or "тяжел" in topic) and any(
         x in topic for x in ("горяч", "нагрет", "холод", "теплот", "энерги")
@@ -371,6 +398,66 @@ def science_response_schema() -> dict:
     }
 
 
+def parse_fact_review(raw: str) -> FactReview:
+    """Normalize presentation only; never supply missing claims or evidence."""
+    envelope = re.fullmatch(r"\s*```(?:json)?[ \t]*\r?\n(.*?)\r?\n[ \t]*```\s*", raw,
+                            flags=re.IGNORECASE | re.DOTALL)
+    candidate = envelope.group(1) if envelope else raw
+    try:
+        data = json.loads(candidate)
+    except ValueError:
+        # Keep the existing, safely summarized parser exception category.
+        return FactReview.model_validate_json(candidate)
+    if not isinstance(data, dict):
+        return FactReview.model_validate(data)
+    result = {k: data[k] for k in ("status", "findings", "summary") if k in data}
+    # Some JSON-capable providers return "ok" for a completed affirmative
+    # review. The strict model and evidence gate still require every explicit
+    # verdict, narrated claim, source ID and exact supporting quote.
+    if result.get("status") == "ok":
+        result["status"] = "supported"
+    summary = result.get("summary")
+    if isinstance(summary, str) and len(summary) > 800:
+        result["summary"] = summary[:799].rstrip() + "…"
+    if isinstance(result.get("findings"), list):
+        findings = []
+        for item in result["findings"]:
+            if not isinstance(item, dict):
+                findings.append(item)
+                continue
+            finding = {k: item[k] for k in (
+                "claim", "verdict", "explanation", "reference_id", "evidence_quote") if k in item}
+            if "explanation" not in finding:
+                # The explanation is an audit annotation, not evidence. Make
+                # its absence explicit without inventing the model's rationale.
+                alternative = next((item[k].strip() for k in ("reason", "rationale")
+                                    if isinstance(item.get(k), str) and len(item[k].strip()) >= 12), None)
+                finding["explanation"] = (alternative or "Модель не предоставила пояснение.")[:600]
+            findings.append(finding)
+        result["findings"] = findings
+    return FactReview.model_validate(result)
+
+
+def assess_fact_review(raw: str, sources: list[dict[str, str]], request: WhiteboardRequest) -> FactReview:
+    assessment = parse_fact_review(raw)
+    # Require that any quoted evidence is actually present in the published
+    # excerpt rather than fabricated; the model's semantic verdict remains advisory.
+    source_text = {item["id"]: " ".join(item["claim"].split()).casefold()
+                   for item in sources}
+    for finding in assessment.findings:
+        if finding.verdict != "supported":
+            continue
+        quote = " ".join((finding.evidence_quote or "").split()).casefold()
+        if not quote or quote not in source_text.get(finding.reference_id, ""):
+            assessment = assessment.model_copy(update={"status": "blocked"})
+            break
+    return assessment.model_copy(update={
+        "verified_source_ids": [item["id"] for item in sources],
+        "source_links": [{"id":item["id"], "url":item["url"]} for item in sources],
+        "evidence_request_digest": _evidence_digest(request),
+    })
+
+
 class FactReviewer:
     def __init__(self, service, model: str):
         self.service, self.model = service, model
@@ -390,7 +477,16 @@ class FactReviewer:
             checkpoints.reset_empty_science_sources()
         result = (await checkpoints.json_stage("science-sources", gather, ScienceSources)
                   if checkpoints is not None else await gather())
+        # Supplement legacy checkpoints with exact-topic, vendor-verified
+        # material. Nothing supplied by the model is promoted to a source.
+        browser_anchors = incognito_reference_anchors(request)
         self._sources = result.sources
+        if browser_anchors:
+            browser_ids = {row["id"] for row in browser_anchors}
+            browser_urls = {row["url"] for row in browser_anchors}
+            self._sources = (browser_anchors + [
+                row for row in result.sources if row["id"] not in browser_ids and row["url"] not in browser_urls
+            ])[:5]
         if not self._sources:
             raise ReadinessError("science_sources_missing")
 
@@ -424,20 +520,4 @@ class FactReviewer:
             messages=[LLMMessage(role="user", content=json.dumps(data, ensure_ascii=False))],
             max_tokens=3800, response_schema=science_response_schema(),
         ))
-        assessment = FactReview.model_validate_json(response.content)
-        # Require that any quoted evidence is actually present in the published
-        # excerpt rather than fabricated; the model's semantic verdict remains advisory.
-        source_text = {item["id"]: " ".join(item["claim"].split()).casefold()
-                       for item in sources}
-        for finding in assessment.findings:
-            if finding.verdict != "supported":
-                continue
-            quote = " ".join((finding.evidence_quote or "").split()).casefold()
-            if not quote or quote not in source_text.get(finding.reference_id, ""):
-                assessment = assessment.model_copy(update={"status": "blocked"})
-                break
-        return assessment.model_copy(update={
-            "verified_source_ids": [item["id"] for item in sources],
-            "source_links": [{"id":item["id"], "url":item["url"]} for item in sources],
-            "evidence_request_digest": _evidence_digest(request),
-        })
+        return assess_fact_review(response.content, sources, request)

@@ -105,14 +105,19 @@ def reader_hash(reader) -> str:
                                     ensure_ascii=False).encode()).hexdigest()
 
 
-def critic_verdict(db: Session, task_id, reader=None) -> str:
-    """Status of the critic review of the final reader-facing editor, or 'missing' when no review happened."""
-    run = db.scalar(select(AgentRun).where(AgentRun.task_id == task_id, AgentRun.agent_name == FINAL_EDITOR)
-                    .order_by(AgentRun.created_at.desc(), AgentRun.started_at.desc().nulls_last(), AgentRun.id.desc()).limit(1))
+def critic_evidence(db: Session, task_id, reader=None, *, source_run_id=None, product_id=None) -> tuple[str, dict | None]:
+    """Verify a final review against its exact reader version (and optional original run)."""
+    run_query = select(AgentRun).where(AgentRun.task_id == task_id, AgentRun.agent_name == FINAL_EDITOR)
+    if source_run_id is not None:
+        run_query = run_query.where(AgentRun.id == source_run_id)
+    run = db.scalar(run_query.order_by(
+        AgentRun.created_at.desc(), AgentRun.started_at.desc().nulls_last(), AgentRun.id.desc()).limit(1))
     if run is None:
-        return "missing"
-    reviews = db.scalars(select(Artifact).where(Artifact.agent_run_id == run.id, Artifact.kind == "seo_final_review")
-                         .order_by(Artifact.created_at.desc(), Artifact.id.desc()))
+        return "missing", None
+    reviews_query = select(Artifact).where(Artifact.agent_run_id == run.id, Artifact.kind == "seo_final_review")
+    if product_id is not None:
+        reviews_query = reviews_query.where(Artifact.product_id == product_id, Artifact.task_id == task_id)
+    reviews = db.scalars(reviews_query.order_by(Artifact.created_at.desc(), Artifact.id.desc()))
     for review in reviews:
         try:
             data = json.loads(review.content)
@@ -122,21 +127,21 @@ def critic_verdict(db: Session, task_id, reader=None) -> str:
             if not isinstance(data, dict):
                 continue
             if reader is None or data.get("reader_hash") != reader_hash(reader):
-                return "content_mismatch"
+                return "content_mismatch", None
             status = str(data.get("status", "missing"))
             if status == "all_rejected":
                 # Author may disagree with the critic, but only if every
                 # finding was individually assessed in the recorded audit.
                 findings, decisions = data.get("findings"), data.get("decisions")
                 if not isinstance(findings, list) or not findings or not isinstance(decisions, list):
-                    return "unresolved_critic_findings"
+                    return "unresolved_critic_findings", None
                 ids = [f.get("id") for f in findings if isinstance(f, dict)]
                 assessments = {d.get("id"): d for d in decisions if isinstance(d, dict)}
                 if (len(ids) != len(findings) or len(set(ids)) != len(ids)
                     or len(assessments) != len(findings) or set(ids) != set(assessments)
                     or any(d.get("decision") != "reject" or len(str(d.get("rationale") or "").strip()) < 5
                            for d in assessments.values())):
-                    return "unresolved_critic_findings"
+                    return "unresolved_critic_findings", None
             if status in CLEAN_CRITIC_STATUSES:
                 findings = data.get("findings") or []
                 decisions = {decision.get("id"): decision
@@ -149,11 +154,16 @@ def critic_verdict(db: Session, task_id, reader=None) -> str:
                 if any(isinstance(f, dict) and f.get("severity") == "critical"
                        and decisions.get(f.get("id"), {}).get("decision") != "accept"
                        for f in findings):
-                    return "critical_finding_unresolved"
-            return status
+                    return "critical_finding_unresolved", None
+            return status, data
         except (TypeError, ValueError):
             continue
-    return "missing"
+    return "missing", None
+
+
+def critic_verdict(db: Session, task_id, reader=None) -> str:
+    """Status of the latest final-reader review, as required before publication."""
+    return critic_evidence(db, task_id, reader)[0]
 
 
 def static_problems(article: ArticleArtifact) -> list[str]:
@@ -211,6 +221,15 @@ def servgo_buyer_intent_problems(db: Session, row: Artifact, article: ArticleArt
     return []
 
 
+def publication_query_key(db: Session, product_id):
+    """Match the ServGo planner's known variants, including pre-pilot drafts."""
+    product = db.get(Product, product_id)
+    if product is not None and product.slug == "servgo":
+        from app.seo.planner import servgo_query_topic
+        return servgo_query_topic
+    return normalize
+
+
 def duplicate_page_problems(db: Session, row: Artifact, article: ArticleArtifact) -> list[str]:
     """Fail on actual repeats; avoid fuzzy heuristics that punish legitimately similar guides."""
     def core_text(value: ArticleArtifact) -> str:
@@ -221,7 +240,8 @@ def duplicate_page_problems(db: Session, row: Artifact, article: ArticleArtifact
         return " ".join(" ".join(section.body.casefold().split())
                         for section in reader.sections).strip()
 
-    key = normalize(article.seo.primary_query)
+    query_key = publication_query_key(db, row.product_id)
+    key = query_key(article.seo.primary_query)
     body = core_text(article)
     published = db.scalars(
         select(Artifact).join(Publication, Publication.artifact_id == Artifact.id).where(
@@ -238,7 +258,7 @@ def duplicate_page_problems(db: Session, row: Artifact, article: ArticleArtifact
             earlier = ArticleArtifact.model_validate_json(previous.content)
         except ValueError:
             continue
-        if normalize(earlier.seo.primary_query) == key:
+        if query_key(earlier.seo.primary_query) == key:
             return ["search query already has a published page for this company"]
         if body and core_text(earlier) == body:
             return ["identical article body is already published for this company"]

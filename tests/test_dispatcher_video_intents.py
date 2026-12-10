@@ -223,3 +223,13 @@ def test_video_form_defaults_to_science_off():
     for params, expected in [({}, "general"), ({"science_mode": "scientific"}, "scientific")]:
         block = form_for("whiteboard_video", {"topic": "Почему нагревается аккумулятор", **params})
         assert next(f for f in block["fields"] if f["name"] == "science_mode")["value"] == expected
+
+
+@pytest.mark.parametrize("utterance", [
+    "Создай рисованное видео про закон сохранения энергии, картинки GPT Image 2.6",
+    "Сделай минутное видео на тему: шум метро, рисунки через GPT Image 2.6 Flare",
+    "Сделай минутное видео на тему: шум метро, рисунки через Gemini",
+    "Минутное видео на тему: как устроены наушники, рисунки ChatGPT 2.6 Sunburst.",
+])
+def test_model_choice_is_not_discarded_by_topic_shortcut(utterance):
+    assert quick_video_request(utterance) is None

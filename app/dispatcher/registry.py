@@ -14,6 +14,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.content.whiteboard.image_models import VideoImageModel, DEFAULT_IMAGE_MODEL
 from app.dispatcher.policy import Cost
 from app.tools import ToolOperation
 
@@ -178,7 +179,7 @@ class VideoSettings(_Params):
                     "Не назвал — не указывай: видео позовёт подписаться на канал и поставить лайк.")
 
     profile: Literal["configured", "gemini_ru", "speechify", "fish", "grok"] = "gemini_ru"
-    image_model: Literal["gemini-3.1-flash-image", "gpt-image-2.5-sunburst"] = "gemini-3.1-flash-image"
+    image_model: VideoImageModel = DEFAULT_IMAGE_MODEL
     visual_review: bool = False
     science_mode: Literal["general", "auto", "scientific"] = Field(default="general", description="Научная проверка только по явной просьбе владельца: scientific; иначе general. auto совместим со старыми клиентами, но не включает проверку.")
     max_api_calls: Literal[19, 25, 34, 45] | None = None
@@ -227,7 +228,7 @@ class RedrawPostImageParams(_Params):
 
 class RepairVideoParams(_Params):
     task_id: UUID
-    image_model: Literal["gemini-3.1-flash-image", "gpt-image-2.5-sunburst"] | None = None
+    image_model: VideoImageModel | None = None
 
 
 class CancelVideoParams(_Params):

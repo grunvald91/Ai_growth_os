@@ -718,42 +718,65 @@ async def seo_search_metrics_page(product_id: UUID, days: int = 28,
     if not 1 <= days <= 90:
         raise HTTPException(422, 'Период: от 1 до 90 дней')
     metrics = await company_search_metrics(db, product_id, days=days)
-    names = [('google_search_console', 'Google Search Console'),
-             ('yandex_webmaster', 'Яндекс Вебмастер')]
+    sources = [('google_search_console', 'Google Search Console'),
+               ('yandex_webmaster', 'Яндекс Вебмастер')]
+    labels = {'not_configured': 'Источник пока не подключён',
+              'no_public_articles': 'Нет опубликованных статей с доступными URL',
+              'provider_unavailable': 'Не удалось получить данные',
+              'not_reported': 'Нет строки за выбранный период'}
+    base = f'/studio/products/{product_id}/seo'
+
+    def metric(value):
+        if value is None:
+            return 'Нет данных'
+        return format(int(value), ',').replace(',', '\u00a0') if int(value) == value else str(value)
+
     cards = []
-    for source, name in names:
+    for source, name in sources:
         data = metrics[source]
+        heading = '<section class="panel"><h3>' + name + '</h3>'
         if data['status'] != 'connected':
-            labels = {'not_configured': 'Источник пока не подключён',
-                      'no_public_articles': 'Нет опубликованных статей с доступными URL',
-                      'provider_unavailable': 'Не удалось получить данные провайдера'}
-            cards.append('<section class="panel"><h3>' + name + '</h3><p>'
-                         + html.escape(labels.get(data['status'], 'Данные недоступны'))
-                         + '</p></section>')
+            cards.append(heading + '<p>' + labels.get(data['status'], 'Нет данных')
+                         + '.</p></section>')
             continue
-        entries = []
-        for item in data['pages']:
-            url = str(item['url'])
-            entries.append('<li><a href="' + html.escape(url, quote=True)
-                           + '" rel="noopener noreferrer" target="_blank">'
-                           + html.escape(url.removeprefix('https://servgo.ru'))
-                           + '</a> · клики: ' + str(item['clicks'])
-                           + ', показы: ' + str(item['impressions'])
-                           + '<form method="post" action="/studio/products/'
-                           + str(product_id) + '/seo/inspect">'
-                           + '<input type="hidden" name="url" value="'
-                           + html.escape(url, quote=True) + '">'
-                           + '<button type="submit" class="btn">Проверить индекс Google</button>'
-                           + '</form></li>')
-        cards.append('<section class="panel"><h3>' + name + '</h3>'
-                     + '<p>Данные за ' + str(data['period_days'])
-                     + ' дн. Только опубликованные статьи этого бизнеса.</p>'
-                     + '<p>Клики по доступным строкам: <strong>' + str(data['clicks'])
-                     + '</strong>; показы: <strong>' + str(data['impressions'])
-                     + '</strong>.</p>'
-                     + '<p>API может возвращать неполную выборку страниц — '
-                       'это не гарантированные общие показатели.</p>'
-                     + '<ul>' + ''.join(entries) + '</ul></section>')
+        period = str(data['period_days']) + ' дн.'
+        if data.get('date_from') and data.get('date_to'):
+            period += ' (' + html.escape(data['date_from']) + ' — ' + html.escape(data['date_to']) + ')'
+        cards.append(heading + '<p>Период: ' + period + '. Статистика есть для '
+                     + str(len(data['pages'])) + ' из '
+                     + str(metrics['published_url_count']) + ' статей.</p>'
+                     + '<p>Клики по доступной выборке: <strong>' + metric(data['clicks'])
+                     + '</strong>; показы: <strong>' + metric(data['impressions'])
+                     + '</strong>.</p></section>')
+
+    article_cards = []
+    for item in metrics['articles']:
+        url = html.escape(item['url'], quote=True)
+        title = html.escape(item['title'] or item['url'].removeprefix('https://servgo.ru'))
+        rows = []
+        for source, name in sources:
+            evidence = item[source]
+            detail = ('Показы: <strong>' + metric(evidence['impressions'])
+                      + '</strong>; клики: <strong>' + metric(evidence['clicks']) + '</strong>'
+                      if evidence['status'] == 'reported'
+                      else labels.get(evidence['status'], 'Нет данных'))
+            rows.append('<li><strong>' + name + '</strong>: ' + detail + '</li>')
+        inspect = ('<p>Проверка индекса Google недоступна без подключения.</p>'
+                   if metrics['google_search_console']['status'] == 'not_configured' else
+                   f'<form method="post" action="{base}/inspect">'
+                   + '<input type="hidden" name="url" value="' + url + '">'
+                   + '<button type="submit" class="btn">Проверить индекс Google</button>'
+                   + '</form>')
+        article_cards.append('<article class="panel"><h3><a href="' + url
+                             + '" rel="noopener noreferrer" target="_blank">' + title
+                             + '</a></h3><ul>' + ''.join(rows) + '</ul>' + inspect + '</article>')
+    periods = ''.join(
+        f'<a class="btn secondary" href="{base}/search-metrics?days={period}"'
+        + (' aria-current="true"' if days == period else '')
+        + f'>{period} дней</a>'
+        for period in (7, 28, 90)
+    )
+    source_cards, cards = cards, []
     delivery = metrics['indexnow_delivery']
     if delivery['status'] == 'not_applicable':
         cards.append('<section class="panel"><h3>IndexNow</h3>'
@@ -776,14 +799,23 @@ async def seo_search_metrics_page(product_id: UUID, days: int = 28,
                + '/seo">← SEO-завод</a></p>'
                + '<p>Опубликованных адресов: '
                + str(metrics['published_url_count']) + '.</p>'
-               + ''.join(cards)
+               + '<nav class="seo-action-row" aria-label="Период отчёта">' + periods + '</nav>'
+               + '<p>Периоды Google и Яндекса различаются. API возвращают доступную выборку, '
+                 'а не полную статистику. Если источник не дал строку или показатель, это не ноль.</p>'
+               + '<h2>Источники поиска</h2>' + ''.join(source_cards)
+               + '<section aria-label="Данные по статьям"><h2>По каждой статье</h2>'
+               + '<p>Проверка индекса Google независима от показов. Заявки здесь не измеряются: '
+                 'поисковый клик не означает заявку.</p>'
+               + (''.join(article_cards) or '<p>Нет опубликованных статей с доступными адресами.</p>')
+               + '</section>' + ''.join(cards)
                + '<section class="panel"><h3>AI-ответы</h3>'
                  '<p>Точное количество цитирований в Bing Copilot и ChatGPT '
                  'неизвестно: подтверждённый источник данных пока не подключён.</p>'
                  '</section>')
-    return studio_page_shell(product, active='seo', title='Поиск и AI-ответы',
-                             subtitle='Проверенные показатели по публичным статьям компании',
-                             body=content)
+    return HTMLResponse(studio_page_shell(
+        product, active='seo', title='Поисковые показатели',
+        subtitle='Проверенные показатели по публичным статьям компании',
+        body=content), headers={'Cache-Control': 'private, no-store'})
 
 
 @router.get('/studio/products/{product_id}/seo/insights')
@@ -806,9 +838,7 @@ def seo_insights_html(db: Session, product_id: UUID) -> str:
         'При отсутствии подключения показатели неизвестны. '
         'Подтверждённые данные о цитировании в ChatGPT и Bing Copilot '
         'пока не подключены.</p>'
-        '<p>Публикация статьи сама по себе не подтверждает индексацию.</p>'
-        f'<a class="btn secondary" href="/studio/products/{product_id}/seo/search-metrics">'
-        'Открыть поисковые показатели</a></div></details>'
+        '<p>Публикация статьи сама по себе не подтверждает индексацию.</p></div></details>'
     )
 
 
@@ -943,6 +973,9 @@ def seo_page(product_id: UUID, db: Session = Depends(get_db)):
     )
     content = (
         activation_form
+        + f'<nav class="seo-action-row" aria-label="Результаты SEO">'
+          f'<a class="btn secondary" href="{base}/seo/search-metrics">'
+          'Поисковые показатели</a></nav>'
         + historical_note
         + seo_plan_board(visible_run, product_id,
                          autorun=autorun_enabled, enabled=enabled)
