@@ -39,6 +39,8 @@ def queue_visual_repair(db, settings, product_id, source_id, *, image_model=None
     """
     db.scalar(select(Product).where(Product.id == product_id).with_for_update())
     source, value, original, store = source_store(db, settings, product_id, source_id)
+    if original.request.visual_style == 'motion_lite':
+        raise ReadinessError('repair_source_invalid')  # Motion-specific repair is a later release gate.
     chosen = repair_image_model(original.models) if image_model is None else image_model
     if chosen not in CLAUDEHUB_IMAGE_MODELS:
         raise ReadinessError('repair_model_invalid')
