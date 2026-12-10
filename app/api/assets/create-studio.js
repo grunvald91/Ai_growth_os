@@ -102,18 +102,18 @@
   function updateSummary(){
     if(!summary)return;
     const names={post:'Пост',story:'Stories',static_image:'Изображение',
-      short_video:'Видеосценарий',whiteboard:'Простое видео MP4',package:'Контент-пакет'};
+      short_video:'Видеосценарий',whiteboard:'Простое видео MP4',motion_lite:'Анимационное видео MP4',package:'Контент-пакет'};
     const key=root.getAttribute('data-create-format');
     const platformLabel=platform.selectedOptions && platform.selectedOptions[0]
       ? platform.selectedOptions[0].textContent : '';
     let line=names[key]||'Материал';
-    if(platformLabel && key!=='whiteboard' && key!=='package')line+=' · '+platformLabel;
+    if(platformLabel && (key!=='whiteboard'&&key!=='motion_lite') && key!=='package')line+=' · '+platformLabel;
     if(key==='post' && platform.value==='vk'){
       line+=imageEnabled()?' · с иллюстрацией':' · только текст';
     }
     if(key==='story')line+=count.value?' · '+count.value+' экранов':' · число экранов автоматически';
     if(key==='static_image' && aspect.value)line+=' · '+aspect.value;
-    if(key==='whiteboard')line+=' · '+document.getElementById('sg-create-video-length').value+' с';
+    if((key==='whiteboard'||key==='motion_lite'))line+=' · '+document.getElementById('sg-create-video-length').value+' с';
     summary.textContent=line;
   }
   let lastVkModel='auto';
@@ -140,7 +140,7 @@
   }
   function updateFormatOptionVisibility(){
     const key=root.getAttribute('data-create-format');
-    const show=key==='whiteboard' || key==='story' || key==='static_image' ||
+    const show=(key==='whiteboard'||key==='motion_lite') || key==='story' || key==='static_image' ||
       (key==='post' && platform.value==='vk' && imageEnabled());
     if(formatOptions)formatOptions.hidden=!show;
   }
@@ -166,7 +166,7 @@
     platformRow.hidden=!channels[key] || channels[key].length===0;
     const platformShell=document.getElementById('sg-create-primary-platform');
     if(platformShell)platformShell.hidden=platformRow.hidden;
-    if(videoSettings)videoSettings.hidden=key!=='whiteboard';
+    if(videoSettings)videoSettings.hidden=(key!=='whiteboard'&&key!=='motion_lite');
     countRow.hidden=key!=='story';
     modelRow.hidden=key!=='story' && key!=='static_image';
     aspectRow.hidden=key!=='static_image';
@@ -183,20 +183,20 @@
     syncVkImage();
     refreshPlatformStatus();
     const names={post:'Пост',story:'Stories',static_image:'Изображение',
-      short_video:'Видеосценарий',whiteboard:'Анимированное видео',package:'Полный пакет'};
+      short_video:'Видеосценарий',whiteboard:'Простое видео',motion_lite:'Анимационное видео',package:'Полный пакет'};
     const context=document.getElementById('sg-create-context');
     const formatHelp=document.getElementById('sg-create-format-help');
     if(formatHelp)formatHelp.textContent=selected.dataset.sgDescription || '';
     // The chosen format already appears above the editor;
     // repeat only special information that changes the decision to proceed.
-    context.textContent=key==='whiteboard'
+    context.textContent=(key==='whiteboard'||key==='motion_lite')
       ? 'Готовое видео MP4. Платный запуск — только после подтверждения.'
       : '';
-    if(advanced) advanced.hidden=key==='whiteboard';
-    if(videoAdvanced) videoAdvanced.hidden=key!=='whiteboard';
+    if(advanced) advanced.hidden=(key==='whiteboard'||key==='motion_lite');
+    if(videoAdvanced) videoAdvanced.hidden=(key!=='whiteboard'&&key!=='motion_lite');
     const examples={post:'Например: зачем бизнесу CRM?',story:'Например: 5 советов для клиентов',
       static_image:'Например: баннер о новой услуге',short_video:'Например: знакомство с продуктом',
-      whiteboard:'Например: как работает онлайн-запись',package:'Например: запуск новой услуги'};
+      whiteboard:'Например: как работает онлайн-запись',motion_lite:'Например: как работает шумоподавление',package:'Например: запуск новой услуги'};
     composer.placeholder=examples[key] || examples.post;
 
   }

@@ -68,7 +68,7 @@ class EditCreation(BaseModel):
 class CreateHints(BaseModel):
     """Create-page selection and optional settings; executor still requires approval."""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    format: Literal["post", "story", "short_video", "static_image", "whiteboard", "package"] | None = None
+    format: Literal["post", "story", "short_video", "static_image", "whiteboard", "motion_lite", "package"] | None = None
     # The Create page explicitly asks for a topic. Sending that topic separately
     # prevents the LLM classifier from rejecting an already selected capability.
     topic: str | None = Field(default=None, min_length=3, max_length=300)
@@ -82,16 +82,16 @@ class CreateHints(BaseModel):
 
     @model_validator(mode="after")
     def valid_combination(self):
-        if self.video is not None and self.format != "whiteboard":
+        if self.video is not None and self.format not in ("whiteboard", "motion_lite"):
             raise ValueError("Video settings require simple video format")
-        if self.format == "whiteboard" and self.topic and len(self.topic) < 8:
+        if self.format in ("whiteboard", "motion_lite") and self.topic and len(self.topic) < 8:
             raise ValueError("Для простого видео уточните тему: минимум 8 символов")
         if self.format is None:
             if self.topic or self.platform or self.frame_count is not None or self.aspect_ratio is not None:
                 raise ValueError("Тема, площадка, пропорции и количество требуют выбранного формата")
         elif self.format != "story" and self.frame_count is not None:
             raise ValueError("Количество экранов можно задавать только для Stories")
-        if self.format in ("package", "whiteboard") and self.platform:
+        if self.format in ("package", "whiteboard", "motion_lite") and self.platform:
             raise ValueError("Для пакета и простого видео площадка здесь не выбирается")
         if self.platform and self.platform not in CHANNELS[self.format]:
             raise ValueError("Несовместимая площадка и формат")
@@ -104,7 +104,7 @@ class CreateHints(BaseModel):
                 raise ValueError("Картинка пока доступна только для постов ВКонтакте")
             if self.aspect_ratio not in (None, "4:5", "1:1"):
                 raise ValueError("Для поста выберите 4:5 или 1:1")
-        if self.format == "whiteboard" and (self.frame_count is not None
+        if self.format in ("whiteboard", "motion_lite") and (self.frame_count is not None
                                             or self.image_model not in (None, "none")
                                             or self.aspect_ratio is not None):
             raise ValueError("Настройки изображений и Stories не применяются к простому видео")

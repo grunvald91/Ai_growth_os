@@ -1754,7 +1754,9 @@ async def test_video_form_edit_same_revision_and_no_task_before_submit(db, produ
     initial = await send(db, product, text="Дай настройки видео", model=initial_model)
     original = initial["messages"][-1]
     block = next(b for b in original["blocks"] if b["type"] == "tool_form")
-    assert block["revision"] == 0 and len(block["fields"]) == 12
+    assert block["revision"] == 0
+    assert {field["name"] for field in block["fields"]} == set(CAPABILITIES["whiteboard_video"].params.model_fields)
+    assert next(field["value"] for field in block["fields"] if field["name"] == "video_format") == "whiteboard_marker"
     assert not list(db.scalars(select(Task)))
     edit_model, _ = llm({"intent": "edit_form", "confidence": 0.95, "params": {
         "message_id": original["id"], "revision": 0, "length": "60",

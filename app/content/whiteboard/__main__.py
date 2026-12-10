@@ -55,7 +55,10 @@ def render_checkpoint(directory: Path, destination: Path, *, width=720, height=1
         raise ValueError('Unsupported visual review policy')
     store = CheckpointStore(directory, request, models=manifest['models'], visual_review=bool(policy),
                             image_provider=manifest.get('image_provider'))
-    storyboard = WhiteboardStoryboard.model_validate_json(store.load('storyboard', limit=64_000))
+    from .motion_direction import MotionStoryboard
+    motion = request.visual_style == 'motion_lite'
+    contract = MotionStoryboard if motion else WhiteboardStoryboard
+    storyboard = contract.model_validate_json(store.load('storyboard', limit=64_000))
     recovered = False
     if policy:
         review = VisualReview.model_validate_json(store.load('visual-review', limit=64_000))
@@ -88,7 +91,8 @@ def render_checkpoint(directory: Path, destination: Path, *, width=720, height=1
         audio = tuple(store.load(f'{prefix}-beat-{beat_index:02}-speech', limit=10_000_000)
             for beat_index in range(len(scene.beats)))
         scenes.append(WhiteboardSceneAssets(scene, image, audio, regions))
-    renderer = MarkerSweepRenderer(width=width, height=height, fps=fps)
+    from .motion_style import MotionStyledRenderer
+    renderer = (MotionStyledRenderer if motion else MarkerSweepRenderer)(width=width, height=height, fps=fps)
     duration = renderer.render_sync(tuple(scenes), destination, request)
     if policy:
         metadata = destination.with_suffix('.json')

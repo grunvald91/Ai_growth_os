@@ -23,7 +23,7 @@ FIELD_LABELS = {
     "list_presentation": "Представление списка", "page": "Страница",
     "audience": "Аудитория", "editorial_brief": "Дополнительные требования",
     "image_model": "Модель изображения", "image_ratio": "Пропорции изображения",
-    "length": "Длительность", "call_to_action": "Призыв в конце", "profile": "Профиль моделей",
+    "video_format": "Вид видео", "length": "Длительность", "call_to_action": "Призыв в конце", "profile": "Профиль моделей",
     "visual_review": "Проверка рисунков", "science_mode": "Научное подтверждение",
     "max_api_calls": "Лимит вызовов ИИ", "recovery_budget": "Дополнительный резерв вызовов",
     "source_script": "Исходный сценарий", "background_notes": "Дополнительный контекст",
@@ -50,6 +50,7 @@ OPTION_LABELS = {
     "instagram_reels": "Instagram", "youtube_shorts": "YouTube Shorts", "vk_clips": "VK Клипы",
     "30": "30 секунд", "60": "60 секунд", "configured": "Настроенный профиль",
     "gemini_ru": "Автоматический выбор озвучки", "speechify": "Speechify Simba 3.5 — Егор", "fish": "Fish Audio", "grok": "Grok",
+    "whiteboard_marker": "Простое видео", "motion_lite": "Анимационное видео",
     **IMAGE_MODEL_LABELS, "general": "Общий", "scientific": "Научный",
 }
 
@@ -139,7 +140,7 @@ def form_for(capability_id: str | None, params: dict, *, partial: bool = True) -
             raise ValueError("Не поддерживается форма параметра.")
         fields.append(field)
     if capability_id == "whiteboard_video":
-        order = ("topic", "length", "image_model", "call_to_action", "profile", "science_mode",
+        order = ("topic", "video_format", "length", "image_model", "call_to_action", "profile", "science_mode",
                  "visual_review", "source_script", "background_notes", "reference_materials",
                  "max_api_calls", "recovery_budget")
         fields.sort(key=lambda field: order.index(field["name"]))

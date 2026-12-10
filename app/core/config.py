@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     # Optional: company registry lookup by ИНН/ОГРН during company intake.
     dadata_api_key: str | None = None
+    motion_lite_enabled: bool = False  # Enable only after production resource validation.
     whiteboard_storyboard_model: str = ""
     # Company data collection: if an attempt gives no usable result, models of OTHER providers are
     # tried in this order, up to the attempt limit (the first attempt is the normal model).

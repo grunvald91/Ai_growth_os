@@ -89,6 +89,8 @@ def quick_video_request(text: str) -> dict[str, str] | None:
     # A request to configure a video must reach the form router even before a
     # card exists. The topic itself may legitimately be about forms.
     instruction = re.split(r"\b(?:на тему|про)\b", words, maxsplit=1)[0]
+    if re.search(r"\b(?:анимационн\w*|анимированн\w*)\s+(?:видео|видеоролик\w*|ролик\w*)\b", instruction) and not re.search(r"\b(?:прост\w*|рисован\w*)\b", instruction):
+        return None  # Explicit motion format must reach parameter-aware routing.
     if re.search(r"\b(?:форм(?:а|у|е|ы|ой)|настройки|параметры)\b", instruction):
         return None
     # Editing and recovery requests must reach the semantic router, not a new video job.
