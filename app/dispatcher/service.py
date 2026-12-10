@@ -152,7 +152,7 @@ def pending_creation_cards(history: list[DispatcherMessage]) -> list[dict]:
 
 
 def pending_video_forms(history: list[DispatcherMessage]) -> list[dict]:
-    from app.dispatcher.forms import VIDEO_EDIT_FIELDS
+    from app.dispatcher.forms import VIDEO_FORM_EDIT_FIELDS
     consumed = {m.client_key for m in history if m.role == "user"}
     result = []
     for message in reversed(history):
@@ -164,7 +164,7 @@ def pending_video_forms(history: list[DispatcherMessage]) -> list[dict]:
             if block.get("type") == "tool_form" and block.get("capability") == "whiteboard_video":
                 result.append({"message_id": str(message.id), "revision": block.get("revision", 0),
                                **{f["name"]: f["value"] for f in block["fields"]
-                                  if f["name"] in VIDEO_EDIT_FIELDS}})
+                                  if f["name"] in VIDEO_FORM_EDIT_FIELDS}})
                 break
         if len(result) == 2:
             break
@@ -212,7 +212,7 @@ def pending_prepare_forms(history: list[DispatcherMessage]) -> list[dict]:
 
 
 def edit_saved_form(db, conversation, decision, snapshot):
-    from app.dispatcher.forms import PREPARE_FORMS, READ_FORMS, VIDEO_EDIT_FIELDS, form_for
+    from app.dispatcher.forms import PREPARE_FORMS, READ_FORMS, VIDEO_FORM_EDIT_FIELDS, form_for
     raw = dict(decision.params)
     target = raw.pop("message_id", None)
     revision = raw.pop("revision", None)
@@ -221,7 +221,7 @@ def edit_saved_form(db, conversation, decision, snapshot):
         raise ValueError("Уточните параметры открытой формы.")
     capability = candidate.get("capability", "whiteboard_video")
     if capability == "whiteboard_video":
-        allowed = VIDEO_EDIT_FIELDS
+        allowed = VIDEO_FORM_EDIT_FIELDS
     elif capability in READ_FORMS or capability in PREPARE_FORMS:
         allowed = set(candidate) - {"message_id", "revision", "capability", "format"}
     else:

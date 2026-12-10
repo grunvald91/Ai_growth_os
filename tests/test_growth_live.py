@@ -258,7 +258,7 @@ def test_create_has_bottom_dispatcher_and_real_voice_controls(live):
     assert 'id="sg-create-audience"' in page.text
     assert 'id="sg-create-brief"' in page.text
     assert 'id="sg-create-form"' not in page.text
-    assert '/studio/assets/create-studio.js?v=create-topic-first-20261202-r3' in page.text
+    assert '/studio/assets/create-studio.js?v=motion-lite-20261210-r1' in page.text
     assert '/studio/assets/dispatcher-review.css?v=2' in page.text
     assert page.text.count('/studio/assets/dispatcher.js?v=') == 1
     assert page.text.count('href="/studio/assets/resource-widgets.css') == 1
@@ -352,7 +352,7 @@ def test_create_v4_layout_follows_visible_task_flow(live):
     assert 'id="sg-create-vk-image-slot"' in html
     assert 'id="sg-create-format-help"' in html
     assert 'data-sg-description="' in html
-    assert 'create-topic-first-20261202-r3' in html
+    assert 'motion-lite-20261210-r1' in html
     assert 'growth-live.css?v=34-primary-route-actions' in html
     assert "vkImageSlot.appendChild(vkReviewTip)" not in js
     assert html.index('id="dp-input"') < html.index('id="sg-create-vk-image-slot"') < html.index('id="sg-create-vk-review-tip"') < html.index('id="dp-send"')
@@ -427,7 +427,7 @@ def test_home_keeps_real_dispatcher_and_voice(live):
     assert page.text.index('id="dp-feed"') < page.text.index('id="dp-new"')
     assert '/studio/assets/growth-live.css?v=34-primary-route-actions' in page.text
     assert '/studio/assets/dispatcher-review.css?v=2' in page.text
-    assert '/studio/assets/dispatcher.js?v=ui-sdk-create-first-paint-20261202-r3' in page.text
+    assert '/studio/assets/dispatcher.js?v=motion-lite-20261210-r1' in page.text
     assert page.text.count('href="/studio/assets/resource-widgets.css') == 1
     assert page.text.count('src="/studio/assets/resource-widgets.js') == 1
     assert '/studio/assets/growth-live.js?v=16-task-board-authority' in page.text

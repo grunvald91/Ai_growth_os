@@ -636,7 +636,8 @@ def history_html(states, product_id):
     for state in states:
         url = f'{base}/{state["task_id"]}'
         repair = bool(state.get('visual_repair_from'))
-        kind = 'Перерисовка · ' if repair else ''
+        kind = ('Перерисовка · ' if repair else
+                'Анимационное видео · ' if state['request'].get('visual_style') == 'motion_lite' else '')
         stage = state.get('stage') or ''
         repair_stage = {'image': 'новые рисунки', 'visual_review': 'проверка критика',
                         'visual_decision': 'разбор замечаний', 'image_revision': 'исправление рисунка',
@@ -686,7 +687,7 @@ def history_html(states, product_id):
             const link = document.createElement('a');
             link.href = base + '/' + state.task_id;
             const repair = !!state.visual_repair_from;
-            link.textContent = (repair ? 'Перерисовка · ' : '') + state.request.topic;
+            link.textContent = (repair ? 'Перерисовка · ' : state.request.visual_style === 'motion_lite' ? 'Анимационное видео · ' : '') + state.request.topic;
             const glyph = document.createElement('span'); glyph.className = 'wb-list-icon'; glyph.textContent = '▶'; glyph.setAttribute('aria-hidden', 'true');
             title.append(glyph, link); article.append(title);
             const status = document.createElement('p'); status.className = 'wb-library-status';

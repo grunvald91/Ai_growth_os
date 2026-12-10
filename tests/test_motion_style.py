@@ -69,3 +69,19 @@ def test_styled_mp4(tmp_path, tone):
     metadata = json.loads(out.with_suffix(".json").read_text())
     assert metadata["renderer"] == "motion_lite_styled_v1"
     assert metadata["completion_policy"] == "full_artwork_with_label_at_scene_boundary"
+
+def test_held_frame_is_composed_once_per_scene(tmp_path, tone):
+    class CountedRenderer(MotionStyledRenderer):
+        def __init__(self):
+            super().__init__(width=180, height=320, fps=5)
+            self.completed = 0
+
+        def complete_frame(self, image, item):
+            self.completed += 1
+            return super().complete_frame(image, item)
+
+    renderer = CountedRenderer()
+    item = directed(assets(tone))
+    out = tmp_path / "cached-tail.mp4"
+    assert renderer.render_sync((item,) * 3, out, req()) == 30
+    assert renderer.completed == 3

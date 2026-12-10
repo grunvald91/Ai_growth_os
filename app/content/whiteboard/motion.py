@@ -47,7 +47,9 @@ class MotionLiteRenderer(MarkerSweepRenderer):
         mask = Image.new("L", image.size, round(255 * reveal) if is_final else 0)
         draw = ImageDraw.Draw(mask)
         active = []
-        for region in assets.regions.regions:
+        # Adjacent normalized boxes can share one rounded output pixel.
+        # Paint current regions first, then completed ones so their edge never dims.
+        for region in sorted(assets.regions.regions, key=lambda r: r.beat_index, reverse=True):
             if region.beat_index > beat:
                 continue
             x1, y1, x2, y2 = region.box
