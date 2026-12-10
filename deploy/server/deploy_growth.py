@@ -195,6 +195,43 @@ VOICE_HANDOFF = HOME / "voice_api_key.env"   # the key for bots, root-only, for 
 VOICE_MIN_LENGTH = 32
 
 
+BOOKING_SOCKET_DIR = "/run/servgo-booking-mcp"
+BOOKING_MODES = ("disabled", "staged", "read", "prepare", "native")
+BOOKING_KEYS = ("SERVGO_BOOKING_MCP_SIGNING_KEY", "SERVGO_BOOKING_MCP_APPROVAL_KEY")
+BOOKING_FLAGS = ("SERVGO_BOOKING_READ_TRANSPORT", "SERVGO_BOOKING_MCP_PREPARE_ENABLED",
+                 "SERVGO_BOOKING_NATIVE_TOOLS_ENABLED", "SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED",
+                 "SERVGO_BOOKING_MCP_URL")
+
+
+def booking_overlay(settings: dict, services: dict) -> None:
+    mode = settings.get("booking_mcp_mode", "disabled")
+    if mode not in BOOKING_MODES:
+        raise ValueError("Invalid booking_mcp_mode")
+    if set(settings["overlay_env"]) & set(BOOKING_KEYS + BOOKING_FLAGS):
+        raise ValueError("Configure Booking MCP through booking_mcp_mode and server .env only")
+    for service in services.values():
+        service["environment"].update({
+            "SERVGO_BOOKING_READ_TRANSPORT": "rest",
+            "SERVGO_BOOKING_MCP_PREPARE_ENABLED": "false",
+            "SERVGO_BOOKING_NATIVE_TOOLS_ENABLED": "false",
+            "SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED": "false",
+            **{key: "" for key in BOOKING_KEYS},
+        })
+    if mode == "disabled":
+        return
+    api = services["api"]
+    api["environment"].update({
+        "SERVGO_BOOKING_READ_TRANSPORT": "rest" if mode == "staged" else "mcp",
+        "SERVGO_BOOKING_MCP_PREPARE_ENABLED": str(mode in ("prepare", "native")).lower(),
+        "SERVGO_BOOKING_NATIVE_TOOLS_ENABLED": str(mode == "native").lower(),
+        "SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED": "true",
+        "SERVGO_BOOKING_MCP_URL": "http://127.0.0.1:8091/mcp",
+        **{key: "${" + key + ":?Booking MCP key required}" for key in BOOKING_KEYS},
+    })
+    api["volumes"] = [{"type": "bind", "source": BOOKING_SOCKET_DIR, "target": BOOKING_SOCKET_DIR,
+                       "read_only": True, "bind": {"create_host_path": False}}]
+
+
 def overlay_document(settings: dict, image: str, sha: str) -> dict:
     """Compose overlay for api/worker/telegram. The two sign-in secrets are only *references* (${NAME}), which
     compose fills in from /opt/ai_growth_os/.env when the containers are created; the file never holds a value.
@@ -220,8 +257,10 @@ def overlay_document(settings: dict, image: str, sha: str) -> dict:
         "SEO_SERVGO_AUTORUN_INTERVAL_DAYS": "7",
     }
     seo = {key: "${" + key + ":-" + value + "}" for key, value in seo_defaults.items()}
-    return {"services": {s: {"image": image, "environment": {
-        **seo, **settings["overlay_env"], **references, "RELEASE_SHA": sha}} for s in SERVICES}}
+    services = {s: {"image": image, "environment": {
+        **seo, **settings["overlay_env"], **references, "RELEASE_SHA": sha}} for s in SERVICES}
+    booking_overlay(settings, services)
+    return {"services": services}
 
 
 def ensure_env_secrets(env_file: Path, keys: tuple[str, ...], min_length: int) -> tuple[dict[str, str], list[str]]:

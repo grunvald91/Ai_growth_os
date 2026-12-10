@@ -57,3 +57,17 @@ The workflow runs the script that is *installed* on the server, not the one in t
 image if migrations were added, applies them, and installs the commit's `deploy_growth.py` (old copy kept as
 `.bak.<time>`). Later deploys use the new script. (Found 23.10.2026: the ServGo sign-in secrets reached `.env`
 but not the containers until the script with the `${SERVGO_...}` references was installed.)
+
+
+## Booking MCP staged rollout
+
+The top-level `booking_mcp_mode` is disabled by default (including old deploy.json files).
+Only the API container receives the socket directory and required secret references when
+staged or enabled. The worker and Telegram services remain on REST without MCP credentials.
+Modes: disabled (REST), staged (socket mounted, REST), read (MCP reads), prepare (MCP
+previews and trusted approvals), native (native tool calling). Do not advance the mode until
+the corresponding live checks pass. The directory must exist before Compose starts; it is
+not created by Compose. Keep both keys in the existing server .env, never in overlay_env.
+The host-side deploy script must be updated using the existing preparation workflow before
+this configuration is effective. Do not select staged mode until the host service, directory
+ownership and API container identity have been verified.
