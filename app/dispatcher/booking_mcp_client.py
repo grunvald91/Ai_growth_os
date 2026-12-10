@@ -24,6 +24,11 @@ ERROR_STATUS = {
     "unavailable": 503,
 }
 PRIVATE_URL = "http://127.0.0.1:8091/mcp"
+PRIVATE_SOCKET = "/run/servgo-booking-mcp/mcp.sock"
+
+
+def private_socket(settings):
+    return PRIVATE_SOCKET if settings.servgo_booking_mcp_unix_socket_enabled else None
 
 
 def _token(settings, user_id, business_id):
@@ -40,16 +45,18 @@ def _token(settings, user_id, business_id):
                       key, algorithm="HS256")
 
 
-async def _call_tool(url, token, name, arguments):
+async def _call_tool(url, token, name, arguments, *, uds=None):
     import httpx2
     from mcp import Client
     from mcp.client.streamable_http import streamable_http_client
 
     # No system proxy, no model-controlled destination, no long-lived session
     # shared between tenants. The same pinned SDK is used at both ends.
+    # UDS uses the same fixed logical Host and credentials without opening a TCP port.
+    transport = httpx2.AsyncHTTPTransport(uds=uds, trust_env=False) if uds else None
     async with asyncio.timeout(25):
         async with httpx2.AsyncClient(headers={"Authorization": "Bearer " + token},
-                                     timeout=15.0, trust_env=False) as http_client:
+                                     timeout=15.0, trust_env=False, transport=transport) as http_client:
             async with Client(streamable_http_client(url, http_client=http_client)) as client:
                 return await client.call_tool(name, arguments=arguments)
 
@@ -67,7 +74,7 @@ async def _agent_tool(settings, user_id, business_id, name, arguments, allowed):
         if settings.servgo_booking_mcp_url != PRIVATE_URL:
             raise ValueError("Booking MCP requires the private loopback endpoint")
         token = _token(settings, user_id, business_id)
-        result = await _call_tool(PRIVATE_URL, token, name, arguments)
+        result = await _call_tool(PRIVATE_URL, token, name, arguments, uds=private_socket(settings))
         if result.is_error:
             # Error content is untrusted. Only map the documented code, never
             # expose model-visible raw exceptions, messages or private arguments.

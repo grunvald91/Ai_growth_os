@@ -15,7 +15,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from app.db.models import Base
 from app.core.config import Settings
-from app.dispatcher import service
+from app.dispatcher import service, booking_mcp_client
 from app.dispatcher.outcome import Context
 from app.llm.schemas import LLMResponse, LLMToolCall
 from app.models.domain import Product
@@ -38,9 +38,14 @@ class NativeFixture:
 async def main(fixture):
     user,company=fixture["user_id"],fixture["business_id"]
     selection=fixture["selection"]
+    socket_path=fixture.get("socket_path")
+    if socket_path:
+        # Only the disposable fixture overrides the compile-time socket path.
+        booking_mcp_client.PRIVATE_SOCKET=socket_path
     cfg=Settings(_env_file=None,llm_provider="xai",servgo_booking_read_transport="mcp",
                  servgo_booking_mcp_prepare_enabled=True,servgo_booking_native_tools_enabled=True,
                  servgo_booking_mcp_url="http://127.0.0.1:8091/mcp",
+                 servgo_booking_mcp_unix_socket_enabled=bool(socket_path),
                  servgo_booking_mcp_signing_key="fixture-read-"+"r"*40,
                  servgo_booking_mcp_approval_key="fixture-approval-"+"a"*40)
     engine=create_engine("sqlite+pysqlite:///:memory:")

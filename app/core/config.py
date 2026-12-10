@@ -127,6 +127,8 @@ class Settings(BaseSettings):
     # Explicit migration mode, never a runtime fallback from MCP to REST.
     servgo_booking_read_transport: Literal["rest", "mcp"] = "rest"
     servgo_booking_mcp_url: str = "http://127.0.0.1:8091/mcp"
+    # Host systemd to Docker API transport; fixed socket, never model supplied.
+    servgo_booking_mcp_unix_socket_enabled: bool = False
     servgo_booking_mcp_signing_key: SecretStr | None = None
     # Activate only when the structured admin UI and private approval host are deployed.
     servgo_booking_mcp_prepare_enabled: bool = False

@@ -10,6 +10,9 @@ request is required for a transport call.
 
 ## Explicit cutover
 
+Production release gate: BookingBot is a host systemd service and Growth is a Docker service. The host already uses port 8091 for Growth. Do not bind a new MCP TCP listener to that port or enable MCP based on isolated CI. The fixed Unix socket option (`SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED=true`) keeps the same logical HTTP Host while both SDK and approval requests use `/run/servgo-booking-mcp/mcp.sock`; neither path falls back to TCP. Provision a private socket directory and mount it into the Growth API container before enabling this option. Host service, mount permissions, environment wiring and production smoke remain separate deployment gates. Existing loopback mode stays available for local fixtures.
+
+
 Deploy only after the BookingBot MCP branch (#253) is deployed and reachable
 via a private loopback connection from the Growth process. The current pilot
 assumes the exact URL http://127.0.0.1:8091/mcp; if services are isolated in
@@ -76,7 +79,7 @@ boundary; cross-repository end-to-end testing remains required.
 
 ## P4 architecture review gate
 
-The dispatcher still uses its typed structured JSON decision layer; it is not native model function calling. The host invokes MCP tools independently of the model. The two services must be tested together on the actual private deployment topology with separate credentials, including live role, original preview, confirmation and durable receipt. No production activation is implied by isolated CI success.
+The default dispatcher still uses its typed structured JSON decision layer. P4.4 adds opt-in native model function calling; the host invokes authorized MCP tools independently of the model. The two services must be tested together on the actual private deployment topology with separate credentials, including live role, original preview, confirmation and durable receipt. No production activation is implied by isolated CI success.
 
 
 ## P4.4 — native function calling

@@ -137,7 +137,9 @@ def _approval_token(settings,scope,preview,action):
 
 async def _approval_http(settings,scope,preview,action):
     token=_approval_token(settings,scope,preview,action)
-    async with httpx.AsyncClient(timeout=25.0,trust_env=False,follow_redirects=False) as client:
+    uds=transport.private_socket(settings)
+    http_transport=httpx.AsyncHTTPTransport(uds=uds,trust_env=False) if uds else None
+    async with httpx.AsyncClient(timeout=25.0,trust_env=False,follow_redirects=False,transport=http_transport) as client:
         result=await client.post(APPROVAL_BASE+action,headers={"Authorization":"Bearer "+token},
                                  json={"operation_ref":preview["operation_ref"]})
     return result.status_code,result.json() if result.status_code==200 else None
