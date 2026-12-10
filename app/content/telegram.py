@@ -14,6 +14,7 @@ from app.content.calendar import PLATFORMS
 from app.content.creative import CreativeRequest, queue_creative
 from app.content.telegram_publishing import (verify_channel, save_verified_channel,
     connected_channels, schedule_post, cancel_scheduled_post)
+from app.sso.schedule_context import private_product_ids
 from app.models.domain import Artifact, ArtifactStatus, Metric, Product, Publication, Task, TaskStatus
 
 LABELS = {'own_site':'SEO / сайт', 'dzen':'Дзен', 'tenchat':'TenChat', 'vc_ru':'vc.ru',
@@ -47,7 +48,7 @@ class TelegramContent:
     async def menu(self, chat_id):
         self.topic_product = self.metrics_article = self.plan_product = self.post_target = self.post_edit_target = self.calendar_target = self.channel_connect_product = self.schedule_post_id = self.schedule_target = self.creative_target = self.calendar_publish_slot = None
         with self.sessions() as db:
-            products = list(db.scalars(select(Product).order_by(Product.name).limit(20)))
+            products = list(db.scalars(select(Product).where(Product.id.not_in(private_product_ids())).order_by(Product.name).limit(20)))
             buttons = [[{'text':p.name, 'callback_data':f'content:product:{p.id}'}] for p in products]
         await self.bot._send(chat_id, '📝 Контент — статьи, адаптации и короткие видео.\nВыбери компанию.',
                              reply_markup={'inline_keyboard':buttons})

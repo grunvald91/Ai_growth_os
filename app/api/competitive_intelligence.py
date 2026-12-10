@@ -13,6 +13,7 @@ from app.competitive_intelligence.contracts import ExportInput, FollowUpInput, R
 from app.competitive_intelligence.service import IntelligenceService
 from app.core.config import get_settings
 from app.db.session import get_db
+from app.sso.schedule_context import private_product_ids
 from app.models.domain import Product
 
 router = APIRouter()
@@ -112,7 +113,7 @@ async def events(run_id: UUID, request: Request, after: int = Query(default=0, g
 @router.get("/intelligence", response_class=HTMLResponse)
 def intelligence_page(product_id: UUID | None = None, db: Session = Depends(get_db)):
     from app.competitive_intelligence.page import render_page
-    products = list(db.scalars(select(Product).order_by(Product.name)))
+    products = list(db.scalars(select(Product).where(Product.id.not_in(private_product_ids())).order_by(Product.name)))
     if product_id is not None and not any(product.id == product_id for product in products):
         raise HTTPException(404, "Product not found")
     return render_page(products, product_id or (products[0].id if products else None))
