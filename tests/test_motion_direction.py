@@ -35,7 +35,7 @@ def test_motion_schema_is_separate_and_strict():
     assert "motion" not in legacy["$defs"]["WhiteboardBeat"]["properties"]
     schema = motion_storyboard_schema(3)
     assert schema["properties"]["scenes"]["minItems"] == 3
-    assert schema["$defs"]["MotionBeat"]["properties"]["motion"]["enum"] == ["fade", "camera", "focus"]
+    assert schema["$defs"]["MotionBeat"]["properties"]["motion"]["enum"] == ["fade", "camera", "focus", "pointer"]
     value = payload()
     value["scenes"][0]["beats"][0]["motion"] = "eval"
     with pytest.raises(ValidationError):
