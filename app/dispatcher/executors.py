@@ -837,7 +837,7 @@ async def confirm_whiteboard_video(ctx: Context, stored: dict, via: str) -> Outc
         return Outcome(str(exc.detail), str(exc.detail), ok=False)
     href = f"/studio/products/{ctx.product.id}/whiteboard/{task_id}"
     from app.api.whiteboard import job_state
-    label = "анимационное" if job_state(ctx.db, ctx.product.id, task_id)["request"].get("visual_style") == "motion_lite" else "рисованное"
+    label = "анимационное" if job_state(ctx.db, ctx.product.id, task_id).get("request", {}).get("visual_style") == "motion_lite" else "рисованное"
     return Outcome(f"Запустил {label} видео. Оно появится в ленте, когда будет готово.",
                    f"Запустил {label} видео.", [{"type": "links", "items": [{"label": "Ход создания", "href": href}]}],
                    task_id=task_id)

@@ -312,7 +312,7 @@ def test_create_v4_layout_follows_visible_task_flow(live):
     assert html.index('id="dp-input"') < html.index('id="sg-create-voice-hint"') < html.index('id="dp-voice-hitbox"')
     assert html.index('id="sg-create-voice-hint"') < html.index('class="sg-create-suggest-row"')
     assert 'aria-describedby="sg-create-context sg-create-voice-hint"' in html
-    assert "context.textContent=key==='whiteboard'" in js
+    assert "context.textContent=(key==='whiteboard'||key==='motion_lite')" in js
     assert "summary.textContent=line;" in js
     assert 'id="sg-create-format-options-slot"' in html
     assert "body.home-page.home-empty[data-growth-design" in client.get('/studio/assets/growth-servgo-air.css').text
@@ -385,7 +385,7 @@ def test_create_has_only_dispatcher_submit_and_reusable_details(live):
     assert "hints.topic = text;" in dispatcher
     assert "creation: creationHints()" not in dispatcher
     assert "frame_count:selected==='story'" in dispatcher
-    assert "editorial_brief:selected==='whiteboard' ? null : b || null" in dispatcher
+    assert "editorial_brief:(selected==='whiteboard'||selected==='motion_lite') ? null : b || null" in dispatcher
 
 
 def test_create_image_model_is_single_select_and_confirmable(live):
