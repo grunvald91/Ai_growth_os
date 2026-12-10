@@ -1,0 +1,41 @@
+name: Booking MCP Kimi K3 comparison
+on:
+  push:
+    branches: [ops/booking-kimi-k3-probe-20261210]
+    paths:
+      - 'deploy/ops/20261210/booking_mcp_kimi_k3_probe.py'
+      - '.github/workflows/booking-mcp-kimi-k3-probe.yml'
+permissions:
+  contents: read
+jobs:
+  cutover:
+    if: github.actor == github.repository_owner && github.ref == 'refs/heads/ops/booking-kimi-k3-probe-20261210'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: growth-production
+      cancel-in-progress: false
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate release script
+        run: python3 -m py_compile deploy/ops/20261210/booking_mcp_kimi_k3_probe.py
+      - name: Read-only live model diagnostics (bounded synthetic requests)
+        env:
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+          HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          sudo apt-get install -y -qq sshpass >/dev/null
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > /tmp/scanned
+          while read -r line; do
+            printf '%s\n' "$line" > /tmp/one
+            ssh-keygen -lf /tmp/one 2>/dev/null | grep -q "SHA256:$HOST_FP " && printf '%s\n' "$line" >> ~/.ssh/known_hosts
+          done < /tmp/scanned
+          test -s ~/.ssh/known_hosts
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "docker exec -i ai-growth-os-api-1 python -B -" < deploy/ops/20261210/booking_mcp_kimi_k3_probe.py
