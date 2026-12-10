@@ -125,6 +125,17 @@ class Settings(BaseSettings):
     servgo_sso_secret: str | None = None
     servgo_internal_key: str | None = None
     servgo_api_url: str = "https://servgo.ru/api"
+    # Explicit migration mode, never a runtime fallback from MCP to REST.
+    servgo_booking_read_transport: Literal["rest", "mcp"] = "rest"
+    servgo_booking_mcp_url: str = "http://127.0.0.1:8091/mcp"
+    # Host systemd to Docker API transport; fixed socket, never model supplied.
+    servgo_booking_mcp_unix_socket_enabled: bool = False
+    servgo_booking_mcp_signing_key: SecretStr | None = None
+    # Activate only when the structured admin UI and private approval host are deployed.
+    servgo_booking_mcp_prepare_enabled: bool = False
+    # Explicit native provider cutover; do not silently fall back to JSON.
+    servgo_booking_native_tools_enabled: bool = False
+    servgo_booking_mcp_approval_key: SecretStr | None = None
     # Comma-separated Studio logins allowed to open /studio/tune (agent prompts and settings).
     studio_tune_usernames: str = ""
     telegram_bot_token: str | None = None

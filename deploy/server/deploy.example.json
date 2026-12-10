@@ -7,5 +7,6 @@
     "AGENT_CRITIC_REVIEW_TIMEOUT_SECONDS": "240",
     "AGENT_CRITIC_REVISION_TIMEOUT_SECONDS": "300",
     "STUDIO_TUNE_USERNAMES": "<studio login allowed to open /studio/tune>"
-  }
+  },
+  "booking_mcp_mode": "disabled"
 }

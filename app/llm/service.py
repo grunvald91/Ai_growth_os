@@ -57,7 +57,7 @@ class LLMService:
             return reply
 
         original = await call("author", sanitized_request)
-        if not self._critic_enabled or review_enabled is False:
+        if request.tools or not self._critic_enabled or review_enabled is False:
             return original
 
         async def review_generate(next_request: LLMRequest) -> LLMResponse:

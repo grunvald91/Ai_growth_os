@@ -32,7 +32,7 @@ from app.dispatcher.policy import Cost, Verdict, verdict
 from app.dispatcher.readers import snapshot
 from app.dispatcher.seo_articles import SEO_CONFIRM_ACTIONS, recent_seo_choices, seo_recovery_chip
 from app.dispatcher.registry import CAPABILITIES
-from app.dispatcher.admin_surface import BOOKING_CAPABILITIES, booking_model_context, booking_user_message, restrict_decision, scoped_blocks
+from app.dispatcher.admin_surface import BOOKING_CAPABILITIES, booking_model_context, booking_user_message, restrict_decision, scoped_blocks, ScheduleDecision
 from app.llm.costing import usage_cost_details
 from app.llm.lenient import relax
 from app.llm.schemas import LLMMessage, LLMRequest
@@ -48,6 +48,7 @@ _logger = logging.getLogger(__name__)
 DECISION_TIMEOUT_SECONDS = 45
 # Static output schema, copied per request so a provider cannot mutate the template.
 _DECISION_SCHEMA = DispatcherDecision.model_json_schema()
+_SCHEDULE_DECISION_SCHEMA = ScheduleDecision.model_json_schema()
 # The model sees only the latest messages of the thread (owner's decision, 22.10.2026); the whole
 # thread stays stored and visible on the page.
 HISTORY_FOR_MODEL = 20
@@ -314,12 +315,19 @@ async def ask_model(db: Session, llm: LLMService, settings, ctx: Context, histor
         from app.dispatcher.video_draft_edit import pending_video_cards
         surface_prompt, surface_context = (booking_model_context(ctx, history)
             if ctx.admin_schedule is not None else (SYSTEM_PROMPT, None))
+        native = surface_context is not None and getattr(settings, "servgo_booking_native_tools_enabled", False) is True
+        if native:
+            from app.dispatcher import booking_native_tools
+            if (settings.llm_provider != "xai" or settings.servgo_booking_read_transport != "mcp"
+                    or not settings.servgo_booking_mcp_prepare_enabled):
+                raise ValueError("Native booking tools require the MCP transport, preview host and supported provider")
+            surface_prompt = booking_native_tools.native_prompt()
         request = LLMRequest(
             system_prompt=surface_prompt + ("\nПовторная проверка: первый ответ отсутствовал, был некорректным или не нашёл доступное действие. "
                 "Заново сопоставь исходную цель с разрешённым каталогом. Выбери точное действие с реальными параметрами, "
                 "либо предложи ближайшее доступное действие с пояснением, либо задай один предметный вопрос. "
                 "Не повторяй отказ автоматически. Не выдумывай возможностей и не обходи подтверждения." if recovery else ""),
-            messages=[*turns, LLMMessage(role="user", content=(booking_user_message(surface_context, text) if surface_context is not None else build_user_message({**snapshot(ctx.db, ctx.product),
+            messages=[*turns, LLMMessage(role="user", content=((booking_native_tools.native_message(surface_context, text) if native else booking_user_message(surface_context, text)) if surface_context is not None else build_user_message({**snapshot(ctx.db, ctx.product),
                     "pending_creation_cards": pending_creation_cards(history),
                     "pending_video_cards": pending_video_cards(ctx, history),
                     "pending_booking_cards": pending_booking_cards(history),
@@ -331,21 +339,39 @@ async def ask_model(db: Session, llm: LLMService, settings, ctx: Context, histor
                     "specialist_catalog": specialist_catalog()}, text)))],
             model=(settings.dispatcher_llm_model if settings.llm_provider == "xai" else settings.llm_model),
             max_tokens=900,
-            response_schema=deepcopy(_DECISION_SCHEMA),
+            response_schema=None if native else deepcopy(_SCHEDULE_DECISION_SCHEMA if surface_context is not None else _DECISION_SCHEMA),
+            tools=booking_native_tools.native_tools() if native else [],
             metadata={"team_role": "dispatcher", "task_type": "dispatcher", "reasoning_effort": "low"},
         )
         reply = await asyncio.wait_for(llm.generate(request, on_observed=observed), timeout=min(12, DECISION_TIMEOUT_SECONDS) if recovery else DECISION_TIMEOUT_SECONDS)
-        data = json.loads(reply.content)
-        if isinstance(data, str):
-            data = json.loads(data)
-        return DispatcherDecision.model_validate(relax(DispatcherDecision, data)), (seen[-1] if seen else reply.model)
+        if native:
+            decision = booking_native_tools.native_decision(reply, surface_context)
+        else:
+            data = json.loads(reply.content)
+            if isinstance(data, str):
+                data = json.loads(data)
+            decision = (ScheduleDecision.model_validate(data).dispatcher_decision(surface_context.get("pending_draft")) if surface_context is not None
+                        else DispatcherDecision.model_validate(relax(DispatcherDecision, data)))
+        if surface_context is not None and decision.capability == "prepare_admin_booking_draft":
+            # A model cannot choose a CRM identity on behalf of the administrator.
+            # Only a previously explicitly selected contact may survive a voice edit.
+            prior = surface_context.get("pending_draft") or {}
+            if (decision.params.get("contact_key") != prior.get("contact_key")
+                    or any(key in decision.params and decision.params[key] != prior.get(key)
+                           for key in ("client_name", "phone_hint"))):
+                decision.params.pop("contact_key", None)
+        return decision, (seen[-1] if seen else reply.model)
     except (asyncio.TimeoutError, ValueError, ValidationError, TypeError):
         db.rollback()
-        _logger.warning("dispatcher_decision_failed", exc_info=True)
+        _logger.warning("dispatcher_decision_failed surface=%s model=%s",
+                        "admin_schedule" if ctx.admin_schedule is not None else "studio",
+                        seen[-1] if seen else settings.dispatcher_llm_model, exc_info=True)
         return None, (seen[-1] if seen else None)
     except Exception:  # A provider outage must never break the page; the owner still gets chips and links.
         db.rollback()
-        _logger.warning("dispatcher_provider_failed", exc_info=True)
+        _logger.warning("dispatcher_provider_failed surface=%s model=%s",
+                        "admin_schedule" if ctx.admin_schedule is not None else "studio",
+                        seen[-1] if seen else settings.dispatcher_llm_model, exc_info=True)
         return None, (seen[-1] if seen else None)
 
 
@@ -458,6 +484,7 @@ def _record_tool_call(db: Session, ctx: Context, capability_id: str, params: dic
 
 def _confirm_block(confirmation: Confirmation, confirmation_id: str, capability_id: str | None = None) -> dict:
     from app.dispatcher.editable import draft_view
+    from app.dispatcher.booking_mcp_actions import OPERATIONS
     details = list(confirmation.details)
     if capability_id in EDIT_FIELDS:
         details.append("Чтобы изменить параметры до подтверждения, скажите или напишите, что изменить.")
@@ -467,7 +494,9 @@ def _confirm_block(confirmation: Confirmation, confirmation_id: str, capability_
             "details": details, "confirm_label": confirmation.confirm_label,
             "cancel_label": "Отмена", "paid": confirmation.paid, "state": "pending",
             "revision": 0, "editable": draft_view(capability_id, confirmation.params),
-            "change_preview": confirmation.change_preview}
+            "change_preview": confirmation.change_preview,
+            **({"booking_preview": confirmation.params["_mcp_preview"],
+                "booking_operation": OPERATIONS[capability_id][0]} if "_mcp_preview" in confirmation.params else {})}
 
 
 async def act(ctx: Context, capability_id: str, raw_params: dict) -> tuple[Outcome, Confirmation | None, str]:
@@ -489,7 +518,10 @@ async def act(ctx: Context, capability_id: str, raw_params: dict) -> tuple[Outco
             Outcome("Это действие я сам не выполняю.", ok=False)
         return outcome, None, capability_id
     if decision == Verdict.CONFIRM_FIRST:
-        described = await executors.DESCRIBERS[capability_id](ctx, params)
+        from app.dispatcher import booking_mcp_actions
+        described = (await booking_mcp_actions.describe(ctx, capability_id, params)
+                     if capability_id in BOOKING_ACTIONS and booking_mcp_actions.enabled(ctx)
+                     else await executors.DESCRIBERS[capability_id](ctx, params))
         if isinstance(described, Outcome):
             return described, None, capability_id
         return Outcome(f"{described.title} Подтвердите кнопкой.", described.title), described, capability_id
@@ -1008,6 +1040,14 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
                     outcome, confirmation, capability_id = await act(ctx, decision.capability, decision.params)
                 reply_text, spoken = outcome.text, outcome.spoken or outcome.text
                 blocks = outcome.blocks
+                if (ctx.admin_schedule is not None and capability_id == "create_booking"
+                        and confirmation is None and not outcome.ok):
+                    # Preview is read-only. Keep the last server-produced draft when
+                    # the slot/price changed; do not retain its stale approval action.
+                    latest = next((m for m in reversed(history) if m.role == "assistant"), None)
+                    prior = next((b for b in (latest.blocks or []) if b.get("type") == "admin_booking_draft"), None) if latest else None
+                    if prior and all(prior["params"].get(k) == v for k, v in decision.params.items()):
+                        blocks = [*blocks, {**prior, "availability": "unknown", "suggested_times": []}]
                 # Keep validated alternatives when the chosen action cannot run.
                 # They are opt-in chips, not additional executed operations.
                 chips = [] if confirmation else (chips or FOLLOW_UP)
@@ -1097,6 +1137,11 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
             else:
                 reply_text = decision.reply_text or "Прямого действия для этой просьбы нет. Вот доступные варианты."
                 spoken = reply_text
+    if ctx.admin_schedule is not None and confirmation is None and intent in ("clarify", "failed"):
+        previous = next((m for m in reversed(history) if m.role == "assistant"), None)
+        prior_draft = next((b for b in (previous.blocks or []) if b.get("type") == "admin_booking_draft"), None) if previous else None
+        if prior_draft and not any(b.get("type") == "admin_booking_draft" for b in blocks):
+            blocks.append({**prior_draft, "availability": "unknown", "suggested_times": []})
     blocks = [{"type": "text", "text": reply_text}, *blocks]
     if (decision is not None and decision.intent == "clarify" and intent == "clarify"
             and confirmation is None and outcome is None and decision.clarification_options):
@@ -1230,7 +1275,11 @@ async def edit_confirmation(db: Session, ctx: Context, edit, *, commit: bool = T
         params = await target_for_booking_edit(ctx, capability_id, card.params, edit)
     else:
         capability_id, params = target_for_edit(edit, card.params)
-    described = await executors.DESCRIBERS[capability_id](ctx, params)
+    from app.dispatcher import booking_mcp_actions
+    # Do not silently downgrade an already prepared MCP card on a mode change.
+    use_mcp = booking_edit and ("_mcp_preview" in (card.params or {}) or booking_mcp_actions.enabled(ctx))
+    described = (await booking_mcp_actions.describe(ctx, capability_id, params) if use_mcp
+                 else await executors.DESCRIBERS[capability_id](ctx, params))
     if not isinstance(described, Confirmation):
         raise ValueError("Не удалось подготовить подтверждение")
     replacement = _confirm_block(described, edit.confirmation_id, capability_id)
@@ -1257,9 +1306,11 @@ async def edit_confirmation(db: Session, ctx: Context, edit, *, commit: bool = T
 
 
 async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bool,
-                  via: str = "button", revision: int | None = None) -> dict:
+                  via: str = "button", revision: int | None = None, booking_display: dict | None = None) -> dict:
     """Answer a confirmation card. A card works once; a voice 'yes' only answers the latest open card."""
     conversation = open_conversation(db, ctx.product.id, ctx.account)
+    if ctx.admin_schedule is not None:
+        db.scalar(select(DispatcherConversation).where(DispatcherConversation.id == conversation.id).with_for_update())
     card = db.scalar(select(DispatcherMessage).where(
         DispatcherMessage.conversation_id == conversation.id, DispatcherMessage.confirmation_id == confirmation_id,
         DispatcherMessage.role == "assistant").with_for_update().execution_options(populate_existing=True))
@@ -1299,6 +1350,17 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
     stored.pop("_reply_to", None)
     if accept and capability_id in {"create_booking","move_booking","cancel_booking","change_booking_service"} and via != "button":
         raise PermissionError("Запись клиента подтверждается только кнопкой")
+    is_mcp_booking = capability_id in BOOKING_ACTIONS and "_mcp_preview" in stored
+    if is_mcp_booking and accept:
+        from app.dispatcher import booking_mcp_actions
+        if (ctx.admin_schedule is None or via != "button" or revision is None
+                or not booking_mcp_actions.verify_display(stored, booking_display)
+                or not booking_mcp_actions.verify_display(stored, current_block.get("booking_preview"))):
+            raise PermissionError("Подтвердите актуальную структурированную карточку записи")
+        latest = db.scalar(select(DispatcherMessage).where(
+            DispatcherMessage.conversation_id == conversation.id).order_by(DispatcherMessage.seq.desc()).limit(1))
+        if latest is None or latest.role != "assistant" or (latest.id != card.id and (latest.params or {}).get("_edited_card_id") != str(card.id)):
+            raise PermissionError("Карточка устарела. Откройте актуальную карточку")
     card.confirmation_state = "confirmed" if accept else "declined"
     card.decided_at = datetime.now(timezone.utc)
     card.blocks = [({**b, "state": card.confirmation_state} if b.get("type") == "confirm" else b) for b in card.blocks]
@@ -1353,9 +1415,15 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
     # Consume the user decision durably before any handler that may commit or roll back.
     # A failed or interrupted operation needs a fresh card, never a replay of this approval.
     db.commit()
+    booking_receipt = None
     if accept:
-        outcome = await executors.CONFIRMERS[capability_id](ctx, stored, via)
-        _record_tool_call(db, ctx, capability_id, stored, outcome)
+        if is_mcp_booking:
+            outcome, booking_receipt = await booking_mcp_actions.execute(ctx, capability_id, stored, action="confirm")
+            # Keep the original only in the conversation; do not copy private preview data into tool audit logs.
+            _record_tool_call(db, ctx, capability_id, {"confirmation_id": confirmation_id, "transport": "mcp"}, outcome)
+        else:
+            outcome = await executors.CONFIRMERS[capability_id](ctx, stored, via)
+            _record_tool_call(db, ctx, capability_id, stored, outcome)
     else:
         outcome = await _decline(ctx, capability_id, stored)
     db.commit()  # The card's answer is final before the reply is numbered.
@@ -1364,7 +1432,41 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
                            blocks=clean_blocks([{"type": "text", "text": outcome.text}, *outcome.blocks,
                                                 {"type": "chips", "items": FOLLOW_UP}]),
                            intent="answer", capability=capability_id, task_id=outcome.task_id)
-    return {"messages": [to_dict(card), to_dict(reply)], "replayed": False}
+    return {"messages": [to_dict(card), to_dict(reply)], "replayed": False,
+            **({"booking_receipt": booking_receipt} if is_mcp_booking and accept else {})}
+
+
+async def recover_mcp_booking(db: Session, ctx: Context, confirmation_id: str, *, abandon: bool = False) -> dict:
+    """Read the receipt, or explicitly decline a never-accepted card under the same row lock."""
+    from app.dispatcher import booking_mcp_actions
+    conversation = open_conversation(db, ctx.product.id, ctx.account)
+    card = db.scalar(select(DispatcherMessage).where(
+        DispatcherMessage.conversation_id == conversation.id,
+        DispatcherMessage.confirmation_id == confirmation_id,
+        DispatcherMessage.role == "assistant").with_for_update().execution_options(populate_existing=True))
+    if card is None:
+        raise LookupError("Карточка не найдена")
+    stored = dict(card.params or {})
+    capability = stored.get("_capability", card.capability)
+    if (ctx.admin_schedule is None or capability not in BOOKING_ACTIONS or "_mcp_preview" not in stored):
+        raise PermissionError("Квитанция недоступна")
+    if card.confirmation_state == "pending" and abandon:
+        # A concurrent delayed approval uses this same row lock. Once declined,
+        # it cannot invoke BookingBot even if the old HTTP request arrives later.
+        card.confirmation_state = "declined"
+        card.decided_at = datetime.now(timezone.utc)
+        card.blocks = [({**b, "state": "declined"} if b.get("type") == "confirm" else b) for b in card.blocks]
+        db.commit()
+    if card.confirmation_state in ("pending", "declined"):
+        state = "not_accepted" if card.confirmation_state == "pending" else "declined"
+        return {"booking_receipt": None, "ok": False, "recovery_state": state,
+                "text": "Подтверждение не принято." if state == "not_accepted" else "Неподтверждённая операция отменена."}
+    if card.confirmation_state != "confirmed":
+        raise PermissionError("Квитанция недоступна")
+    db.commit()  # No booking mutation is possible through recovery of an accepted card.
+    outcome, receipt = await booking_mcp_actions.execute(ctx, capability, stored, action="result")
+    return {"booking_receipt": receipt, "ok": outcome.ok, "text": outcome.text,
+            "recovery_state": "completed" if receipt else "unknown"}
 
 
 async def _decline(ctx: Context, capability_id: str, stored: dict) -> Outcome:

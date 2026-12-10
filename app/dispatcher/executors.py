@@ -1068,3 +1068,6 @@ DESCRIBERS.update({"hide_seo_article": seo_visibility.describe_hide,
                    "restore_seo_article": seo_visibility.describe_restore})
 CONFIRMERS.update({"hide_seo_article": seo_visibility.confirm_hide,
                    "restore_seo_article": seo_visibility.confirm_restore})
+
+from app.dispatcher.admin_booking_draft import prepare_admin_booking_draft  # noqa: E402
+EXECUTORS["prepare_admin_booking_draft"] = prepare_admin_booking_draft

@@ -236,6 +236,18 @@ class CancelVideoParams(_Params):
     task_id: str | None = Field(default=None, max_length=64)
 
 
+class AdminBookingDraftParams(_Params):
+    client_name: str = Field(default="", max_length=160)
+    phone_hint: str | None = Field(default=None, pattern=r"^[0-9]{4}$")
+    contact_key: str | None = Field(default=None, pattern=r"^[um]:[1-9][0-9]{0,17}$")
+    service_query: str = Field(default="", max_length=100)
+    resource_query: str = Field(default="", max_length=100)
+    service_id: int | None = Field(default=None, ge=1)
+    resource_id: int | None = Field(default=None, ge=1)
+    day: date | None = None
+    time: str | None = Field(default=None, pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+
+
 class NewBookingContactParams(_Params):
     pass
 
@@ -567,6 +579,12 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
                "Используй карту разделов platform_guide: для неподключённого действия объясни шаги, "
                "не утверждай, что оно выполнено. target — один из: " + ", ".join(PAGES) + ".",
                ToolOperation.ANALYTICS, Cost.NONE, GoToParams),
+    Capability("prepare_admin_booking_draft", "Подготовить карточку новой записи администратора",
+               "Только расписание: извлеки все известные поля из речи, не угадывай отсутствующие. "
+               "client_name — имя клиента, phone_hint — только последние четыре цифры, day — абсолютная дата по Москве, "
+               "time — HH:MM; названия услуги и мастера — service_query/resource_query. "
+               "ID и contact_key только из проверенных вариантов. Черновик ничего не записывает.",
+               ToolOperation.ANALYTICS, Cost.NONE, AdminBookingDraftParams),
     Capability("open_new_booking_contact", "Открыть приватную форму нового клиента",
                "Только пустая форма ввода имени и телефона, без передачи контактов модели. "
                "Не создаёт контакт до отдельного нажатия в форме.",
