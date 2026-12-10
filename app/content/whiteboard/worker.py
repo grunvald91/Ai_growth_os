@@ -315,7 +315,7 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                 if task.status != TaskStatus.RUNNING or approval.status != 'approved' or checked != payload:
                     raise ReadinessError('cancelled' if task.status == TaskStatus.CANCELLED else 'approval_invalid')
                 result = Artifact(product_id=product_id, task_id=task_id, kind='whiteboard_video',
-                    title='Рисованное видео: ' + payload.request.topic[:180], status=ArtifactStatus.AWAITING_APPROVAL,
+                    title=('Анимационное видео: ' if payload.request.visual_style == 'motion_lite' else 'Рисованное видео: ') + payload.request.topic[:180], status=ArtifactStatus.AWAITING_APPROVAL,
                     content=json.dumps({'task_id': str(task_id), 'duration_seconds': output.duration_seconds,
                         'scene_count': output.scene_count, 'storyboard': output.storyboard.model_dump(),
                         'cost_usd': None, 'cost_known': False, 'human_review_required': True,

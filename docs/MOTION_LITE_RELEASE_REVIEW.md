@@ -21,3 +21,8 @@ beats per scene plus a local final CTA, matching existing approved call accounti
 Visual repair uses the original typed storyboard and cached audio with its own
 approval. Production resource limits and a live paid quality sample remain
 unverified; do not activate or claim rollout readiness from CI alone.
+
+The diagnostic script is included in the existing worker image. The compose flag
+MOTION_LITE_ENABLED defaults to false for both API and worker containers; do not
+set it true before the production acceptance gate. CI logs only synthetic
+measurements and run each renderer in an independent process for comparable RSS.
