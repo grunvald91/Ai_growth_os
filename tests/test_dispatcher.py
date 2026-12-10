@@ -2196,3 +2196,43 @@ def test_cached_dispatcher_catalog_returns_independent_schema_and_matches_regist
     entries[0]["params"]["unexpected"] = {"type": "string"}
     assert catalog_for_model() == json.loads(catalog_json_for_model())
     assert "unexpected" not in catalog_for_model()[0]["params"]
+
+@pytest.mark.asyncio
+async def test_motion_full_ui_sdk_form_voice_edit_and_submit(db, product):
+    from app.api.dispatcher import FormSubmissionIn
+    from app.dispatcher.forms import form_for
+    from app.api.whiteboard import job_state
+    from pydantic import ValidationError
+
+    ctx = Context(db=db, product=product, settings=settings().model_copy(
+        update={"motion_lite_enabled": True}), account="owner")
+    initial_model, _ = llm({"intent": "form", "capability": "whiteboard_video",
+                            "confidence": 0.95, "params": {
+        "topic": "Как CRM помогает не потерять заявки", "length": "60",
+        "call_to_action": "Подпишитесь на канал", "source_script": "Исходный сценарий",
+        "background_notes": "Контекст", "reference_materials": "Источник",
+        "max_api_calls": "45"}})
+    initial = await service.handle_message(db, ctx, initial_model, text="Открой настройки видео",
+                                           client_key="motion-full-form")
+    original = initial["messages"][-1]
+    editor, _ = llm({"intent": "edit_form", "confidence": 1, "params": {
+        "message_id": original["id"], "revision": 0, "video_format": "motion_lite"}})
+    changed = await service.handle_message(db, ctx, editor, text="Сделай анимационное видео",
+                                           client_key="motion-form-edit", mode="voice")
+    block = next(b for b in changed["messages"][1]["blocks"] if b["type"] == "tool_form")
+    fields = {f["name"]: f["value"] for f in block["fields"] if f["value"] != ""}
+    assert len(fields) == 13 and fields["video_format"] == "motion_lite"
+    assert block["revision"] == 1
+    assert not tasks(db, "whiteboard_renderer")
+    submission = FormSubmissionIn(message_id=original["id"], revision=1, params=fields)
+    with pytest.raises(ValidationError):
+        FormSubmissionIn(message_id=original["id"], revision=1, params={**fields, "unknown": "x"})
+    result = await service.handle_message(db, ctx, None, text="", client_key="motion-full-submit",
+                                          form_submission=submission)
+    card = next(b for b in result["messages"][-1]["blocks"] if b["type"] == "confirm")
+    job = tasks(db, "whiteboard_renderer")[0]
+    saved = job_state(db, product.id, job.id)
+    assert job.status == TaskStatus.WAITING_APPROVAL and card["paid"] is True
+    assert saved["request"]["visual_style"] == "motion_lite"
+    assert saved["request"]["duration_seconds"] == 60 and saved["max_api_calls"] == 45
+    assert saved["calls"] == 0
