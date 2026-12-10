@@ -276,3 +276,13 @@ test("scientific confirmation is unchecked unless explicitly enabled", () => {
     assert.equal(setup("whiteboard", options).creationRequest("Почему нагревается аккумулятор?").creation.video.science_mode, "general");
   }
 });
+
+test("motion selection preserves its explicit format and video settings", () => {
+  const request = setup("motion_lite", {"sg-create-video-length":"60", "sg-create-video-image":"gpt-image-2.6"})
+    .creationRequest("Как работает шумоподавление");
+  assert.equal(request.creation.format, "motion_lite");
+  assert.equal(request.creation.video.length, "60");
+  assert.equal(request.creation.video.image_model, "gpt-image-2.6");
+  assert.equal(request.creation.platform, null);
+  assert.equal(setup("whiteboard").creationRequest("Как работает шумоподавление").creation.format, "whiteboard");
+});

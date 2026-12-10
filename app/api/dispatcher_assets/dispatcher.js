@@ -316,7 +316,7 @@
     var list = el('div', 'dp-resource-list');
     var entries = [];
     var kinds = {
-      video: { label: 'Простое видео', glyph: '▶' },
+      video: { label: 'Видео', glyph: '▶' },
       post: { label: 'Пост', glyph: '✎' },
       plan: { label: 'Контент-план', glyph: '▦' },
       task: { label: 'Задание', glyph: '◷' },

@@ -102,6 +102,8 @@ def form_for(capability_id: str | None, params: dict, *, partial: bool = True) -
             raise ValueError("Площадка не подходит для выбранного формата.")
     fields = []
     for name, prop in schema.get("properties", {}).items():
+        if capability_id == "whiteboard_video" and name == "video_format" and initial.get(name) != "motion_lite":
+            continue  # Keep legacy UI SDK forms unchanged.
         if allowed_fields is not None and name not in allowed_fields:
             continue
         if name not in FIELD_LABELS:
