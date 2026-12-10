@@ -66,7 +66,7 @@ def icon(name):
 
 
 
-def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
+def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion_lite=False):
     """Compact creation UI with the same dispatcher voice gesture as the owner home."""
     base = f"/studio/products/{pid}"
     formats = [
@@ -77,12 +77,15 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300):
         ("whiteboard", "Простое видео", "Анимированный MP4 с озвучкой и субтитрами; платный запуск подтверждается отдельно."),
         ("package", "Полный пакет", "Статья, адаптации и сценарии. Готовый MP4 пока в этот пакет не включён."),
     ]
+    if motion_lite:
+        formats.insert(-1, ("motion_lite", "Анимационное видео", "Живые иллюстрации, плавная анимация и озвучка. Платный запуск подтверждается отдельно."))
     summaries = {
         "post": "Текст для публикации",
         "story": "Экраны и изображения",
         "static_image": "Готовая картинка PNG",
         "short_video": "Сценарий без MP4",
         "whiteboard": "Готовый ролик MP4",
+        "motion_lite": "Динамичный ролик MP4",
         "package": "Комплект материалов",
     }
     cards = ''.join(
@@ -497,10 +500,12 @@ def render_v4(page, request, pid, switch):
             warning = original.outer(original.find(cls='sg-warning'))
             config = original.find(cls='sg-create-voice-config')
             config_attrs = config[1] if config else {}
+            from app.core.config import get_settings
             content = create_workspace_v4(
                 pid, warning,
                 voice_project=config_attrs.get('data-voice-project') or '',
                 voice_max=int(config_attrs.get('data-voice-max') or 300),
+                motion_lite=get_settings().motion_lite_enabled,
             )
     if pid and current == base+'/seo':
         steps = [
