@@ -26,3 +26,7 @@ The diagnostic script is included in the existing worker image. The compose flag
 MOTION_LITE_ENABLED defaults to false for both API and worker containers; do not
 set it true before the production acceptance gate. CI logs only synthetic
 measurements and run each renderer in an independent process for comparable RSS.
+
+## Owner-authorized production trial — 2026-12-10
+
+The owner explicitly approved enabling Motion Lite on production before the real-server benchmark, to test the feature personally. Production Compose defaults to true; API/worker receive the same setting. An explicit MOTION_LITE_ENABLED=false remains an emergency rollback. Local Settings still default to false. No additional infrastructure or paid test is authorized by this rollout. Production capacity and visual acceptance remain unmeasured.
