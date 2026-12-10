@@ -338,6 +338,59 @@ def provision_voice_key(env_file: Path = ENV_FILE, handoff: Path = VOICE_HANDOFF
     return created
 
 
+BOOKING_HANDOFF = HOME / "booking_mcp.env"
+
+
+def provision_booking_mcp_keys(env_file: Path = ENV_FILE, handoff: Path = BOOKING_HANDOFF) -> None:
+    """Explicit, idempotent provisioning. Never rotate existing nonempty keys."""
+    import stat
+    import tempfile
+
+    names = dict(zip(BOOKING_KEYS, ("BOOKING_MCP_SIGNING_KEY", "BOOKING_MCP_APPROVAL_KEY")))
+    if env_file.is_symlink() or handoff.is_symlink():
+        raise ValueError("Booking MCP secret files must not be symlinks")
+    if handoff.exists():
+        info = handoff.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+            raise ValueError("Unsafe Booking MCP handoff permissions")
+    existing = {}
+    if env_file.exists():
+        for line in env_file.read_text().splitlines():
+            key, sep, value = line.partition("=")
+            if sep and key.strip() in BOOKING_KEYS:
+                key = key.strip()
+                if key in existing:
+                    raise ValueError("Duplicate Booking MCP key")
+                value = value.strip()
+                if value and not re.fullmatch(r"[0-9a-f]{64}", value):
+                    raise ValueError("Existing Booking MCP key is not a generated 256-bit hex key")
+                existing[key] = value
+    present = [v for v in existing.values() if v]
+    if len(set(present)) != len(present):
+        raise ValueError("Booking MCP keys must be distinct")
+    if handoff.exists():
+        # A mismatch means an operator or another release changed credentials.
+        # Fail before touching .env rather than silently rotating either side.
+        expected = "".join(f"{names[k]}={existing.get(k, '')}\n" for k in BOOKING_KEYS)
+        if len(present) != len(BOOKING_KEYS) or handoff.read_text() != expected:
+            raise ValueError("Booking MCP handoff does not match server .env")
+        return
+    values, _ = ensure_env_secrets(env_file, BOOKING_KEYS, 64)
+    if len(set(values.values())) != len(BOOKING_KEYS):
+        raise ValueError("Booking MCP keys must be distinct")
+    handoff.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".booking-mcp-", dir=handoff.parent)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            stream.write("".join(f"{names[k]}={values[k]}\n" for k in BOOKING_KEYS))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, handoff)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
 def deploy(sha: str, payload: bytes) -> None:
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise SystemExit("commit sha must be 40 lowercase hex characters")
@@ -412,5 +465,8 @@ if __name__ == "__main__":
         deploy(args[1], sys.stdin.buffer.read(MAX_ARCHIVE_BYTES + 1))
     elif args == ["rollback"]:
         rollback()
+    elif args == ["provision-booking-mcp"]:
+        provision_booking_mcp_keys()
+        log("Booking MCP signing and approval keys provisioned")
     else:
-        raise SystemExit("usage: deploy_growth.py deploy <sha> < source.tar.gz | rollback")
+        raise SystemExit("usage: deploy_growth.py deploy <sha> < source.tar.gz | rollback | provision-booking-mcp")

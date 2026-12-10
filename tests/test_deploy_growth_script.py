@@ -206,3 +206,34 @@ def test_booking_mcp_rollout_rejects_ambiguous_config():
         deploy_growth.overlay_document({"overlay_env": {"SERVGO_BOOKING_READ_TRANSPORT": "mcp"}}, "image", "sha")
     with pytest.raises(ValueError):
         deploy_growth.overlay_document({"overlay_env": {"SERVGO_BOOKING_MCP_SIGNING_KEY": "secret"}}, "image", "sha")
+
+
+def test_booking_mcp_key_provisioning_is_idempotent_and_private(tmp_path, capsys):
+    env = tmp_path / ".env"
+    env.write_text("OTHER_KEY=keep\n")
+    env.chmod(0o600)
+    handoff = tmp_path / "deploy" / "booking_mcp.env"
+    deploy_growth.provision_booking_mcp_keys(env, handoff)
+    values = dict(line.split("=", 1) for line in env.read_text().splitlines())
+    assert values["OTHER_KEY"] == "keep"
+    assert len({values[k] for k in deploy_growth.BOOKING_KEYS}) == 2
+    assert all(len(values[k]) == 64 for k in deploy_growth.BOOKING_KEYS)
+    assert handoff.stat().st_mode & 0o777 == 0o600
+    before = (env.read_bytes(), handoff.read_bytes())
+    deploy_growth.provision_booking_mcp_keys(env, handoff)
+    assert before == (env.read_bytes(), handoff.read_bytes())
+    assert all(values[k] not in capsys.readouterr().out for k in deploy_growth.BOOKING_KEYS)
+    handoff.write_text("mismatch")
+    with pytest.raises(ValueError, match="does not match"):
+        deploy_growth.provision_booking_mcp_keys(env, handoff)
+    assert env.read_bytes() == before[0]
+
+
+@pytest.mark.parametrize("line", ["SERVGO_BOOKING_MCP_SIGNING_KEY=short\n",
+                                "SERVGO_BOOKING_MCP_SIGNING_KEY=\nSERVGO_BOOKING_MCP_SIGNING_KEY=\n"])
+def test_booking_mcp_key_provisioning_rejects_bad_existing_values(tmp_path, line):
+    env = tmp_path / ".env"
+    env.write_text(line)
+    with pytest.raises(ValueError):
+        deploy_growth.provision_booking_mcp_keys(env, tmp_path / "handoff")
+    assert env.read_text() == line

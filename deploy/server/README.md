@@ -71,3 +71,10 @@ not created by Compose. Keep both keys in the existing server .env, never in ove
 The host-side deploy script must be updated using the existing preparation workflow before
 this configuration is effective. Do not select staged mode until the host service, directory
 ownership and API container identity have been verified.
+
+
+The explicit server command `python3 /opt/ai_growth_os/deploy/deploy_growth.py provision-booking-mcp`
+creates the two independent signing/approval keys in the existing .env and a root-only
+`/opt/ai_growth_os/deploy/booking_mcp.env` handoff. It never logs key values or silently
+rotates a nonempty key. Run only on the server after installing the reviewed script;
+the normal deploy command does not create these credentials or enable MCP.
