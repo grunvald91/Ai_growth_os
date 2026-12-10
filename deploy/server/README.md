@@ -78,3 +78,10 @@ creates the two independent signing/approval keys in the existing .env and a roo
 `/opt/ai_growth_os/deploy/booking_mcp.env` handoff. It never logs key values or silently
 rotates a nonempty key. Run only on the server after installing the reviewed script;
 the normal deploy command does not create these credentials or enable MCP.
+
+
+The existing manual `prepare=true` path supports the reviewed Booking MCP dependency
+set (mcp==2.3.0, httpx2>=2,<3, PyJWT>=2.10,<3). It constrains the install to the release
+manifest, runs pip check and validates the resulting image before changing deploy.json.
+A dependency-only image receives a distinct tag even when the schema revision is
+unchanged. No migration or MCP activation is authorized just by adding these packages.

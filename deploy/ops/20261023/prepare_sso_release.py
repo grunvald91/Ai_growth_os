@@ -39,9 +39,9 @@ API = "ai-growth-os-api-1"
 TAG_PREFIX = "servgo-growth-release:"
 POSTGRES = "ai-growth-os-postgres-1"
 BACKUPS = HOME.parent / "backups"
-# Only the dependency for Brand Kit's bundled WOFF2 font is approved for
-# an in-place extension of the otherwise immutable production base image.
-ALLOWED_INSTALL = frozenset({"fonttools[woff]>=4.60,<5"})
+# Only explicitly reviewed dependencies may extend the immutable base image.
+BOOKING_MCP_INSTALL = frozenset({"mcp==2.3.0", "httpx2>=2,<3", "PyJWT>=2.10,<3"})
+ALLOWED_INSTALL = BOOKING_MCP_INSTALL | {"fonttools[woff]>=4.60,<5"}
 
 
 def run(args, **kw):
@@ -77,7 +77,7 @@ def plan(base_migrations: list[str], new_migrations: list[str], current: str | N
 
 
 def installable_requirements(release: Path, unmet: list[str]) -> list[str]:
-    """Fail closed on arbitrary missing packages; allow the reviewed font extra only."""
+    """Fail closed on arbitrary missing packages; allow only reviewed extras."""
     project = tomllib.loads((release / "pyproject.toml").read_text())
     declared = project["project"]["dependencies"]
     candidates = [item for item in declared if item in ALLOWED_INSTALL]
@@ -158,11 +158,22 @@ def main(release: Path) -> None:
         image = base
     else:
         name = "growth-prepare-build"
-        image = release_tag(new_migrations) + ("-fonttools" if allowed else "")
+        # A dependency-only change can share the schema revision with the
+        # active base. Never replace that tag, which is needed for rollback.
+        suffix = "-deps-" + str(time.time_ns()) if allowed else ""
+        image = release_tag(new_migrations) + suffix
+        if image == base:
+            raise RuntimeError("Prepared image must not replace the current base")
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
         if allowed:
-            command = "python -m pip install --no-cache-dir " + " ".join(
-                shlex.quote(req) for req in allowed)
+            # Apply the entire reviewed manifest as constraints: a transitive
+            # SDK dependency must not silently break the existing runtime.
+            declared = tomllib.loads((release / "pyproject.toml").read_text())["project"]["dependencies"]
+            constraints = "\n".join(declared) + "\n"
+            command = ("printf %s " + shlex.quote(constraints) + " > /tmp/servgo-release-constraints.txt && "
+                       "python -m pip install --no-cache-dir -c /tmp/servgo-release-constraints.txt "
+                       + " ".join(shlex.quote(req) for req in allowed)
+                       + " && python -m pip check && rm -f /tmp/servgo-release-constraints.txt")
             run(["docker", "create", "--name", name, base, "sh", "-lc", command],
                 stdout=subprocess.DEVNULL)
         else:
@@ -173,8 +184,8 @@ def main(release: Path) -> None:
                 run(["docker", "start", name], stdout=subprocess.DEVNULL)
                 exit_code = cap(["docker", "wait", name]).strip()
                 if exit_code != "0":
-                    raise RuntimeError("Installing reviewed fontTools dependency failed")
-                log("FONTTOOLS_INSTALL_OK")
+                    raise RuntimeError("Installing reviewed release dependencies failed")
+                log("REVIEWED_DEPENDENCIES_INSTALL_OK")
             run(["docker", "cp", str(release / "alembic/versions") + "/.",
                  name + ":/app/alembic/versions"])
             # Check package versions against the release's manifest in the final
