@@ -14,7 +14,7 @@ from .adapters import LLMStoryboardProvider, closing_beat
 from .contracts import WhiteboardBeat, WhiteboardRequest, WhiteboardScene, WhiteboardStoryboard
 
 
-MotionEffect = Literal["fade", "camera", "focus"]
+MotionEffect = Literal["fade", "camera", "focus", "pointer"]
 
 
 class MotionBeat(WhiteboardBeat):
@@ -60,7 +60,7 @@ class MotionStoryboardProvider(LLMStoryboardProvider):
         "Use these exact keys, no Markdown or prose outside JSON. "
         "Write a natural Russian-language animated explainer. "
         "For each narration beat select exactly one motion: fade (gradual reveal for a new concept), "
-        "camera (gentle non-cropping movement toward a detail), or focus (outline emphasizing a region). "
+        "camera (gentle non-cropping movement toward a detail), focus (outline emphasizing a region), or pointer (a locator pointing to the current detail, not a process arrow). "
         "Choose the effect to support the spoken meaning; do not use motion for decoration. "
         "The picture is one flat image per scene, so do not imply independent object movement. "
         "No coordinates, executable code, external assets, or arbitrary animation instructions in motion. "

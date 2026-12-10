@@ -120,6 +120,10 @@ class MarkerSweepRenderer:
                 draw.rectangle((xl, y, xl + span - 1, min(bottom, y + stripe) - 1), fill=255)
         return Image.composite(image, Image.new("RGB", image.size, "white"), mask)
 
+    def complete_frame(self, image: Image.Image, assets: WhiteboardSceneAssets) -> Image.Image:
+        """Frame at scene boundary; legacy output stays identical."""
+        return image
+
     def render_sync(self, scenes: tuple[WhiteboardSceneAssets, ...], destination: Path, request: WhiteboardRequest) -> float:
         destination = Path(destination)
         if destination.suffix.lower() != ".mp4" or not destination.parent.is_dir():
@@ -191,7 +195,7 @@ class MarkerSweepRenderer:
                         # Frame sampling can skip the final 15% of a short beat.
                         # Keep one complete frame immediately before each switch.
                         if elapsed + 1 / self.fps >= ends[scene_index]:
-                            frame = images[scene_index]
+                            frame = self.complete_frame(images[scene_index], scenes[scene_index])
                         else:
                             frame = self.frame(images[scene_index], scenes[scene_index], durations[scene_index], elapsed - offset)
                         process.stdin.write(frame.tobytes())

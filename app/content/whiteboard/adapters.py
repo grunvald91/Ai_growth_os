@@ -241,6 +241,18 @@ class OpenRouterImageProvider(OpenRouterBase):
             "All visible labels are in Russian. "
             f"Scene title: {scene.title}. Icons in narration order: {elements}"
         )
+        from .motion_direction import MotionScene
+        if isinstance(scene, MotionScene):
+            prompt = (
+                "Modern editorial educational illustration, pure white background, sophisticated "
+                "flat vector-like shapes, consistent deep navy outlines and teal accents with restrained "
+                "amber highlights, precise geometry, generous whitespace, no photorealism. "
+                "Use the same palette and visual language throughout the video. Keep essential "
+                "mechanisms scientifically accurate. Separate the diagrams by narration order, "
+                "avoid small text and decorative lettering; any necessary labels are in Russian. "
+                "Every object and necessary annotation must be entirely visible, with safe margins. "
+                f"Scene title: {scene.title}. Diagrams in narration order: {elements}"
+            )
         if len(scene.beats) == 2:
             prompt += (' Title in the top 15% of the canvas. Below it, place the complete first diagram '
                        'in the left half and the complete second diagram in the right half, with a clear '

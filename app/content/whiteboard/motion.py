@@ -76,6 +76,24 @@ class MotionLiteRenderer(MarkerSweepRenderer):
                 bounds, radius=pad, outline=(20, 118, 180, round(210 * phase * reveal)),
                 width=max(1, w // 240))
             return canvas
+        if effect == 'pointer':
+            # A visual locator, not a directional/causal claim about the diagram.
+            x1, y1, x2, y2 = active[0]
+            target_x = (x1 + x2) // 2
+            target_y = y1
+            length = min(max(4, h // 18), target_y)
+            if length < 4:
+                return canvas
+            tip = target_y - round((1 - phase) * length * 0.4)
+            start = max(0, tip - length)
+            half = max(2, w // 55)
+            draw = ImageDraw.Draw(canvas, 'RGBA')
+            color = (15, 118, 110, round(230 * phase * reveal))
+            draw.line((target_x, start, target_x, tip - half),
+                      fill=color, width=max(1, w // 180))
+            draw.polygon([(target_x, tip), (max(0, target_x - half), max(0, tip - half)),
+                          (min(w - 1, target_x + half), max(0, tip - half))], fill=color)
+            return canvas
         if effect != 'camera':
             raise ValueError('Unsupported motion effect')
         # Zoom OUT into a small white margin, rather than crop illustration
