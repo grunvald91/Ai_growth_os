@@ -185,3 +185,38 @@ def test_long_narration_is_not_truncated_or_sped_up(tmp_path, tone):
     with pytest.raises(ValueError, match="exceeds 60 seconds"):
         renderer.render_sync((assets(too_long),) * 3, tmp_path / "too-long.mp4", req())
     assert not (tmp_path / "too-long.mp4").exists()
+
+def test_ease_is_bounded():
+    from app.content.whiteboard.motion import ease
+    assert ease(-1) == 0
+    assert ease(2) == 1
+    assert ease(0.5) == 0.5
+
+
+def test_motion_frames_preserve_order_and_complete_image():
+    from app.content.whiteboard.motion import MotionLiteRenderer
+    item = assets()
+    renderer = MotionLiteRenderer(width=180, height=320, fps=5)
+    with Image.open(io.BytesIO(item.image_png)) as image:
+        first = renderer.frame(image, item, (1.0, 1.0), 0.99)
+        final = renderer.frame(image, item, (1.0, 1.0), 2.0)
+        assert first.getpixel((40, 40)) == (255, 0, 0)
+        assert first.getpixel((130, 230)) == (255, 255, 255)
+        assert ImageChops.difference(final, image).getbbox() is None
+        a = renderer.frame(image, item, (1.0, 1.0), 0.2)
+        b = renderer.frame(image, item, (1.0, 1.0), 0.5)
+        assert ImageChops.difference(a, b).getbbox() is not None
+        assert a.size == b.size == image.size
+
+
+def test_motion_uses_existing_mp4_pipeline(tmp_path, tone):
+    from app.content.whiteboard.motion import MotionLiteRenderer
+    item = assets(tone)
+    destination = tmp_path / "motion.mp4"
+    renderer = MotionLiteRenderer(width=180, height=320, fps=5)
+    assert abs(renderer.render_sync((item,) * 3, destination, req()) - 30) < 0.1
+    manifest = json.loads(destination.with_suffix(".json").read_text())
+    assert manifest["renderer"] == "motion_lite_v1"
+    assert manifest["completion_policy"] == "full_canvas_at_scene_boundary"
+    assert len(manifest["beats"]) == 6
+    assert all(destination.with_suffix(suffix).is_file() for suffix in (".mp4", ".json", ".png", ".srt"))

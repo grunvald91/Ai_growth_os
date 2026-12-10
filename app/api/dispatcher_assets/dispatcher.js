@@ -316,7 +316,7 @@
     var list = el('div', 'dp-resource-list');
     var entries = [];
     var kinds = {
-      video: { label: 'Простое видео', glyph: '▶' },
+      video: { label: 'Видео', glyph: '▶' },
       post: { label: 'Пост', glyph: '✎' },
       plan: { label: 'Контент-план', glyph: '▦' },
       task: { label: 'Задание', glyph: '◷' },
@@ -1894,6 +1894,7 @@
       static_image: 'Подготовь изображение по следующей задаче: ',
       short_video: 'Подготовь видеосценарий по следующей задаче: ',
       whiteboard: 'Создай простое рисованное анимированное видео по следующей задаче: ',
+      motion_lite: 'Создай анимационное видео по следующей задаче: ',
       package: 'Подготовь полный контент-пакет по следующей задаче: '
     })[format];
     if (!lead) return text;
@@ -1909,7 +1910,7 @@
   function creationHints() {
     if (!root.classList.contains('sg-create-dispatch')) return null;
     var chosen=root.getAttribute('data-create-format');
-    var selected=/^(post|story|short_video|static_image|whiteboard|package)$/.test(chosen||'') ? chosen : null;
+    var selected=/^(post|story|short_video|static_image|whiteboard|motion_lite|package)$/.test(chosen||'') ? chosen : null;
     var platform=document.getElementById('sg-create-platform');
     var count=document.getElementById('sg-create-count');
     var audience=document.getElementById('sg-create-audience');
@@ -1927,7 +1928,7 @@
     if (!selected && !a && !b) return null;
     return {
       format:selected,
-      ...(selected==='whiteboard' ? {video:{
+      ...((selected==='whiteboard'||selected==='motion_lite') ? {video:{
         length:videoField('length','30'),
         profile:videoField('profile','gemini_ru'),
         image_model:videoField('image','gemini-3.1-flash-image'),
@@ -1940,10 +1941,10 @@
         background_notes:videoField('notes',''),
         reference_materials:videoField('references','')
       }} : {}),
-      platform:selected && selected!=='package' && selected!=='whiteboard' && platform ? platform.value : null,
+      platform:selected && selected!=='package' && (selected!=='whiteboard'&&selected!=='motion_lite') && platform ? platform.value : null,
       frame_count:selected==='story' && count && count.value ? Number(count.value) : null,
-      audience:selected==='whiteboard' ? null : a || null,
-      editorial_brief:selected==='whiteboard' ? null : b || null,
+      audience:(selected==='whiteboard'||selected==='motion_lite') ? null : a || null,
+      editorial_brief:(selected==='whiteboard'||selected==='motion_lite') ? null : b || null,
       image_model:selected==='story'||selected==='static_image'
         ? (imageModel && imageModel.value || 'auto')
         : selected==='post' && platform && platform.value==='vk'
@@ -1961,14 +1962,14 @@
       // Create is a form, not a free-form command box. Once a material type is
       // chosen, all text (including a topic starting with "Создай") is its
       // subject. General dispatcher commands belong in the separate AI chat.
-      var min = hints.format === 'whiteboard' ? 8 : 3;
+      var min = (hints.format === 'whiteboard' || hints.format === 'motion_lite') ? 8 : 3;
       var length = Array.from(text).length;
       if (length < min) {
         return {validation_error:'Уточните тему: для этого материала нужно не менее '
           + min + ' символов.'};
       }
       if (length > 300) {
-        return {validation_error:hints.format === 'whiteboard'
+        return {validation_error:(hints.format === 'whiteboard' || hints.format === 'motion_lite')
           ? 'Сократите тему видео до 300 символов. Подробные настройки доступны в разделе «Видео».'
           : 'Сократите тему до 300 символов. Подробности можно указать в дополнительных требованиях.'};
       }

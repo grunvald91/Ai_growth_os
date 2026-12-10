@@ -28,7 +28,7 @@ class WhiteboardRequest(Contract):
     aspect_ratio: Literal["9:16"] = "9:16"
     duration_seconds: Literal[30, 60] = 30
     scenes: Literal[3, 6] = 3
-    visual_style: Literal["whiteboard_marker"] = "whiteboard_marker"
+    visual_style: Literal["whiteboard_marker", "motion_lite"] = "whiteboard_marker"
     voice: str = Field(default="default", min_length=1, max_length=80)
     # What the closing beat asks the viewer to do. Empty: subscribe to the channel and like.
     call_to_action: str = Field(default="", max_length=200)

@@ -70,6 +70,9 @@ class MarkerSweepRenderer:
     The async entry point uses a thread; it is not a cancelable job worker.
     """
 
+    renderer_id = "independent_marker_sweep_v2"
+    completion_policy = "full_canvas_during_final_beat"
+
     def __init__(self, *, width: int = 720, height: int = 1280, fps: int = 20, timeout: int = 180):
         if not (90 <= width <= 1080 and height * 9 == width * 16 and width % 2 == height % 2 == 0):
             raise ValueError("Even 9:16 dimensions required, width 90..1080")
@@ -116,6 +119,10 @@ class MarkerSweepRenderer:
                 xl = left if row % 2 == 0 else right - span
                 draw.rectangle((xl, y, xl + span - 1, min(bottom, y + stripe) - 1), fill=255)
         return Image.composite(image, Image.new("RGB", image.size, "white"), mask)
+
+    def complete_frame(self, image: Image.Image, assets: WhiteboardSceneAssets) -> Image.Image:
+        """Frame at scene boundary; legacy output stays identical."""
+        return image
 
     def render_sync(self, scenes: tuple[WhiteboardSceneAssets, ...], destination: Path, request: WhiteboardRequest) -> float:
         destination = Path(destination)
@@ -188,7 +195,7 @@ class MarkerSweepRenderer:
                         # Frame sampling can skip the final 15% of a short beat.
                         # Keep one complete frame immediately before each switch.
                         if elapsed + 1 / self.fps >= ends[scene_index]:
-                            frame = images[scene_index]
+                            frame = self.complete_frame(images[scene_index], scenes[scene_index])
                         else:
                             frame = self.frame(images[scene_index], scenes[scene_index], durations[scene_index], elapsed - offset)
                         process.stdin.write(frame.tobytes())
@@ -213,7 +220,7 @@ class MarkerSweepRenderer:
             srt, cover, manifest = root / "captions.srt", root / "cover.png", root / "manifest.json"
             srt.write_text("\n".join(subtitles), encoding="utf-8")
             images[0].save(cover, format="PNG")
-            manifest.write_text(json.dumps({"renderer": "independent_marker_sweep_v2", "completion_policy": "full_canvas_during_final_beat", "product_id": str(request.product_id), "duration_seconds": duration, "narration_seconds": total_samples / SAMPLE_RATE, "width": self.size[0], "height": self.size[1], "fps": self.fps, "beats": timeline, "video_sha256": hashlib.sha256(rendered.read_bytes()).hexdigest()}, ensure_ascii=False, indent=2), encoding="utf-8")
+            manifest.write_text(json.dumps({"renderer": self.renderer_id, "completion_policy": self.completion_policy, "product_id": str(request.product_id), "duration_seconds": duration, "narration_seconds": total_samples / SAMPLE_RATE, "width": self.size[0], "height": self.size[1], "fps": self.fps, "beats": timeline, "video_sha256": hashlib.sha256(rendered.read_bytes()).hexdigest()}, ensure_ascii=False, indent=2), encoding="utf-8")
             try:
                 # Same-filesystem hard links publish complete files without overwrite.
                 for source, target in zip((rendered, srt, cover, manifest), targets, strict=True):

@@ -39,6 +39,7 @@ STATUS_NAMES = {'waiting_approval': 'Ожидает подтверждения',
 
 class CreateJob(Contract):
     topic: str = Field(min_length=8, max_length=400)
+    video_format: Literal['whiteboard_marker', 'motion_lite'] = 'whiteboard_marker'
     # About 30 seconds (3 scenes) or about a minute (6 scenes).
     duration_seconds: Literal[30, 60] = 30
     # What the video ends with. Empty: a call to subscribe to the channel and like.
@@ -99,12 +100,15 @@ def _load(db, product_id, task_id):
 
 
 def _queue(db, product, body, settings):
+    if body.video_format == 'motion_lite' and not getattr(settings, 'motion_lite_enabled', False):
+        raise HTTPException(503, 'Анимационное видео пока недоступно: идёт проверка ресурсов сервера.')
     try:
         models, voice = generation_profile(settings, body.profile, body.image_model)
     except ValueError:
         raise HTTPException(503, MESSAGES['configuration_missing']) from None
     request = WhiteboardRequest(product_id=product.id, topic=body.topic, voice=voice,
                                 duration_seconds=body.duration_seconds, scenes=SCENES_FOR_SECONDS[body.duration_seconds],
+                                visual_style=body.video_format,
                                 call_to_action=body.call_to_action,
                                 source_script=body.source_script, background_notes=body.background_notes,
                                 reference_materials=body.reference_materials, science_mode='scientific' if body.science_mode == 'scientific' else 'general',
@@ -122,6 +126,8 @@ def _queue(db, product, body, settings):
 
 async def _approve(db, product_id, task_id, body, actor, settings):
     state = _load(db, product_id, task_id)
+    if state['request'].get('visual_style') == 'motion_lite' and not getattr(settings, 'motion_lite_enabled', False):
+        raise HTTPException(503, 'Анимационное видео пока недоступно.')
     if state['status'] in {'queued', 'running', 'completed'} and state['approval_status'] == 'approved':
         # The persisted command remains idempotent, but still validates its digest.
         return approve_job(db, product_id, task_id, request_digest=body.request_digest,
@@ -226,7 +232,7 @@ def approval_card(state, product_id, error=None):
     # Repair requests have additional cost and audio-reuse disclosures in the
     # regular renderer; retain that path rather than omit those conditions.
     return (f'<section class="sg-surface wb-job wb-approval"><header class="wb-heading">'
-            '<span class="chip amber">Ожидает подтверждения</span><p class="eyebrow">Простое видео</p>'
+            f'<span class="chip amber">Ожидает подтверждения</span><p class="eyebrow">{"Анимационное видео" if state["request"].get("visual_style") == "motion_lite" else "Простое видео"}</p>'
             f'<h2>{esc(state["request"]["topic"])}</h2></header>{warning}'
             '<div class="wb-facts"><div><span>Длительность</span>'
             f'<strong>{duration}</strong></div><div><span>Сценарий</span><strong>{scenes} сцен</strong></div>'
@@ -260,7 +266,7 @@ def job_html(state, product_id, *, error=None):
     code = state.get('error')
     warning = error or MESSAGES.get(code)
     completed = state['status'] == 'completed'
-    repair_label = 'Перерисовка изображений' if state.get('visual_repair_from') else 'Простое видео'
+    repair_label = 'Перерисовка изображений' if state.get('visual_repair_from') else ('Анимационное видео' if state['request'].get('visual_style') == 'motion_lite' else 'Простое видео')
     body = (f'<section class="sg-surface wb-job{" wb-result" if completed else ""}">'
             f'<header class="wb-job-head"><p class="wb-eyebrow">{repair_label}</p>'
             f'<h2>{esc(state["request"]["topic"])}</h2>'
@@ -729,13 +735,13 @@ def studio_topic_suggestions(product_id: UUID, db: Session = Depends(get_db), se
 @router.get('/studio/products/{product_id}/create/topics.json')
 def studio_create_topic_suggestions(
     product_id: UUID,
-    format: Literal["post", "story", "static_image", "short_video", "whiteboard", "package"] = "post",
+    format: Literal["post", "story", "static_image", "short_video", "whiteboard", "motion_lite", "package"] = "post",
     db: Session = Depends(get_db),
     settings=Depends(get_settings),
 ):
     """Suggestions share tenant authorization with the existing Studio topics."""
     return suggest_company_create_topics(
-        settings.products_root, _owner_product(db, product_id), format
+        settings.products_root, _owner_product(db, product_id), 'whiteboard' if format == 'motion_lite' else format
     )
 
 

@@ -152,13 +152,22 @@ class LLMStoryboardProvider:
     def __init__(self, service: LLMService, *, model: str) -> None:
         self.service, self.model = service, model
 
+    format_instruction = (
+        'Return exactly one JSON object: {"scenes":[{"title":"...","beats":[{"label":"...","narration":"...","visual":"..."}]}]}. '
+        "Use these exact keys; no headings, prose or Markdown outside the JSON. "
+        "Write a natural Russian-language whiteboard explainer. "
+    )
+
+    def response_schema(self, scenes: int) -> dict:
+        return storyboard_schema(scenes)
+
+    def decode(self, content: str, request: WhiteboardRequest) -> WhiteboardStoryboard:
+        return with_call_to_action(parse_storyboard(content), request)
+
     async def plan(self, request: WhiteboardRequest) -> WhiteboardStoryboard:
         length_rules, max_tokens = STORYBOARD_LENGTHS[request.scenes]
         prompt = (
-            'Return exactly one JSON object: {"scenes":[{"title":"...","beats":[{"label":"...","narration":"...","visual":"..."}]}]}. '
-            "Use these exact keys; no headings, prose or Markdown outside the JSON. "
-            "Write a natural Russian-language whiteboard explainer. "
-            + length_rules +
+            self.format_instruction + length_rules +
             "Each beat requires a short label, one spoken sentence (narration), "
             "and a precise description of one clean educational diagram (visual). "
             "Fill in every field completely: each scene has a title of at least three characters and EXACTLY "
@@ -185,9 +194,9 @@ class LLMStoryboardProvider:
                 "science_mode": request.science_mode,
             }, ensure_ascii=False))],
             max_tokens=max_tokens,
-            response_schema=storyboard_schema(request.scenes),
+            response_schema=self.response_schema(request.scenes),
         ))
-        return with_call_to_action(parse_storyboard(response.content), request)
+        return self.decode(response.content, request)
 
 
 class OpenRouterBase:
@@ -232,6 +241,20 @@ class OpenRouterImageProvider(OpenRouterBase):
             "All visible labels are in Russian. "
             f"Scene title: {scene.title}. Icons in narration order: {elements}"
         )
+        from .motion_direction import MotionScene
+        if isinstance(scene, MotionScene):
+            prompt = (
+                "Modern editorial educational illustration, pure white background, sophisticated "
+                "flat vector-like shapes, consistent deep navy outlines and teal accents with restrained "
+                "amber highlights, precise geometry, generous whitespace, no photorealism. "
+                "Use the same palette and visual language throughout the video. Keep essential "
+                "mechanisms scientifically accurate. Separate the diagrams by narration order, "
+                "avoid small text and decorative lettering; any necessary labels are in Russian. "
+                "Every object and necessary annotation must be entirely visible, with safe margins. "
+                "When depicting isolated objects, surround each complete icon with a generous pure white gutter; "
+                "never split connected mechanisms into disconnected parts for animation. "
+                f"Scene title: {scene.title}. Diagrams in narration order: {elements}"
+            )
         if len(scene.beats) == 2:
             prompt += (' Title in the top 15% of the canvas. Below it, place the complete first diagram '
                        'in the left half and the complete second diagram in the right half, with a clear '

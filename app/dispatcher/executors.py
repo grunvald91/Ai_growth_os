@@ -783,6 +783,7 @@ async def whiteboard_video(ctx: Context, params: VideoParams) -> Outcome:
     from app.api.whiteboard import CreateJob, _queue, job_state
     try:
         body = CreateJob(topic=params.topic, duration_seconds=int(params.length),
+                         video_format=params.video_format,
                          call_to_action=params.call_to_action or "",
                          profile=params.profile, image_model=params.image_model, visual_review=params.visual_review,
                          science_mode=params.science_mode, max_api_calls=params.max_api_calls,
@@ -808,7 +809,7 @@ async def whiteboard_video(ctx: Context, params: VideoParams) -> Outcome:
 def whiteboard_confirmation(task_id, state):
     request = state["request"]
     return Confirmation(
-        title="Запустить рисованное видео?",
+        title=("Запустить анимационное видео?" if request.get("visual_style") == "motion_lite" else "Запустить рисованное видео?"),
         details=[f"Тема: {request['topic']}" + ("" if request["topic"].endswith((".", "?", "!")) else "."),
                  "Длина: около минуты, 6 сцен." if request["duration_seconds"] == 60 else "Длина: около 30 секунд, 3 сцены.",
                  f"Призыв в конце: {request['call_to_action']}." if request.get("call_to_action")
@@ -835,8 +836,10 @@ async def confirm_whiteboard_video(ctx: Context, stored: dict, via: str) -> Outc
         ctx.db.rollback()
         return Outcome(str(exc.detail), str(exc.detail), ok=False)
     href = f"/studio/products/{ctx.product.id}/whiteboard/{task_id}"
-    return Outcome("Запустил рисованное видео. Оно появится в ленте, когда будет готово.",
-                   "Запустил рисованное видео.", [{"type": "links", "items": [{"label": "Ход создания", "href": href}]}],
+    from app.api.whiteboard import job_state
+    label = "анимационное" if job_state(ctx.db, ctx.product.id, task_id).get("request", {}).get("visual_style") == "motion_lite" else "рисованное"
+    return Outcome(f"Запустил {label} видео. Оно появится в ленте, когда будет готово.",
+                   f"Запустил {label} видео.", [{"type": "links", "items": [{"label": "Ход создания", "href": href}]}],
                    task_id=task_id)
 
 

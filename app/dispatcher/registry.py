@@ -197,6 +197,7 @@ class VideoSettings(_Params):
 
 
 class VideoParams(VideoSettings):
+    video_format: Literal['whiteboard_marker', 'motion_lite'] = 'whiteboard_marker'
     topic: str = Field(min_length=8, max_length=400)
 
 
@@ -865,6 +866,7 @@ CAPABILITIES: dict[str, Capability] = {c.id: c for c in (
     Capability("whiteboard_video", "Рисованное видео",
                "Создать итоговый рисованный/объясняющий видеоролик по теме: около 30 секунд или около минуты. "
                "Подходит для обычных просьб создать видео, включая «минутное видео на тему…», даже без слова рисованное. "
+               "Для явно запрошенного анимационного видео укажи video_format=motion_lite; простое рисованное видео — whiteboard_marker. "
                "Если нужен иной несовместимый вид видео, предложить рисованный вариант и уточнить согласие. "
                "Не использовать для сценария, просмотра, отмены или изменения существующего видео. "
                "Платная генерация начнётся только после подтверждения.",

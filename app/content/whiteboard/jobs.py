@@ -151,11 +151,12 @@ def _persist_job(db, product, payload, *, commit):
                                                TaskStatus.WAITING_APPROVAL, TaskStatus.QUEUED, TaskStatus.RUNNING])))
     if existing:
         return existing
+    video_label = 'Анимационное видео' if request.visual_style == 'motion_lite' else 'Рисованное видео'
     task = Task(product_id=product.id, assigned_agent=AGENT, title=title, priority=50,
-                status=TaskStatus.WAITING_APPROVAL, description='Рисованное видео: ' + request.topic)
+                status=TaskStatus.WAITING_APPROVAL, description=video_label + ': ' + request.topic)
     db.add(task); db.flush()
     source = Artifact(product_id=product.id, task_id=task.id, kind='whiteboard_request',
-                      title='Рисованное видео: ' + request.topic[:180], content=content,
+                      title=video_label + ': ' + request.topic[:180], content=content,
                       status=ArtifactStatus.AWAITING_APPROVAL)
     db.add(source); db.flush()
     db.add(Artifact(product_id=product.id, task_id=task.id, kind='whiteboard_job_state',

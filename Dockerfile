@@ -6,6 +6,7 @@ WORKDIR /app
 COPY pyproject.toml ./
 RUN pip install --no-cache-dir .[test]
 COPY app ./app
+COPY scripts/diagnostics/motion_baseline.py ./scripts/diagnostics/motion_baseline.py
 COPY alembic ./alembic
 COPY alembic.ini ./
 COPY products ./products

@@ -54,8 +54,14 @@ def build_pipeline(settings, payload, store, *, critic_model=None, science_model
     else:  # jobs approved before the switch keep their own OpenRouter vision model
         regions = OpenRouterRegionProvider(api_key=settings.openrouter_api_key, model=payload.models.regions, proxy_url=settings.whiteboard_proxy_url)
         critic = OpenRouterVisualCritic(api_key=settings.openrouter_api_key, model=payload.models.regions, proxy_url=settings.whiteboard_proxy_url)
+    motion = payload.request.visual_style == 'motion_lite'
+    if motion:
+        from .motion_direction import MotionStoryboard, MotionStoryboardProvider
+        from .motion_style import MotionStyledRenderer
+    from .contracts import WhiteboardStoryboard
     return WhiteboardPipeline(
-        storyboard=LLMStoryboardProvider(service, model=payload.models.storyboard),
+        storyboard=(MotionStoryboardProvider if motion else LLMStoryboardProvider)(service, model=payload.models.storyboard),
+        storyboard_contract=MotionStoryboard if motion else WhiteboardStoryboard,
         images=ClaudeHubGeminiImageProvider(api_key=settings.xai_api_key, base_url=settings.xai_base_url, model=payload.models.image),
         speech=(CachedAudioOnlySpeech() if payload.repair_regenerate_images else
                 SpeechifySpeechProvider(api_key=settings.speechify_api_key, voice_override=settings.whiteboard_voice)
@@ -65,7 +71,7 @@ def build_pipeline(settings, payload, store, *, critic_model=None, science_model
                 OpenRouterSpeechProvider(api_key=settings.openrouter_api_key, model=payload.models.speech,
                                          proxy_url=settings.whiteboard_proxy_url)),
         regions=regions,
-        renderer=MarkerSweepRenderer(), sanitizer=privacy, checkpoints=store,
+        renderer=MotionStyledRenderer() if motion else MarkerSweepRenderer(), sanitizer=privacy, checkpoints=store,
         visual_review=payload.visual_review, max_api_calls=payload.max_api_calls,
         science_reviewer=FactReviewer(science_service, science_model or payload.models.regions) if science_service else None,
         critic=critic if payload.visual_review else None,
@@ -201,6 +207,8 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                 refund_unanswered(value)
                 speech_model, speech_voice = effective_speech(db, task, source, value, payload)
                 state.content = json.dumps(value); db.commit()
+            if payload.request.visual_style == 'motion_lite' and not getattr(settings, 'motion_lite_enabled', False):
+                raise ReadinessError('motion_lite_disabled')
             # The immutable approved request owns this job's model/voice choice.
             # Copy only these public fields; never alter shared settings or .env.
             active_model = effective_image_model(value, payload)
@@ -307,7 +315,7 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                 if task.status != TaskStatus.RUNNING or approval.status != 'approved' or checked != payload:
                     raise ReadinessError('cancelled' if task.status == TaskStatus.CANCELLED else 'approval_invalid')
                 result = Artifact(product_id=product_id, task_id=task_id, kind='whiteboard_video',
-                    title='Рисованное видео: ' + payload.request.topic[:180], status=ArtifactStatus.AWAITING_APPROVAL,
+                    title=('Анимационное видео: ' if payload.request.visual_style == 'motion_lite' else 'Рисованное видео: ') + payload.request.topic[:180], status=ArtifactStatus.AWAITING_APPROVAL,
                     content=json.dumps({'task_id': str(task_id), 'duration_seconds': output.duration_seconds,
                         'scene_count': output.scene_count, 'storyboard': output.storyboard.model_dump(),
                         'cost_usd': None, 'cost_known': False, 'human_review_required': True,
