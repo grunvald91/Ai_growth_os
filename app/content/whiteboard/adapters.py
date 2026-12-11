@@ -512,6 +512,10 @@ class OpenRouterRegionProvider(OpenRouterBase):
             "and do not reveal a later diagram during an earlier beat. Do not fabricate elements. "
             "Beats, in order: " + json.dumps([{'beat_index': i, **b.model_dump()} for i, b in enumerate(scene.beats)], ensure_ascii=False)
         )
+        if any(getattr(beat, "motion", None) == "flow" for beat in scene.beats):
+            prompt += (" For the first two beats use one tight diagram box per beat, "
+                       "excluding the empty inter-diagram corridor. Keep the scene heading "
+                       "in its own top-margin box; never combine it with the first diagram.")
         payload = {
             "model": self.model,
             "max_tokens": output_ceiling(1400),
