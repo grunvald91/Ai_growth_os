@@ -12,7 +12,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.dispatcher.outcome import Context, Outcome, links_block
-from app.schedule.source import linked_business_ids
+from app.sso.schedule_context import booking_business_ids
 from app.sso import access
 
 
@@ -71,10 +71,10 @@ def _fetch(settings, user_id, business_id, params):
         return None,None
 
 
-async def read_booking_options(db, settings, product_id, account, *, service_id=None, resource_id=None, day=None, service_query="", resource_query=""):
+async def read_booking_options(db, settings, product_id, account, *, service_id=None, resource_id=None, day=None, service_query="", resource_query="", admin_business_id=None):
     """Shared tenant-scoped read for dispatcher and customer consultation."""
     match = re.fullmatch(r"servgo:([1-9][0-9]{0,17})", account or "")
-    ids = linked_business_ids(db, product_id)
+    ids = booking_business_ids(db, product_id, admin_business_id=admin_business_id)
     if not match or len(ids) != 1:
         raise ValueError("Для поиска записи нужен вход через ServGo и одна связанная организация")
     business_id = ids[0]
@@ -83,7 +83,7 @@ async def read_booking_options(db, settings, product_id, account, *, service_id=
     code, data = await asyncio.to_thread(_fetch, settings, int(match.group(1)), business_id, query)
     if code == 403:
         raise ValueError("ServGo не подтвердил права администратора")
-    if code != 200 or data is None or linked_business_ids(db, product_id) != [business_id]:
+    if code != 200 or data is None or booking_business_ids(db, product_id, admin_business_id=admin_business_id) != [business_id]:
         raise ValueError("Не удалось получить варианты записи")
     service_ids={s.id for s in data.services}
     resources={r.id:r.name for r in data.resources}
@@ -121,7 +121,8 @@ async def find_booking_options(ctx: Context, params):
     try:
         data = await read_booking_options(ctx.db, ctx.settings, ctx.product.id, f"servgo:{scope[0]}",
             service_id=params.service_id, resource_id=params.resource_id, day=day.isoformat() if day else None,
-            service_query=params.service_query, resource_query=params.resource_query)
+            service_query=params.service_query, resource_query=params.resource_query,
+            **({"admin_business_id":ctx.admin_business_id} if ctx.admin_business_id is not None and ctx.admin_schedule is not None else {}))
     except ValueError as exc:
         return Outcome(str(exc) + ". Запись не создана.", blocks=[links_block(ctx,"schedule")], ok=False)
     resources={r.id:r.name for r in data.resources}

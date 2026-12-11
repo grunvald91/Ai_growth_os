@@ -10,6 +10,7 @@ from app.control.contracts import (
     ControlStatus,
     ProductControlStatus,
 )
+from app.sso.schedule_context import private_product_ids
 from app.models.domain import Approval, Experiment, Product
 
 
@@ -72,7 +73,7 @@ class ControlService:
         )
 
     def all_status(self) -> ControlStatus:
-        products = list(self.db.scalars(select(Product).order_by(Product.created_at.asc(), Product.id)))
+        products = list(self.db.scalars(select(Product).where(Product.id.not_in(private_product_ids())).order_by(Product.created_at.asc(), Product.id)))
         snapshots = [self.product_status(product.id) for product in products]
         return ControlStatus(
             products=snapshots,

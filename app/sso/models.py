@@ -54,3 +54,11 @@ class StudioTaskPush(Base):
     servgo_user_id: Mapped[int] = mapped_column(Integer, nullable=False)
     servgo_business_id: Mapped[int] = mapped_column(Integer, nullable=False)
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ScheduleBusinessContext(Base):
+    """Internal scheduling-only anchor, not a marketing workspace or an ownership grant."""
+    __tablename__ = "schedule_business_contexts"
+
+    servgo_business_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    product_id: Mapped[UUID] = mapped_column(ForeignKey("products.id"), unique=True, nullable=False)

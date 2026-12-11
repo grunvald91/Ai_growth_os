@@ -8,13 +8,14 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.dispatcher.outcome import Context, Confirmation, Outcome, links_block
-from app.schedule.source import linked_business_ids
+from app.sso.schedule_context import booking_business_ids
 from app.sso import access
 
 
 def _scope(ctx):
     match=re.fullmatch(r"servgo:([1-9][0-9]{0,17})",ctx.account)
-    ids=linked_business_ids(ctx.db,ctx.product.id)
+    ids=booking_business_ids(ctx.db,ctx.product.id,
+        admin_business_id=ctx.admin_business_id if ctx.admin_schedule is not None else None)
     actor=ctx.servgo_user_id if type(ctx.servgo_user_id) is int and ctx.servgo_user_id>0 else (
         int(match.group(1)) if match else None)
     if actor and ctx.studio_role in ("owner","co_owner","administrator") and len(ids)==1:

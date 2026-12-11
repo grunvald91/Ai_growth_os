@@ -8,6 +8,7 @@ from app.communications.mail import SMTPConfig, MailStore, check_connection, ema
 from app.communications.outreach import eligible, draft_for, prepare_email, execute_email
 from app.company_profile import CompanyProfileNotReady
 from app.intake.telegram import LABELS
+from app.sso.schedule_context import private_product_ids
 from app.models.domain import Product, Prospect
 
 NAV = {'📊 Главное','✅ На согласование','🧪 Тесты','🔄 Обновить','🏢 Компания','📝 Контент','📇 Контакты','📧 Почта'}
@@ -74,7 +75,7 @@ class TelegramCommunications:
     async def mail_menu(self, chat):
         self.mail_step, self.mail_draft = None, {}
         with self.sessions() as db:
-            products = list(db.scalars(select(Product).order_by(Product.name).limit(20)))
+            products = list(db.scalars(select(Product).where(Product.id.not_in(private_product_ids())).order_by(Product.name).limit(20)))
             buttons = [[{'text':p.name, 'callback_data':f'mail:open:{p.id}'}] for p in products]
         await self.bot._send(chat, '📧 Для какой компании настроить почту?', reply_markup={'inline_keyboard':buttons})
 

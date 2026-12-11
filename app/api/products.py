@@ -9,6 +9,7 @@ from app.api.schemas import (ProductCreate, ProductRead, GoalCreate, GoalRead, T
 from app.core.config import get_settings
 from app.core.composition import build_review, build_article_production, build_team_cycle
 from app.db.session import get_db
+from app.sso.schedule_context import is_private_product, private_product_ids
 from app.models.domain import Product, Goal, Task, Experiment, Artifact, Decision, Approval
 from app.services.experiments import ExperimentService
 from app.workflows.contracts import ReviewResult
@@ -18,7 +19,7 @@ router = APIRouter()
 
 def require_product(db, product_id):
     product = db.get(Product, product_id)
-    if product is None:
+    if product is None or is_private_product(db, product_id):
         raise HTTPException(404, "Product not found")
     return product
 
@@ -42,7 +43,7 @@ def create_product(body: ProductCreate, db: Session = Depends(get_db)):
 
 @router.get('/products', response_model=list[ProductRead])
 def products(request: Request, db: Session = Depends(get_db), limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
-    query = select(Product)
+    query = select(Product).where(Product.id.not_in(private_product_ids()))
     allowed = getattr(request.state, "studio_product_ids", None)
     if allowed is not None:
         query = query.where(Product.id.in_([UUID(value) for value in allowed]))

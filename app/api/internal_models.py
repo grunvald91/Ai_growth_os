@@ -20,6 +20,7 @@ from app.company_profile import load_company_profile, sanitized_profile
 from app.core.config import Settings, get_settings
 from app.db.session import get_db
 from app.llm.router_store import RouterStoreError, read_state, validate_configuration
+from app.sso.schedule_context import private_product_ids
 from app.models.domain import Product
 
 router = APIRouter()
@@ -83,7 +84,7 @@ async def yandex_organizations_search(
 
 @router.get("/studio/internal/companies")
 def companies(_: Settings = Depends(require_servgo), db=Depends(get_db)):
-    rows = db.scalars(select(Product).order_by(Product.name))
+    rows = db.scalars(select(Product).where(Product.id.not_in(private_product_ids())).order_by(Product.name))
     return [{"id": str(p.id), "name": p.name, "slug": p.slug} for p in rows]
 
 

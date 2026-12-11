@@ -11,6 +11,7 @@ from app.intake.contracts import IntakeError
 from app.intake.registry import registry_from_settings
 from app.intake.service import CompanyIntakeService
 from app.intake.sources import make_source, MAX_FILE_BYTES, clean_text, FILE_HELP, parse_file_async
+from app.sso.schedule_context import private_product_ids
 from app.models.domain import Artifact, Product, Task, TaskStatus
 
 COMPANY_BUTTONS = {"🏢 Компания", "➕ Добавить данные", "🌐 Сайт", "🏷 ИНН / название",
@@ -131,7 +132,7 @@ class TelegramCompanyIntake:
 
     async def menu(self, chat_id):
         with self.session_factory() as db:
-            products = list(db.scalars(select(Product).order_by(Product.name).limit(20)))
+            products = list(db.scalars(select(Product).where(Product.id.not_in(private_product_ids())).order_by(Product.name).limit(20)))
             buttons = [[{"text": p.name[:40], "callback_data": f"company:open:{p.id}"}] for p in products]
         buttons.append([{"text": "➕ Новая компания", "callback_data": "company:new"}])
         await self.bot._send(chat_id, "🏢 Выбери компанию или добавь новую.",

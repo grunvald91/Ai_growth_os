@@ -16,6 +16,7 @@ from app.core.studio_accounts import (AccountError, create_account, delete_accou
 from app.db.session import get_db
 from app.models.domain import Product
 from app.sso import links as sso_links
+from app.sso.schedule_context import private_product_ids
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
 
@@ -134,7 +135,7 @@ def connections_html(product_id, links, products, *, error=None, fields=None):
 
 
 def _render(request, db, product, settings, *, status=200, **kwargs):
-    products = list(db.scalars(select(Product).order_by(Product.name).limit(200)))
+    products = list(db.scalars(select(Product).where(Product.id.not_in(private_product_ids())).order_by(Product.name).limit(200)))
     try:
         accounts = load_accounts(settings)
     except (OSError, ValueError):
@@ -165,7 +166,7 @@ async def accounts_create(product_id: UUID, request: Request, db: Session = Depe
     request.state.studio_actor = actor
     product = _owner_product(db, product_id)
     fields = await _studio_form(request)
-    known = {str(p.id) for p in db.scalars(select(Product))}
+    known = {str(p.id) for p in db.scalars(select(Product).where(Product.id.not_in(private_product_ids())))}
     chosen = [key[len("company_"):] for key, value in fields.items() if key.startswith("company_") and value == "on"]
     try:
         if any(value not in known for value in chosen):

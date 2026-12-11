@@ -240,13 +240,14 @@ def studio_organizations(request: Request, db: Session = Depends(get_db),
 def organization_choices(request: Request, db: Session, settings: Settings, product_id: UUID | None = None):
     permitted = getattr(request.state, "studio_product_ids", None)
     from sqlalchemy import select
-    q = select(Product)
+    from app.sso.schedule_context import private_product_ids, is_private_product
+    q = select(Product).where(Product.id.not_in(private_product_ids()))
     if permitted is not None:
         q = q.where(Product.id.in_([UUID(str(p)) for p in permitted]))
     products = list(db.scalars(q.order_by(Product.name, Product.id)))
     if product_id is not None and not any(item.id == product_id for item in products):
         current = db.get(Product, product_id)
-        if current is not None:
+        if current is not None and not is_private_product(db, current.id):
             products.append(current)
     from app.api.content_studio import _canonical_servgo_user
     user_id = _canonical_servgo_user(request, settings)

@@ -110,11 +110,13 @@ def _initial_product_id(request: Request, db: Session, principal: ChatPrincipal,
             return resolve_authorized_product_id(db, principal, UUID(principal.allowed_product_ids[0]))
         except (ValueError, ChatError):
             return None
-    return db.scalar(select(Product.id).order_by(Product.created_at.asc()).limit(1))
+    from app.sso.schedule_context import private_product_ids
+    return db.scalar(select(Product.id).where(Product.id.not_in(private_product_ids())).order_by(Product.created_at.asc()).limit(1))
 
 
 def _authorized_products(db: Session, principal: ChatPrincipal) -> list[dict]:
-    query = select(Product).order_by(Product.created_at.asc()).limit(25)
+    from app.sso.schedule_context import private_product_ids
+    query = select(Product).where(Product.id.not_in(private_product_ids())).order_by(Product.created_at.asc()).limit(25)
     if principal.allowed_product_ids is not None:
         ids = []
         for raw in principal.allowed_product_ids:
@@ -124,7 +126,7 @@ def _authorized_products(db: Session, principal: ChatPrincipal) -> list[dict]:
                 continue
         if not ids:
             return []
-        query = select(Product).where(Product.id.in_(ids)).order_by(Product.created_at.asc()).limit(25)
+        query = select(Product).where(Product.id.in_(ids), Product.id.not_in(private_product_ids())).order_by(Product.created_at.asc()).limit(25)
     return [{"id": str(row.id), "name": row.name} for row in db.scalars(query)]
 
 

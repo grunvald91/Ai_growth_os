@@ -89,8 +89,14 @@ def test_owner_commands_reject_cross_site_posts_even_with_valid_password():
         studio_public_origin="https://growth.servgo.ru",
         _env_file=None,
     ))
+    queries = []
+
     class EmptyDb:
         def get(self, *args, **kwargs):
+            return None
+
+        def scalar(self, statement):
+            queries.append(statement)
             return None
 
     def db_override():
@@ -108,11 +114,13 @@ def test_owner_commands_reject_cross_site_posts_even_with_valid_password():
             assert untrusted.status_code == 403
             no_origin = client.post(url, auth=("owner", "correct-secret"))
             assert no_origin.status_code == 403
+            assert queries == [], "Unsafe requests must not query private company mappings"
             trusted = client.post(
                 url, auth=("owner", "correct-secret"),
                 headers={"Origin": "https://growth.servgo.ru"},
             )
             assert trusted.status_code == 404
+            assert len(queries) == 1
     finally:
         app.dependency_overrides.clear()
 

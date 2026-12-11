@@ -28,6 +28,7 @@ from app.llm.router_store import (
     read_state, save_state, validate_configuration,
 )
 from app.llm.usage_report import report_product_usage
+from app.sso.schedule_context import private_product_ids
 from app.models.domain import Product
 
 router = APIRouter()
@@ -308,7 +309,7 @@ def team_data(settings: Settings = Depends(get_settings), db: Session = Depends(
         preview = preview_configuration(state.config)
     except (ValueError, RouterStoreError, RoutingError) as exc:
         raise HTTPException(503, "Invalid router configuration") from exc
-    products = list(db.scalars(select(Product).order_by(Product.name).limit(100)))
+    products = list(db.scalars(select(Product).where(Product.id.not_in(private_product_ids())).order_by(Product.name).limit(100)))
     return {
         "revision": state.revision, "config": state.config.model_dump(),
         "preview": preview,
