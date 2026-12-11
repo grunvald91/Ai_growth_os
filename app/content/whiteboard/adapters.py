@@ -264,6 +264,10 @@ class OpenRouterImageProvider(OpenRouterBase):
                        'bands stacked top to bottom in narration order, each about a third of the remaining '
                        'height, with clear white gutters between them. Keep every part, arrow and label '
                        'inside its own band; the last band is the closing call to action.')
+        if isinstance(scene, MotionScene) and any(beat.motion == "flow" for beat in scene.beats):
+            prompt += (" For the explicit process connection, leave a wide pure-white corridor "
+                       "between the first two separate diagrams. Do not draw any connecting arrow "
+                       "between those diagrams; the animation renderer adds it.")
         if corrections:
             prompt += ('\nThe primary author accepted ONLY these necessary corrections. Redraw this same scene, '
                        'preserving topic, labels, diagram order and other correct elements: ' +
