@@ -69,7 +69,10 @@ class MotionLiteRenderer(MarkerSweepRenderer):
         if effect == 'flow':
             # Direction is explicitly authored by the director. Never guess
             # among multiple boxes or connect content from a future beat.
-            previous = [r for r in assets.regions.regions if r.beat_index == beat - 1]
+            # The vision provider separately assigns the scene heading to beat 0.
+            # Never mistake a top-margin heading for the source diagram.
+            previous = [r for r in assets.regions.regions
+                        if r.beat_index == beat - 1 and not (beat == 1 and r.box[3] <= 150)]
             if beat > 0 and len(previous) == len(active) == 1:
                 x1, y1, x2, y2 = previous[0].box
                 source = (x1 * w // 1000, y1 * h // 1000,
