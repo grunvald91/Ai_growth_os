@@ -67,9 +67,31 @@ class MotionLiteRenderer(MarkerSweepRenderer):
         if not active or phase < 0.01:
             return canvas
         effect = getattr(assets.scene.beats[beat], 'motion', 'camera')
-        if effect == 'fade':
-            return canvas
-        if effect == 'focus':
+        presets = {
+            'fade': (), 'camera': ('camera',), 'focus': ('focus',),
+            'pointer': ('pointer',), 'layer': ('layer',),
+            'layer_focus': ('layer', 'focus'),
+            'layer_pointer': ('layer', 'pointer'),
+            'camera_focus': ('focus', 'camera'),
+        }
+        if effect not in presets:
+            raise ValueError('Unsupported motion effect')
+        effects = presets[effect]
+        compound = len(effects) > 1
+        if 'layer' in effects:
+            if compound:
+                # Bound total resampling work even for crowded vision plans.
+                total_area = sum((x2 - x1 + 1) * (y2 - y1 + 1)
+                                 for x1, y1, x2, y2 in active)
+                if len(active) <= 2 and total_area <= w * h // 2:
+                    for index, box in enumerate(sorted(active)):
+                        # Independent timing; both return to rest at boundaries.
+                        local = phase if index == 0 else phase ** 2
+                        canvas = move_isolated_region(
+                            image, canvas, assets, beat, box, local, strength=0.28)
+            elif len(active) == 1:
+                return move_isolated_region(image, canvas, assets, beat, active[0], phase)
+        if 'focus' in effects:
             # One bounded outline around the first active region; no new assets.
             x1, y1, x2, y2 = active[0]
             pad = max(2, w // 100)
@@ -78,8 +100,7 @@ class MotionLiteRenderer(MarkerSweepRenderer):
             ImageDraw.Draw(canvas, 'RGBA').rounded_rectangle(
                 bounds, radius=pad, outline=(20, 118, 180, round(210 * phase * reveal)),
                 width=max(1, w // 240))
-            return canvas
-        if effect == 'pointer':
+        if 'pointer' in effects:
             # A visual locator, not a directional/causal claim about the diagram.
             x1, y1, x2, y2 = active[0]
             target_x = (x1 + x2) // 2
@@ -97,15 +118,11 @@ class MotionLiteRenderer(MarkerSweepRenderer):
             draw.polygon([(target_x, tip), (max(0, target_x - half), max(0, tip - half)),
                           (min(w - 1, target_x + half), max(0, tip - half))], fill=color)
             return canvas
-        if effect == 'layer':
-            if len(active) != 1:
-                return canvas
-            return move_isolated_region(image, canvas, assets, beat, active[0], phase)
-        if effect != 'camera':
-            raise ValueError('Unsupported motion effect')
+        if 'camera' not in effects:
+            return canvas
         # Zoom OUT into a small white margin, rather than crop illustration
         # edges. It also permits a small pan towards the current region.
-        scale = 1.0 - 0.045 * phase
+        scale = 1.0 - (0.10 if compound else 0.045) * phase
         size = (max(1, round(w * scale)), max(1, round(h * scale)))
         x1, y1, x2, y2 = active[0]
         center_x, center_y = (x1 + x2) / 2, (y1 + y2) / 2
