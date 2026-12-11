@@ -268,6 +268,10 @@ class OpenRouterImageProvider(OpenRouterBase):
             prompt += (" For the explicit process connection, leave a wide pure-white corridor "
                        "between the first two separate diagrams. Do not draw any connecting arrow "
                        "between those diagrams; the animation renderer adds it.")
+        if isinstance(scene, MotionScene) and any(beat.motion == "parallax" for beat in scene.beats):
+            prompt += (" Use separate complete rear and front icons for the first two diagrams. "
+                       "Each must have a generous pure-white margin on both horizontal sides, "
+                       "with no overlap, external shadows or connecting lines.")
         if corrections:
             prompt += ('\nThe primary author accepted ONLY these necessary corrections. Redraw this same scene, '
                        'preserving topic, labels, diagram order and other correct elements: ' +
@@ -512,6 +516,10 @@ class OpenRouterRegionProvider(OpenRouterBase):
             "and do not reveal a later diagram during an earlier beat. Do not fabricate elements. "
             "Beats, in order: " + json.dumps([{'beat_index': i, **b.model_dump()} for i, b in enumerate(scene.beats)], ensure_ascii=False)
         )
+        if any(getattr(beat, "motion", None) == "parallax" for beat in scene.beats):
+            prompt += (" For the first two beats use exactly one rectangle per complete icon, "
+                       "with horizontal white padding inside the box. Keep the scene heading separate "
+                       "in its own top-margin box and never overlap any other region.")
         if any(getattr(beat, "motion", None) == "flow" for beat in scene.beats):
             prompt += (" For the first two beats use one tight diagram box per beat, "
                        "excluding the empty inter-diagram corridor. Keep the scene heading "

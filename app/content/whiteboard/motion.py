@@ -16,6 +16,7 @@ from .motion_layers import move_isolated_region
 from .motion_flow import draw_flow
 from .motion_infographics import INFOGRAPHIC_EFFECTS
 from .motion_typography import TYPE_EFFECTS
+from .motion_parallax import draw_parallax
 
 
 def ease(value: float) -> float:
@@ -70,6 +71,8 @@ class MotionLiteRenderer(MarkerSweepRenderer):
         effect = getattr(assets.scene.beats[beat], 'motion', 'camera')
         if effect in INFOGRAPHIC_EFFECTS or effect in TYPE_EFFECTS:
             return canvas  # Numeric artwork and kinetic labels use the styled footer.
+        if effect == 'parallax':
+            return draw_parallax(image, canvas, assets, beat, progress)
         if effect == 'flow':
             # Direction is explicitly authored by the director. Never guess
             # among multiple boxes or connect content from a future beat.
