@@ -36,7 +36,8 @@ def test_motion_schema_is_separate_and_strict():
     schema = motion_storyboard_schema(3)
     assert schema["properties"]["scenes"]["minItems"] == 3
     assert schema["$defs"]["MotionScene"]["properties"]["beats"]["maxItems"] == 2
-    assert schema["$defs"]["MotionBeat"]["properties"]["motion"]["enum"] == ["fade", "camera", "focus", "pointer", "layer"]
+    assert schema["$defs"]["MotionBeat"]["properties"]["motion"]["enum"] == ["fade", "camera", "focus", "pointer", "layer",
+        "layer_focus", "layer_pointer", "camera_focus"]
     value = payload()
     value["scenes"][0]["beats"][0]["motion"] = "eval"
     with pytest.raises(ValidationError):
@@ -126,3 +127,13 @@ def test_direction_changes_frame_without_new_asset():
             assert ImageChops.difference(renderer.frame(image, directed, (1.0, 1.0), 2.0), image).getbbox() is None
         assert ImageChops.difference(frames["fade"], frames["camera"]).getbbox()
         assert ImageChops.difference(frames["fade"], frames["focus"]).getbbox()
+
+
+@pytest.mark.parametrize("preset", ["layer_focus", "layer_pointer", "camera_focus"])
+def test_compound_presets_roundtrip_and_keep_closing_fade(preset):
+    value = payload()
+    value["scenes"][0]["beats"][0]["motion"] = preset
+    planned = parse_motion_storyboard(json.dumps(value), request())
+    assert planned.scenes[0].beats[0].motion == preset
+    assert planned.scenes[-1].beats[-1].motion == "fade"
+    assert MotionStoryboard.model_validate_json(planned.model_dump_json()) == planned

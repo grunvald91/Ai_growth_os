@@ -35,7 +35,7 @@ def _white_perimeter(image, box):
                for strip in strips)
 
 
-def move_isolated_region(image, canvas, assets, beat, inclusive_box, phase):
+def move_isolated_region(image, canvas, assets, beat, inclusive_box, phase, *, strength=0.14):
     """Modify only the active region of a fresh RGB frame; else return the fade.
 
     A bounded shrink/lift within the original box makes the region a composited
@@ -61,7 +61,7 @@ def move_isolated_region(image, canvas, assets, beat, inclusive_box, phase):
     if not _white_perimeter(image, box):
         return canvas
     phase = max(0.0, min(1.0, phase))
-    scale = 1.0 - 0.14 * phase
+    scale = 1.0 - max(0.0, min(0.28, strength)) * phase
     width, height = max(1, round(rw * scale)), max(1, round(rh * scale))
     if (width, height) == (rw, rh):
         return canvas

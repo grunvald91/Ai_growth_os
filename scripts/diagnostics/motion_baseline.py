@@ -87,7 +87,7 @@ def benchmark(seconds, workdir, renderer_kind='marker'):
     from app.content.whiteboard.render import MarkerSweepRenderer
     from app.content.whiteboard.motion_direction import MotionScene
     from app.content.whiteboard.motion_style import MotionStyledRenderer
-    if renderer_kind not in ('marker', 'motion'):
+    if renderer_kind not in ('marker', 'motion', 'motion_compound'):
         raise ValueError('Unknown renderer')
 
     tone = subprocess.run(
@@ -113,7 +113,8 @@ def benchmark(seconds, workdir, renderer_kind='marker'):
         buf = io.BytesIO()
         image.save(buf, format="PNG")
         plan = WhiteboardRegionPlan(regions=[
-            WhiteboardRegion(beat_index=0, box=(0, 0, 1000, 500)),
+            WhiteboardRegion(beat_index=0, box=(20, 20, 480, 480)),
+            WhiteboardRegion(beat_index=0, box=(485, 20, 980, 480)),
             WhiteboardRegion(beat_index=1, box=(0, 500, 1000, 1000)),
         ])
         if i == seconds // 10 - 1:
@@ -122,25 +123,29 @@ def benchmark(seconds, workdir, renderer_kind='marker'):
                 WhiteboardBeat(label="Summary", narration="Synthetic benchmark closing beat.",
                                visual="Final geometric illustration")])
             plan = WhiteboardRegionPlan(regions=[
-                WhiteboardRegion(beat_index=0, box=(0, 0, 1000, 500)),
+                WhiteboardRegion(beat_index=0, box=(20, 20, 480, 480)),
+                WhiteboardRegion(beat_index=0, box=(485, 20, 980, 480)),
                 WhiteboardRegion(beat_index=1, box=(0, 500, 1000, 850)),
                 WhiteboardRegion(beat_index=2, box=(0, 850, 1000, 1000)),
             ])
-        if renderer_kind == "motion":
-            effects = ("layer", "camera", "focus")
+        if renderer_kind != "marker":
+            # The first beat deliberately has two safely isolated regions.
+            # Benchmark the compound path rather than merely timing old effects.
+            effects = (("layer_focus", "camera_focus") if renderer_kind == "motion_compound"
+                       else ("layer", "camera"))
             scene = MotionScene.model_validate({"title": scene.title, "beats": [
-                {**beat.model_dump(), "motion": effects[(i + j) % len(effects)]}
+                {**beat.model_dump(), "motion": ("fade" if j == 2 else effects[j])}
                 for j, beat in enumerate(scene.beats)]})
         scenes.append(WhiteboardSceneAssets(scene, buf.getvalue(), (tone,) * len(scene.beats), plan))
     request = WhiteboardRequest(product_id=UUID(int=0), topic="Synthetic render capacity test",
                                 duration_seconds=seconds, scenes=len(scenes),
-                                visual_style='motion_lite' if renderer_kind == 'motion' else 'whiteboard_marker')
+                                visual_style='motion_lite' if renderer_kind != 'marker' else 'whiteboard_marker')
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
     start_cpu = time.process_time()
     start = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="motion-baseline-", dir=workdir) as temp:
         output = Path(temp) / "baseline.mp4"
-        renderer = MotionStyledRenderer() if renderer_kind == 'motion' else MarkerSweepRenderer()
+        renderer = MotionStyledRenderer() if renderer_kind != 'marker' else MarkerSweepRenderer()
         duration = renderer.render_sync(tuple(scenes), output, request)
         elapsed = time.monotonic() - start
         after = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -161,7 +166,7 @@ def benchmark(seconds, workdir, renderer_kind='marker'):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--render", type=int, choices=(30, 60))
-    parser.add_argument("--renderer", choices=("marker", "motion"), default="marker")
+    parser.add_argument("--renderer", choices=("marker", "motion", "motion_compound"), default="marker")
     parser.add_argument("--workdir", type=Path, default=Path(tempfile.gettempdir()))
     args = parser.parse_args()
     info = snapshot(args.workdir)
