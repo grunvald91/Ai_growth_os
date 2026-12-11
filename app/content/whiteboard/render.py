@@ -124,6 +124,14 @@ class MarkerSweepRenderer:
         """Frame at scene boundary; legacy output stays identical."""
         return image
 
+    def scene_entry_seconds(self, first_beat_seconds: float) -> float:
+        """Legacy renderers do not overlap scene boundaries."""
+        return 0.0
+
+    def scene_entry_frame(self, previous: Image.Image, current: Image.Image,
+                          progress: float) -> Image.Image:
+        return current
+
     def render_sync(self, scenes: tuple[WhiteboardSceneAssets, ...], destination: Path, request: WhiteboardRequest) -> float:
         destination = Path(destination)
         if destination.suffix.lower() != ".mp4" or not destination.parent.is_dir():
@@ -188,14 +196,26 @@ class MarkerSweepRenderer:
                 watchdog = threading.Timer(self.timeout, process.kill)
                 watchdog.start()
                 try:
-                    # At most one immutable RGB frame in memory. Long silent
-                    # tails do not need repeated resize, typography or conversion.
+                    # Cache the held frame; an opted-in scene entry may also
+                    # retain one previous completed frame for a bounded interval.
                     held_scene = -1
                     held_bytes = b""
+                    entry_scene = -1
+                    entry_previous = None
+                    entry_seconds = 0.0
                     for index in range(seconds * self.fps):
                         elapsed = index / self.fps
                         scene_index = min(bisect.bisect_right(ends, elapsed), len(scenes) - 1)
                         offset = ends[scene_index - 1] if scene_index else 0.0
+                        if scene_index != entry_scene:
+                            entry_scene = scene_index
+                            entry_previous = None
+                            entry_seconds = self.scene_entry_seconds(durations[scene_index][0])
+                            if (scene_index > 0 and entry_seconds > 0
+                                    and held_scene == scene_index - 1):
+                                entry_previous = Image.frombytes("RGB", self.size, held_bytes)
+                        if elapsed - offset >= entry_seconds:
+                            entry_previous = None
                         # Frame sampling can skip the final 15% of a short beat.
                         # Keep one complete frame immediately before each switch.
                         if elapsed + 1 / self.fps >= ends[scene_index]:
@@ -207,6 +227,9 @@ class MarkerSweepRenderer:
                             held_bytes = b""
                             held_scene = -1
                             frame = self.frame(images[scene_index], scenes[scene_index], durations[scene_index], elapsed - offset)
+                            if entry_previous is not None:
+                                frame = self.scene_entry_frame(
+                                    entry_previous, frame, (elapsed - offset) / entry_seconds)
                             process.stdin.write(frame.tobytes())
                     process.stdin.close()
                     if process.wait(timeout=10) != 0:
