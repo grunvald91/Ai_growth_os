@@ -14,7 +14,7 @@ from .adapters import LLMStoryboardProvider, closing_beat
 from .contracts import WhiteboardBeat, WhiteboardRequest, WhiteboardScene, WhiteboardStoryboard
 
 
-MotionEffect = Literal["fade", "camera", "focus", "pointer", "layer", "layer_focus", "layer_pointer", "camera_focus"]
+MotionEffect = Literal["fade", "camera", "focus", "pointer", "layer", "layer_focus", "layer_pointer", "camera_focus", "flow"]
 
 
 class MotionBeat(WhiteboardBeat):
@@ -64,9 +64,10 @@ class MotionStoryboardProvider(LLMStoryboardProvider):
         "Use these exact keys, no Markdown or prose outside JSON. "
         "Write a natural Russian-language animated explainer. "
         "For each narration beat select one motion preset: fade (gradual reveal for a new concept), "
-        "camera (gentle non-cropping movement toward a detail), focus (outline emphasizing a region), pointer (a locator pointing to the current detail, not a process arrow), layer (gently move one isolated illustration region), layer_focus (independent region entrance with focus), layer_pointer (independent region entrance with locator), or camera_focus (camera motion with focus). "
+        "camera (gentle non-cropping movement toward a detail), focus (outline emphasizing a region), pointer (a locator pointing to the current detail, not a process arrow), layer (gently move one isolated illustration region), layer_focus (independent region entrance with focus), layer_pointer (independent region entrance with locator), camera_focus (camera motion with focus), or flow (a progressive arrow from the previous beat to the current beat). "
         "Choose motion to support the spoken meaning; prefer compound presets for meaningful emphasis or isolated-object entrance when appropriate. Vary effects across the video; use fade alone when the content needs stillness. "
         "Use layer presets only for isolated icons or self-contained diagrams surrounded by white space. Do not animate parts of connected mechanisms or imply physical movement, rotation or causality. Each scene is a flat image; the renderer extracts only isolated regions. "
+        "Select flow only on the second beat when the narration and supplied facts explicitly describe a directed process from the first concept to the second. Never use flow for comparison, mere association, or unsupported causal claims. Describe one distinct region per beat, aligned horizontally or vertically with a generous empty corridor; no arrow in the generated image. "
         "No coordinates, executable code, external assets, or arbitrary animation instructions in motion. "
         "Use a clean illustration with separated readable regions and safe margins. "
     )
