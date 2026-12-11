@@ -41,6 +41,11 @@ def draw_parallax(image, canvas, assets, beat, progress):
     """Move rear and front at different amplitudes, preserving the reveal."""
     if beat != 1 or image.mode != "RGB":
         return canvas
+    # Skip stationary frames before inspecting any image pixels.
+    p = max(0.0, min(1.0, progress))
+    phase = math.sin(2 * math.pi * p) * math.sin(math.pi * p)
+    if abs(phase) < 1e-6:
+        return canvas
     w, h = image.size
     entries = [(r, _pixel_box(r.box, w, h)) for r in assets.regions.regions]
     rear = [box for r, box in entries if r.beat_index == 0 and r.box[3] > 150]
@@ -56,8 +61,6 @@ def draw_parallax(image, canvas, assets, beat, progress):
         return canvas
     # A virtual camera sweep: the foreground travels farther in the same
     # direction. Both return to their exact original position at boundaries.
-    p = max(0.0, min(1.0, progress))
-    phase = math.sin(2 * math.pi * p) * math.sin(math.pi * p)
     far = min(a[1], max(2, round(w * 0.012)), b[1] // 2)
     near = min(b[1], max(4, round(w * 0.045)))
     if far < 1 or near <= far:
