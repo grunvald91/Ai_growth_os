@@ -15,7 +15,7 @@ from .motion_infographics import INFOGRAPHIC_EFFECTS, supplied_infographic
 from .contracts import WhiteboardBeat, WhiteboardRequest, WhiteboardScene, WhiteboardStoryboard
 
 
-MotionEffect = Literal["fade", "camera", "focus", "pointer", "layer", "layer_focus", "layer_pointer", "camera_focus", "flow", "metric", "bars", "type_rise", "type_words", "type_accent"]
+MotionEffect = Literal["fade", "camera", "focus", "pointer", "layer", "layer_focus", "layer_pointer", "camera_focus", "flow", "metric", "bars", "type_rise", "type_words", "type_accent", "parallax"]
 
 
 class MotionBeat(WhiteboardBeat):
@@ -80,6 +80,7 @@ class MotionStoryboardProvider(LLMStoryboardProvider):
         "Select flow only on the second beat when the narration and supplied facts explicitly describe a directed process from the first concept to the second. Never use flow for comparison, mere association, or unsupported causal claims. Describe one distinct region per beat, aligned horizontally or vertically with a generous empty corridor; no arrow in the generated image. "
         "Two optional numeric presets: metric (one exact number) and bars (two or three comparable nonnegative quantities with the same unit). Use them ONLY when the owner supplied a complete standalone line in existing_script, additional_context or reference_materials_unverified in the form Name = 42% or A = 12 шт; B = 20 шт. Copy the entire line verbatim into label, maximum 60 characters; never infer or calculate values, never extract isolated digits. Use other motion if no such line exists. The renderer draws the numbers and bars in a separate panel; describe complementary non-numeric artwork without charts or numeric text. "
         "For short meaningful labels (ideally two to six words), use type_rise for a rising headline, type_words for staggered word reveal, or type_accent for an emphasized final word. Keep the existing label as the only animated text, place the key term last for type_accent, and never invent claims or figures to make a headline dramatic. These are beat-timed visual captions, not word-synchronized subtitles. Prefer a different preset if the illustration itself needs motion. "
+        "Use parallax only on the second beat of an editorial scene explicitly depicting two separate foreground/background icons or independent visual planes, never a connected mechanism. The first beat is the rear plane and the second the front plane. Leave generous pure-white horizontal clearance around both; no overlap, shadows crossing regions, or simulated physical motion. "
         "No coordinates, executable code, external assets, or arbitrary animation instructions in motion. "
         "Use a clean illustration with separated readable regions and safe margins. "
     )
