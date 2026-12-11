@@ -14,6 +14,7 @@ from .contracts import WhiteboardSceneAssets
 from .render import MarkerSweepRenderer
 from .motion_layers import move_isolated_region
 from .motion_flow import draw_flow
+from .motion_infographics import INFOGRAPHIC_EFFECTS
 
 
 def ease(value: float) -> float:
@@ -66,6 +67,8 @@ class MotionLiteRenderer(MarkerSweepRenderer):
         # The target is the first active region. Never expose a future beat.
         phase = math.sin(math.pi * min(1.0, progress)) ** 2
         effect = getattr(assets.scene.beats[beat], 'motion', 'camera')
+        if effect in INFOGRAPHIC_EFFECTS:
+            return canvas  # Numeric artwork is rendered separately in the styled footer.
         if effect == 'flow':
             # Direction is explicitly authored by the director. Never guess
             # among multiple boxes or connect content from a future beat.

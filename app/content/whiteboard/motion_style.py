@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .contracts import WhiteboardSceneAssets
 from .motion import MotionLiteRenderer, ease
+from .motion_infographics import parse_infographic, draw_infographic
 
 
 @lru_cache(maxsize=32)
@@ -39,9 +40,9 @@ class MotionStyledRenderer(MotionLiteRenderer):
     renderer_id = "motion_lite_styled_v1"
     completion_policy = "full_artwork_with_label_at_scene_boundary"
 
-    def _compose(self, artwork, label, opacity=1.0):
+    def _compose(self, artwork, label, opacity=1.0, *, large_footer=False, effect=None, progress=1.0):
         w, h = artwork.size
-        footer = max(18, round(h * 0.13))
+        footer = max(18, round(h * (0.36 if large_footer else 0.13)))
         content_h = h - footer
         canvas = Image.new("RGB", artwork.size, "white")
         width = max(1, round(w * content_h / h))
@@ -50,6 +51,14 @@ class MotionStyledRenderer(MotionLiteRenderer):
         draw = ImageDraw.Draw(canvas)
         draw.rectangle((0, content_h, w - 1, h - 1), fill=(18, 35, 54))
         draw.rectangle((0, content_h, w - 1, content_h + max(1, h // 320)), fill=(20, 184, 166))
+        rows = parse_infographic(effect, label)
+        if rows:
+            if draw_infographic(canvas, content_h, rows, effect, progress):
+                return canvas
+            # A too-small canvas must not show partially drawn or truncated values.
+            draw.rectangle((0, content_h, w - 1, h - 1), fill=(18, 35, 54))
+            draw.rectangle((0, content_h, w - 1, content_h + max(1, h // 320)), fill=(20, 184, 166))
+            label = "Ключевой показатель" if effect == "metric" else "Сравнение"
         pad = max(6, w // 18)
         label, font = _fit_label(draw, label, w - 2 * pad, max(10, w // 18))
         # Fade from background to readable high-contrast text.
@@ -66,7 +75,19 @@ class MotionStyledRenderer(MotionLiteRenderer):
             boundaries.append(boundaries[-1] + duration)
         beat = min(len(durations) - 1, max(0, bisect.bisect_right(boundaries, max(0, elapsed)) - 1))
         progress = (elapsed - boundaries[beat]) / durations[beat]
-        return self._compose(artwork, assets.scene.beats[beat].label, ease(progress / 0.22))
+        current = assets.scene.beats[beat]
+        return self._compose(artwork, current.label, ease(progress / 0.22),
+                             large_footer=self._has_infographic(assets),
+                             effect=getattr(current, "motion", None),
+                             progress=(progress - 0.12) / 0.65)
+
+    @staticmethod
+    def _has_infographic(assets):
+        return any(parse_infographic(getattr(beat, "motion", None), beat.label)
+                   for beat in assets.scene.beats)
 
     def complete_frame(self, image, assets):
-        return self._compose(image, assets.scene.beats[-1].label)
+        last = assets.scene.beats[-1]
+        return self._compose(image, last.label,
+                             large_footer=self._has_infographic(assets),
+                             effect=getattr(last, "motion", None))
