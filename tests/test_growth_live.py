@@ -1712,3 +1712,24 @@ def test_live_script_cannot_replace_the_authoritative_task_board(live):
     assert 'v4-records' not in script.text
     assert 'board-card' not in script.text
     assert 'original.hidden' not in script.text
+
+
+@pytest.mark.parametrize("override,expected", [(None, True), ("false", False), ("true", True)])
+def test_create_motion_card_follows_runtime_setting(live, monkeypatch, override, expected):
+    # Normal Growth rollout retains the existing server Compose files. A new
+    # environment variable may be absent from the container after deployment.
+    from app.core import config
+    client, _, product = live
+    monkeypatch.delenv("MOTION_LITE_ENABLED", raising=False)
+    if override is not None:
+        monkeypatch.setenv("MOTION_LITE_ENABLED", override)
+    settings = Settings(app_env="production", _env_file=None)
+    assert settings.motion_lite_enabled is expected
+    # Use the same runtime Settings instance for the full Create page render.
+    monkeypatch.setattr(config, "get_settings", lambda: settings)
+    page = client.get(f"/studio/products/{product.id}/create?design=v4")
+    assert page.status_code == 200
+    assert 'data-sg-format="whiteboard"' in page.text
+    assert ('data-sg-format="motion_lite"' in page.text) is expected
+    if expected:
+        assert "Анимационное видео" in page.text
