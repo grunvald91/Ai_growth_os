@@ -41,6 +41,22 @@ class MotionStyledRenderer(MotionLiteRenderer):
     renderer_id = "motion_lite_styled_v1"
     completion_policy = "full_artwork_with_label_at_scene_boundary"
 
+    def scene_entry_seconds(self, first_beat_seconds):
+        # Spend only the opening quarter of the next spoken beat, never add
+        # frames, delay speech, or obscure a very short scene.
+        seconds = min(0.35, first_beat_seconds * 0.25)
+        return seconds if seconds >= 2 / self.fps else 0.0
+
+    def scene_entry_frame(self, previous, current, progress):
+        # Cross-dissolve the completed outgoing scene into the already masked
+        # incoming frame, never into its unmasked source image.
+        alpha = ease(progress)
+        if alpha <= 0:
+            return previous
+        if alpha >= 1:
+            return current
+        return Image.blend(previous, current, alpha)
+
     def _compose(self, artwork, label, opacity=1.0, *, large_footer=False, effect=None, progress=1.0):
         w, h = artwork.size
         footer = max(18, round(h * (0.36 if large_footer else 0.13)))
