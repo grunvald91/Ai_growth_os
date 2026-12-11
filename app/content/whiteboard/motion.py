@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw
 from .contracts import WhiteboardSceneAssets
 from .render import MarkerSweepRenderer
 from .motion_layers import move_isolated_region
+from .motion_flow import draw_flow
 
 
 def ease(value: float) -> float:
@@ -64,9 +65,24 @@ class MotionLiteRenderer(MarkerSweepRenderer):
         # Subtle camera move within the full image; no crop at beat boundaries.
         # The target is the first active region. Never expose a future beat.
         phase = math.sin(math.pi * min(1.0, progress)) ** 2
+        effect = getattr(assets.scene.beats[beat], 'motion', 'camera')
+        if effect == 'flow':
+            # Direction is explicitly authored by the director. Never guess
+            # among multiple boxes or connect content from a future beat.
+            # The vision provider separately assigns the scene heading to beat 0.
+            # Never mistake a top-margin heading for the source diagram.
+            previous = [r for r in assets.regions.regions
+                        if r.beat_index == beat - 1 and not (beat == 1 and r.box[3] <= 150)]
+            if beat > 0 and len(previous) == len(active) == 1:
+                x1, y1, x2, y2 = previous[0].box
+                source = (x1 * w // 1000, y1 * h // 1000,
+                          math.ceil(x2 * w / 1000) - 1,
+                          math.ceil(y2 * h / 1000) - 1)
+                return draw_flow(image, canvas, source, active[0],
+                                 ease((progress - 0.15) / 0.55))
+            return canvas
         if not active or phase < 0.01:
             return canvas
-        effect = getattr(assets.scene.beats[beat], 'motion', 'camera')
         presets = {
             'fade': (), 'camera': ('camera',), 'focus': ('focus',),
             'pointer': ('pointer',), 'layer': ('layer',),

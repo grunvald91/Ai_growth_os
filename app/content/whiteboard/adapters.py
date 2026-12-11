@@ -264,6 +264,10 @@ class OpenRouterImageProvider(OpenRouterBase):
                        'bands stacked top to bottom in narration order, each about a third of the remaining '
                        'height, with clear white gutters between them. Keep every part, arrow and label '
                        'inside its own band; the last band is the closing call to action.')
+        if isinstance(scene, MotionScene) and any(beat.motion == "flow" for beat in scene.beats):
+            prompt += (" For the explicit process connection, leave a wide pure-white corridor "
+                       "between the first two separate diagrams. Do not draw any connecting arrow "
+                       "between those diagrams; the animation renderer adds it.")
         if corrections:
             prompt += ('\nThe primary author accepted ONLY these necessary corrections. Redraw this same scene, '
                        'preserving topic, labels, diagram order and other correct elements: ' +
@@ -508,6 +512,10 @@ class OpenRouterRegionProvider(OpenRouterBase):
             "and do not reveal a later diagram during an earlier beat. Do not fabricate elements. "
             "Beats, in order: " + json.dumps([{'beat_index': i, **b.model_dump()} for i, b in enumerate(scene.beats)], ensure_ascii=False)
         )
+        if any(getattr(beat, "motion", None) == "flow" for beat in scene.beats):
+            prompt += (" For the first two beats use one tight diagram box per beat, "
+                       "excluding the empty inter-diagram corridor. Keep the scene heading "
+                       "in its own top-margin box; never combine it with the first diagram.")
         payload = {
             "model": self.model,
             "max_tokens": output_ceiling(1400),
