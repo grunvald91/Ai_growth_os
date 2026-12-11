@@ -37,7 +37,7 @@ def test_motion_schema_is_separate_and_strict():
     assert schema["properties"]["scenes"]["minItems"] == 3
     assert schema["$defs"]["MotionScene"]["properties"]["beats"]["maxItems"] == 2
     assert schema["$defs"]["MotionBeat"]["properties"]["motion"]["enum"] == ["fade", "camera", "focus", "pointer", "layer",
-        "layer_focus", "layer_pointer", "camera_focus", "flow", "metric", "bars"]
+        "layer_focus", "layer_pointer", "camera_focus", "flow", "metric", "bars", "type_rise", "type_words", "type_accent"]
     value = payload()
     value["scenes"][0]["beats"][0]["motion"] = "eval"
     with pytest.raises(ValidationError):
@@ -129,7 +129,8 @@ def test_direction_changes_frame_without_new_asset():
         assert ImageChops.difference(frames["fade"], frames["focus"]).getbbox()
 
 
-@pytest.mark.parametrize("preset", ["layer_focus", "layer_pointer", "camera_focus", "flow"])
+@pytest.mark.parametrize("preset", ["layer_focus", "layer_pointer", "camera_focus", "flow",
+    "type_rise", "type_words", "type_accent"])
 def test_compound_presets_roundtrip_and_keep_closing_fade(preset):
     value = payload()
     value["scenes"][0]["beats"][0]["motion"] = preset
