@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 from .contracts import WhiteboardSceneAssets
 from .motion import MotionLiteRenderer, ease
 from .motion_infographics import parse_infographic, draw_infographic
+from .motion_typography import draw_kinetic
 
 
 @lru_cache(maxsize=32)
@@ -59,6 +60,8 @@ class MotionStyledRenderer(MotionLiteRenderer):
             draw.rectangle((0, content_h, w - 1, h - 1), fill=(18, 35, 54))
             draw.rectangle((0, content_h, w - 1, content_h + max(1, h // 320)), fill=(20, 184, 166))
             label = "Ключевой показатель" if effect == "metric" else "Сравнение"
+        if draw_kinetic(canvas, content_h, label, effect, progress):
+            return canvas
         pad = max(6, w // 18)
         label, font = _fit_label(draw, label, w - 2 * pad, max(10, w // 18))
         # Fade from background to readable high-contrast text.
