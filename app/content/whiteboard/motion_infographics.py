@@ -64,11 +64,13 @@ def _font(size):
     return ImageFont.truetype("DejaVuSans-Bold.ttf", size)
 
 
-def _fit(draw, text, width, max_size):
+def _fit(draw, text, width, max_size, *, exact=False):
     for size in range(max_size, 7, -1):
         font = _font(size)
         if draw.textlength(text, font=font) <= width:
             return text, font
+    if exact:
+        return None, None
     font = _font(8)
     while text and draw.textlength(text + "…", font=font) > width:
         text = text[:-1]
@@ -91,7 +93,9 @@ def draw_infographic(canvas, top, rows, effect, progress):
     if effect == "metric":
         name, display, _ = rows[0]
         name, nf = _fit(draw, name, w - 2 * pad, max(10, min(w // 17, area // 5)))
-        display, vf = _fit(draw, display, w - 2 * pad, max(12, min(w // 7, area // 3)))
+        display, vf = _fit(draw, display, w - 2 * pad, max(12, min(w // 7, area // 3)), exact=True)
+        if vf is None:
+            return False
         color = tuple(round(a + (b - a) * p) for a, b in zip(bg, fg, strict=True))
         number_color = tuple(round(a + (b - a) * p) for a, b in zip(bg, teal, strict=True))
         draw.text((w // 2, top + area // 4), name, font=nf, fill=color, anchor="mm")
@@ -107,7 +111,9 @@ def draw_infographic(canvas, top, rows, effect, progress):
     for index, (name, display, value) in enumerate(rows):
         y = top + pad + index * row_h
         # Reserve separate label/value columns; preserve exact numeric value.
-        display, vf = _fit(draw, display, bar_w * 2 // 5, max(8, min(w // 22, row_h // 3)))
+        display, vf = _fit(draw, display, bar_w * 3 // 5, max(8, min(w // 22, row_h // 3)), exact=True)
+        if vf is None:
+            return False
         available = max(8, bar_w - round(draw.textlength(display, font=vf)) - 6)
         name, nf = _fit(draw, name, available, max(8, min(w // 22, row_h // 3)))
         draw.text((pad, y), name, font=nf, fill=fg, anchor="lt")
