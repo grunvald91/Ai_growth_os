@@ -97,9 +97,15 @@ The workflow is serialized with the normal Growth production deploy. It uses
 the existing pinned root SSH channel (no new secret), configured voice-smoke
 owner and existing unique company link.
 
-The transition preserves the running image, source release and original
-Compose overlay. Only the API container is recreated with the new read
-flag; worker/Telegram are not recreated. All three read adapters (services,
+The transition verifies the effective Compose configuration and all three
+running containers before deriving the current mode. An absent, disabled or
+stale saved mode can be reconciled only from verified staged/read runtime.
+It preserves the running image, source release and all original Compose
+layers, adding only a one-flag override under the active release. The resolved
+configuration, including secret values, stays in memory on the host and is
+never logged or saved to an override. Only the API container is recreated;
+worker/Telegram are not recreated. The installed normal deploy helper must
+also generate the desired mode correctly before any change. All three read adapters (services,
 contacts, visit list) must work before and after the change, without
 printing data or running a model. Only then is deploy.json updated, so the
 next normal deployment preserves read mode. Preparation and native tools
@@ -108,5 +114,7 @@ target `staged`, `apply=true` returns to REST reads.
 
 An abrupt machine/runner failure during recreation cannot be treated as a
 successful rollout: verify the API's actual settings and active Compose
-overlay against deploy.json before attempting further deployment. A
-configuration/runtime mismatch is refused rather than silently overwritten.
+overlay against deploy.json before attempting further deployment. An
+unverified runtime/Compose mismatch or unsupported saved mode is refused rather
+than silently overwritten. A legacy saved-mode mismatch can be repaired only
+after the complete verified preflight/postflight sequence.
