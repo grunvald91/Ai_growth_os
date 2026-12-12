@@ -449,17 +449,29 @@ def reconciled_config(settings, observed, target):
     overlay = result.get("overlay_env")
     if not isinstance(overlay, dict):
         raise RuntimeError("invalid_overlay_settings")
-    if set(overlay) & set(KEYS):
-        raise RuntimeError("legacy_secret_in_overlay")
-    # Global overlay flags are not allowed by the canonical deploy generator.
-    # Remove only legacy non-secret settings already proven consistent with
-    # current API runtime. Unknown/conflicting values fail closed.
-    for key in (FLAG, *STATIC_FLAGS):
+    for key in KEYS:
         if key in overlay:
-            expected = TRANSPORT[observed] if key == FLAG else STATIC_FLAGS[key]
-            if str(overlay[key]).lower() != expected.lower():
-                raise RuntimeError("legacy_overlay_flag_conflict")
+            if overlay[key] not in ("", REFERENCES[key]):
+                raise RuntimeError("legacy_secret_in_overlay")
             del overlay[key]
+    # The stale saved overlay may still explicitly disable the socket. It is
+    # not an authority on live state. Discard only known legacy values; never
+    # silently discard a request for higher-risk modes or arbitrary endpoints.
+    for key in (FLAG, *STATIC_FLAGS):
+        if key not in overlay:
+            continue
+        value = overlay[key]
+        if isinstance(value, bool):
+            value = str(value).lower()
+        if key == FLAG:
+            safe = value in TRANSPORT.values()
+        elif key == "SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED":
+            safe = effective({key: value}, key) in ("true", "false")
+        else:
+            safe = effective({key: value}, key) == STATIC_FLAGS[key]
+        if not safe:
+            raise RuntimeError("legacy_overlay_flag_conflict")
+        del overlay[key]
     result["booking_mcp_mode"] = target
     return result
 
