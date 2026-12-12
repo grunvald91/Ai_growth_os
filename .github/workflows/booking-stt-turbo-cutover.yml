@@ -1,0 +1,43 @@
+name: Growth interim STT Turbo guarded cutover
+on:
+  push:
+    branches: [ops/booking-stt-turbo-cutover-20261212]
+    paths:
+      - 'deploy/ops/20261212/booking_stt_turbo_cutover.py'
+      - '.github/workflows/booking-stt-turbo-cutover.yml'
+permissions:
+  contents: read
+jobs:
+  cutover:
+    if: github.actor == github.repository_owner && github.ref == 'refs/heads/ops/booking-stt-turbo-cutover-20261212'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: growth-production
+      cancel-in-progress: false
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate release script
+        run: |
+          python3 -m py_compile deploy/ops/20261212/booking_stt_turbo_cutover.py
+          python3 -c 'import runpy; m=runpy.run_path("deploy/ops/20261212/booking_stt_turbo_cutover.py"); compile(m["CANDIDATE"], "CANDIDATE", "exec"); compile(m["LIVE"], "LIVE", "exec"); compile(m["MODEL_PROBE"], "MODEL_PROBE", "exec")'
+      - name: Check known speech, switch only API STT, verify or restore previous overlay
+        env:
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+          HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          sudo apt-get install -y -qq sshpass >/dev/null
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > /tmp/scanned
+          while read -r line; do
+            printf '%s\n' "$line" > /tmp/one
+            ssh-keygen -lf /tmp/one 2>/dev/null | grep -q "SHA256:$HOST_FP " && printf '%s\n' "$line" >> ~/.ssh/known_hosts
+          done < /tmp/scanned
+          test -s ~/.ssh/known_hosts
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "python3 -B -" < deploy/ops/20261212/booking_stt_turbo_cutover.py
