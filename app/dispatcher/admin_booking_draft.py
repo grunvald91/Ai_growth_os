@@ -96,5 +96,7 @@ async def prepare_admin_booking_draft(ctx, params):
     message = {"unknown":"Не удалось проверить время. Повторите проверку.",
                "unavailable":"Выбранное время недоступно. Выберите другое.",
                "choose_time":"Выберите свободное время."}.get(availability, "Проверьте карточку.")
+    if missing == ["contact_key"]:
+        message = "Кого записать?" if availability == "available" else message + " Кого записать?"
     return Outcome(message + " Запись ещё не создана.", blocks=[block] + (
         [{"type":"chips","items":chips}] if chips else []))
