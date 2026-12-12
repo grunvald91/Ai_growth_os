@@ -119,8 +119,8 @@ jobs:
                                   d['attribution']=row['attribution_confidence'] if row['attribution_confidence'] in ('high','medium','low','verified','unverified') else 'other'
                                   d['form']='seo-blog' if row['utm_source']=='servgo_blog' else 'short-landing'
                                   if row['id'] is not None: d['has_landing_path']=bool(row['landing_path'])
-                        if row['id'] in (3,4,5):
-                            d['comparison']={'name':str(row['name'] or '')[:120], 'email':str(row['email'] or '')[:160], 'comment':str(row['comment'] or '')[:220], 'source':str(row['utm_source'] or '')[:80]}
+                                  if row['id'] in (3,4,5):
+                                      d['comparison']={'name':str(row['name'] or '')[:120], 'email':str(row['email'] or '')[:160], 'comment':str(row['comment'] or '')[:220], 'source':str(row['utm_source'] or '')[:80]}
                               else:
                                   f=(row['payload'] or {}).get('fields',{})
                                   d=item(table,row,row['business_name'],{'setup':f.get('Контакт для настройки'),'email':f.get('Email для связи'),'business_phone':f.get('Телефон для клиентов')},None,None,row['email_state'],field)
