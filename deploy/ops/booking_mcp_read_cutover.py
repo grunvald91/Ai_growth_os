@@ -188,6 +188,10 @@ def running_set():
     root = overlays[-1].parent
     if root.parent != RELEASES or not re.fullmatch(r"[a-f0-9]{40}", root.name):
         raise RuntimeError("unexpected_running_overlay")
+    info = root.lstat()
+    if (root.resolve() != root or not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != 0 or info.st_mode & 0o022):
+        raise RuntimeError("unsafe_release_directory")
     for filename in files:
         p = Path(filename)
         info = p.lstat()
@@ -449,7 +453,10 @@ def cutover(target, apply=False):
         run_probe("post", TRANSPORT[target], actor, explicit, selected)
         if running_set()[:2] != (next_files, cwd):
             raise RuntimeError("unexpected_active_compose_set")
-        if observed_mode(resolved_compose(next_files, cwd), all_facts()) != target:
+        final_document = resolved_compose(next_files, cwd)
+        if final_document != candidate:
+            raise RuntimeError("deployment_changed_during_postflight")
+        if observed_mode(final_document, all_facts()) != target:
             raise RuntimeError("runtime_transport_mismatch")
         atomic_config(desired)
     except BaseException:
