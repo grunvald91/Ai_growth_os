@@ -221,7 +221,7 @@ def test_running_set_drift_aborts_before_apply(host):
     cut.atomic_config.assert_not_called()
 
 
-@pytest.mark.parametrize("output", ["booking_read_probe=ok:17\nsecret",
+@pytest.mark.parametrize("output", ["booking_read_probe=ok:17\nbooking_read_probe=ok:17",
                                     "booking_read_probe=ok:999", "raw secret"])
 def test_probe_redacts_and_rejects_scope_change(monkeypatch, output, capsys):
     monkeypatch.setattr(cut, "capture", lambda *a, **k: output)
@@ -409,3 +409,188 @@ def test_legacy_disabled_socket_and_empty_references_reconciled():
     cfg["overlay_env"]["SERVGO_BOOKING_NATIVE_TOOLS_ENABLED"] = "true"
     with pytest.raises(RuntimeError, match="legacy_overlay_flag_conflict"):
         cut.reconciled_config(cfg, "staged", "read")
+
+
+def test_runtime_facts_parses_framed_settings_without_leaking_logs(monkeypatch, capsys):
+    doc = overlay()
+    actual = facts(doc)["api"]
+    obj = {"Config": {"Env": [f"{k}={v}" for k,v in actual["env"].items()],
+                      "Image": actual["image"], "Labels": {"com.docker.compose.config-hash": actual["hash"]}},
+           "Mounts": actual["mounts"], "State": {"Running": True, "Restarting": False}}
+    def capture(args, **kw):
+        if args[1] == "inspect":
+            return json.dumps([obj])
+        return "private-startup-log\nbooking_runtime_settings=" + json.dumps(actual["settings"])
+    monkeypatch.setattr(cut, "capture", capture)
+    result = cut.runtime_facts("ai-growth-os-api-1")
+    assert result["settings"] == actual["settings"]
+    assert result["hash"] == actual["hash"]
+    assert "private-startup-log" not in capsys.readouterr().out
+
+
+def test_runtime_probe_reports_all_missing_fields(monkeypatch, capsys):
+    values = facts(overlay())["api"]["settings"]
+    values[cut.FLAG] = None
+    values[cut.KEYS[0]] = None
+    obj = {"Config": {"Env": None, "Image": "test", "Labels": None},
+           "Mounts": None, "State": {"Running": True, "Restarting": False}}
+    monkeypatch.setattr(cut, "capture", lambda args, **kw: json.dumps([obj]) if args[1] == "inspect"
+                        else "booking_runtime_settings=" + json.dumps(values))
+    with pytest.raises(RuntimeError, match="runtime_settings_schema_mismatch"):
+        cut.runtime_facts("ai-growth-os-api-1")
+    output = capsys.readouterr().out
+    assert "api:" + cut.FLAG.lower() in output
+    assert "api:" + cut.KEYS[0].lower() in output
+
+
+def test_compose_omitted_environment_is_diagnosed_not_key_error():
+    doc = overlay()
+    actual = facts(doc)
+    del doc["services"]["api"]["environment"]
+    differences = cut.configuration_differences(doc, actual)
+    assert any("unix_socket_enabled" in value for value in differences)
+    assert any("signing_key" in value for value in differences)
+
+
+def test_compose_hash_uses_project_working_directory(monkeypatch):
+    capture = Mock(return_value="api " + "1"*64)
+    monkeypatch.setattr(cut, "capture", capture)
+    assert cut.compose_hash(["/opt/a.yml"], "/opt/project") == "1"*64
+    assert capture.call_args.kwargs["cwd"] == "/opt/project"
+
+
+def test_unknown_exception_messages_are_never_printed(capsys):
+    try:
+        raise KeyError("private-token-value")
+    except KeyError as exc:
+        cut.report_error(exc)
+    cut.report_error(RuntimeError("private_token_value"))
+    cut.report_error(RuntimeError("runtime_static_mode_mismatch"))
+    output = capsys.readouterr().out
+    assert "private-token-value" not in output
+    assert "private_token_value" not in output
+    assert "missing_field" in output
+    assert "unexpected_exception" in output
+
+
+def test_audit_continues_after_compose_and_worker_failure(host, monkeypatch, capsys):
+    all_runtime = facts(overlay())
+    monkeypatch.setattr(cut, "resolved_compose", Mock(side_effect=KeyError("private compose data")))
+    def info(name):
+        if name.endswith("worker-1"):
+            raise AttributeError("private worker data")
+        return all_runtime["api" if name.endswith("api-1") else "telegram"]
+    monkeypatch.setattr(cut, "runtime_facts", Mock(side_effect=info))
+    monkeypatch.setattr(cut, "urlopen", Mock(side_effect=OSError("private network error")))
+    with pytest.raises(RuntimeError, match="audit_blocked"):
+        cut.audit()
+    output = capsys.readouterr().out
+    assert "compose_resolved:failed:unexpected_exception:missing_field" in output
+    assert "worker_settings:failed:unexpected_exception:missing_attribute" in output
+    assert "telegram_settings:ok" in output
+    assert "owner_scope:ok" in output
+    assert "read_adapters:ok" in output
+    assert "private" not in output.replace("host_socket_not_private", "")
+    cut.run_probe.assert_called_once_with("audit", "rest", 7, 0, target_transport="mcp")
+    cut.compose.assert_not_called()
+    cut.atomic_config.assert_not_called()
+
+
+def test_read_probe_reports_all_adapter_failures_and_redacts_unknown(monkeypatch, capsys):
+    monkeypatch.setattr(cut, "capture", lambda *a, **k: "booking_read_probe=failed:options_read_failed,contacts_read_failed,visits_read_failed")
+    with pytest.raises(RuntimeError, match="read_adapters_failed"):
+        cut.run_probe("audit", "rest", 7, 0, target_transport="mcp")
+    output = capsys.readouterr().out
+    assert all("booking_read_adapter=" + code in output for code in (
+        "options_read_failed", "contacts_read_failed", "visits_read_failed"))
+    monkeypatch.setattr(cut, "capture", lambda *a, **k: "booking_read_probe=failed:options_read_failed,private_secret")
+    with pytest.raises(RuntimeError, match="unexpected_probe_output"):
+        cut.run_probe("audit", "rest", 7, 0, target_transport="mcp")
+    assert not capsys.readouterr().out
+
+
+def test_main_audit_never_accepts_apply(monkeypatch):
+    import sys
+    monkeypatch.setattr(cut.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(sys, "argv", ["audit.py", "audit", "true"])
+    audit = Mock()
+    monkeypatch.setattr(cut, "audit", audit)
+    with pytest.raises(SystemExit):
+        cut.main()
+    audit.assert_not_called()
+
+
+def test_probe_framing_ignores_startup_noise_but_not_duplicate_results(monkeypatch, capsys):
+    monkeypatch.setattr(cut, "capture", lambda *a, **k: "private startup data\nbooking_read_probe=ok:17")
+    assert cut.run_probe("audit", "rest", 7, 0) == 17
+    assert capsys.readouterr().out == "booking_read_audit=ok\n"
+    monkeypatch.setattr(cut, "capture", lambda *a, **k: "booking_read_probe=probe_import_failed")
+    with pytest.raises(RuntimeError, match="probe_import_failed"):
+        cut.run_probe("audit", "rest", 7, 0)
+
+
+def test_partial_differences_do_not_hide_available_services():
+    document = overlay()
+    actual = facts(document)
+    del actual["worker"]
+    document["services"]["api"]["environment"][cut.FLAG] = "mcp"
+    del document["services"]["telegram"]
+    differences = cut.configuration_differences(document, actual, partial=True)
+    assert "api:" + cut.FLAG.lower() + ":compose_vs_app" in differences
+    assert "telegram:compose_service_missing" in differences
+    assert not any(item.startswith("worker:") for item in differences)
+
+
+def test_audit_marks_missing_dependencies_and_checks_remaining_drift(host, monkeypatch, capsys):
+    all_runtime = facts(overlay())
+    document = overlay()
+    document["services"]["api"]["environment"][cut.FLAG] = "mcp"
+    monkeypatch.setattr(cut, "resolved_compose", lambda *a: document)
+    monkeypatch.setattr(cut, "compose_hash", lambda *a: "1"*64)
+    def runtime(name):
+        if name.endswith("worker-1"):
+            raise RuntimeError("runtime_settings_schema_mismatch")
+        return all_runtime["api" if name.endswith("api-1") else "telegram"]
+    monkeypatch.setattr(cut, "runtime_facts", runtime)
+    with pytest.raises(RuntimeError, match="audit_blocked"):
+        cut.audit()
+    output = capsys.readouterr().out
+    assert "booking_read_mismatch=api:" + cut.FLAG.lower() + ":compose_vs_app" in output
+    assert "booking_read_audit=live_mode:skipped:dependency_unavailable" in output
+    assert "booking_read_audit=installed_generator:skipped:dependency_unavailable" in output
+    assert "booking_read_runtime=telegram:servgo_booking_mcp_unix_socket_enabled:canonical" in output
+    assert "booking_read_runtime=telegram:socket:verified" in output
+    assert "booking_read_audit_result=blocked:" in output
+    cut.compose.assert_not_called()
+    cut.atomic_config.assert_not_called()
+
+
+def test_audit_reports_saved_mode_drift_even_if_all_checks_execute(host, monkeypatch, capsys):
+    import stat
+    all_runtime = facts(overlay())
+    cfg, config, old, state, initial = host
+    cfg["booking_mcp_mode"] = "disabled"
+    config.write_text(json.dumps(cfg))
+    monkeypatch.setattr(cut, "runtime_facts", lambda name: all_runtime[name.removeprefix("ai-growth-os-").removesuffix("-1")])
+    original_lstat = Path.lstat
+    def lstat(path):
+        if str(path) == cut.SOCKET:
+            return type("Info", (), {"st_mode": stat.S_IFDIR | 0o700, "st_uid": 0})()
+        if str(path) == cut.SOCKET + "/mcp.sock":
+            return type("Info", (), {"st_mode": stat.S_IFSOCK | 0o600, "st_uid": 0})()
+        return original_lstat(path)
+    monkeypatch.setattr(Path, "lstat", lstat)
+    class Response:
+        status = 200
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+    monkeypatch.setattr(cut, "urlopen", lambda *a, **k: Response())
+    with pytest.raises(RuntimeError, match="audit_drift_detected"):
+        cut.audit()
+    output = capsys.readouterr().out
+    assert "booking_read_audit_result=drift_detected:failed_stages=0:skipped_stages=0:drift_items=1" in output
+    assert "booking_read_mismatch=saved_mode:runtime_differs" in output
+    cut.compose.assert_not_called()
+    cut.atomic_config.assert_not_called()

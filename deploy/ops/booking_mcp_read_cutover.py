@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -47,28 +48,41 @@ out = {}
 for key in ('SERVGO_BOOKING_READ_TRANSPORT', 'SERVGO_BOOKING_MCP_PREPARE_ENABLED',
             'SERVGO_BOOKING_NATIVE_TOOLS_ENABLED', 'SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED',
             'SERVGO_BOOKING_MCP_URL'):
+    if not hasattr(s, key.lower()):
+        out[key] = None
+        continue
     value = getattr(s, key.lower())
     out[key] = str(value).lower() if isinstance(value, bool) else value
 for key in keys:
+    if not hasattr(s, key.lower()):
+        out[key] = None
+        continue
     secret = getattr(s, key.lower())
     value = secret.get_secret_value() if secret else ''
     out[key] = hashlib.sha256(value.encode()).hexdigest() if value else ''
-print(json.dumps(out))
+print('booking_runtime_settings=' + json.dumps(out))
 """
 ID = re.compile(rb"[1-9][0-9]{0,17}")
 
 # Execute inside the actual live API container. Only fixed outcome codes leave it.
 PROBE = """import sys
-from datetime import datetime
-from zoneinfo import ZoneInfo
-from sqlalchemy import select
-from app.core.config import get_settings
-from app.db.session import SessionLocal
-from app.sso.access import servgo_business_roles
-from app.sso.models import StudioBusinessLink
-from app.models.domain import Product, Task, TaskStatus
-from app.schedule.source import linked_business_ids
-from app.dispatcher import booking_options, booking_contacts, booking_move
+try:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from sqlalchemy import select
+    from app.core.config import get_settings
+    from app.db.session import SessionLocal
+    from app.sso.access import servgo_business_roles
+    from app.sso.models import StudioBusinessLink
+    from app.models.domain import Product, Task, TaskStatus
+    from app.schedule.source import linked_business_ids
+    from app.dispatcher import booking_options, booking_contacts, booking_move
+except (ImportError, AttributeError):
+    print('booking_read_probe=probe_import_failed')
+    sys.exit(0)
+except Exception:
+    print('booking_read_probe=probe_setup_failed')
+    sys.exit(0)
 
 def probe():
     phase, expected, uid, explicit, selected, target = sys.argv[1:]
@@ -110,23 +124,36 @@ def probe():
 
     # Preflight candidate transport on the currently running image without
     # changing any configuration. Postflight uses actual runtime settings.
-    if phase == 'pre':
+    if phase in ('pre', 'audit'):
         if target not in ('mcp', 'rest'):
             return 'runtime_mode_mismatch'
         cfg = cfg.model_copy(update={'servgo_booking_read_transport': target})
-    code, options = booking_options._fetch(cfg, uid, bid, {})
-    if code != 200 or options is None or options.business_id != bid:
-        return 'options_read_failed'
-    code, contacts = booking_contacts._fetch(cfg, uid, bid, {'q': 'servgo-smoke-no-match-7fbe', 'page': 1})
-    if code != 200 or contacts is None or contacts.business_id != bid or contacts.page != 1:
-        return 'contacts_read_failed'
-    day = datetime.now(ZoneInfo('Europe/Moscow')).date().isoformat()
-    code, data = booking_move._get(cfg, (uid, bid), {'day': day})
-    if code != 200:
-        return 'visits_read_failed'
-    page = booking_move.VisitPage.model_validate(data)
-    if page.business_id != bid or any(visit.day != day for visit in page.bookings):
-        return 'visits_scope_mismatch'
+    errors = []
+    try:
+        code, options = booking_options._fetch(cfg, uid, bid, {})
+        if code != 200 or options is None or options.business_id != bid:
+            errors.append('options_read_failed')
+    except Exception:
+        errors.append('options_read_failed')
+    try:
+        code, contacts = booking_contacts._fetch(cfg, uid, bid, {'q': 'servgo-smoke-no-match-7fbe', 'page': 1})
+        if code != 200 or contacts is None or contacts.business_id != bid or contacts.page != 1:
+            errors.append('contacts_read_failed')
+    except Exception:
+        errors.append('contacts_read_failed')
+    try:
+        day = datetime.now(ZoneInfo('Europe/Moscow')).date().isoformat()
+        code, data = booking_move._get(cfg, (uid, bid), {'day': day})
+        if code != 200:
+            errors.append('visits_read_failed')
+        else:
+            page = booking_move.VisitPage.model_validate(data)
+            if page.business_id != bid or any(visit.day != day for visit in page.bookings):
+                errors.append('visits_scope_mismatch')
+    except Exception:
+        errors.append('visits_read_failed')
+    if errors:
+        return 'failed:' + ','.join(errors)
     return 'ok:' + str(bid)
 
 try:
@@ -140,13 +167,14 @@ ERRORS = frozenset({
     "selected_business_not_owned", "owner_scope_missing_or_too_large", "agent_jobs_running",
     "unique_owner_link_missing", "options_read_failed", "contacts_read_failed",
     "visits_read_failed", "visits_scope_mismatch", "probe_failed",
+    "probe_import_failed", "probe_setup_failed",
 })
 
 
-def capture(args, timeout=90):
+def capture(args, timeout=90, cwd=None):
     # No subprocess stdout/stderr (which may contain private configuration).
     try:
-        result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, cwd=cwd)
     except (OSError, subprocess.SubprocessError):
         raise RuntimeError("production_command_failed") from None
     if result.returncode:
@@ -177,11 +205,20 @@ def run_probe(phase, expected, actor, explicit, selected=0, *, target_transport=
     output = capture(["docker", "exec", API, "python", "-B", "-c", PROBE,
                       phase, expected, str(actor), str(explicit), str(selected), target_transport or expected], timeout=105)
     prefix = "booking_read_probe="
-    if not output.startswith(prefix):
+    lines = [line[len(prefix):] for line in output.splitlines() if line.startswith(prefix)]
+    if len(lines) != 1:
         raise RuntimeError("unexpected_probe_output")
-    value = output[len(prefix):]
+    value = lines[0]
     if value in ERRORS:
         raise RuntimeError(value)
+    if value.startswith("failed:"):
+        codes = value.removeprefix("failed:").split(",")
+        allowed = {"options_read_failed", "contacts_read_failed", "visits_read_failed", "visits_scope_mismatch"}
+        if not codes or len(codes) > 3 or len(set(codes)) != len(codes) or not set(codes) <= allowed:
+            raise RuntimeError("unexpected_probe_output")
+        for code in codes:
+            print("booking_read_adapter=" + code, flush=True)
+        raise RuntimeError("read_adapters_failed")
     if not re.fullmatch(r"ok:[1-9][0-9]{0,17}", value):
         raise RuntimeError("unexpected_probe_output")
     business = int(value[3:])
@@ -195,7 +232,10 @@ def load_root_json(path):
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
         raise RuntimeError("unsafe_deployment_file")
-    return json.loads(path.read_text())
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict):
+        raise RuntimeError("invalid_deployment_document")
+    return data
 
 
 def running_set():
@@ -250,17 +290,28 @@ def runtime_facts(name):
     obj = raw[0]
     env = {}
     watched = set(STATIC_FLAGS) | {FLAG, *KEYS}
-    for line in obj["Config"]["Env"]:
+    for line in obj["Config"].get("Env") or []:
         key, sep, value = line.partition("=")
         if sep and key in watched:
             if key in env:
                 raise RuntimeError("duplicate_runtime_setting")
             env[key] = value
-    effective = json.loads(capture(["docker", "exec", name, "python", "-B", "-c", SETTINGS_PROBE]))
-    if set(effective) != watched or any(not isinstance(value, str) for value in effective.values()):
+    raw_settings = capture(["docker", "exec", name, "python", "-B", "-c", SETTINGS_PROBE])
+    lines = [line.removeprefix("booking_runtime_settings=") for line in raw_settings.splitlines()
+             if line.startswith("booking_runtime_settings=")]
+    if len(lines) != 1:
+        raise RuntimeError("unexpected_runtime_settings_output")
+    effective = json.loads(lines[0])
+    if not isinstance(effective, dict) or set(effective) != watched:
         raise RuntimeError("unexpected_runtime_settings")
-    return {"env": env, "settings": effective, "mounts": obj["Mounts"], "image": obj["Config"]["Image"],
-            "hash": obj["Config"]["Labels"].get("com.docker.compose.config-hash"),
+    for key in sorted(watched):
+        if effective[key] is None:
+            print("booking_read_missing_setting=" + name.removeprefix("ai-growth-os-").removesuffix("-1")
+                  + ":" + key.lower(), flush=True)
+    if any(not isinstance(value, str) for value in effective.values()):
+        raise RuntimeError("runtime_settings_schema_mismatch")
+    return {"env": env, "settings": effective, "mounts": obj.get("Mounts") or [], "image": obj["Config"]["Image"],
+            "hash": (obj["Config"].get("Labels") or {}).get("com.docker.compose.config-hash"),
             "running": obj["State"]["Running"] and not obj["State"]["Restarting"]}
 
 
@@ -290,13 +341,18 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest() if isinstance(value, str) and value else ""
 
 
-def configuration_differences(document, facts):
+def configuration_differences(document, facts, *, partial=False):
     """Report every known MCP inconsistency using field names only."""
     differences = []
     for name in ("api", "worker", "telegram"):
+        if partial and name not in facts:
+            continue
+        if name not in document["services"]:
+            differences.append(name + ":compose_service_missing")
+            continue
         expected = document["services"][name]
         actual = facts[name]
-        env = expected["environment"]
+        env = expected.get("environment") or {}
         settings = actual["settings"]
         if not actual["running"]:
             differences.append(name + ":not_running")
@@ -361,7 +417,7 @@ def observed_mode(document, facts):
         raise RuntimeError("runtime_compose_mismatch")
     mode = live_mode(facts)
     api = document["services"]["api"]
-    env = api["environment"]
+    env = api.get("environment") or {}
     if (any(not isinstance(env.get(k), str) or not re.fullmatch(r"[0-9a-f]{64}", env[k]) for k in KEYS)
             or env[KEYS[0]] == env[KEYS[1]]):
         raise RuntimeError("runtime_key_mismatch")
@@ -369,7 +425,7 @@ def observed_mode(document, facts):
         raise RuntimeError("runtime_socket_mismatch")
     for name in ("worker", "telegram"):
         service = document["services"][name]
-        if (any(service["environment"].get(k, "") for k in KEYS)
+        if (any((service.get("environment") or {}).get(k, "") for k in KEYS)
                 or any(m.get("target") == SOCKET for m in service.get("volumes", []))):
             raise RuntimeError("non_api_mode_mismatch")
     return mode
@@ -377,7 +433,7 @@ def observed_mode(document, facts):
 
 def compose_hash(files, cwd):
     command = PROJECT + sum((["-f", f] for f in files), [])
-    value = capture(command + ["config", "--hash", "api"], timeout=60)
+    value = capture(command + ["config", "--hash", "api"], timeout=60, cwd=cwd)
     match = re.fullmatch(r"api\s+([0-9a-f]{64})", value)
     if not match:
         raise RuntimeError("compose_hash_unavailable")
@@ -392,7 +448,7 @@ def canonical_override(target):
 
 def rollback_override(document, facts):
     """Reconstruct only MCP-owned differences; require exact Compose hash later."""
-    env = document["services"]["api"]["environment"]
+    env = document["services"]["api"].get("environment") or {}
     actual = facts["api"]["env"]
     changes = {}
     for key in (*DEFAULTS, *KEYS):
@@ -508,6 +564,8 @@ def verify_minimal_diff(before, after, target, *, repair=False):
     expected = copy.deepcopy(before)
     api = expected["services"]["api"]
     if repair:
+        if api.get("environment") is None:
+            api["environment"] = {}
         # Only the reviewed MCP flags, key references and socket target may
         # differ. All other Compose fields must match exactly.
         env = after["services"]["api"]["environment"]
@@ -520,7 +578,10 @@ def verify_minimal_diff(before, after, target, *, repair=False):
         other = [m for m in api.get("volumes", []) if m.get("target") != SOCKET]
         if [m for m in candidate_mounts if m.get("target") != SOCKET] != other:
             raise RuntimeError("compose_candidate_changes_unrelated_settings")
-        api["volumes"] = candidate_mounts
+        if "volumes" in after["services"]["api"]:
+            api["volumes"] = candidate_mounts
+        else:
+            api.pop("volumes", None)
     else:
         api["environment"][FLAG] = TRANSPORT[target]
     if expected != after:
@@ -701,6 +762,195 @@ def cutover(target, apply=False):
     print("booking_read_mode=" + target + "_verified", flush=True)
 
 
+# Audit uses only reviewed fixed stage/function names, exception categories and
+# source line numbers. It never prints exception messages, paths, local vars,
+# Compose JSON, tenant identities, hashes or subprocess output.
+ERROR_CODES = ERRORS | frozenset(["api_health_failed","audit_blocked","audit_drift_detected","booking_api_not_running","candidate_keys_do_not_match_verified_runtime","canonical_candidate_mode_mismatch","compose_candidate_changes_unrelated_settings","compose_failed","compose_hash_unavailable","compose_resolution_failed","configured_owner_scope_invalid","cutover_interrupted","deployment_changed_during_postflight","deployment_changed_during_preflight","duplicate_runtime_setting","duplicate_scope_setting","host_socket_not_private","installed_deploy_helper_not_mode_aware","invalid_audit_stage","invalid_deployment_document","invalid_overlay_settings","invalid_target","legacy_overlay_flag_conflict","legacy_secret_in_overlay","non_api_mode_mismatch","probe_scope_changed","production_command_failed","read_adapters_failed","rollback_configuration_not_reproducible","rollback_failed","rollback_flag_invalid","rollback_key_invalid","rollback_runtime_value_missing","rollback_set_mismatch","rollback_transport_invalid","runtime_compose_hash_missing","runtime_compose_mismatch","runtime_key_mismatch","runtime_mode_not_safe","runtime_settings_schema_mismatch","runtime_socket_mismatch","runtime_transport_mismatch","unexpected_active_compose_set","unexpected_compose_project","unexpected_probe_output","unexpected_running_overlay","unexpected_runtime_inspection","unexpected_runtime_settings","unexpected_runtime_settings_output","unsafe_compose_file","unsafe_deployment_file","unsafe_installed_deploy_helper","unsafe_release_directory","unsupported_saved_mode"])
+SAFE_EXCEPTIONS = {
+    RuntimeError: "runtime", KeyError: "missing_field", TypeError: "wrong_type",
+    AttributeError: "missing_attribute", ValueError: "invalid_value",
+    json.JSONDecodeError: "invalid_json", FileNotFoundError: "missing_file",
+    PermissionError: "permission", OSError: "os_error",
+    subprocess.TimeoutExpired: "timeout", IndexError: "invalid_index",
+    ImportError: "import_error", ModuleNotFoundError: "missing_module",
+    SystemExit: "system_exit", KeyboardInterrupt: "interrupted",
+}
+SAFE_FRAMES = frozenset({
+    "main", "cutover", "audit", "attempt", "load_root_json", "running_set",
+    "resolved_compose", "runtime_facts", "configuration_differences", "live_mode",
+    "observed_mode", "compose_hash", "rollback_override", "reconciled_config",
+    "verify_deploy_generator", "verify_minimal_diff", "actor_scope", "run_probe",
+    "capture", "all_facts", "compose", "healthy", "atomic_config", "write_override",
+})
+AUDIT_STAGES = frozenset({
+    "saved_config", "compose_set", "compose_resolved", "api_settings", "worker_settings",
+    "telegram_settings", "differences", "live_mode", "saved_mode_reconciliation",
+    "installed_generator", "owner_scope", "read_adapters", "compose_hash",
+    "rollback_reconstruction", "socket", "health",
+})
+
+
+def error_location(exc):
+    frames = traceback.extract_tb(exc.__traceback__)
+    # This script is streamed via stdin in production. In tests it is a file.
+    own = [frame for frame in frames
+           if frame.filename == __file__ and frame.name in SAFE_FRAMES]
+    if own:
+        return own[-1].name + ":" + str(own[-1].lineno)
+    return "external"
+
+
+def report_error(exc, stage=None):
+    kind = SAFE_EXCEPTIONS.get(type(exc), "other")
+    value = str(exc) if type(exc) is RuntimeError else ""
+    # Only codes appearing as fixed literals in this reviewed script are allowed.
+    # No arbitrary exception string (even if it happens to be lowercase).
+    safe = value if value in ERROR_CODES else "unexpected_exception"
+    if stage is not None:
+        if stage not in AUDIT_STAGES:
+            raise RuntimeError("invalid_audit_stage")
+        print("booking_read_audit=" + stage + ":failed:" + safe + ":" + kind
+              + ":" + error_location(exc), flush=True)
+    else:
+        print("booking_read_error=" + safe, flush=True)
+        print("booking_read_exception=" + kind + ":" + error_location(exc), flush=True)
+
+
+def audit(target="read"):
+    # Independent read-only checks: a failed stage must not hide information
+    # from unrelated stages. No temporary overrides, config writes or restarts.
+    if target not in TRANSPORT:
+        raise RuntimeError("invalid_target")
+    failed, skipped, drift = [], [], []
+    def attempt(stage, fn):
+        try:
+            result = fn()
+        except Exception as exc:
+            failed.append(stage)
+            report_error(exc, stage)
+            return None
+        print("booking_read_audit=" + stage + ":ok", flush=True)
+        return result
+
+    def skip(stage):
+        skipped.append(stage)
+        print("booking_read_audit=" + stage + ":skipped:dependency_unavailable", flush=True)
+
+    def difference(item):
+        drift.append(item)
+        print("booking_read_mismatch=" + item, flush=True)
+
+    settings = attempt("saved_config", lambda: load_root_json(CONFIG))
+    if settings is not None:
+        saved = settings.get("booking_mcp_mode")
+        label = "missing" if saved is None else saved if saved in ("disabled", "staged", "read", "prepare", "native") else "invalid"
+        print("booking_read_saved_mode=" + label, flush=True)
+    layout = attempt("compose_set", running_set)
+    document = None
+    if layout is not None:
+        files, cwd, _ = layout
+        document = attempt("compose_resolved", lambda: resolved_compose(files, cwd))
+    else:
+        skip("compose_resolved")
+    facts = {}
+    for service in ("api", "worker", "telegram"):
+        info = attempt(service + "_settings", lambda: runtime_facts("ai-growth-os-" + service + "-1"))
+        if info is not None:
+            facts[service] = info
+            values = info["settings"]
+            print("booking_read_runtime=" + service + ":transport:"
+                  + (values[FLAG] if values[FLAG] in TRANSPORT.values() else "invalid"), flush=True)
+            for key, wanted in STATIC_FLAGS.items():
+                if service != "api" and key == "SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED":
+                    wanted = "false"
+                print("booking_read_runtime=" + service + ":" + key.lower() + ":"
+                      + ("canonical" if values[key] == wanted else "noncanonical"), flush=True)
+            for key in KEYS:
+                print("booking_read_runtime=" + service + ":" + key.lower() + ":"
+                      + ("present" if values[key] else "absent"), flush=True)
+            socket_ok = (socket_mount_ok(info["mounts"], runtime=True) if service == "api"
+                         else not any(m.get("Destination") == SOCKET for m in info["mounts"]))
+            print("booking_read_runtime=" + service + ":socket:"
+                  + ("verified" if socket_ok else "not_verified"), flush=True)
+    if document is not None and facts:
+        differences = attempt("differences", lambda: configuration_differences(document, facts, partial=True))
+        if differences is not None:
+            for item in differences:
+                difference(item)
+    else:
+        skip("differences")
+    mode = attempt("live_mode", lambda: live_mode(facts)) if len(facts) == 3 else None
+    if len(facts) != 3:
+        skip("live_mode")
+    if settings is not None and mode is not None:
+        desired = attempt("saved_mode_reconciliation", lambda: reconciled_config(settings, mode, target))
+        if settings.get("booking_mcp_mode") != mode:
+            difference("saved_mode:runtime_differs")
+        if desired is not None:
+            attempt("installed_generator", lambda: verify_deploy_generator(desired))
+        else:
+            skip("installed_generator")
+    else:
+        skip("saved_mode_reconciliation")
+        skip("installed_generator")
+    if layout is not None:
+        current_hash = attempt("compose_hash", lambda: compose_hash(files, cwd))
+        if current_hash is not None and "api" in facts:
+            actual_hash = facts["api"].get("hash")
+            if not isinstance(actual_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", actual_hash):
+                difference("api:runtime_hash_missing")
+                skip("rollback_reconstruction")
+            elif actual_hash == current_hash:
+                print("booking_read_hash=matches", flush=True)
+            else:
+                print("booking_read_hash=differs", flush=True)
+                difference("api:compose_hash")
+                if document is not None:
+                    attempt("rollback_reconstruction", lambda: rollback_override(document, facts))
+                    # Exact rollback equality needs a temporary override; audit
+                    # intentionally does not create one. Cutover still requires it.
+                    print("booking_read_hash=rollback_reproduction_not_tested", flush=True)
+                else:
+                    skip("rollback_reconstruction")
+        else:
+            skip("rollback_reconstruction")
+    else:
+        skip("compose_hash")
+        skip("rollback_reconstruction")
+    def socket_check():
+        info = Path(SOCKET).lstat()
+        sock = (Path(SOCKET) / "mcp.sock").lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != 0
+                or stat.S_IMODE(info.st_mode) != 0o700
+                or not stat.S_ISSOCK(sock.st_mode) or sock.st_uid != 0
+                or stat.S_IMODE(sock.st_mode) != 0o600):
+            raise RuntimeError("host_socket_not_private")
+    attempt("socket", socket_check)
+    def health_check():
+        with urlopen("http://127.0.0.1:8091/health", timeout=5) as response:
+            if response.status != 200:
+                raise RuntimeError("api_health_failed")
+    attempt("health", health_check)
+    actor = attempt("owner_scope", actor_scope)
+    # This is read-only and uses the configured owner's real scope. Do not
+    # require all worker settings to be valid merely to diagnose the API.
+    if actor is not None and "api" in facts and facts["api"]["settings"].get(FLAG) in TRANSPORT.values():
+        transport = facts["api"]["settings"][FLAG]
+        attempt("read_adapters", lambda: run_probe("audit", transport, *actor,
+                                                   target_transport=TRANSPORT[target]))
+    else:
+        skip("read_adapters")
+    # Successful collection is not proof of rollout readiness. Drift and
+    # missing dependent checks must never look like an all-green audit.
+    status = "blocked" if failed or skipped else "drift_detected" if drift else "completed"
+    print("booking_read_audit_result=" + status + ":failed_stages=" + str(len(failed))
+          + ":skipped_stages=" + str(len(skipped)) + ":drift_items=" + str(len(drift)), flush=True)
+    if failed or skipped:
+        raise RuntimeError("audit_blocked")
+    if drift:
+        raise RuntimeError("audit_drift_detected")
+
+
 def main():
     if os.geteuid() != 0 or len(sys.argv) != 3 or sys.argv[2] not in ("true", "false"):
         raise SystemExit("invalid protected invocation")
@@ -708,12 +958,14 @@ def main():
         raise RuntimeError("cutover_interrupted")
     signal.signal(signal.SIGTERM, terminate)
     try:
-        cutover(sys.argv[1], sys.argv[2] == "true")
+        if sys.argv[1] == "audit":
+            if sys.argv[2] != "false":
+                raise RuntimeError("invalid_audit_stage")
+            audit()
+        else:
+            cutover(sys.argv[1], sys.argv[2] == "true")
     except BaseException as exc:
-        # Only known fixed error identifiers are safe; never leak subprocess exceptions.
-        value = str(exc)
-        safe = value if type(exc) is RuntimeError and re.fullmatch(r"[a-z_]{1,80}", value) else "cutover_failed"
-        print("booking_read_error=" + safe, flush=True)
+        report_error(exc)
         raise SystemExit(1) from None
 
 

@@ -118,3 +118,18 @@ overlay against deploy.json before attempting further deployment. An
 unverified runtime/Compose mismatch or unsupported saved mode is refused rather
 than silently overwritten. A legacy saved-mode mismatch can be repaired only
 after the complete verified preflight/postflight sequence.
+
+
+### Production diagnostic audit
+
+The Booking MCP read-mode workflow now runs a read-only audit on reviewed main
+changes to the cutover script or workflow. The manual target `audit` is also
+available (always `apply=false`). It checks saved configuration, actual Compose
+layout and settings, application settings for each container independently,
+socket permissions, installed deploy generator, Compose hash, owner scope,
+all three read adapters and API health. No temporary overrides, restarts or
+configuration edits occur during audit. It reports known error categories,
+reviewed function names and line numbers rather than exception messages or
+private values. An audit failure does not imply a failed deployment and an
+audit success does not prove exact rollback reproduction; the explicit mode
+cutover still has its own write and rollback gates.
