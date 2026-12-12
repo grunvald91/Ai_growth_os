@@ -249,10 +249,24 @@ def observed_mode(document, facts):
     actual = facts["api"]
     if not actual["running"] or actual["image"] != api["image"]:
         raise RuntimeError("runtime_image_mismatch")
-    if any(env.get(k) != v or actual["env"].get(k) != v for k, v in STATIC_FLAGS.items()):
+    defaults = {FLAG: "rest", "SERVGO_BOOKING_MCP_PREPARE_ENABLED": "false",
+                "SERVGO_BOOKING_NATIVE_TOOLS_ENABLED": "false",
+                "SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED": "false",
+                "SERVGO_BOOKING_MCP_URL": "http://127.0.0.1:8091/mcp"}
+    def effective(values, key):
+        value = values.get(key, defaults[key])
+        # Only known Boolean spellings; never normalize URLs or secrets.
+        if key.endswith("_ENABLED") and isinstance(value, str):
+            value = value.lower()
+            if value in ("1", "yes", "on", "true"):
+                return "true"
+            if value in ("0", "no", "off", "false"):
+                return "false"
+        return value
+    if any(effective(env, k) != v or effective(actual["env"], k) != v for k, v in STATIC_FLAGS.items()):
         raise RuntimeError("runtime_static_mode_mismatch")
-    transport = env.get(FLAG)
-    if transport not in TRANSPORT.values() or actual["env"].get(FLAG) != transport:
+    transport = effective(env, FLAG)
+    if transport not in TRANSPORT.values() or effective(actual["env"], FLAG) != transport:
         raise RuntimeError("runtime_transport_mismatch")
     if (any(not isinstance(env.get(k), str) or not re.fullmatch(r"[0-9a-f]{64}", env[k])
             or actual["env"].get(k) != env[k] for k in KEYS)
@@ -269,7 +283,9 @@ def observed_mode(document, facts):
         # effective defaults and ensure no MCP credential or socket escaped.
         safe = {FLAG: "rest", **{k: "false" for k in STATIC_FLAGS if k != "SERVGO_BOOKING_MCP_URL"},
                 **{k: "" for k in KEYS}}
-        if (any(expected.get(k, v) != v or other["env"].get(k, v) != v for k, v in safe.items())
+        if (any((expected.get(k, v) != v or other["env"].get(k, v) != v) if k in KEYS
+                       else (effective(expected, k) != v or effective(other["env"], k) != v)
+                       for k, v in safe.items())
                 or any(m.get("target") == "/run/servgo-booking-mcp" for m in services[name].get("volumes", []))
                 or any(m.get("Destination") == "/run/servgo-booking-mcp" for m in other["mounts"])):
             raise RuntimeError("non_api_mode_mismatch")
