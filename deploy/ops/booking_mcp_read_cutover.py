@@ -117,23 +117,36 @@ def probe():
 
     # Preflight candidate transport on the currently running image without
     # changing any configuration. Postflight uses actual runtime settings.
-    if phase == 'pre':
+    if phase in ('pre', 'audit'):
         if target not in ('mcp', 'rest'):
             return 'runtime_mode_mismatch'
         cfg = cfg.model_copy(update={'servgo_booking_read_transport': target})
-    code, options = booking_options._fetch(cfg, uid, bid, {})
-    if code != 200 or options is None or options.business_id != bid:
-        return 'options_read_failed'
-    code, contacts = booking_contacts._fetch(cfg, uid, bid, {'q': 'servgo-smoke-no-match-7fbe', 'page': 1})
-    if code != 200 or contacts is None or contacts.business_id != bid or contacts.page != 1:
-        return 'contacts_read_failed'
-    day = datetime.now(ZoneInfo('Europe/Moscow')).date().isoformat()
-    code, data = booking_move._get(cfg, (uid, bid), {'day': day})
-    if code != 200:
-        return 'visits_read_failed'
-    page = booking_move.VisitPage.model_validate(data)
-    if page.business_id != bid or any(visit.day != day for visit in page.bookings):
-        return 'visits_scope_mismatch'
+    errors = []
+    try:
+        code, options = booking_options._fetch(cfg, uid, bid, {})
+        if code != 200 or options is None or options.business_id != bid:
+            errors.append('options_read_failed')
+    except Exception:
+        errors.append('options_read_failed')
+    try:
+        code, contacts = booking_contacts._fetch(cfg, uid, bid, {'q': 'servgo-smoke-no-match-7fbe', 'page': 1})
+        if code != 200 or contacts is None or contacts.business_id != bid or contacts.page != 1:
+            errors.append('contacts_read_failed')
+    except Exception:
+        errors.append('contacts_read_failed')
+    try:
+        day = datetime.now(ZoneInfo('Europe/Moscow')).date().isoformat()
+        code, data = booking_move._get(cfg, (uid, bid), {'day': day})
+        if code != 200:
+            errors.append('visits_read_failed')
+        else:
+            page = booking_move.VisitPage.model_validate(data)
+            if page.business_id != bid or any(visit.day != day for visit in page.bookings):
+                errors.append('visits_scope_mismatch')
+    except Exception:
+        errors.append('visits_read_failed')
+    if errors:
+        return 'failed:' + ','.join(errors)
     return 'ok:' + str(bid)
 
 try:
@@ -189,6 +202,14 @@ def run_probe(phase, expected, actor, explicit, selected=0, *, target_transport=
     value = output[len(prefix):]
     if value in ERRORS:
         raise RuntimeError(value)
+    if value.startswith("failed:"):
+        codes = value.removeprefix("failed:").split(",")
+        allowed = {"options_read_failed", "contacts_read_failed", "visits_read_failed", "visits_scope_mismatch"}
+        if not codes or len(codes) > 3 or len(set(codes)) != len(codes) or not set(codes) <= allowed:
+            raise RuntimeError("unexpected_probe_output")
+        for code in codes:
+            print("booking_read_adapter=" + code, flush=True)
+        raise RuntimeError("read_adapters_failed")
     if not re.fullmatch(r"ok:[1-9][0-9]{0,17}", value):
         raise RuntimeError("unexpected_probe_output")
     business = int(value[3:])
@@ -202,7 +223,10 @@ def load_root_json(path):
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
         raise RuntimeError("unsafe_deployment_file")
-    return json.loads(path.read_text())
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict):
+        raise RuntimeError("invalid_deployment_document")
+    return data
 
 
 def running_set():
@@ -727,7 +751,7 @@ def cutover(target, apply=False):
 # Audit uses only reviewed fixed stage/function names, exception categories and
 # source line numbers. It never prints exception messages, paths, local vars,
 # Compose JSON, tenant identities, hashes or subprocess output.
-ERROR_CODES = ERRORS | frozenset(["api_health_failed","audit_blocked","booking_api_not_running","candidate_keys_do_not_match_verified_runtime","canonical_candidate_mode_mismatch","compose_candidate_changes_unrelated_settings","compose_failed","compose_hash_unavailable","compose_resolution_failed","configured_owner_scope_invalid","cutover_interrupted","deployment_changed_during_postflight","deployment_changed_during_preflight","duplicate_runtime_setting","duplicate_scope_setting","installed_deploy_helper_not_mode_aware","invalid_audit_stage","invalid_overlay_settings","invalid_target","legacy_overlay_flag_conflict","legacy_secret_in_overlay","non_api_mode_mismatch","probe_scope_changed","production_command_failed","rollback_configuration_not_reproducible","rollback_failed","rollback_flag_invalid","rollback_key_invalid","rollback_runtime_value_missing","rollback_set_mismatch","rollback_transport_invalid","runtime_compose_hash_missing","runtime_compose_mismatch","runtime_key_mismatch","runtime_mode_not_safe","runtime_settings_schema_mismatch","runtime_socket_mismatch","runtime_transport_mismatch","unexpected_active_compose_set","unexpected_compose_project","unexpected_probe_output","unexpected_running_overlay","unexpected_runtime_inspection","unexpected_runtime_settings","unexpected_runtime_settings_output","unsafe_compose_file","unsafe_deployment_file","unsafe_installed_deploy_helper","unsafe_release_directory","unsupported_saved_mode"])
+ERROR_CODES = ERRORS | frozenset(["api_health_failed","audit_blocked","booking_api_not_running","candidate_keys_do_not_match_verified_runtime","canonical_candidate_mode_mismatch","compose_candidate_changes_unrelated_settings","compose_failed","compose_hash_unavailable","compose_resolution_failed","configured_owner_scope_invalid","cutover_interrupted","deployment_changed_during_postflight","deployment_changed_during_preflight","duplicate_runtime_setting","duplicate_scope_setting","host_socket_not_private","installed_deploy_helper_not_mode_aware","invalid_audit_stage","invalid_deployment_document","invalid_overlay_settings","invalid_target","legacy_overlay_flag_conflict","legacy_secret_in_overlay","non_api_mode_mismatch","probe_scope_changed","production_command_failed","read_adapters_failed","rollback_configuration_not_reproducible","rollback_failed","rollback_flag_invalid","rollback_key_invalid","rollback_runtime_value_missing","rollback_set_mismatch","rollback_transport_invalid","runtime_compose_hash_missing","runtime_compose_mismatch","runtime_key_mismatch","runtime_mode_not_safe","runtime_settings_schema_mismatch","runtime_socket_mismatch","runtime_transport_mismatch","unexpected_active_compose_set","unexpected_compose_project","unexpected_probe_output","unexpected_running_overlay","unexpected_runtime_inspection","unexpected_runtime_settings","unexpected_runtime_settings_output","unsafe_compose_file","unsafe_deployment_file","unsafe_installed_deploy_helper","unsafe_release_directory","unsupported_saved_mode"])
 SAFE_EXCEPTIONS = {
     RuntimeError: "runtime", KeyError: "missing_field", TypeError: "wrong_type",
     AttributeError: "missing_attribute", ValueError: "invalid_value",
@@ -840,13 +864,27 @@ def audit(target="read"):
                 # Exact rollback equality needs a temporary override; audit
                 # intentionally does not create one. Cutover still requires it.
                 print("booking_read_hash=rollback_reproduction_not_tested", flush=True)
+    def socket_check():
+        info = Path(SOCKET).lstat()
+        sock = (Path(SOCKET) / "mcp.sock").lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != 0
+                or stat.S_IMODE(info.st_mode) != 0o700
+                or not stat.S_ISSOCK(sock.st_mode) or sock.st_uid != 0
+                or stat.S_IMODE(sock.st_mode) != 0o600):
+            raise RuntimeError("host_socket_not_private")
+    attempt("socket", socket_check)
+    def health_check():
+        with urlopen("http://127.0.0.1:8091/health", timeout=5) as response:
+            if response.status != 200:
+                raise RuntimeError("api_health_failed")
+    attempt("health", health_check)
     actor = attempt("owner_scope", actor_scope)
     # This is read-only and uses the configured owner's real scope. Do not
     # require all worker settings to be valid merely to diagnose the API.
     if actor is not None and "api" in facts:
         transport = facts["api"]["settings"].get(FLAG)
         if transport in TRANSPORT.values():
-            attempt("read_adapters", lambda: run_probe("pre", transport, *actor,
+            attempt("read_adapters", lambda: run_probe("audit", transport, *actor,
                                                        target_transport=TRANSPORT[target]))
     print("booking_read_audit_result=" + ("blocked" if failed else "completed")
           + ":failed_stages=" + str(len(failed)), flush=True)
