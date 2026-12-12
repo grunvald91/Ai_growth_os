@@ -131,3 +131,50 @@ async def test_native_dispatcher_read_uses_mcp_without_json_fallback(db,monkeypa
     before=read.await_count
     await service.handle_message(db,ctx,Legacy(),text="Покажи услуги ещё раз",client_key="native-no-fallback")
     assert read.await_count==before
+
+
+@pytest.mark.asyncio
+async def test_partial_native_draft_from_recognized_voice_and_customer_edit(db, monkeypatch):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    ctx, _ = await context(db, monkeypatch)
+    monkeypatch.setattr(service, "record_llm_cost", lambda *a, **k: None)
+    day = (datetime.now(ZoneInfo("Europe/Moscow")).date() + timedelta(days=1)).isoformat()
+    catalogue = {"business_id":17,"today":day,"timezone":"Europe/Moscow",
+        "day":None,"service_id":None,"services":[{"id":11,"name":"Замена масла","duration_minutes":30}],
+        "resources":[{"id":22,"name":"Илья"}],"slots":[],"prepayment_enabled":False,"business_type":"auto"}
+    live = {**catalogue,"day":day,"service_id":11,"slots":[{"resource_id":22,"times":["09:15","09:30"]}]}
+    contact = {"business_id":17,"page":1,"has_more":False,"contacts":[
+        {"key":"m:3","name":"Александр","phone_hint":"•••• 0001","has_phone":True,"stage":"new"}]}
+    read=AsyncMock(side_effect=[(200,catalogue),(200,live),(200,contact),(200,catalogue),(200,live)])
+    monkeypatch.setattr(transport,"read_tool",read)
+    class Model:
+        async def generate(self,request,**kwargs):
+            assert request.tools and request.response_schema is None
+            if "pending_draft" in request.messages[-1].content and request.messages[-1].content.endswith("Александр"):
+                return reply("edit_booking_draft",{"client_name":"Александр"})
+            assert "Не вызывай два инструмента" in request.system_prompt
+            return reply("prepare_admin_booking_draft",{"service_query":"Замена масла","resource_query":"Илья","day":day,"time":"9:15"})
+    result=await service.handle_message(db,ctx,Model(),text="Запиши на завтрак Илье, на замену масла, на 9:15.",client_key="native-partial",mode="voice")
+    answer=result["messages"][-1]
+    draft=next(b for b in answer["blocks"] if b["type"]=="admin_booking_draft")
+    assert draft["missing"]==["contact_key"]
+    assert draft["params"]=={"service_query":"Замена масла","resource_query":"Илья","day":day,"time":"09:15","service_id":"11","resource_id":"22"}
+    assert draft["availability"]=="available"
+    assert "Кого записать?" in answer["text"]
+    assert not any(b["type"]=="confirm" for b in answer["blocks"])
+    assert read.await_count==2
+    result=await service.handle_message(db,ctx,Model(),text="Александр",client_key="native-client-edit",mode="voice")
+    edited=next(b for b in result["messages"][-1]["blocks"] if b["type"]=="admin_booking_draft")
+    assert edited["params"]=={**draft["params"],"client_name":"Александр"}
+    assert edited["missing"]==["contact_key"] and edited["contacts"][0]["key"]=="m:3"
+    assert read.await_count==5
+    assert not any(b["type"]=="confirm" for b in result["messages"][-1]["blocks"])
+
+
+def test_native_draft_time_normalization_does_not_weaken_other_validation():
+    assert native.native_decision(reply("prepare_admin_booking_draft",{"time":"9:15"}),{}).params=={"time":"09:15"}
+    assert native.native_decision(reply("edit_booking_draft",{"time":"9:15"}),{"pending_draft":{"service_query":"Замена масла","time":"10:00"}}).params=={"service_query":"Замена масла","time":"09:15"}
+    for invalid in ("9:99","25:15","9:5","завтра"):
+        with pytest.raises(ValueError):
+            native.native_decision(reply("prepare_admin_booking_draft",{"time":invalid}),{})
