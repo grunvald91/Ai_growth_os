@@ -5,15 +5,21 @@ on:
       - 'deploy/ops/booking_mcp_read_cutover.py'
       - 'tests/test_booking_mcp_read_cutover.py'
       - '.github/workflows/booking-mcp-read-mode.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'deploy/ops/booking_mcp_read_cutover.py'
+      - '.github/workflows/booking-mcp-read-mode.yml'
   workflow_dispatch:
     inputs:
       target:
-        description: 'read = enable MCP reads; staged = return to REST reads'
+        description: 'audit = no-write diagnostics; read = MCP reads; staged = REST reads'
         type: choice
         options:
           - read
           - staged
-        default: read
+          - audit
+        default: audit
       apply:
         description: 'Apply the mode change (false = preflight only)'
         type: boolean
@@ -39,7 +45,7 @@ jobs:
       - run: python -m py_compile deploy/ops/booking_mcp_read_cutover.py
   cutover:
     needs: contract
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    if: (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && github.actor == github.repository_owner
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: production
@@ -55,12 +61,13 @@ jobs:
           HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
           HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
           SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
-          TARGET: ${{ inputs.target }}
-          APPLY: ${{ inputs.apply && 'true' || 'false' }}
+          TARGET: ${{ github.event_name == 'push' && 'audit' || inputs.target }}
+          APPLY: ${{ github.event_name == 'workflow_dispatch' && inputs.target != 'audit' && inputs.apply && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          case "$TARGET" in read|staged) ;; *) exit 1 ;; esac
+          case "$TARGET" in read|staged|audit) ;; *) exit 1 ;; esac
           case "$APPLY" in true|false) ;; *) exit 1 ;; esac
+          if [ "$TARGET" = audit ]; then [ "$APPLY" = false ] || exit 1; fi
           [ -n "$SSHPASS" ] || { echo "::error::Existing root deploy credential required"; exit 1; }
           sudo apt-get install -y -qq sshpass >/dev/null
           install -m 700 -d ~/.ssh
