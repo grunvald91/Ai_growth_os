@@ -724,6 +724,136 @@ def cutover(target, apply=False):
     print("booking_read_mode=" + target + "_verified", flush=True)
 
 
+# Audit uses only reviewed fixed stage/function names, exception categories and
+# source line numbers. It never prints exception messages, paths, local vars,
+# Compose JSON, tenant identities, hashes or subprocess output.
+ERROR_CODES = ERRORS | frozenset(["api_health_failed","audit_blocked","booking_api_not_running","candidate_keys_do_not_match_verified_runtime","canonical_candidate_mode_mismatch","compose_candidate_changes_unrelated_settings","compose_failed","compose_hash_unavailable","compose_resolution_failed","configured_owner_scope_invalid","cutover_interrupted","deployment_changed_during_postflight","deployment_changed_during_preflight","duplicate_runtime_setting","duplicate_scope_setting","installed_deploy_helper_not_mode_aware","invalid_audit_stage","invalid_overlay_settings","invalid_target","legacy_overlay_flag_conflict","legacy_secret_in_overlay","non_api_mode_mismatch","probe_scope_changed","production_command_failed","rollback_configuration_not_reproducible","rollback_failed","rollback_flag_invalid","rollback_key_invalid","rollback_runtime_value_missing","rollback_set_mismatch","rollback_transport_invalid","runtime_compose_hash_missing","runtime_compose_mismatch","runtime_key_mismatch","runtime_mode_not_safe","runtime_settings_schema_mismatch","runtime_socket_mismatch","runtime_transport_mismatch","unexpected_active_compose_set","unexpected_compose_project","unexpected_probe_output","unexpected_running_overlay","unexpected_runtime_inspection","unexpected_runtime_settings","unexpected_runtime_settings_output","unsafe_compose_file","unsafe_deployment_file","unsafe_installed_deploy_helper","unsafe_release_directory","unsupported_saved_mode"])
+SAFE_EXCEPTIONS = {
+    RuntimeError: "runtime", KeyError: "missing_field", TypeError: "wrong_type",
+    AttributeError: "missing_attribute", ValueError: "invalid_value",
+    json.JSONDecodeError: "invalid_json", FileNotFoundError: "missing_file",
+    PermissionError: "permission", OSError: "os_error",
+    subprocess.TimeoutExpired: "timeout", IndexError: "invalid_index",
+    ImportError: "import_error", ModuleNotFoundError: "missing_module",
+    SystemExit: "system_exit", KeyboardInterrupt: "interrupted",
+}
+SAFE_FRAMES = frozenset({
+    "main", "cutover", "audit", "attempt", "load_root_json", "running_set",
+    "resolved_compose", "runtime_facts", "configuration_differences", "live_mode",
+    "observed_mode", "compose_hash", "rollback_override", "reconciled_config",
+    "verify_deploy_generator", "verify_minimal_diff", "actor_scope", "run_probe",
+    "capture", "all_facts", "compose", "healthy", "atomic_config", "write_override",
+})
+AUDIT_STAGES = frozenset({
+    "saved_config", "compose_set", "compose_resolved", "api_settings", "worker_settings",
+    "telegram_settings", "differences", "live_mode", "saved_mode_reconciliation",
+    "installed_generator", "owner_scope", "read_adapters", "compose_hash",
+    "rollback_reconstruction", "socket", "health",
+})
+
+
+def error_location(exc):
+    frames = traceback.extract_tb(exc.__traceback__)
+    # This script is streamed via stdin in production. In tests it is a file.
+    own = [frame for frame in frames
+           if frame.filename == __file__ and frame.name in SAFE_FRAMES]
+    if own:
+        return own[-1].name + ":" + str(own[-1].lineno)
+    return "external"
+
+
+def report_error(exc, stage=None):
+    kind = SAFE_EXCEPTIONS.get(type(exc), "other")
+    value = str(exc) if type(exc) is RuntimeError else ""
+    # Only codes appearing as fixed literals in this reviewed script are allowed.
+    # No arbitrary exception string (even if it happens to be lowercase).
+    safe = value if value in ERROR_CODES else "unexpected_exception"
+    if stage is not None:
+        if stage not in AUDIT_STAGES:
+            raise RuntimeError("invalid_audit_stage")
+        print("booking_read_audit=" + stage + ":failed:" + safe + ":" + kind
+              + ":" + error_location(exc), flush=True)
+    else:
+        print("booking_read_error=" + safe, flush=True)
+        print("booking_read_exception=" + kind + ":" + error_location(exc), flush=True)
+
+
+def audit(target="read"):
+    # Independent read-only checks: a failed stage must not hide information
+    # from unrelated stages. No temporary overrides, config writes or restarts.
+    results = {}
+    failed = []
+    def attempt(stage, fn):
+        try:
+            result = fn()
+        except Exception as exc:
+            failed.append(stage)
+            report_error(exc, stage)
+            return None
+        print("booking_read_audit=" + stage + ":ok", flush=True)
+        results[stage] = result
+        return result
+
+    settings = attempt("saved_config", lambda: load_root_json(CONFIG))
+    if settings is not None:
+        saved = settings.get("booking_mcp_mode")
+        label = "missing" if saved is None else saved if saved in ("disabled", "staged", "read", "prepare", "native") else "invalid"
+        print("booking_read_saved_mode=" + label, flush=True)
+    layout = attempt("compose_set", running_set)
+    document = None
+    if layout is not None:
+        files, cwd, _ = layout
+        document = attempt("compose_resolved", lambda: resolved_compose(files, cwd))
+    facts = {}
+    for service in ("api", "worker", "telegram"):
+        info = attempt(service + "_settings", lambda: runtime_facts("ai-growth-os-" + service + "-1"))
+        if info is not None:
+            facts[service] = info
+            values = info["settings"]
+            print("booking_read_runtime=" + service + ":transport:"
+                  + (values[FLAG] if values[FLAG] in TRANSPORT.values() else "invalid"), flush=True)
+            for key, wanted in STATIC_FLAGS.items():
+                print("booking_read_runtime=" + service + ":" + key.lower() + ":"
+                      + ("canonical" if values[key] == wanted else "noncanonical"), flush=True)
+            for key in KEYS:
+                print("booking_read_runtime=" + service + ":" + key.lower() + ":"
+                      + ("present" if values[key] else "absent"), flush=True)
+            print("booking_read_runtime=" + service + ":socket:"
+                  + ("verified" if socket_mount_ok(info["mounts"], runtime=True) else "not_verified"), flush=True)
+    if document is not None and len(facts) == 3:
+        differences = attempt("differences", lambda: configuration_differences(document, facts))
+        if differences is not None:
+            for item in differences:
+                print("booking_read_mismatch=" + item, flush=True)
+    mode = attempt("live_mode", lambda: live_mode(facts)) if len(facts) == 3 else None
+    if settings is not None and mode is not None:
+        desired = attempt("saved_mode_reconciliation", lambda: reconciled_config(settings, mode, target))
+        if desired is not None:
+            attempt("installed_generator", lambda: verify_deploy_generator(desired))
+    if layout is not None and "api" in facts:
+        actual_hash = facts["api"].get("hash")
+        current_hash = attempt("compose_hash", lambda: compose_hash(files, cwd))
+        if current_hash is not None:
+            print("booking_read_hash=" + ("matches" if actual_hash == current_hash else "differs"), flush=True)
+            if actual_hash != current_hash and document is not None:
+                attempt("rollback_reconstruction", lambda: rollback_override(document, facts))
+                # Exact rollback equality needs a temporary override; audit
+                # intentionally does not create one. Cutover still requires it.
+                print("booking_read_hash=rollback_reproduction_not_tested", flush=True)
+    actor = attempt("owner_scope", actor_scope)
+    # This is read-only and uses the configured owner's real scope. Do not
+    # require all worker settings to be valid merely to diagnose the API.
+    if actor is not None and "api" in facts:
+        transport = facts["api"]["settings"].get(FLAG)
+        if transport in TRANSPORT.values():
+            attempt("read_adapters", lambda: run_probe("pre", transport, *actor,
+                                                       target_transport=TRANSPORT[target]))
+    print("booking_read_audit_result=" + ("blocked" if failed else "completed")
+          + ":failed_stages=" + str(len(failed)), flush=True)
+    if failed:
+        raise RuntimeError("audit_blocked")
+
+
 def main():
     if os.geteuid() != 0 or len(sys.argv) != 3 or sys.argv[2] not in ("true", "false"):
         raise SystemExit("invalid protected invocation")
@@ -731,12 +861,14 @@ def main():
         raise RuntimeError("cutover_interrupted")
     signal.signal(signal.SIGTERM, terminate)
     try:
-        cutover(sys.argv[1], sys.argv[2] == "true")
+        if sys.argv[1] == "audit":
+            if sys.argv[2] != "false":
+                raise RuntimeError("invalid_audit_stage")
+            audit()
+        else:
+            cutover(sys.argv[1], sys.argv[2] == "true")
     except BaseException as exc:
-        # Only known fixed error identifiers are safe; never leak subprocess exceptions.
-        value = str(exc)
-        safe = value if type(exc) is RuntimeError and re.fullmatch(r"[a-z_]{1,80}", value) else "cutover_failed"
-        print("booking_read_error=" + safe, flush=True)
+        report_error(exc)
         raise SystemExit(1) from None
 
 
