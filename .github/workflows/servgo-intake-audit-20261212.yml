@@ -1,0 +1,163 @@
+name: ServGo intake audit (read only)
+on:
+  push:
+    branches: [ops/servgo-lead-audit-20261212]
+    paths: ['.github/workflows/servgo-intake-audit-20261212.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+      HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+      HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+    steps:
+      - name: Read recent intake summaries (encrypted output only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS" || { echo 'Production SSH credential unavailable'; exit 1; }
+          umask 077
+          dir="$(mktemp -d)"
+          trap 'rm -rf "$dir"' EXIT
+          sudo apt-get install -y -qq sshpass >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST" > "$dir/scanned" 2>/dev/null
+          while IFS= read -r line; do
+            printf '%s\n' "$line" > "$dir/one"
+            if ssh-keygen -lf "$dir/one" 2>/dev/null | grep -q "SHA256:$HOST_FP "; then printf '%s\n' "$line" >> "$dir/known"; fi
+          done < "$dir/scanned"
+          test -s "$dir/known" || { echo 'Server host identity did not match'; exit 1; }
+          cat > "$dir/cert.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEITCCAomgAwIBAgIUExk4SkmiB9S5mYyg5j8/6iGGr9MwDQYJKoZIhvcNAQEL
+          BQAwIDEeMBwGA1UEAwwVU2VydkdvLXJlYWRvbmx5LWF1ZGl0MB4XDTI2MTIxMjA4
+          MzYzM1oXDTI2MTIxNDA4MzYzM1owIDEeMBwGA1UEAwwVU2VydkdvLXJlYWRvbmx5
+          LWF1ZGl0MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAsKYmVu8IBWEY
+          SmXEhcGDKfqg0HTK2jKEkeyttBG2L1QsDnhcD7mxEioJhdw2XIerzjJH/ObglbPL
+          L/57aubqMDhmL4To11Ejx0MZRBjiC8HllyAwij/jdo1lXJhGaF9dD/qvwaHQNsQ7
+          in75gqbQQ/0lmlth2fivG2uibaegdmFQV59boU1IhNi6MfNGbV9UYexyE4005fnA
+          XK6U8n4GFhdD4/IJQwiW6FLWqafog6Rj9yc6x5cDfqruMiXMz+HZ4R/IGk/my82w
+          DazEuBpbFOgi8zJpH51hRQzdqzmjuxIAA5JoAvmPBdwcHFimqf6H+VjC8+8Dokno
+          BCoio8WvaH+k8IskzI1HHSlqfHX+GwnzuY7wYs0RouMVWU3N9DtjoBcfV3pL+8rY
+          vQn6YfbNqzO45Wf0I0jH1jlZ6E7wCp2iWlHajAo8Te73PjD2Sb5HziPRGbImnw1M
+          QIjFGD4zcbwabtHlXHyuFPkafTiSOilhLM13Okul2oEw4LBucTgNAgMBAAGjUzBR
+          MB0GA1UdDgQWBBQlK1PYJUUnQYFQZ8KNpokXqYMk4jAfBgNVHSMEGDAWgBQlK1PY
+          JUUnQYFQZ8KNpokXqYMk4jAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUA
+          A4IBgQAVcJk6vLEv9crO6ei4qNX8s7LaT0bwsZKW14cBXfRuA31HZGsx+QA1Zq25
+          HyZi+rfSY1I4siRCDgs1JCD74wgPJ7xLz8gD6fZtuTrnO0khrJRRLdFVrpzlzObz
+          wY31Q8Ic/ScRu3djuxuX9HZeTxMkWXxfi2ibP1XqNVRX3rlkKIGDamw24IoA4eV0
+          0byDO9r1kfJyAIyTJGTybVhMWFQs0S0CUz4CIiFL6pdSIpK5XwqvCRTL6hhL7SYk
+          0A9LaZbK0bLRCfGO7hdfOxLZ97FJylueFDHpbmkCbWGT2lRuG6DqB3HjTqAPv8Lb
+          tUAyQZMv9dq7ucfbMncnXkxBMky084JLKwZBep6JcnU/BCK9fVElfggoNaGjC815
+          zGmEWAqh86GCZIKRsbp86TSenMEbAZsjS4gKtGtMQcmverVu+m6fBRyx1hGIzGpc
+          r2ktCjnZH8u/FmhKRfZzuWoGOHKPYHetFCmCtiaEOUw4T0Bv/MVr2kpgvk9WdO/q
+          k+YmWcY=
+          -----END CERTIFICATE-----
+          CERT
+          set +e
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known" -o ConnectTimeout=15 "root@$HOST" 'python3 -B -' > "$dir/result" 2>/dev/null <<'PY'
+          import asyncio, json, os, re, sys, subprocess
+          from pathlib import Path
+          BOOT = r"""
+          import asyncio, json, os, re
+          from collections import defaultdict
+          from datetime import datetime, timezone, timedelta
+          from sqlalchemy import text
+          from database.database import engine
+          
+          def shape(value):
+              v=str(value or '').strip()
+              if not v: return 'absent'
+              if re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', v):
+                  return 'example-email' if re.search(r'@(?:example\.(?:com|org|net|invalid|test)|test\.(?:invalid|local))$',v,re.I) else 'email-format'
+              if re.fullmatch(r'@[a-zA-Z0-9_]{5,32}',v): return 'telegram-format'
+              if re.fullmatch(r'[+\d ().-]+',v):
+                  digits=re.sub(r'\D','',v)
+                  if 10 <= len(digits) <= 15 and len(set(digits))>2 and not re.search(r'1234567890|00000000',digits): return 'phone-format'
+                  return 'invalid-phone'
+              return 'invalid-text'
+          
+          groups=defaultdict(list)
+          out={'tables':{},'recipient':{}}
+          for k in ('LANDING_REQUEST_EMAIL','ONBOARDING_NOTIFY_EMAIL'):
+              v=os.getenv(k,'').strip().lower()
+              out['recipient'][k] = 'unset' if not v else ('business-inbox' if v=='grunvaldlab@gmail.com' else ('personal-inbox' if v=='artur_grunvald@mail.ru' else 'other'))
+          def markers(*parts):
+              s=' '.join(str(x or '') for x in parts).lower()
+              return sorted(set(re.findall(r'\b(?:smoke|e2e|probe|qa|test|testing|тест|проверка|демо|demo)\b',s)))
+          def item(kind,row, name, contacts, note, src, conf, tm):
+              d=dict(id=row['id'],timestamp=str(row[tm]),contacts={k:shape(v) for k,v in contacts.items()},test_markers=markers(name,note,src),status=conf)
+              d['comment_present']=bool(note)
+              d['source_present']=bool(src)
+              sig=tuple(str(v or '').lower().strip() for v in [name,*contacts.values(),note])
+              groups[sig].append(d)
+              return d
+          
+          async def main():
+              cutoff=datetime.now(timezone.utc)-timedelta(days=2)
+              async with engine.connect() as conn:
+                  async with conn.begin():
+                      await conn.execute(text('SET TRANSACTION READ ONLY'))
+                      await conn.execute(text("SET LOCAL statement_timeout = '8000ms'"))
+                      for table,field,naive,columns in (
+                         ('marketing_leads','created_at',True,'id,created_at,name,phone,email,comment,utm_source,landing_path,attribution_confidence,status'),
+                         ('servgo_onboarding_applications','submitted_at',False,'id,submitted_at,business_name,payload,email_state,emailed_at')):
+                          exists=(await conn.execute(text('SELECT to_regclass(:name)'),{'name':table})).scalar()
+                          if not exists:
+                              out['tables'][table]={'exists':False}; continue
+                          bound=cutoff.replace(tzinfo=None) if naive else cutoff
+                          count=(await conn.execute(text(f'SELECT count(*) FROM {table} WHERE {field} >= :cutoff'),{'cutoff':bound})).scalar()
+                          res=(await conn.execute(text(f'SELECT {columns} FROM {table} WHERE {field} >= :cutoff ORDER BY {field} DESC LIMIT 35'),{'cutoff':bound})).mappings()
+                          rows=[]
+                          for row in res:
+                              if naive:
+                                  d=item(table,row,row['name'],{'phone':row['phone'],'email':row['email']},row['comment'],row['utm_source'],row['status'],field)
+                                  d['attribution']=row['attribution_confidence'] if row['attribution_confidence'] in ('high','medium','low','verified','unverified') else 'other'
+                                  d['form']='seo-blog' if row['utm_source']=='servgo_blog' else 'short-landing'
+                                  if row['id'] is not None: d['has_landing_path']=bool(row['landing_path'])
+                              else:
+                                  f=(row['payload'] or {}).get('fields',{})
+                                  d=item(table,row,row['business_name'],{'setup':f.get('Контакт для настройки'),'email':f.get('Email для связи'),'business_phone':f.get('Телефон для клиентов')},None,None,row['email_state'],field)
+                                  d['id']=str(row['id'])[:8]
+                                  d['email_time']=str(row['emailed_at']) if row['emailed_at'] else None
+                                  d['phone_missing_in_email']=bool(f.get('Телефон для клиентов') and not (f.get('Контакт для настройки') or f.get('Email для связи')))
+                              rows.append(d)
+                          out['tables'][table]={'exists':True,'count_48h':count,'rows':rows}
+              for group in groups.values():
+                  for d in group: d['same_payload_count']=len(group)
+              print(json.dumps(out,ensure_ascii=True))
+          try:
+              asyncio.run(main())
+          except Exception as exc:
+              print('{"failure":"'+type(exc).__name__+'"}')
+              raise SystemExit(4)
+          """
+          pid=subprocess.check_output(['systemctl','show','-p','MainPID','--value','booking-web-api.service'],text=True).strip()
+          if not pid.isdigit() or int(pid)<=1: sys.exit(2)
+          proc=Path('/proc')/pid
+          env={}
+          for entry in (proc/'environ').read_bytes().split(b'\0'):
+              if b'=' in entry:
+                  k,v=entry.split(b'=',1)
+                  env[os.fsdecode(k)]=os.fsdecode(v)
+          cwd=(proc/'cwd').resolve()
+          cmd=[os.fsdecode(p) for p in (proc/'cmdline').read_bytes().split(b'\0') if p]
+          exe=next((str(Path(p)) for p in cmd[:3] if p.startswith('/') and Path(p).name.startswith('python') and Path(p).is_file()),None)
+          if not exe:
+              for root in (Path(env['VIRTUAL_ENV']) if env.get('VIRTUAL_ENV') else cwd/'.venv',cwd/'venv',cwd/'.venv'):
+                  p=root/'bin/python'
+                  if p.is_file(): exe=str(p); break
+          if not exe: exe=str(proc/'exe')
+          os.chdir(cwd)
+          os.execve(exe,[exe,'-B','-c',BOOT],env)
+          PY
+          result=$?
+          set -e
+          if [ -s "$dir/result" ]; then
+            printf 'SERVGO_AUDIT_CMS='
+            openssl cms -encrypt -binary -aes-256-cbc -in "$dir/result" -outform DER "$dir/cert.pem" | base64 -w 0
+            printf '\n'
+          fi
+          exit "$result"
