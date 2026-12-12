@@ -1,0 +1,213 @@
+name: Booking native tool calling live probe (diagnostic only)
+
+# Only a same-repository PR or an owner manual run may use the read-only SSH probe.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/booking-native-live-p6.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: booking-native-live-p6
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: >-
+      ${{ github.repository == 'grunvald91/Ai_growth_os' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository) ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.actor == github.repository_owner)) }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - name: One bounded synthetic ClaudeHub tool call using active dispatcher configuration
+        env:
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+          # Same pinned fingerprint as deploy-growth.yml.
+          HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${SSHPASS:-}" ]; then
+            echo "::error::BOOKING_NATIVE_PROBE_FAILED reason=read_only_ssh_credentials_unavailable"
+            exit 1
+          fi
+          if ! command -v sshpass >/dev/null 2>&1; then
+            sudo timeout 45 apt-get -qq update >/dev/null
+            sudo timeout 45 apt-get -y -qq install sshpass >/dev/null
+          fi
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkeys" || true
+          : > ~/.ssh/known_hosts
+          while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            printf '%s\n' "$line" > "$RUNNER_TEMP/onekey"
+            if ssh-keygen -lf "$RUNNER_TEMP/onekey" 2>/dev/null |
+                grep -Fq "SHA256:$HOST_FP "; then
+              printf '%s\n' "$line" >> ~/.ssh/known_hosts
+            fi
+          done < "$RUNNER_TEMP/hostkeys"
+          [ -s ~/.ssh/known_hosts ] || {
+            echo "::error::BOOKING_NATIVE_PROBE_FAILED reason=pinned_host_key_mismatch"
+            exit 1
+          }
+          # One paid inference request, no retries, no customer data, no tool execution.
+          # The deployed application is not changed. Its credentials stay on the host.
+          if ! output="$(sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o BatchMode=no "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' 2>/dev/null <<'PY'
+          import json
+          import re
+          from urllib.parse import urlsplit
+          import httpx
+
+          report = {"stage": "configuration", "calls": 0, "reason": "configuration"}
+          try:
+              from app.core.config import get_settings
+              from app.dispatcher.registry import BookingOptionsParams
+              s = get_settings()
+              u = urlsplit(s.xai_base_url)
+              if (s.llm_provider != "xai" or u.scheme != "https"
+                      or u.hostname != "api.claudehub.fun" or u.port not in (None, 443)
+                      or u.path.rstrip("/") != "/v1" or u.username or u.password
+                      or u.query or u.fragment or not s.xai_api_key):
+                  raise ValueError("configuration")
+              model = s.dispatcher_llm_model
+              if not re.fullmatch(r"[a-zA-Z0-9._:-]{1,80}", model):
+                  raise ValueError("model")
+              report["model"] = model
+              report["stage"] = "request"
+              report["reason"] = "transport"
+              tools = [
+                  {"type":"function","function":{"name":"booking_options",
+                   "description":"Получить список услуг без изменения записей.",
+                   "parameters":BookingOptionsParams.model_json_schema()}},
+                  {"type":"function","function":{"name":"clarify_booking",
+                   "description":"Уточнить недостающие данные.",
+                   "parameters":{"type":"object","properties":{"question":{"type":"string","maxLength":400}},
+                                 "required":["question"],"additionalProperties":False}}}
+              ]
+              payload = {"model":model,"messages":[
+                  {"role":"system","content":"Ты диспетчер ServGo. Используй ровно один нативный вызов функции. Для списка услуг вызови booking_options без параметров. Не возвращай текст."},
+                  {"role":"user","content":"Покажи список услуг"}],
+                  "max_completion_tokens":900,"tools":tools,"tool_choice":"auto",
+                  "parallel_tool_calls":False,"stream":False}
+              if model.lower().startswith("grok-"):
+                  payload["reasoning_effort"] = "low"
+              with httpx.Client(timeout=30, follow_redirects=False, trust_env=False) as client:
+                  report["calls"] = 1
+                  response = client.post(s.xai_base_url.rstrip("/")+"/chat/completions",
+                      headers={"Authorization":"Bearer "+s.xai_api_key,"Content-Type":"application/json","Accept":"application/json"},
+                      json=payload)
+              report["http_status"] = response.status_code
+              media = response.headers.get("content-type","").split(";",1)[0].strip().lower()
+              report["media"] = media if media in ("application/json","text/event-stream","text/html","text/plain","application/problem+json") else "other"
+              body = response.content
+              report["body_bytes"] = len(body)
+              sample = body.lstrip()
+              report["body_shape"] = ("empty" if not sample else "sse" if sample.startswith((b"data:",b"event:",b":")) else
+                                      "html" if sample.startswith(b"<") else "json_object" if sample.startswith(b"{") else
+                                      "json_array" if sample.startswith(b"[") else "other")
+              report["reason"] = "http_status"
+              if response.status_code != 200:
+                  raise ValueError("http_status")
+              report["stage"] = "validate"
+              report["reason"] = "invalid_json"
+              data = response.json()
+              report["reason"] = "invalid_envelope"
+              if not isinstance(data,dict):
+                  raise ValueError("envelope")
+              usage = data.get("usage")
+              if isinstance(usage,dict):
+                  for key in ("prompt_tokens","completion_tokens"):
+                      if type(usage.get(key)) is int and 0 <= usage[key] <= 1000000:
+                          report[key] = usage[key]
+              report["reason"] = "invalid_choice"
+              choice = data["choices"][0]
+              message = choice["message"]
+              finish = choice.get("finish_reason")
+              report["finish"] = finish if finish in ("tool_calls","stop","length","content_filter","function_call") else "other"
+              calls = message.get("tool_calls")
+              report["tool_count"] = min(len(calls), 10) if isinstance(calls,list) else 0
+              report["has_text"] = isinstance(message.get("content"),str) and bool(message["content"].strip())
+              report["reason"] = "wrong_finish"
+              if finish != "tool_calls":
+                  raise ValueError("finish")
+              report["reason"] = "wrong_call_count"
+              if not isinstance(calls,list) or len(calls)!=1:
+                  raise ValueError("tool_calls")
+              call = calls[0]
+              report["reason"] = "invalid_call"
+              if (call.get("type")!="function" or not isinstance(call.get("id"),str)
+                      or not call["id"] or call["function"]["name"]!="booking_options"):
+                  raise ValueError("unexpected_call")
+              def unique(pairs):
+                  result = {}
+                  for k,v in pairs:
+                      if k in result:
+                          raise ValueError("duplicate")
+                      result[k] = v
+                  return result
+              report["reason"] = "invalid_arguments_json"
+              raw = call["function"]["arguments"]
+              if not isinstance(raw,str):
+                  raise ValueError("argument encoding")
+              arguments = json.loads(raw,object_pairs_hook=unique)
+              if not isinstance(arguments,dict):
+                  raise ValueError("argument shape")
+              report["reason"] = "invalid_arguments_schema"
+              # Same strict JSON validation as native_decision. Explicit defaults
+              # and null optional fields are equivalent to an empty read filter.
+              typed = BookingOptionsParams.model_validate_json(raw,strict=True)
+              report["reason"] = "unexpected_filters"
+              if typed.model_dump(mode="json",exclude_defaults=True,exclude_none=True):
+                  raise ValueError("unexpected_filters")
+              report["reason"] = "ok"
+              report["stage"] = "complete"
+          except Exception:
+              pass
+          print(json.dumps(report))
+          PY
+          )"; then
+            echo "::error::BOOKING_NATIVE_PROBE_FAILED reason=ssh_probe_unavailable"
+            exit 1
+          fi
+          BOOKING_PROBE_REPORT="$output" python3 - <<'PY'
+          import os, json, re, sys
+          try:
+              report = json.loads(os.environ["BOOKING_PROBE_REPORT"].strip().splitlines()[-1])
+              stage = report["stage"]
+              assert stage in {"configuration","request","validate","complete"}
+              assert type(report["calls"]) is int and report["calls"] in (0,1)
+              model = report.get("model","unknown")
+              assert re.fullmatch(r"[a-zA-Z0-9._:-]{1,80}",model)
+              status = report.get("http_status",0)
+              assert type(status) is int and 0 <= status <= 599
+              reason = report["reason"]
+              assert reason in {"configuration","transport","http_status","invalid_json","invalid_envelope","invalid_choice","wrong_finish","wrong_call_count","invalid_call","invalid_arguments_json","invalid_arguments_schema","unexpected_filters","ok"}
+              print(f"BOOKING_NATIVE_PROBE stage={stage} model={model} http_status={status} calls={report['calls']} reason={reason}")
+              if "media" in report:
+                  assert report["media"] in {"application/json","text/event-stream","text/html","text/plain","application/problem+json","other"}
+                  assert report["body_shape"] in {"empty","sse","html","json_object","json_array","other"}
+                  assert type(report["body_bytes"]) is int and report["body_bytes"] >= 0
+                  print(f"BOOKING_NATIVE_HTTP media={report['media']} shape={report['body_shape']} bytes={report['body_bytes']}")
+              if "finish" in report:
+                  assert report["finish"] in {"tool_calls","stop","length","content_filter","function_call","other"}
+                  assert type(report["tool_count"]) is int and 0 <= report["tool_count"] <= 10
+                  assert type(report["has_text"]) is bool
+                  print(f"BOOKING_NATIVE_SHAPE finish={report['finish']} tool_count={report['tool_count']} has_text={report['has_text']}")
+              for key in ("prompt_tokens","completion_tokens"):
+                  if key in report:
+                      assert type(report[key]) is int and 0 <= report[key] <= 1000000
+                      print(f"BOOKING_NATIVE_USAGE {key}={report[key]}")
+              if stage!="complete" or report["calls"]!=1 or status!=200:
+                  sys.exit(1)
+              print("BOOKING_NATIVE_TOOL_CALL_OK booking_options filters_empty=true executed_tools=0")
+          except (ValueError,TypeError,KeyError,IndexError,AssertionError):
+              print("::error::BOOKING_NATIVE_PROBE_FAILED reason=invalid_report")
+              sys.exit(1)
+          PY
