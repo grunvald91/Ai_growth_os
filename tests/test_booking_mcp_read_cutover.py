@@ -594,3 +594,91 @@ def test_audit_reports_saved_mode_drift_even_if_all_checks_execute(host, monkeyp
     assert "booking_read_mismatch=saved_mode:runtime_differs" in output
     cut.compose.assert_not_called()
     cut.atomic_config.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["prepare", "native"])
+def test_audit_recognizes_advanced_modes_but_cutover_refuses(mode):
+    source = overlay("read")
+    source["services"]["api"]["environment"].update(cut.mode_flags(mode))
+    actual = facts(source)
+    assert cut.live_mode(actual, audit=True) == mode
+    with pytest.raises(RuntimeError, match="runtime_mode_not_safe"):
+        cut.live_mode(actual)
+    with pytest.raises(RuntimeError, match="unsupported_saved_mode"):
+        cut.reconciled_config({"booking_mcp_mode": mode, "overlay_env": {}}, "read", "staged")
+
+
+def test_audit_rejects_native_without_prepare():
+    source = overlay("read")
+    source["services"]["api"]["environment"]["SERVGO_BOOKING_NATIVE_TOOLS_ENABLED"] = "true"
+    with pytest.raises(RuntimeError, match="runtime_mode_not_safe"):
+        cut.live_mode(facts(source), audit=True)
+
+
+def test_native_audit_preserves_flags_and_checks_profiled_telegram(host, monkeypatch, capsys):
+    import stat
+    cfg, config, old, state, initial = host
+    cfg["booking_mcp_mode"] = "native"
+    config.write_text(json.dumps(cfg))
+    source = overlay("read")
+    source["services"]["api"]["environment"].update(cut.mode_flags("native"))
+    all_runtime = facts(source)
+    api_doc = copy.deepcopy(source)
+    del api_doc["services"]["telegram"]
+    monkeypatch.setattr(cut, "runtime_facts", lambda name: all_runtime[name.removeprefix("ai-growth-os-").removesuffix("-1")])
+    monkeypatch.setattr(cut, "running_set", lambda service="api": (initial, str(old.parent), old))
+    monkeypatch.setattr(cut, "resolved_compose", lambda files,cwd,profiles=False: source if profiles else api_doc)
+    monkeypatch.setattr(cut, "compose_hash", lambda files,cwd,service="api",profiles=False: all_runtime[service]["hash"])
+    monkeypatch.setattr(cut, "verify_native_catalogue", Mock())
+    original_lstat = Path.lstat
+    def lstat(path):
+        if str(path) == cut.SOCKET:
+            return type("Info", (), {"st_mode": stat.S_IFDIR | 0o700, "st_uid": 0})()
+        if str(path) == cut.SOCKET + "/mcp.sock":
+            return type("Info", (), {"st_mode": stat.S_IFSOCK | 0o600, "st_uid": 0})()
+        return original_lstat(path)
+    monkeypatch.setattr(Path, "lstat", lstat)
+    class Response:
+        status = 200
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+    monkeypatch.setattr(cut, "urlopen", lambda *a, **k: Response())
+    cut.audit()
+    output = capsys.readouterr().out
+    assert "booking_read_live_mode=native" in output
+    assert "booking_read_profile=telegram:verified" in output
+    assert "booking_read_audit_result=completed:failed_stages=0:skipped_stages=0:drift_items=0" in output
+    cut.verify_deploy_generator.assert_called_once_with(cfg)
+    cut.verify_native_catalogue.assert_called_once()
+    cut.run_probe.assert_called_once_with("audit", "mcp", 7, 0, target_transport="mcp", expected_mode="native")
+    cut.compose.assert_not_called()
+    cut.atomic_config.assert_not_called()
+
+
+def test_native_catalogue_probe_is_framed(monkeypatch):
+    compile(cut.NATIVE_CATALOGUE_PROBE, "<native catalogue>", "exec")
+    monkeypatch.setattr(cut, "capture", lambda *a, **k: "startup noise\nbooking_native_catalogue=ok")
+    cut.verify_native_catalogue()
+    monkeypatch.setattr(cut, "capture", lambda *a, **k: "booking_native_catalogue=invalid")
+    with pytest.raises(RuntimeError, match="native_catalogue_not_verified"):
+        cut.verify_native_catalogue()
+
+
+def test_real_compose_profile_is_visible_only_when_enabled(tmp_path, monkeypatch):
+    import os
+    if os.getenv("BOOKING_REQUIRE_COMPOSE") != "1":
+        pytest.skip("Compose CLI is required in dedicated CI")
+    env_file = tmp_path / ".env"
+    env_file.touch()
+    base = tmp_path / "base.json"
+    document = overlay("read")
+    document["services"]["telegram"]["profiles"] = ["telegram"]
+    base.write_text(json.dumps(document))
+    monkeypatch.setattr(cut, "PROJECT", ["docker", "compose", "--project-name", "booking-contract",
+                                        "--env-file", str(env_file)])
+    assert "telegram" not in cut.resolved_compose([str(base)], str(tmp_path))["services"]
+    assert "telegram" in cut.resolved_compose([str(base)], str(tmp_path), profiles=True)["services"]
+    assert cut.compose_hash([str(base)], str(tmp_path)) == cut.compose_hash([str(base)], str(tmp_path), profiles=True)
+    assert len(cut.compose_hash([str(base)], str(tmp_path), service="telegram", profiles=True)) == 64

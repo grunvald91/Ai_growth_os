@@ -133,3 +133,14 @@ reviewed function names and line numbers rather than exception messages or
 private values. An audit failure does not imply a failed deployment and an
 audit success does not prove exact rollback reproduction; the explicit mode
 cutover still has its own write and rollback gates.
+
+
+The production audit recognizes staged, read, prepare and native as distinct
+configurations. For an active prepare/native deployment it verifies the saved
+mode and the installed generator without proposing a downgrade, runs the
+three read adapters using the actual mode, and checks the native dispatcher
+tool catalogue when applicable. It resolves a running profiled service
+(e.g. Telegram) using its own Compose labels and validates its service hash.
+The staged/read mutation path still refuses advanced modes. The audit makes
+no paid model calls, no booking changes and does not prove speech recognition,
+live provider tool-call compatibility or the approval UI end-to-end.
