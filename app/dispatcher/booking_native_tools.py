@@ -50,7 +50,7 @@ def _patch_schema(fields, extra=None, required=()):
 def native_tools():
     tools = [
         LLMTool(name=name,description=CAPABILITIES[cap].description +
-                (" Только подготовка карточки; запись не меняется." if name.startswith("prepare_") else ""),
+                (" Только подготовка карточки; запись не меняется." if name.startswith("prepare_") else "") +
                 (" Для новой записи даже без клиента, даты или времени это единственный правильный инструмент. "
                  "Не добавляй find_contacts, booking_options или clarify_booking в тот же ход." if name == "prepare_admin_booking_draft" else ""),
                 parameters=_schema(name))
