@@ -218,14 +218,42 @@ def main():
     sha=env.get("RELEASE_SHA","")
     require(running and re.fullmatch(r"[a-f0-9]{40}",sha) and image=="servgo-growth:"+sha[:12],"release_drift")
     require(settings.get("booking_mcp_mode")=="native" and settings["overlay_env"].get("DISPATCHER_LLM_MODEL")=="kimi-2.7","dispatcher_config_drift")
-    require(env.get("SERVGO_BOOKING_READ_TRANSPORT")=="mcp" and env.get("SERVGO_BOOKING_MCP_PREPARE_ENABLED")=="true" and env.get("SERVGO_BOOKING_MCP_NATIVE_TOOLS_ENABLED")=="true","dispatcher_runtime_drift")
+    # Inspect the actual parsed Pydantic settings, not the spelling of a
+    # Compose environment boolean (true/True/1/on are equivalent).
+    # All output is restricted to fixed enums and booleans; never dump env.
+    runtime=json.loads(execute(["docker","exec",API,"python","-c",
+        "import json; from app.core.config import get_settings; s=get_settings(); "
+        "print(json.dumps(dict(read_mcp=s.servgo_booking_read_transport=='mcp', "
+        "prepare=s.servgo_booking_mcp_prepare_enabled is True, native=s.servgo_booking_native_tools_enabled is True, "
+        "uds=s.servgo_booking_mcp_unix_socket_enabled is True, kimi27=s.dispatcher_llm_model=='kimi-2.7')))"]))
+    def boolean_form(name):
+        value=env.get(name)
+        if value is None:
+            return "unset"
+        if value.casefold() in ("true","1","yes","on","t","y"):
+            return "true"
+        if value.casefold() in ("false","0","no","off","f","n"):
+            return "false"
+        return "other"
+    print("turbo_runtime_diagnostic="+json.dumps({
+        "read_mcp_env":env.get("SERVGO_BOOKING_READ_TRANSPORT")=="mcp",
+        "prepare_env":boolean_form("SERVGO_BOOKING_MCP_PREPARE_ENABLED"),
+        "native_env":boolean_form("SERVGO_BOOKING_MCP_NATIVE_TOOLS_ENABLED"),
+        "uds_env":boolean_form("SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED"),
+        "kimi27_env":env.get("DISPATCHER_LLM_MODEL")=="kimi-2.7",
+        "parsed":runtime,"config_native":True,
+    }),flush=True)
+    require(runtime==dict(read_mcp=True,prepare=True,native=True,uds=True,kimi27=True),"dispatcher_runtime_drift")
     require(d.busy_jobs()==0,"growth_has_running_jobs")
     require(d.status("http://127.0.0.1:8091/health")==200 and d.status("http://127.0.0.1:8000/health")==200,"backend_health")
     require(execute(["systemctl","is-active","servgo-booking-mcp.socket"])=="active","mcp_inactive")
     require(len(previous["files"])>=2,"compose_files_missing")
     old_overlay=Path(previous["files"][-1])
     trusted_file(old_overlay)
-    require(old_overlay.parent==d.RELEASES/sha and json.loads(old_overlay.read_text())==d.overlay_document(settings,image,sha),"overlay_drift")
+    overlay_path_ok=old_overlay.parent==d.RELEASES/sha
+    overlay_matches=json.loads(old_overlay.read_text())==d.overlay_document(settings,image,sha)
+    print("turbo_overlay_diagnostic="+json.dumps({"release_path_matches":overlay_path_ok,"config_matches":overlay_matches}),flush=True)
+    require(overlay_path_ok and overlay_matches,"overlay_drift")
     old_model=execute(["docker","exec",API,"python","-c","from app.core.config import get_settings; print(get_settings().voice_stt_model)"])
     require(old_model in (OLD,NEW),"unexpected_active_stt")
     others={name:inspect(name)[0] for name in OTHERS}
