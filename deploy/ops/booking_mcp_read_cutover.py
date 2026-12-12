@@ -74,6 +74,33 @@ for key in keys:
     out[key] = hashlib.sha256(value.encode()).hexdigest() if value else ''
 print('booking_runtime_settings=' + json.dumps(out))
 """
+# Verify the catalogue used by the live dispatcher without calling a model,
+# preparing a booking or approving anything.
+NATIVE_CATALOGUE_PROBE = """from app.dispatcher.booking_native_tools import native_tools
+try:
+    tools = native_tools()
+    names = {tool.name for tool in tools}
+    expected = {'booking_options', 'find_contacts', 'list_bookings',
+                'prepare_admin_booking_draft', 'prepare_reschedule',
+                'prepare_cancellation', 'prepare_service_change',
+                'open_new_booking_contact', 'edit_booking_draft',
+                'edit_booking_card', 'clarify_booking'}
+    valid = (names == expected and len(tools) == len(expected)
+             and all(isinstance(tool.parameters, dict) for tool in tools))
+    draft = next(tool for tool in tools if tool.name == 'prepare_admin_booking_draft')
+    valid = valid and 'contact_key' not in draft.parameters.get('properties', {})
+    print('booking_native_catalogue=' + ('ok' if valid else 'invalid'))
+except Exception:
+    print('booking_native_catalogue=invalid')
+"""
+
+
+def verify_native_catalogue():
+    output = capture(["docker", "exec", API, "python", "-B", "-c", NATIVE_CATALOGUE_PROBE])
+    lines = [line for line in output.splitlines() if line.startswith("booking_native_catalogue=")]
+    if lines != ["booking_native_catalogue=ok"]:
+        raise RuntimeError("native_catalogue_not_verified")
+
 ID = re.compile(rb"[1-9][0-9]{0,17}")
 
 # Execute inside the actual live API container. Only fixed outcome codes leave it.
@@ -797,7 +824,7 @@ def cutover(target, apply=False):
 # Audit uses only reviewed fixed stage/function names, exception categories and
 # source line numbers. It never prints exception messages, paths, local vars,
 # Compose JSON, tenant identities, hashes or subprocess output.
-ERROR_CODES = ERRORS | frozenset(["api_health_failed","audit_blocked","audit_drift_detected","booking_api_not_running","candidate_keys_do_not_match_verified_runtime","canonical_candidate_mode_mismatch","compose_candidate_changes_unrelated_settings","compose_failed","compose_hash_unavailable","compose_resolution_failed","configured_owner_scope_invalid","cutover_interrupted","deployment_changed_during_postflight","deployment_changed_during_preflight","duplicate_runtime_setting","duplicate_scope_setting","host_socket_not_private","installed_deploy_helper_not_mode_aware","invalid_audit_stage","invalid_deployment_document","invalid_overlay_settings","invalid_target","legacy_overlay_flag_conflict","legacy_secret_in_overlay","non_api_mode_mismatch","probe_scope_changed","production_command_failed","profile_service_hash_mismatch","profile_service_missing","read_adapters_failed","rollback_configuration_not_reproducible","rollback_failed","rollback_flag_invalid","rollback_key_invalid","rollback_runtime_value_missing","rollback_set_mismatch","rollback_transport_invalid","runtime_compose_hash_missing","runtime_compose_mismatch","runtime_key_mismatch","runtime_mode_not_safe","runtime_settings_schema_mismatch","runtime_socket_mismatch","runtime_transport_mismatch","saved_advanced_mode_mismatch","unexpected_active_compose_set","unexpected_compose_project","unexpected_probe_output","unexpected_running_overlay","unexpected_runtime_inspection","unexpected_runtime_settings","unexpected_runtime_settings_output","unsafe_compose_file","unsafe_deployment_file","unsafe_installed_deploy_helper","unsafe_release_directory","unsupported_saved_mode"])
+ERROR_CODES = ERRORS | frozenset(["api_health_failed","audit_blocked","audit_drift_detected","booking_api_not_running","candidate_keys_do_not_match_verified_runtime","canonical_candidate_mode_mismatch","compose_candidate_changes_unrelated_settings","compose_failed","compose_hash_unavailable","compose_resolution_failed","configured_owner_scope_invalid","cutover_interrupted","deployment_changed_during_postflight","deployment_changed_during_preflight","duplicate_runtime_setting","duplicate_scope_setting","host_socket_not_private","installed_deploy_helper_not_mode_aware","invalid_audit_stage","invalid_deployment_document","invalid_overlay_settings","invalid_target","legacy_overlay_flag_conflict","legacy_secret_in_overlay","native_catalogue_not_verified","non_api_mode_mismatch","probe_scope_changed","production_command_failed","profile_service_hash_mismatch","profile_service_missing","read_adapters_failed","rollback_configuration_not_reproducible","rollback_failed","rollback_flag_invalid","rollback_key_invalid","rollback_runtime_value_missing","rollback_set_mismatch","rollback_transport_invalid","runtime_compose_hash_missing","runtime_compose_mismatch","runtime_key_mismatch","runtime_mode_not_safe","runtime_settings_schema_mismatch","runtime_socket_mismatch","runtime_transport_mismatch","saved_advanced_mode_mismatch","unexpected_active_compose_set","unexpected_compose_project","unexpected_probe_output","unexpected_running_overlay","unexpected_runtime_inspection","unexpected_runtime_settings","unexpected_runtime_settings_output","unsafe_compose_file","unsafe_deployment_file","unsafe_installed_deploy_helper","unsafe_release_directory","unsupported_saved_mode"])
 SAFE_EXCEPTIONS = {
     RuntimeError: "runtime", KeyError: "missing_field", TypeError: "wrong_type",
     AttributeError: "missing_attribute", ValueError: "invalid_value",
@@ -818,7 +845,7 @@ AUDIT_STAGES = frozenset({
     "saved_config", "compose_set", "compose_resolved", "api_settings", "worker_settings",
     "telegram_settings", "differences", "live_mode", "saved_mode_reconciliation",
     "installed_generator", "owner_scope", "read_adapters", "compose_hash",
-    "rollback_reconstruction", "socket", "health", "worker_profile", "telegram_profile",
+    "rollback_reconstruction", "socket", "health", "worker_profile", "telegram_profile", "native_catalogue",
 })
 
 
@@ -940,6 +967,8 @@ def audit(target="read"):
     mode = attempt("live_mode", lambda: live_mode(facts, audit=True)) if len(facts) == 3 else None
     if mode is not None:
         print("booking_read_live_mode=" + mode, flush=True)
+    if mode == "native":
+        attempt("native_catalogue", verify_native_catalogue)
     if len(facts) != 3:
         skip("live_mode")
     if settings is not None and mode is not None:
