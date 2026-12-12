@@ -71,7 +71,7 @@ from app.schedule.source import linked_business_ids
 from app.dispatcher import booking_options, booking_contacts, booking_move
 
 def probe():
-    phase, expected, uid, explicit, selected = sys.argv[1:]
+    phase, expected, uid, explicit, selected, target = sys.argv[1:]
     uid, explicit, selected = map(int, (uid, explicit, selected))
     cfg = get_settings()
     if (cfg.servgo_booking_read_transport != expected
@@ -111,8 +111,9 @@ def probe():
     # Preflight candidate transport on the currently running image without
     # changing any configuration. Postflight uses actual runtime settings.
     if phase == 'pre':
-        transport = 'mcp' if expected == 'rest' else 'rest'
-        cfg = cfg.model_copy(update={'servgo_booking_read_transport': transport})
+        if target not in ('mcp', 'rest'):
+            return 'runtime_mode_mismatch'
+        cfg = cfg.model_copy(update={'servgo_booking_read_transport': target})
     code, options = booking_options._fetch(cfg, uid, bid, {})
     if code != 200 or options is None or options.business_id != bid:
         return 'options_read_failed'
@@ -172,9 +173,9 @@ def actor_scope():
     return int(actor), int(explicit or b"0")
 
 
-def run_probe(phase, expected, actor, explicit, selected=0):
+def run_probe(phase, expected, actor, explicit, selected=0, *, target_transport=None):
     output = capture(["docker", "exec", API, "python", "-B", "-c", PROBE,
-                      phase, expected, str(actor), str(explicit), str(selected)], timeout=105)
+                      phase, expected, str(actor), str(explicit), str(selected), target_transport or expected], timeout=105)
     prefix = "booking_read_probe="
     if not output.startswith(prefix):
         raise RuntimeError("unexpected_probe_output")
@@ -565,11 +566,18 @@ def cutover(target, apply=False):
     settings = load_root_json(CONFIG)
     files, cwd, overlay = running_set()
     original = resolved_compose(files, cwd)
-    before = observed_mode(original, all_facts())
+    facts = all_facts()
+    differences = configuration_differences(original, facts)
+    for item in differences:
+        print("booking_read_mismatch=" + item, flush=True)
+    before = live_mode(facts)
     desired = reconciled_config(settings, before, target)
     verify_deploy_generator(desired)
     actor, explicit = actor_scope()
-    if before == target:
+    # Do not recreate an already canonical and verified API solely to repair
+    # the saved mode. Otherwise prove rollback before changing the container.
+    if not differences and before == target:
+        observed_mode(original, facts)
         run_probe("post", TRANSPORT[target], actor, explicit)
         if apply and desired != settings:
             if load_root_json(CONFIG) != settings or running_set()[:2] != (files, cwd):
@@ -581,25 +589,62 @@ def cutover(target, apply=False):
         else:
             print("booking_read_mode=already_verified", flush=True)
         return
-    selected = run_probe("pre", TRANSPORT[before], actor, explicit)
-    if not apply:
-        print("booking_read_mode=preflight_ok_no_changes", flush=True)
-        return
-    # Only a one-flag override is written, never the resolved secrets.
-    fd, name = tempfile.mkstemp(prefix="overlay-booking-" + target + "-", suffix=".json", dir=overlay.parent)
-    with os.fdopen(fd, "w") as stream:
-        json.dump({"services": {"api": {"environment": {FLAG: TRANSPORT[target]}}}}, stream)
-        stream.flush()
-        os.fsync(stream.fileno())
-    next_files = files + [name]
+    selected = run_probe("pre", TRANSPORT[before], actor, explicit, target_transport=TRANSPORT[target])
+    rollback_files = files[:]
+    old_hash = facts["api"].get("hash")
+    if not isinstance(old_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", old_hash):
+        raise RuntimeError("runtime_compose_hash_missing")
+    rollback_name = None
+    name = None
     attempted = False
+    keep_rollback = False
+    keep_candidate = False
     try:
+        # Docker's original service hash is a guard against replaying a stale
+        # Compose file with unrelated changes. If necessary reconstruct only
+        # known MCP fields and require the exact original hash.
+        if compose_hash(files, cwd) != old_hash:
+            print("booking_read_config=compose_hash_drift", flush=True)
+            rollback_name = write_override(overlay.parent, "rollback", rollback_override(original, facts))
+            rollback_files = files + [rollback_name]
+            if compose_hash(rollback_files, cwd) != old_hash:
+                raise RuntimeError("rollback_configuration_not_reproducible")
+        print("booking_read_config=rollback_hash_verified", flush=True)
+        # All values written to disk are fixed settings or secret references,
+        # never the expanded Compose environment or credential digests.
+        repair = bool(differences)
+        override = canonical_override(target) if repair else {
+            "services": {"api": {"environment": {FLAG: TRANSPORT[target]}}}}
+        name = write_override(overlay.parent, target, override)
+        next_files = files + [name]
         candidate = resolved_compose(next_files, cwd)
-        verify_minimal_diff(original, candidate, target)
+        verify_minimal_diff(original, candidate, target, repair=repair)
+        env = candidate["services"]["api"]["environment"]
+        if (any(not isinstance(env.get(k), str) or not re.fullmatch(r"[a-f0-9]{64}", env[k])
+                or digest(env[k]) != facts["api"]["settings"][k] for k in KEYS)
+                or env[KEYS[0]] == env[KEYS[1]]):
+            raise RuntimeError("candidate_keys_do_not_match_verified_runtime")
+        # Candidate worker/telegram must be unchanged and safe. Only API will
+        # be recreated; verify predicted API settings before that point.
+        import copy
+        predicted = copy.deepcopy(facts)
+        predicted["api"]["settings"] = {FLAG: TRANSPORT[target], **STATIC_FLAGS,
+                                       **{k: digest(env[k]) for k in KEYS}}
+        predicted["api"]["env"] = {k: env[k] for k in (*DEFAULTS, *KEYS) if k in env}
+        predicted["api"]["mounts"] = [{"Destination": SOCKET, "Source": SOCKET,
+                                       "Type": "bind", "RW": False}]
+        observed_mode(candidate, predicted)
+        expected_hash = compose_hash(next_files, cwd)
+        if not apply:
+            print("booking_read_mode=preflight_ok_no_changes", flush=True)
+            return
         compose(next_files, cwd, False)
         if load_root_json(CONFIG) != settings or running_set()[:2] != (files, cwd):
             raise RuntimeError("deployment_changed_during_preflight")
-        if resolved_compose(files, cwd) != original or observed_mode(original, all_facts()) != before:
+        fresh = all_facts()
+        if (resolved_compose(files, cwd) != original or fresh != facts
+                or compose_hash(rollback_files, cwd) != old_hash
+                or compose_hash(next_files, cwd) != expected_hash):
             raise RuntimeError("deployment_changed_during_preflight")
         attempted = True
         compose(next_files, cwd, True)
@@ -608,26 +653,39 @@ def cutover(target, apply=False):
         if running_set()[:2] != (next_files, cwd):
             raise RuntimeError("unexpected_active_compose_set")
         final_document = resolved_compose(next_files, cwd)
-        if final_document != candidate:
+        final_facts = all_facts()
+        if final_document != candidate or final_facts["api"].get("hash") != expected_hash:
             raise RuntimeError("deployment_changed_during_postflight")
-        if observed_mode(final_document, all_facts()) != target:
+        if observed_mode(final_document, final_facts) != target:
             raise RuntimeError("runtime_transport_mismatch")
         atomic_config(desired)
+        keep_candidate = True
     except BaseException:
         if attempted:
             try:
-                compose(files, cwd, True)
+                compose(rollback_files, cwd, True)
                 healthy()
-                if (running_set()[:2] != (files, cwd)
-                        or observed_mode(resolved_compose(files, cwd), all_facts()) != before):
+                restored = all_facts()
+                if (running_set()[:2] != (rollback_files, cwd)
+                        or restored["api"].get("hash") != old_hash
+                        or live_mode(restored) != before):
                     raise RuntimeError("rollback_set_mismatch")
+                run_probe("post", TRANSPORT[before], actor, explicit, selected)
                 atomic_config(settings)
+                keep_rollback = True
                 print("booking_read_mode=rollback_ok", flush=True)
             except BaseException:
+                # A partially recreated container may still refer to either
+                # override. Preserve both for the operator's recovery.
+                keep_rollback = keep_candidate = True
                 print("booking_read_mode=rollback_failed_operator_required", flush=True)
                 raise RuntimeError("rollback_failed") from None
-        Path(name).unlink(missing_ok=True)
         raise
+    finally:
+        if name and not keep_candidate:
+            Path(name).unlink(missing_ok=True)
+        if rollback_name and not keep_rollback:
+            Path(rollback_name).unlink(missing_ok=True)
     print("booking_read_mode=" + target + "_verified", flush=True)
 
 
