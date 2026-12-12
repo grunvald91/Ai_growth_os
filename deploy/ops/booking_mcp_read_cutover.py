@@ -797,7 +797,7 @@ def cutover(target, apply=False):
 # Audit uses only reviewed fixed stage/function names, exception categories and
 # source line numbers. It never prints exception messages, paths, local vars,
 # Compose JSON, tenant identities, hashes or subprocess output.
-ERROR_CODES = ERRORS | frozenset(["api_health_failed","audit_blocked","audit_drift_detected","booking_api_not_running","candidate_keys_do_not_match_verified_runtime","canonical_candidate_mode_mismatch","compose_candidate_changes_unrelated_settings","compose_failed","compose_hash_unavailable","compose_resolution_failed","configured_owner_scope_invalid","cutover_interrupted","deployment_changed_during_postflight","deployment_changed_during_preflight","duplicate_runtime_setting","duplicate_scope_setting","host_socket_not_private","installed_deploy_helper_not_mode_aware","invalid_audit_stage","invalid_deployment_document","invalid_overlay_settings","invalid_target","legacy_overlay_flag_conflict","legacy_secret_in_overlay","non_api_mode_mismatch","probe_scope_changed","production_command_failed","read_adapters_failed","rollback_configuration_not_reproducible","rollback_failed","rollback_flag_invalid","rollback_key_invalid","rollback_runtime_value_missing","rollback_set_mismatch","rollback_transport_invalid","runtime_compose_hash_missing","runtime_compose_mismatch","runtime_key_mismatch","runtime_mode_not_safe","runtime_settings_schema_mismatch","runtime_socket_mismatch","runtime_transport_mismatch","unexpected_active_compose_set","unexpected_compose_project","unexpected_probe_output","unexpected_running_overlay","unexpected_runtime_inspection","unexpected_runtime_settings","unexpected_runtime_settings_output","unsafe_compose_file","unsafe_deployment_file","unsafe_installed_deploy_helper","unsafe_release_directory","unsupported_saved_mode"])
+ERROR_CODES = ERRORS | frozenset(["api_health_failed","audit_blocked","audit_drift_detected","booking_api_not_running","candidate_keys_do_not_match_verified_runtime","canonical_candidate_mode_mismatch","compose_candidate_changes_unrelated_settings","compose_failed","compose_hash_unavailable","compose_resolution_failed","configured_owner_scope_invalid","cutover_interrupted","deployment_changed_during_postflight","deployment_changed_during_preflight","duplicate_runtime_setting","duplicate_scope_setting","host_socket_not_private","installed_deploy_helper_not_mode_aware","invalid_audit_stage","invalid_deployment_document","invalid_overlay_settings","invalid_target","legacy_overlay_flag_conflict","legacy_secret_in_overlay","non_api_mode_mismatch","probe_scope_changed","production_command_failed","profile_service_hash_mismatch","profile_service_missing","read_adapters_failed","rollback_configuration_not_reproducible","rollback_failed","rollback_flag_invalid","rollback_key_invalid","rollback_runtime_value_missing","rollback_set_mismatch","rollback_transport_invalid","runtime_compose_hash_missing","runtime_compose_mismatch","runtime_key_mismatch","runtime_mode_not_safe","runtime_settings_schema_mismatch","runtime_socket_mismatch","runtime_transport_mismatch","saved_advanced_mode_mismatch","unexpected_active_compose_set","unexpected_compose_project","unexpected_probe_output","unexpected_running_overlay","unexpected_runtime_inspection","unexpected_runtime_settings","unexpected_runtime_settings_output","unsafe_compose_file","unsafe_deployment_file","unsafe_installed_deploy_helper","unsafe_release_directory","unsupported_saved_mode"])
 SAFE_EXCEPTIONS = {
     RuntimeError: "runtime", KeyError: "missing_field", TypeError: "wrong_type",
     AttributeError: "missing_attribute", ValueError: "invalid_value",
@@ -818,7 +818,7 @@ AUDIT_STAGES = frozenset({
     "saved_config", "compose_set", "compose_resolved", "api_settings", "worker_settings",
     "telegram_settings", "differences", "live_mode", "saved_mode_reconciliation",
     "installed_generator", "owner_scope", "read_adapters", "compose_hash",
-    "rollback_reconstruction", "socket", "health",
+    "rollback_reconstruction", "socket", "health", "worker_profile", "telegram_profile",
 })
 
 
@@ -851,7 +851,7 @@ def report_error(exc, stage=None):
 def audit(target="read"):
     # Independent read-only checks: a failed stage must not hide information
     # from unrelated stages. No temporary overrides, config writes or restarts.
-    if target not in TRANSPORT:
+    if target not in AUDIT_TRANSPORT:
         raise RuntimeError("invalid_target")
     failed, skipped, drift = [], [], []
     def attempt(stage, fn):
@@ -892,7 +892,14 @@ def audit(target="read"):
             values = info["settings"]
             print("booking_read_runtime=" + service + ":transport:"
                   + (values[FLAG] if values[FLAG] in TRANSPORT.values() else "invalid"), flush=True)
-            for key, wanted in STATIC_FLAGS.items():
+            flags = STATIC_FLAGS
+            if service == "api":
+                candidates = [m for m, transport in AUDIT_TRANSPORT.items()
+                              if values[FLAG] == transport
+                              and all(values[k] == v for k,v in mode_flags(m).items())]
+                if len(candidates) == 1:
+                    flags = mode_flags(candidates[0])
+            for key, wanted in flags.items():
                 if service != "api" and key == "SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED":
                     wanted = "false"
                 print("booking_read_runtime=" + service + ":" + key.lower() + ":"
@@ -904,18 +911,48 @@ def audit(target="read"):
                          else not any(m.get("Destination") == SOCKET for m in info["mounts"]))
             print("booking_read_runtime=" + service + ":socket:"
                   + ("verified" if socket_ok else "not_verified"), flush=True)
+    # A running service may belong to a profile (telegram) or its own compose
+    # invocation. Inspect its actual labels, not the API's default profile.
     if document is not None and facts:
+        import copy
+        document = copy.deepcopy(document)
+        for service in ("worker", "telegram"):
+            if service in facts and service not in document["services"]:
+                def resolve_profile():
+                    service_files, service_cwd, _ = running_set(service)
+                    service_doc = resolved_compose(service_files, service_cwd, profiles=True)
+                    if service not in service_doc["services"]:
+                        raise RuntimeError("profile_service_missing")
+                    service_hash = compose_hash(service_files, service_cwd, service=service, profiles=True)
+                    if service_hash != facts[service].get("hash"):
+                        raise RuntimeError("profile_service_hash_mismatch")
+                    return service_doc["services"][service]
+                service_document = attempt(service + "_profile", resolve_profile)
+                if service_document is not None:
+                    document["services"][service] = service_document
+                    print("booking_read_profile=" + service + ":verified", flush=True)
         differences = attempt("differences", lambda: configuration_differences(document, facts, partial=True))
         if differences is not None:
             for item in differences:
                 difference(item)
     else:
         skip("differences")
-    mode = attempt("live_mode", lambda: live_mode(facts)) if len(facts) == 3 else None
+    mode = attempt("live_mode", lambda: live_mode(facts, audit=True)) if len(facts) == 3 else None
+    if mode is not None:
+        print("booking_read_live_mode=" + mode, flush=True)
     if len(facts) != 3:
         skip("live_mode")
     if settings is not None and mode is not None:
-        desired = attempt("saved_mode_reconciliation", lambda: reconciled_config(settings, mode, target))
+        # Audit checks the installed generator for the actual active mode.
+        # It never proposes or applies a downgrade from prepare/native.
+        if mode in ("prepare", "native"):
+            def verify_saved():
+                if settings.get("booking_mcp_mode") != mode:
+                    raise RuntimeError("saved_advanced_mode_mismatch")
+                return settings
+            desired = attempt("saved_mode_reconciliation", verify_saved)
+        else:
+            desired = attempt("saved_mode_reconciliation", lambda: reconciled_config(settings, mode, target))
         if settings.get("booking_mcp_mode") != mode:
             difference("saved_mode:runtime_differs")
         if desired is not None:
@@ -968,8 +1005,14 @@ def audit(target="read"):
     # require all worker settings to be valid merely to diagnose the API.
     if actor is not None and "api" in facts and facts["api"]["settings"].get(FLAG) in TRANSPORT.values():
         transport = facts["api"]["settings"][FLAG]
-        attempt("read_adapters", lambda: run_probe("audit", transport, *actor,
-                                                   target_transport=TRANSPORT[target]))
+        if mode in ("prepare", "native"):
+            # Read with the actual application configuration. Never turn off
+            # prepare/native flags or call a mutation during this audit.
+            attempt("read_adapters", lambda: run_probe("audit", transport, *actor,
+                                                       target_transport=transport, expected_mode=mode))
+        else:
+            attempt("read_adapters", lambda: run_probe("audit", transport, *actor,
+                                                       target_transport=AUDIT_TRANSPORT[target]))
     else:
         skip("read_adapters")
     # Successful collection is not proof of rollout readiness. Drift and
