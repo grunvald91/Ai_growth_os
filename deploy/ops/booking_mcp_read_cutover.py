@@ -6,6 +6,7 @@ calls or booking writes. Keep the existing Compose overlay for exact rollback.
 Run only from the protected production workflow, serialized with Growth deploy.
 """
 import json
+import hashlib
 import os
 import re
 import signal
@@ -31,6 +32,29 @@ STATIC_FLAGS = {
 }
 KEYS = ("SERVGO_BOOKING_MCP_SIGNING_KEY", "SERVGO_BOOKING_MCP_APPROVAL_KEY")
 TRANSPORT = {"staged": "rest", "read": "mcp"}
+SOCKET = "/run/servgo-booking-mcp"
+MOUNT = {"type": "bind", "source": SOCKET, "target": SOCKET,
+         "read_only": True, "bind": {"create_host_path": False}}
+REFERENCES = {key: "${" + key + ":?Booking MCP key required}" for key in KEYS}
+DEFAULTS = {FLAG: "rest", **STATIC_FLAGS, "SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED": "false"}
+# Pydantic's actual settings, not guesses from Docker environment. Values are
+# fixed enums/booleans or SHA-256 of generated 256-bit secrets; no key is returned.
+SETTINGS_PROBE = """import hashlib, json
+from app.core.config import get_settings
+s = get_settings()
+keys = ('SERVGO_BOOKING_MCP_SIGNING_KEY', 'SERVGO_BOOKING_MCP_APPROVAL_KEY')
+out = {}
+for key in ('SERVGO_BOOKING_READ_TRANSPORT', 'SERVGO_BOOKING_MCP_PREPARE_ENABLED',
+            'SERVGO_BOOKING_NATIVE_TOOLS_ENABLED', 'SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED',
+            'SERVGO_BOOKING_MCP_URL'):
+    value = getattr(s, key.lower())
+    out[key] = str(value).lower() if isinstance(value, bool) else value
+for key in keys:
+    secret = getattr(s, key.lower())
+    value = secret.get_secret_value() if secret else ''
+    out[key] = hashlib.sha256(value.encode()).hexdigest() if value else ''
+print(json.dumps(out))
+"""
 ID = re.compile(rb"[1-9][0-9]{0,17}")
 
 # Execute inside the actual live API container. Only fixed outcome codes leave it.
@@ -47,7 +71,7 @@ from app.schedule.source import linked_business_ids
 from app.dispatcher import booking_options, booking_contacts, booking_move
 
 def probe():
-    phase, expected, uid, explicit, selected = sys.argv[1:]
+    phase, expected, uid, explicit, selected, target = sys.argv[1:]
     uid, explicit, selected = map(int, (uid, explicit, selected))
     cfg = get_settings()
     if (cfg.servgo_booking_read_transport != expected
@@ -87,8 +111,9 @@ def probe():
     # Preflight candidate transport on the currently running image without
     # changing any configuration. Postflight uses actual runtime settings.
     if phase == 'pre':
-        transport = 'mcp' if expected == 'rest' else 'rest'
-        cfg = cfg.model_copy(update={'servgo_booking_read_transport': transport})
+        if target not in ('mcp', 'rest'):
+            return 'runtime_mode_mismatch'
+        cfg = cfg.model_copy(update={'servgo_booking_read_transport': target})
     code, options = booking_options._fetch(cfg, uid, bid, {})
     if code != 200 or options is None or options.business_id != bid:
         return 'options_read_failed'
@@ -148,9 +173,9 @@ def actor_scope():
     return int(actor), int(explicit or b"0")
 
 
-def run_probe(phase, expected, actor, explicit, selected=0):
+def run_probe(phase, expected, actor, explicit, selected=0, *, target_transport=None):
     output = capture(["docker", "exec", API, "python", "-B", "-c", PROBE,
-                      phase, expected, str(actor), str(explicit), str(selected)], timeout=105)
+                      phase, expected, str(actor), str(explicit), str(selected), target_transport or expected], timeout=105)
     prefix = "booking_read_probe="
     if not output.startswith(prefix):
         raise RuntimeError("unexpected_probe_output")
@@ -231,7 +256,11 @@ def runtime_facts(name):
             if key in env:
                 raise RuntimeError("duplicate_runtime_setting")
             env[key] = value
-    return {"env": env, "mounts": obj["Mounts"], "image": obj["Config"]["Image"],
+    effective = json.loads(capture(["docker", "exec", name, "python", "-B", "-c", SETTINGS_PROBE]))
+    if set(effective) != watched or any(not isinstance(value, str) for value in effective.values()):
+        raise RuntimeError("unexpected_runtime_settings")
+    return {"env": env, "settings": effective, "mounts": obj["Mounts"], "image": obj["Config"]["Image"],
+            "hash": obj["Config"]["Labels"].get("com.docker.compose.config-hash"),
             "running": obj["State"]["Running"] and not obj["State"]["Restarting"]}
 
 
@@ -246,54 +275,159 @@ def socket_mount_ok(mounts, *, runtime=False):
             and matches[0].get("source") == path and matches[0].get("read_only") is True)
 
 
+def effective(values, key):
+    value = values.get(key, DEFAULTS[key])
+    if key.endswith("_ENABLED") and isinstance(value, str):
+        value = value.lower()
+        if value in ("1", "yes", "on", "true"):
+            return "true"
+        if value in ("0", "no", "off", "false"):
+            return "false"
+    return value
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest() if isinstance(value, str) and value else ""
+
+
+def configuration_differences(document, facts):
+    """Report every known MCP inconsistency using field names only."""
+    differences = []
+    for name in ("api", "worker", "telegram"):
+        expected = document["services"][name]
+        actual = facts[name]
+        env = expected["environment"]
+        settings = actual["settings"]
+        if not actual["running"]:
+            differences.append(name + ":not_running")
+        if actual["image"] != expected["image"]:
+            differences.append(name + ":image")
+        for key in DEFAULTS:
+            if effective(env, key) != settings[key]:
+                differences.append(name + ":" + key.lower() + ":compose_vs_app")
+            if key in actual["env"] and effective(actual["env"], key) != settings[key]:
+                differences.append(name + ":" + key.lower() + ":env_vs_app")
+        for key in KEYS:
+            if digest(env.get(key)) != settings[key]:
+                differences.append(name + ":" + key.lower() + ":compose_vs_app")
+            if key in actual["env"] and digest(actual["env"][key]) != settings[key]:
+                differences.append(name + ":" + key.lower() + ":env_vs_app")
+        if socket_mount_ok(expected.get("volumes", [])) != socket_mount_ok(actual["mounts"], runtime=True):
+            differences.append(name + ":socket")
+    return differences
+
+
+def live_mode(facts):
+    """Only accept independently verified read/staged application settings."""
+    api = facts["api"]
+    values = api["settings"]
+    errors = []
+    if not api["running"]:
+        errors.append("api_not_running")
+    for key, value in STATIC_FLAGS.items():
+        if values.get(key) != value:
+            errors.append("api:" + key.lower())
+    if values.get(FLAG) not in TRANSPORT.values():
+        errors.append("api:transport")
+    if (any(not re.fullmatch(r"[a-f0-9]{64}", values.get(key, "")) for key in KEYS)
+            or values.get(KEYS[0]) == values.get(KEYS[1])):
+        errors.append("api:keys")
+    if not socket_mount_ok(api["mounts"], runtime=True):
+        errors.append("api:socket")
+    for name in ("worker", "telegram"):
+        other = facts[name]
+        expected = {FLAG: "rest", **{k: "false" for k in STATIC_FLAGS if k != "SERVGO_BOOKING_MCP_URL"},
+                    **{k: "" for k in KEYS}}
+        if not other["running"]:
+            errors.append(name + ":not_running")
+        for key, value in expected.items():
+            if other["settings"].get(key) != value:
+                errors.append(name + ":" + key.lower())
+        if any(m.get("Destination") == SOCKET for m in other["mounts"]):
+            errors.append(name + ":socket")
+    if errors:
+        for error in errors:
+            print("booking_read_unsafe=" + error, flush=True)
+        raise RuntimeError("runtime_mode_not_safe")
+    return next(mode for mode, value in TRANSPORT.items() if value == values[FLAG])
+
+
 def observed_mode(document, facts):
-    services = document["services"]
-    api = services["api"]
+    # Strict check for the resulting canonical configuration.
+    differences = configuration_differences(document, facts)
+    if differences:
+        for item in differences:
+            print("booking_read_mismatch=" + item, flush=True)
+        raise RuntimeError("runtime_compose_mismatch")
+    mode = live_mode(facts)
+    api = document["services"]["api"]
     env = api["environment"]
-    actual = facts["api"]
-    if not actual["running"] or actual["image"] != api["image"]:
-        raise RuntimeError("runtime_image_mismatch")
-    defaults = {FLAG: "rest", "SERVGO_BOOKING_MCP_PREPARE_ENABLED": "false",
-                "SERVGO_BOOKING_NATIVE_TOOLS_ENABLED": "false",
-                "SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED": "false",
-                "SERVGO_BOOKING_MCP_URL": "http://127.0.0.1:8091/mcp"}
-    def effective(values, key):
-        value = values.get(key, defaults[key])
-        # Only known Boolean spellings; never normalize URLs or secrets.
-        if key.endswith("_ENABLED") and isinstance(value, str):
-            value = value.lower()
-            if value in ("1", "yes", "on", "true"):
-                return "true"
-            if value in ("0", "no", "off", "false"):
-                return "false"
-        return value
-    if any(effective(env, k) != v or effective(actual["env"], k) != v for k, v in STATIC_FLAGS.items()):
-        raise RuntimeError("runtime_static_mode_mismatch")
-    transport = effective(env, FLAG)
-    if transport not in TRANSPORT.values() or effective(actual["env"], FLAG) != transport:
-        raise RuntimeError("runtime_transport_mismatch")
-    if (any(not isinstance(env.get(k), str) or not re.fullmatch(r"[0-9a-f]{64}", env[k])
-            or actual["env"].get(k) != env[k] for k in KEYS)
+    if (any(not isinstance(env.get(k), str) or not re.fullmatch(r"[0-9a-f]{64}", env[k]) for k in KEYS)
             or env[KEYS[0]] == env[KEYS[1]]):
         raise RuntimeError("runtime_key_mismatch")
-    if not socket_mount_ok(api.get("volumes", [])) or not socket_mount_ok(actual["mounts"], runtime=True):
+    if not socket_mount_ok(api.get("volumes", [])):
         raise RuntimeError("runtime_socket_mismatch")
     for name in ("worker", "telegram"):
-        expected = services[name]["environment"]
-        other = facts[name]
-        if not other["running"] or other["image"] != services[name]["image"]:
-            raise RuntimeError("non_api_runtime_mismatch")
-        # Old deployments may omit these false/REST flags entirely. Verify
-        # effective defaults and ensure no MCP credential or socket escaped.
-        safe = {FLAG: "rest", **{k: "false" for k in STATIC_FLAGS if k != "SERVGO_BOOKING_MCP_URL"},
-                **{k: "" for k in KEYS}}
-        if (any((expected.get(k, v) != v or other["env"].get(k, v) != v) if k in KEYS
-                       else (effective(expected, k) != v or effective(other["env"], k) != v)
-                       for k, v in safe.items())
-                or any(m.get("target") == "/run/servgo-booking-mcp" for m in services[name].get("volumes", []))
-                or any(m.get("Destination") == "/run/servgo-booking-mcp" for m in other["mounts"])):
+        service = document["services"][name]
+        if (any(service["environment"].get(k, "") for k in KEYS)
+                or any(m.get("target") == SOCKET for m in service.get("volumes", []))):
             raise RuntimeError("non_api_mode_mismatch")
-    return next(mode for mode, value in TRANSPORT.items() if value == transport)
+    return mode
+
+
+def compose_hash(files, cwd):
+    command = PROJECT + sum((["-f", f] for f in files), [])
+    value = capture(command + ["config", "--hash", "api"], timeout=60)
+    match = re.fullmatch(r"api\s+([0-9a-f]{64})", value)
+    if not match:
+        raise RuntimeError("compose_hash_unavailable")
+    return match.group(1)
+
+
+def canonical_override(target):
+    return {"services": {"api": {
+        "environment": {FLAG: TRANSPORT[target], **STATIC_FLAGS, **REFERENCES},
+        "volumes": [MOUNT]}}}
+
+
+def rollback_override(document, facts):
+    """Reconstruct only MCP-owned differences; require exact Compose hash later."""
+    env = document["services"]["api"]["environment"]
+    actual = facts["api"]["env"]
+    changes = {}
+    for key in (*DEFAULTS, *KEYS):
+        if env.get(key) == actual.get(key):
+            continue
+        if key not in actual:
+            # Do not silently substitute an absent runtime value.
+            raise RuntimeError("rollback_runtime_value_missing")
+        if key in KEYS:
+            if actual[key] and not re.fullmatch(r"[a-f0-9]{64}", actual[key]):
+                raise RuntimeError("rollback_key_invalid")
+            changes[key] = REFERENCES[key] if actual[key] else ""
+        else:
+            if key == FLAG and actual[key] not in TRANSPORT.values():
+                raise RuntimeError("rollback_transport_invalid")
+            if key != FLAG and effective(actual, key) != STATIC_FLAGS[key]:
+                raise RuntimeError("rollback_flag_invalid")
+            changes[key] = actual[key]
+    api = {"environment": changes}
+    if not socket_mount_ok(document["services"]["api"].get("volumes", [])):
+        api["volumes"] = [MOUNT]
+    return {"services": {"api": api}}
+
+
+def write_override(directory, kind, document):
+    fd, name = tempfile.mkstemp(prefix="overlay-booking-" + kind + "-", suffix=".json", dir=directory)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            json.dump(document, stream, indent=2)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
+    return name
 
 
 def all_facts():
@@ -315,17 +449,29 @@ def reconciled_config(settings, observed, target):
     overlay = result.get("overlay_env")
     if not isinstance(overlay, dict):
         raise RuntimeError("invalid_overlay_settings")
-    if set(overlay) & set(KEYS):
-        raise RuntimeError("legacy_secret_in_overlay")
-    # Global overlay flags are not allowed by the canonical deploy generator.
-    # Remove only legacy non-secret settings already proven consistent with
-    # current API runtime. Unknown/conflicting values fail closed.
-    for key in (FLAG, *STATIC_FLAGS):
+    for key in KEYS:
         if key in overlay:
-            expected = TRANSPORT[observed] if key == FLAG else STATIC_FLAGS[key]
-            if str(overlay[key]).lower() != expected.lower():
-                raise RuntimeError("legacy_overlay_flag_conflict")
+            if overlay[key] not in ("", REFERENCES[key]):
+                raise RuntimeError("legacy_secret_in_overlay")
             del overlay[key]
+    # The stale saved overlay may still explicitly disable the socket. It is
+    # not an authority on live state. Discard only known legacy values; never
+    # silently discard a request for higher-risk modes or arbitrary endpoints.
+    for key in (FLAG, *STATIC_FLAGS):
+        if key not in overlay:
+            continue
+        value = overlay[key]
+        if isinstance(value, bool):
+            value = str(value).lower()
+        if key == FLAG:
+            safe = value in TRANSPORT.values()
+        elif key == "SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED":
+            safe = effective({key: value}, key) in ("true", "false")
+        else:
+            safe = effective({key: value}, key) == STATIC_FLAGS[key]
+        if not safe:
+            raise RuntimeError("legacy_overlay_flag_conflict")
+        del overlay[key]
     result["booking_mcp_mode"] = target
     return result
 
@@ -357,12 +503,33 @@ def verify_deploy_generator(settings):
         raise RuntimeError("installed_deploy_helper_not_mode_aware") from None
 
 
-def verify_minimal_diff(before, after, target):
+def verify_minimal_diff(before, after, target, *, repair=False):
     import copy
     expected = copy.deepcopy(before)
-    expected["services"]["api"]["environment"][FLAG] = TRANSPORT[target]
+    api = expected["services"]["api"]
+    if repair:
+        # Only the reviewed MCP flags, key references and socket target may
+        # differ. All other Compose fields must match exactly.
+        env = after["services"]["api"]["environment"]
+        for key in (*DEFAULTS, *KEYS):
+            if key in env:
+                api["environment"][key] = env[key]
+            else:
+                api["environment"].pop(key, None)
+        candidate_mounts = after["services"]["api"].get("volumes", [])
+        other = [m for m in api.get("volumes", []) if m.get("target") != SOCKET]
+        if [m for m in candidate_mounts if m.get("target") != SOCKET] != other:
+            raise RuntimeError("compose_candidate_changes_unrelated_settings")
+        api["volumes"] = candidate_mounts
+    else:
+        api["environment"][FLAG] = TRANSPORT[target]
     if expected != after:
         raise RuntimeError("compose_candidate_changes_unrelated_settings")
+    if repair:
+        env = after["services"]["api"]["environment"]
+        if (env.get(FLAG) != TRANSPORT[target] or any(env.get(k) != v for k,v in STATIC_FLAGS.items())
+                or not socket_mount_ok(after["services"]["api"].get("volumes", []))):
+            raise RuntimeError("canonical_candidate_mode_mismatch")
 
 def atomic_config(data, path=None):
     path = CONFIG if path is None else path
@@ -411,11 +578,18 @@ def cutover(target, apply=False):
     settings = load_root_json(CONFIG)
     files, cwd, overlay = running_set()
     original = resolved_compose(files, cwd)
-    before = observed_mode(original, all_facts())
+    facts = all_facts()
+    differences = configuration_differences(original, facts)
+    for item in differences:
+        print("booking_read_mismatch=" + item, flush=True)
+    before = live_mode(facts)
     desired = reconciled_config(settings, before, target)
     verify_deploy_generator(desired)
     actor, explicit = actor_scope()
-    if before == target:
+    # Do not recreate an already canonical and verified API solely to repair
+    # the saved mode. Otherwise prove rollback before changing the container.
+    if not differences and before == target:
+        observed_mode(original, facts)
         run_probe("post", TRANSPORT[target], actor, explicit)
         if apply and desired != settings:
             if load_root_json(CONFIG) != settings or running_set()[:2] != (files, cwd):
@@ -427,25 +601,62 @@ def cutover(target, apply=False):
         else:
             print("booking_read_mode=already_verified", flush=True)
         return
-    selected = run_probe("pre", TRANSPORT[before], actor, explicit)
-    if not apply:
-        print("booking_read_mode=preflight_ok_no_changes", flush=True)
-        return
-    # Only a one-flag override is written, never the resolved secrets.
-    fd, name = tempfile.mkstemp(prefix="overlay-booking-" + target + "-", suffix=".json", dir=overlay.parent)
-    with os.fdopen(fd, "w") as stream:
-        json.dump({"services": {"api": {"environment": {FLAG: TRANSPORT[target]}}}}, stream)
-        stream.flush()
-        os.fsync(stream.fileno())
-    next_files = files + [name]
+    selected = run_probe("pre", TRANSPORT[before], actor, explicit, target_transport=TRANSPORT[target])
+    rollback_files = files[:]
+    old_hash = facts["api"].get("hash")
+    if not isinstance(old_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", old_hash):
+        raise RuntimeError("runtime_compose_hash_missing")
+    rollback_name = None
+    name = None
     attempted = False
+    keep_rollback = False
+    keep_candidate = False
     try:
+        # Docker's original service hash is a guard against replaying a stale
+        # Compose file with unrelated changes. If necessary reconstruct only
+        # known MCP fields and require the exact original hash.
+        if compose_hash(files, cwd) != old_hash:
+            print("booking_read_config=compose_hash_drift", flush=True)
+            rollback_name = write_override(overlay.parent, "rollback", rollback_override(original, facts))
+            rollback_files = files + [rollback_name]
+            if compose_hash(rollback_files, cwd) != old_hash:
+                raise RuntimeError("rollback_configuration_not_reproducible")
+        print("booking_read_config=rollback_hash_verified", flush=True)
+        # All values written to disk are fixed settings or secret references,
+        # never the expanded Compose environment or credential digests.
+        repair = bool(differences)
+        override = canonical_override(target) if repair else {
+            "services": {"api": {"environment": {FLAG: TRANSPORT[target]}}}}
+        name = write_override(overlay.parent, target, override)
+        next_files = files + [name]
         candidate = resolved_compose(next_files, cwd)
-        verify_minimal_diff(original, candidate, target)
+        verify_minimal_diff(original, candidate, target, repair=repair)
+        env = candidate["services"]["api"]["environment"]
+        if (any(not isinstance(env.get(k), str) or not re.fullmatch(r"[a-f0-9]{64}", env[k])
+                or digest(env[k]) != facts["api"]["settings"][k] for k in KEYS)
+                or env[KEYS[0]] == env[KEYS[1]]):
+            raise RuntimeError("candidate_keys_do_not_match_verified_runtime")
+        # Candidate worker/telegram must be unchanged and safe. Only API will
+        # be recreated; verify predicted API settings before that point.
+        import copy
+        predicted = copy.deepcopy(facts)
+        predicted["api"]["settings"] = {FLAG: TRANSPORT[target], **STATIC_FLAGS,
+                                       **{k: digest(env[k]) for k in KEYS}}
+        predicted["api"]["env"] = {k: env[k] for k in (*DEFAULTS, *KEYS) if k in env}
+        predicted["api"]["mounts"] = [{"Destination": SOCKET, "Source": SOCKET,
+                                       "Type": "bind", "RW": False}]
+        observed_mode(candidate, predicted)
+        expected_hash = compose_hash(next_files, cwd)
+        if not apply:
+            print("booking_read_mode=preflight_ok_no_changes", flush=True)
+            return
         compose(next_files, cwd, False)
         if load_root_json(CONFIG) != settings or running_set()[:2] != (files, cwd):
             raise RuntimeError("deployment_changed_during_preflight")
-        if resolved_compose(files, cwd) != original or observed_mode(original, all_facts()) != before:
+        fresh = all_facts()
+        if (resolved_compose(files, cwd) != original or fresh != facts
+                or compose_hash(rollback_files, cwd) != old_hash
+                or compose_hash(next_files, cwd) != expected_hash):
             raise RuntimeError("deployment_changed_during_preflight")
         attempted = True
         compose(next_files, cwd, True)
@@ -454,26 +665,39 @@ def cutover(target, apply=False):
         if running_set()[:2] != (next_files, cwd):
             raise RuntimeError("unexpected_active_compose_set")
         final_document = resolved_compose(next_files, cwd)
-        if final_document != candidate:
+        final_facts = all_facts()
+        if final_document != candidate or final_facts["api"].get("hash") != expected_hash:
             raise RuntimeError("deployment_changed_during_postflight")
-        if observed_mode(final_document, all_facts()) != target:
+        if observed_mode(final_document, final_facts) != target:
             raise RuntimeError("runtime_transport_mismatch")
         atomic_config(desired)
+        keep_candidate = True
     except BaseException:
         if attempted:
             try:
-                compose(files, cwd, True)
+                compose(rollback_files, cwd, True)
                 healthy()
-                if (running_set()[:2] != (files, cwd)
-                        or observed_mode(resolved_compose(files, cwd), all_facts()) != before):
+                restored = all_facts()
+                if (running_set()[:2] != (rollback_files, cwd)
+                        or restored["api"].get("hash") != old_hash
+                        or live_mode(restored) != before):
                     raise RuntimeError("rollback_set_mismatch")
+                run_probe("post", TRANSPORT[before], actor, explicit, selected)
                 atomic_config(settings)
+                keep_rollback = True
                 print("booking_read_mode=rollback_ok", flush=True)
             except BaseException:
+                # A partially recreated container may still refer to either
+                # override. Preserve both for the operator's recovery.
+                keep_rollback = keep_candidate = True
                 print("booking_read_mode=rollback_failed_operator_required", flush=True)
                 raise RuntimeError("rollback_failed") from None
-        Path(name).unlink(missing_ok=True)
         raise
+    finally:
+        if name and not keep_candidate:
+            Path(name).unlink(missing_ok=True)
+        if rollback_name and not keep_rollback:
+            Path(rollback_name).unlink(missing_ok=True)
     print("booking_read_mode=" + target + "_verified", flush=True)
 
 
