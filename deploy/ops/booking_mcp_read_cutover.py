@@ -32,7 +32,19 @@ STATIC_FLAGS = {
     "SERVGO_BOOKING_MCP_URL": "http://127.0.0.1:8091/mcp",
 }
 KEYS = ("SERVGO_BOOKING_MCP_SIGNING_KEY", "SERVGO_BOOKING_MCP_APPROVAL_KEY")
+# The write path deliberately retains its narrow staged/read transition.
+# The read-only audit understands the complete deployed mode hierarchy.
 TRANSPORT = {"staged": "rest", "read": "mcp"}
+AUDIT_TRANSPORT = {**TRANSPORT, "prepare": "mcp", "native": "mcp"}
+
+
+def mode_flags(mode):
+    if mode not in AUDIT_TRANSPORT:
+        raise RuntimeError("invalid_target")
+    return {**STATIC_FLAGS,
+            "SERVGO_BOOKING_MCP_PREPARE_ENABLED": str(mode in ("prepare", "native")).lower(),
+            "SERVGO_BOOKING_NATIVE_TOOLS_ENABLED": str(mode == "native").lower()}
+
 SOCKET = "/run/servgo-booking-mcp"
 MOUNT = {"type": "bind", "source": SOCKET, "target": SOCKET,
          "read_only": True, "bind": {"create_host_path": False}}
@@ -85,13 +97,18 @@ except Exception:
     sys.exit(0)
 
 def probe():
-    phase, expected, uid, explicit, selected, target = sys.argv[1:]
+    phase, expected, uid, explicit, selected, target, mode = sys.argv[1:]
     uid, explicit, selected = map(int, (uid, explicit, selected))
     cfg = get_settings()
+    if mode not in ('staged', 'read', 'prepare', 'native'):
+        return 'runtime_mode_mismatch'
+    if phase != 'audit' and mode not in ('staged', 'read'):
+        return 'runtime_mode_mismatch'
     if (cfg.servgo_booking_read_transport != expected
+            or expected != ('rest' if mode == 'staged' else 'mcp')
             or not cfg.servgo_booking_mcp_unix_socket_enabled
-            or cfg.servgo_booking_mcp_prepare_enabled
-            or cfg.servgo_booking_native_tools_enabled
+            or cfg.servgo_booking_mcp_prepare_enabled != (mode in ('prepare', 'native'))
+            or cfg.servgo_booking_native_tools_enabled != (mode == 'native')
             or cfg.servgo_booking_mcp_url != 'http://127.0.0.1:8091/mcp'
             or not cfg.servgo_booking_mcp_signing_key or not cfg.servgo_booking_mcp_approval_key):
         return 'runtime_mode_mismatch'
@@ -201,9 +218,10 @@ def actor_scope():
     return int(actor), int(explicit or b"0")
 
 
-def run_probe(phase, expected, actor, explicit, selected=0, *, target_transport=None):
+def run_probe(phase, expected, actor, explicit, selected=0, *, target_transport=None, expected_mode=None):
     output = capture(["docker", "exec", API, "python", "-B", "-c", PROBE,
-                      phase, expected, str(actor), str(explicit), str(selected), target_transport or expected], timeout=105)
+                      phase, expected, str(actor), str(explicit), str(selected), target_transport or expected,
+                      expected_mode or ("staged" if expected == "rest" else "read")], timeout=105)
     prefix = "booking_read_probe="
     lines = [line[len(prefix):] for line in output.splitlines() if line.startswith(prefix)]
     if len(lines) != 1:
@@ -238,9 +256,12 @@ def load_root_json(path):
     return data
 
 
-def running_set():
-    labels = json.loads(capture(["docker", "inspect", "--format", "{{json .Config.Labels}}", API]))
-    if labels.get("com.docker.compose.project") != "ai-growth-os" or labels.get("com.docker.compose.service") != "api":
+def running_set(service="api"):
+    if service not in ("api", "worker", "telegram"):
+        raise RuntimeError("invalid_target")
+    container = "ai-growth-os-" + service + "-1"
+    labels = json.loads(capture(["docker", "inspect", "--format", "{{json .Config.Labels}}", container]))
+    if labels.get("com.docker.compose.project") != "ai-growth-os" or labels.get("com.docker.compose.service") != service:
         raise RuntimeError("unexpected_compose_project")
     files = labels["com.docker.compose.project.config_files"].split(",")
     cwd = labels["com.docker.compose.project.working_dir"]
@@ -266,8 +287,8 @@ def running_set():
     return files, cwd, overlays[-1]
 
 
-def resolved_compose(files, cwd):
-    command = PROJECT + sum((["-f", f] for f in files), [])
+def resolved_compose(files, cwd, *, profiles=False):
+    command = PROJECT + (["--profile", "*"] if profiles else []) + sum((["-f", f] for f in files), [])
     try:
         result = subprocess.run(command + ["config", "--format", "json"], cwd=cwd,
                                 capture_output=True, text=True, timeout=60)
@@ -373,18 +394,26 @@ def configuration_differences(document, facts, *, partial=False):
     return differences
 
 
-def live_mode(facts):
-    """Only accept independently verified read/staged application settings."""
+def live_mode(facts, *, audit=False):
+    """Only accept independently verified settings; never widen mutation modes."""
+    modes = AUDIT_TRANSPORT if audit else TRANSPORT
     api = facts["api"]
     values = api["settings"]
     errors = []
     if not api["running"]:
         errors.append("api_not_running")
-    for key, value in STATIC_FLAGS.items():
-        if values.get(key) != value:
-            errors.append("api:" + key.lower())
-    if values.get(FLAG) not in TRANSPORT.values():
-        errors.append("api:transport")
+    matching = [mode for mode, transport in modes.items()
+                if values.get(FLAG) == transport
+                and all(values.get(key) == value for key, value in mode_flags(mode).items())]
+    if len(matching) != 1:
+        if audit:
+            errors.append("api:unsupported_mode_combination")
+        else:
+            for key, value in STATIC_FLAGS.items():
+                if values.get(key) != value:
+                    errors.append("api:" + key.lower())
+            if values.get(FLAG) not in TRANSPORT.values():
+                errors.append("api:transport")
     if (any(not re.fullmatch(r"[a-f0-9]{64}", values.get(key, "")) for key in KEYS)
             or values.get(KEYS[0]) == values.get(KEYS[1])):
         errors.append("api:keys")
@@ -405,7 +434,7 @@ def live_mode(facts):
         for error in errors:
             print("booking_read_unsafe=" + error, flush=True)
         raise RuntimeError("runtime_mode_not_safe")
-    return next(mode for mode, value in TRANSPORT.items() if value == values[FLAG])
+    return matching[0]
 
 
 def observed_mode(document, facts):
@@ -431,10 +460,12 @@ def observed_mode(document, facts):
     return mode
 
 
-def compose_hash(files, cwd):
-    command = PROJECT + sum((["-f", f] for f in files), [])
-    value = capture(command + ["config", "--hash", "api"], timeout=60, cwd=cwd)
-    match = re.fullmatch(r"api\s+([0-9a-f]{64})", value)
+def compose_hash(files, cwd, *, service="api", profiles=False):
+    if service not in ("api", "worker", "telegram"):
+        raise RuntimeError("invalid_target")
+    command = PROJECT + (["--profile", "*"] if profiles else []) + sum((["-f", f] for f in files), [])
+    value = capture(command + ["config", "--hash", service], timeout=60, cwd=cwd)
+    match = re.fullmatch(service + r"\s+([0-9a-f]{64})", value)
     if not match:
         raise RuntimeError("compose_hash_unavailable")
     return match.group(1)
@@ -545,8 +576,9 @@ def verify_deploy_generator(settings):
         document = generate(settings, "booking-mode-check", "0" * 40)
         services = document["services"]
         env = services["api"]["environment"]
-        if (env.get(FLAG) != TRANSPORT[settings["booking_mcp_mode"]]
-                or any(env.get(k) != v for k, v in STATIC_FLAGS.items())
+        mode = settings["booking_mcp_mode"]
+        if (env.get(FLAG) != AUDIT_TRANSPORT[mode]
+                or any(env.get(k) != v for k, v in mode_flags(mode).items())
                 or any(env.get(k) != "${" + k + ":?Booking MCP key required}" for k in KEYS)
                 or not socket_mount_ok(services["api"].get("volumes", []))):
             raise ValueError
