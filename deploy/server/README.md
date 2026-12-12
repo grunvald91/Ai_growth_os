@@ -85,3 +85,28 @@ set (mcp==2.3.0, httpx2>=2,<3, PyJWT>=2.10,<3). It constrains the install to the
 manifest, runs pip check and validates the resulting image before changing deploy.json.
 A dependency-only image receives a distinct tag even when the schema revision is
 unchanged. No migration or MCP activation is authorized just by adding these packages.
+
+
+### Read-mode production transition
+
+After the authorized BookingBot live MCP smoke passes, use the protected
+[Booking MCP read mode](../../.github/workflows/booking-mcp-read-mode.yml)
+workflow on main with target `read` and `apply=true`. With `apply=false` it
+tests the proposed read transport against the current image and changes nothing.
+The workflow is serialized with the normal Growth production deploy. It uses
+the existing pinned root SSH channel (no new secret), configured voice-smoke
+owner and existing unique company link.
+
+The transition preserves the running image, source release and original
+Compose overlay. Only the API container is recreated with the new read
+flag; worker/Telegram are not recreated. All three read adapters (services,
+contacts, visit list) must work before and after the change, without
+printing data or running a model. Only then is deploy.json updated, so the
+next normal deployment preserves read mode. Preparation and native tools
+remain disabled. On failure it restores the prior Compose set; an explicit
+target `staged`, `apply=true` returns to REST reads.
+
+An abrupt machine/runner failure during recreation cannot be treated as a
+successful rollout: verify the API's actual settings and active Compose
+overlay against deploy.json before attempting further deployment. A
+configuration/runtime mismatch is refused rather than silently overwritten.
