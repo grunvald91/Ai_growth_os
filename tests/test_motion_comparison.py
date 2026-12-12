@@ -20,11 +20,12 @@ def test_same_synthetic_assets_render_both_formats(tmp_path, seconds, pytestconf
         pytest.skip("Local media tools required")
     # These are comparative CI measurements, never production resource claims.
     old = isolated_benchmark(seconds, tmp_path, "marker")
-    new = isolated_benchmark(seconds, tmp_path, "motion")
+    legacy_motion = isolated_benchmark(seconds, tmp_path, "motion")
+    new = isolated_benchmark(seconds, tmp_path, "motion_compound")
     report = pytestconfig.pluginmanager.getplugin("terminalreporter")
     if report is not None:
-        report.write_line("Synthetic renderer A/B (CI only): " + json.dumps([old, new], sort_keys=True))
-    for result in (old, new):
+        report.write_line("Synthetic renderer A/B (CI only): " + json.dumps([old, legacy_motion, new], sort_keys=True))
+    for result in (old, legacy_motion, new):
         assert result["requested_seconds"] == result["actual_seconds"] == seconds
         assert (result["width"], result["height"], result["fps"]) == (720, 1280, 20)
         assert result["output_bytes"] > 0
