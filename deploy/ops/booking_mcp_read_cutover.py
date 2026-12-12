@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -47,13 +48,19 @@ out = {}
 for key in ('SERVGO_BOOKING_READ_TRANSPORT', 'SERVGO_BOOKING_MCP_PREPARE_ENABLED',
             'SERVGO_BOOKING_NATIVE_TOOLS_ENABLED', 'SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED',
             'SERVGO_BOOKING_MCP_URL'):
+    if not hasattr(s, key.lower()):
+        out[key] = None
+        continue
     value = getattr(s, key.lower())
     out[key] = str(value).lower() if isinstance(value, bool) else value
 for key in keys:
+    if not hasattr(s, key.lower()):
+        out[key] = None
+        continue
     secret = getattr(s, key.lower())
     value = secret.get_secret_value() if secret else ''
     out[key] = hashlib.sha256(value.encode()).hexdigest() if value else ''
-print(json.dumps(out))
+print('booking_runtime_settings=' + json.dumps(out))
 """
 ID = re.compile(rb"[1-9][0-9]{0,17}")
 
@@ -143,10 +150,10 @@ ERRORS = frozenset({
 })
 
 
-def capture(args, timeout=90):
+def capture(args, timeout=90, cwd=None):
     # No subprocess stdout/stderr (which may contain private configuration).
     try:
-        result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, cwd=cwd)
     except (OSError, subprocess.SubprocessError):
         raise RuntimeError("production_command_failed") from None
     if result.returncode:
@@ -250,17 +257,28 @@ def runtime_facts(name):
     obj = raw[0]
     env = {}
     watched = set(STATIC_FLAGS) | {FLAG, *KEYS}
-    for line in obj["Config"]["Env"]:
+    for line in obj["Config"].get("Env") or []:
         key, sep, value = line.partition("=")
         if sep and key in watched:
             if key in env:
                 raise RuntimeError("duplicate_runtime_setting")
             env[key] = value
-    effective = json.loads(capture(["docker", "exec", name, "python", "-B", "-c", SETTINGS_PROBE]))
-    if set(effective) != watched or any(not isinstance(value, str) for value in effective.values()):
+    raw_settings = capture(["docker", "exec", name, "python", "-B", "-c", SETTINGS_PROBE])
+    lines = [line.removeprefix("booking_runtime_settings=") for line in raw_settings.splitlines()
+             if line.startswith("booking_runtime_settings=")]
+    if len(lines) != 1:
+        raise RuntimeError("unexpected_runtime_settings_output")
+    effective = json.loads(lines[0])
+    if not isinstance(effective, dict) or set(effective) != watched:
         raise RuntimeError("unexpected_runtime_settings")
-    return {"env": env, "settings": effective, "mounts": obj["Mounts"], "image": obj["Config"]["Image"],
-            "hash": obj["Config"]["Labels"].get("com.docker.compose.config-hash"),
+    for key in sorted(watched):
+        if effective[key] is None:
+            print("booking_read_missing_setting=" + name.removeprefix("ai-growth-os-").removesuffix("-1")
+                  + ":" + key.lower(), flush=True)
+    if any(not isinstance(value, str) for value in effective.values()):
+        raise RuntimeError("runtime_settings_schema_mismatch")
+    return {"env": env, "settings": effective, "mounts": obj.get("Mounts") or [], "image": obj["Config"]["Image"],
+            "hash": (obj["Config"].get("Labels") or {}).get("com.docker.compose.config-hash"),
             "running": obj["State"]["Running"] and not obj["State"]["Restarting"]}
 
 
@@ -296,7 +314,7 @@ def configuration_differences(document, facts):
     for name in ("api", "worker", "telegram"):
         expected = document["services"][name]
         actual = facts[name]
-        env = expected["environment"]
+        env = expected.get("environment") or {}
         settings = actual["settings"]
         if not actual["running"]:
             differences.append(name + ":not_running")
@@ -361,7 +379,7 @@ def observed_mode(document, facts):
         raise RuntimeError("runtime_compose_mismatch")
     mode = live_mode(facts)
     api = document["services"]["api"]
-    env = api["environment"]
+    env = api.get("environment") or {}
     if (any(not isinstance(env.get(k), str) or not re.fullmatch(r"[0-9a-f]{64}", env[k]) for k in KEYS)
             or env[KEYS[0]] == env[KEYS[1]]):
         raise RuntimeError("runtime_key_mismatch")
@@ -369,7 +387,7 @@ def observed_mode(document, facts):
         raise RuntimeError("runtime_socket_mismatch")
     for name in ("worker", "telegram"):
         service = document["services"][name]
-        if (any(service["environment"].get(k, "") for k in KEYS)
+        if (any((service.get("environment") or {}).get(k, "") for k in KEYS)
                 or any(m.get("target") == SOCKET for m in service.get("volumes", []))):
             raise RuntimeError("non_api_mode_mismatch")
     return mode
@@ -377,7 +395,7 @@ def observed_mode(document, facts):
 
 def compose_hash(files, cwd):
     command = PROJECT + sum((["-f", f] for f in files), [])
-    value = capture(command + ["config", "--hash", "api"], timeout=60)
+    value = capture(command + ["config", "--hash", "api"], timeout=60, cwd=cwd)
     match = re.fullmatch(r"api\s+([0-9a-f]{64})", value)
     if not match:
         raise RuntimeError("compose_hash_unavailable")
@@ -392,7 +410,7 @@ def canonical_override(target):
 
 def rollback_override(document, facts):
     """Reconstruct only MCP-owned differences; require exact Compose hash later."""
-    env = document["services"]["api"]["environment"]
+    env = document["services"]["api"].get("environment") or {}
     actual = facts["api"]["env"]
     changes = {}
     for key in (*DEFAULTS, *KEYS):
@@ -508,6 +526,8 @@ def verify_minimal_diff(before, after, target, *, repair=False):
     expected = copy.deepcopy(before)
     api = expected["services"]["api"]
     if repair:
+        if api.get("environment") is None:
+            api["environment"] = {}
         # Only the reviewed MCP flags, key references and socket target may
         # differ. All other Compose fields must match exactly.
         env = after["services"]["api"]["environment"]
@@ -520,7 +540,10 @@ def verify_minimal_diff(before, after, target, *, repair=False):
         other = [m for m in api.get("volumes", []) if m.get("target") != SOCKET]
         if [m for m in candidate_mounts if m.get("target") != SOCKET] != other:
             raise RuntimeError("compose_candidate_changes_unrelated_settings")
-        api["volumes"] = candidate_mounts
+        if "volumes" in after["services"]["api"]:
+            api["volumes"] = candidate_mounts
+        else:
+            api.pop("volumes", None)
     else:
         api["environment"][FLAG] = TRANSPORT[target]
     if expected != after:
