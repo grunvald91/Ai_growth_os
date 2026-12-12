@@ -32,7 +32,10 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install pytest
+      - run: docker compose version
       - run: python -m pytest --noconftest -q tests/test_booking_mcp_read_cutover.py
+        env:
+          BOOKING_REQUIRE_COMPOSE: '1'
       - run: python -m py_compile deploy/ops/booking_mcp_read_cutover.py
   cutover:
     needs: contract
