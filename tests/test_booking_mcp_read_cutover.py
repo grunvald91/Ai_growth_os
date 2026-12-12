@@ -17,7 +17,7 @@ def overlay(mode="staged"):
     return {"services": {
         "api": {"image": "same-image", "environment": {
             cut.FLAG: cut.TRANSPORT[mode], **cut.STATIC_FLAGS,
-            **{k: "${" + k + ":?Booking MCP key required}" for k in cut.KEYS},
+            **{k: str(i+1)*64 for i,k in enumerate(cut.KEYS)},
             "RELEASE_SHA": "same-sha", "UNRELATED_FLAG": "keep"},
             "volumes": [{"type": "bind", "source": "/run/servgo-booking-mcp",
                          "target": "/run/servgo-booking-mcp", "read_only": True,
@@ -29,15 +29,24 @@ def overlay(mode="staged"):
     }}
 
 
+def facts(document):
+    result = {}
+    for name, service in document["services"].items():
+        result[name] = {"env": copy.deepcopy(service["environment"]), "running": True,
+                        "image": service["image"], "mounts": [
+            {"Type": v["type"], "Source": v["source"], "Destination": v["target"],
+             "RW": not v["read_only"]} for v in service.get("volumes", [])]}
+    return result
+
+
 @pytest.mark.parametrize("old,new", [("staged", "read"), ("read", "staged")])
 def test_only_api_read_flag_changes(old, new):
     source = overlay(old)
-    saved = copy.deepcopy(source)
-    result = cut.candidate_overlay(source, old, new)
-    assert source == saved
-    assert result["services"]["api"]["environment"][cut.FLAG] == cut.TRANSPORT[new]
-    result["services"]["api"]["environment"][cut.FLAG] = cut.TRANSPORT[old]
-    assert result == source
+    candidate = overlay(new)
+    cut.verify_minimal_diff(source, candidate, new)
+    candidate["services"]["api"]["environment"]["UNRELATED_FLAG"] = "changed"
+    with pytest.raises(RuntimeError, match="compose_candidate_changes_unrelated_settings"):
+        cut.verify_minimal_diff(source, candidate, new)
 
 
 @pytest.mark.parametrize("field,value", [
@@ -45,24 +54,71 @@ def test_only_api_read_flag_changes(old, new):
     ("SERVGO_BOOKING_NATIVE_TOOLS_ENABLED", "true"),
     ("SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED", "false"),
     ("SERVGO_BOOKING_READ_TRANSPORT", "mcp"),
-    ("SERVGO_BOOKING_MCP_SIGNING_KEY", "not-a-reference"),
+    ("SERVGO_BOOKING_MCP_SIGNING_KEY", "wrong"),
 ])
 def test_refuse_runtime_overlay_drift(field, value):
     source = overlay()
-    source["services"]["api"]["environment"][field] = value
+    actual = facts(source)
+    actual["api"]["env"][field] = value
     with pytest.raises(RuntimeError):
-        cut.candidate_overlay(source, "staged", "read")
+        cut.observed_mode(source, actual)
 
 
 def test_refuse_worker_scope_or_unsafe_socket():
     source = overlay()
-    source["services"]["worker"]["environment"][cut.FLAG] = "mcp"
+    actual = facts(source)
+    actual["worker"]["env"][cut.FLAG] = "mcp"
     with pytest.raises(RuntimeError, match="non_api_mode_mismatch"):
-        cut.candidate_overlay(source, "staged", "read")
+        cut.observed_mode(source, actual)
+    actual = facts(source)
+    actual["api"]["mounts"][0]["RW"] = True
+    with pytest.raises(RuntimeError, match="runtime_socket_mismatch"):
+        cut.observed_mode(source, actual)
+
+
+@pytest.mark.parametrize("saved", [None, "disabled", "read", "staged"])
+def test_legacy_config_reconciles_verified_staged_mode(saved):
+    source = {"base_image": "keep", "overlay_env": {"UNRELATED_FLAG": "keep"}}
+    if saved is not None:
+        source["booking_mcp_mode"] = saved
+    original = copy.deepcopy(source)
+    assert cut.reconciled_config(source, "staged", "read") == {
+        "booking_mcp_mode": "read", "base_image": "keep", "overlay_env": {"UNRELATED_FLAG": "keep"}}
+    assert source == original
+
+
+@pytest.mark.parametrize("mode", ["native", "prepare", "unknown"])
+def test_refuse_unsupported_saved_mode(mode):
+    with pytest.raises(RuntimeError, match="unsupported_saved_mode"):
+        cut.reconciled_config({"booking_mcp_mode": mode, "overlay_env": {}}, "staged", "read")
+
+
+def test_legacy_flags_removed_only_if_verified_and_secrets_refused():
+    cfg = {"overlay_env": {cut.FLAG: "rest", "UNRELATED_FLAG": "keep"}}
+    assert cut.reconciled_config(cfg, "staged", "read")["overlay_env"] == {"UNRELATED_FLAG": "keep"}
+    cfg["overlay_env"][cut.FLAG] = "mcp"
+    with pytest.raises(RuntimeError, match="legacy_overlay_flag_conflict"):
+        cut.reconciled_config(cfg, "staged", "read")
+    cfg["overlay_env"][cut.KEYS[0]] = "secret"
+    with pytest.raises(RuntimeError, match="legacy_secret_in_overlay"):
+        cut.reconciled_config(cfg, "staged", "read")
+
+
+def test_legacy_defaults_and_boolean_spelling():
     source = overlay()
-    source["services"]["api"]["volumes"][0]["read_only"] = False
-    with pytest.raises(RuntimeError, match="overlay_socket_mismatch"):
-        cut.candidate_overlay(source, "staged", "read")
+    env = source["services"]["api"]["environment"]
+    for key in (cut.FLAG, "SERVGO_BOOKING_MCP_PREPARE_ENABLED",
+                "SERVGO_BOOKING_NATIVE_TOOLS_ENABLED", "SERVGO_BOOKING_MCP_URL"):
+        del env[key]
+    env["SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED"] = "1"
+    assert cut.observed_mode(source, facts(source)) == "staged"
+
+
+def test_mixed_legacy_overlay_does_not_allow_worker_keys():
+    source = overlay()
+    source["services"]["telegram"]["environment"][cut.KEYS[0]] = "1"*64
+    with pytest.raises(RuntimeError, match="non_api_mode_mismatch"):
+        cut.observed_mode(source, facts(source))
 
 
 @pytest.fixture
@@ -83,6 +139,15 @@ def host(tmp_path, monkeypatch):
         if apply:
             state["files"] = files[:]
     monkeypatch.setattr(cut, "compose", Mock(side_effect=compose))
+    def resolved(files, cwd):
+        doc = json.loads(old.read_text())
+        for filename in files[2:]:
+            doc["services"]["api"]["environment"].update(
+                json.loads(Path(filename).read_text())["services"]["api"]["environment"])
+        return doc
+    monkeypatch.setattr(cut, "resolved_compose", resolved)
+    monkeypatch.setattr(cut, "all_facts", lambda: facts(resolved(state["files"], str(tmp_path))))
+    monkeypatch.setattr(cut, "verify_deploy_generator", Mock())
     monkeypatch.setattr(cut, "run_probe", Mock(return_value=17))
     monkeypatch.setattr(cut, "atomic_config", Mock(side_effect=lambda data: config.write_text(json.dumps(data))))
     return cfg, config, old, state, initial
@@ -112,6 +177,8 @@ def test_cutover_commits_config_only_after_postflight(host):
     assert state["files"] != initial
     assert json.loads(old.read_text()) == overlay()
     assert cut.compose.call_count == 2
+    assert json.loads(Path(state["files"][-1]).read_text()) == {
+        "services": {"api": {"environment": {cut.FLAG: "mcp"}}}}
 
 
 def test_postflight_failure_restores_exact_previous_set(host):
@@ -156,3 +223,50 @@ def test_probe_redacts_and_rejects_scope_change(monkeypatch, output, capsys):
 
 def test_remote_probe_compiles():
     compile(cut.PROBE, "<remote probe>", "exec")
+
+
+def test_missing_saved_mode_is_repaired_only_after_verified_cutover(host):
+    cfg, config, old, state, initial = host
+    del cfg["booking_mcp_mode"]
+    config.write_text(json.dumps(cfg))
+    cut.cutover("read", apply=True)
+    assert json.loads(config.read_text()) == {**cfg, "booking_mcp_mode": "read"}
+    cut.verify_deploy_generator.assert_called_once_with({**cfg, "booking_mcp_mode": "read"})
+
+
+def test_missing_saved_mode_dry_run_does_not_repair(host):
+    cfg, config, old, state, initial = host
+    del cfg["booking_mcp_mode"]
+    config.write_text(json.dumps(cfg))
+    cut.cutover("read", apply=False)
+    assert json.loads(config.read_text()) == cfg
+    cut.compose.assert_not_called()
+
+
+def test_already_read_repairs_saved_mode_without_recreate(host):
+    cfg, config, old, state, initial = host
+    old.write_text(json.dumps(overlay("read")))
+    cfg["booking_mcp_mode"] = "disabled"
+    config.write_text(json.dumps(cfg))
+    cut.cutover("read", apply=True)
+    assert json.loads(config.read_text())["booking_mcp_mode"] == "read"
+    cut.compose.assert_not_called()
+
+
+def test_failed_future_deploy_generator_blocks_writes(host):
+    cut.verify_deploy_generator.side_effect = RuntimeError("installed_deploy_helper_not_mode_aware")
+    with pytest.raises(RuntimeError, match="installed_deploy_helper_not_mode_aware"):
+        cut.cutover("read", apply=True)
+    cut.compose.assert_not_called()
+    cut.atomic_config.assert_not_called()
+
+
+def test_failed_reconciled_cutover_preserves_stale_original(host):
+    cfg, config, old, state, initial = host
+    cfg["booking_mcp_mode"] = "disabled"
+    config.write_text(json.dumps(cfg))
+    cut.run_probe.side_effect = [17, RuntimeError("contacts_read_failed")]
+    with pytest.raises(RuntimeError, match="contacts_read_failed"):
+        cut.cutover("read", apply=True)
+    assert state["files"] == initial
+    assert json.loads(config.read_text()) == cfg

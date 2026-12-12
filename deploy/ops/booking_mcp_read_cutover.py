@@ -180,42 +180,192 @@ def running_set():
     files = labels["com.docker.compose.project.config_files"].split(",")
     cwd = labels["com.docker.compose.project.working_dir"]
     overlays = [Path(f) for f in files if f.startswith(str(RELEASES) + "/")]
-    if len(overlays) != 1 or str(overlays[0]) != files[-1]:
+    if not overlays or not Path(cwd).is_absolute() or len(set(files)) != len(files):
         raise RuntimeError("unexpected_running_overlay")
-    overlay = overlays[0]
-    if (overlay.parent.parent != RELEASES or not re.fullmatch(r"[a-f0-9]{40}", overlay.parent.name)
-            or not re.fullmatch(r"overlay(?:-booking-(?:staged|read)-[a-z0-9_]+)?\.json", overlay.name)
-            or overlay.resolve() != overlay):
+    # Keep every original layer, including an independently installed staging
+    # layer. New overrides live in the active release so normal deploy removes
+    # them when it generates a fresh canonical overlay.
+    root = overlays[-1].parent
+    if root.parent != RELEASES or not re.fullmatch(r"[a-f0-9]{40}", root.name):
         raise RuntimeError("unexpected_running_overlay")
-    return files, cwd, overlay
+    info = root.lstat()
+    if (root.resolve() != root or not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != 0 or info.st_mode & 0o022):
+        raise RuntimeError("unsafe_release_directory")
+    for filename in files:
+        p = Path(filename)
+        info = p.lstat()
+        if (not p.is_absolute() or p.resolve() != p or not stat.S_ISREG(info.st_mode)
+                or info.st_uid != 0 or info.st_mode & 0o022):
+            raise RuntimeError("unsafe_compose_file")
+    return files, cwd, overlays[-1]
 
 
-def candidate_overlay(document, before, after):
-    import copy
-    if before not in TRANSPORT or after not in TRANSPORT:
-        raise RuntimeError("invalid_mode_transition")
+def resolved_compose(files, cwd):
+    command = PROJECT + sum((["-f", f] for f in files), [])
+    try:
+        result = subprocess.run(command + ["config", "--format", "json"], cwd=cwd,
+                                capture_output=True, text=True, timeout=60)
+        if result.returncode:
+            raise RuntimeError("compose_resolution_failed")
+        document = json.loads(result.stdout)
+        if not isinstance(document.get("services"), dict):
+            raise RuntimeError("compose_resolution_failed")
+        return document
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise RuntimeError("compose_resolution_failed") from None
+
+
+def runtime_facts(name):
+    # docker inspect stays on the server; neither secret values nor the
+    # resolved Compose document are written to files or CI logs.
+    raw = json.loads(capture(["docker", "inspect", name]))
+    if not isinstance(raw, list) or len(raw) != 1:
+        raise RuntimeError("unexpected_runtime_inspection")
+    obj = raw[0]
+    env = {}
+    watched = set(STATIC_FLAGS) | {FLAG, *KEYS}
+    for line in obj["Config"]["Env"]:
+        key, sep, value = line.partition("=")
+        if sep and key in watched:
+            if key in env:
+                raise RuntimeError("duplicate_runtime_setting")
+            env[key] = value
+    return {"env": env, "mounts": obj["Mounts"], "image": obj["Config"]["Image"],
+            "running": obj["State"]["Running"] and not obj["State"]["Restarting"]}
+
+
+def socket_mount_ok(mounts, *, runtime=False):
+    path = "/run/servgo-booking-mcp"
+    if runtime:
+        matches = [m for m in mounts if m.get("Destination") == path]
+        return (len(matches) == 1 and matches[0].get("Type") == "bind"
+                and matches[0].get("Source") == path and matches[0].get("RW") is False)
+    matches = [m for m in mounts if m.get("target") == path]
+    return (len(matches) == 1 and matches[0].get("type") == "bind"
+            and matches[0].get("source") == path and matches[0].get("read_only") is True)
+
+
+def observed_mode(document, facts):
     services = document["services"]
     api = services["api"]
     env = api["environment"]
-    if env.get(FLAG) != TRANSPORT[before] or any(env.get(k) != v for k, v in STATIC_FLAGS.items()):
-        raise RuntimeError("overlay_mode_mismatch")
-    if any(env.get(k) != "${" + k + ":?Booking MCP key required}" for k in KEYS):
-        raise RuntimeError("overlay_key_reference_mismatch")
-    mount = {"type": "bind", "source": "/run/servgo-booking-mcp",
-             "target": "/run/servgo-booking-mcp", "read_only": True, "bind": {"create_host_path": False}}
-    if api.get("volumes") != [mount]:
-        raise RuntimeError("overlay_socket_mismatch")
+    actual = facts["api"]
+    if not actual["running"] or actual["image"] != api["image"]:
+        raise RuntimeError("runtime_image_mismatch")
+    defaults = {FLAG: "rest", "SERVGO_BOOKING_MCP_PREPARE_ENABLED": "false",
+                "SERVGO_BOOKING_NATIVE_TOOLS_ENABLED": "false",
+                "SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED": "false",
+                "SERVGO_BOOKING_MCP_URL": "http://127.0.0.1:8091/mcp"}
+    def effective(values, key):
+        value = values.get(key, defaults[key])
+        # Only known Boolean spellings; never normalize URLs or secrets.
+        if key.endswith("_ENABLED") and isinstance(value, str):
+            value = value.lower()
+            if value in ("1", "yes", "on", "true"):
+                return "true"
+            if value in ("0", "no", "off", "false"):
+                return "false"
+        return value
+    if any(effective(env, k) != v or effective(actual["env"], k) != v for k, v in STATIC_FLAGS.items()):
+        raise RuntimeError("runtime_static_mode_mismatch")
+    transport = effective(env, FLAG)
+    if transport not in TRANSPORT.values() or effective(actual["env"], FLAG) != transport:
+        raise RuntimeError("runtime_transport_mismatch")
+    if (any(not isinstance(env.get(k), str) or not re.fullmatch(r"[0-9a-f]{64}", env[k])
+            or actual["env"].get(k) != env[k] for k in KEYS)
+            or env[KEYS[0]] == env[KEYS[1]]):
+        raise RuntimeError("runtime_key_mismatch")
+    if not socket_mount_ok(api.get("volumes", [])) or not socket_mount_ok(actual["mounts"], runtime=True):
+        raise RuntimeError("runtime_socket_mismatch")
     for name in ("worker", "telegram"):
-        other = services[name]["environment"]
-        if (other.get(FLAG) != "rest" or any(other.get(k) != "" for k in KEYS)
-                or any(other.get(k) != "false" for k in STATIC_FLAGS if k != "SERVGO_BOOKING_MCP_URL")):
+        expected = services[name]["environment"]
+        other = facts[name]
+        if not other["running"] or other["image"] != services[name]["image"]:
+            raise RuntimeError("non_api_runtime_mismatch")
+        # Old deployments may omit these false/REST flags entirely. Verify
+        # effective defaults and ensure no MCP credential or socket escaped.
+        safe = {FLAG: "rest", **{k: "false" for k in STATIC_FLAGS if k != "SERVGO_BOOKING_MCP_URL"},
+                **{k: "" for k in KEYS}}
+        if (any((expected.get(k, v) != v or other["env"].get(k, v) != v) if k in KEYS
+                       else (effective(expected, k) != v or effective(other["env"], k) != v)
+                       for k, v in safe.items())
+                or any(m.get("target") == "/run/servgo-booking-mcp" for m in services[name].get("volumes", []))
+                or any(m.get("Destination") == "/run/servgo-booking-mcp" for m in other["mounts"])):
             raise RuntimeError("non_api_mode_mismatch")
-    result = copy.deepcopy(document)
-    result["services"]["api"]["environment"][FLAG] = TRANSPORT[after]
+    return next(mode for mode, value in TRANSPORT.items() if value == transport)
+
+
+def all_facts():
+    return {name: runtime_facts("ai-growth-os-" + name + "-1") for name in ("api", "worker", "telegram")}
+
+
+def reconciled_config(settings, observed, target):
+    import copy
+    saved = settings.get("booking_mcp_mode")
+    if saved not in (None, "disabled", "staged", "read"):
+        raise RuntimeError("unsupported_saved_mode")
+    if saved in TRANSPORT and saved != observed:
+        # Could be an interrupted previous cutover. We only accept the
+        # independently verified running mode; never infer it from defaults.
+        print("booking_read_config=verified_runtime_differs", flush=True)
+    elif saved != observed:
+        print("booking_read_config=legacy_runtime_verified", flush=True)
+    result = copy.deepcopy(settings)
+    overlay = result.get("overlay_env")
+    if not isinstance(overlay, dict):
+        raise RuntimeError("invalid_overlay_settings")
+    if set(overlay) & set(KEYS):
+        raise RuntimeError("legacy_secret_in_overlay")
+    # Global overlay flags are not allowed by the canonical deploy generator.
+    # Remove only legacy non-secret settings already proven consistent with
+    # current API runtime. Unknown/conflicting values fail closed.
+    for key in (FLAG, *STATIC_FLAGS):
+        if key in overlay:
+            expected = TRANSPORT[observed] if key == FLAG else STATIC_FLAGS[key]
+            if str(overlay[key]).lower() != expected.lower():
+                raise RuntimeError("legacy_overlay_flag_conflict")
+            del overlay[key]
+    result["booking_mcp_mode"] = target
     return result
 
 
-def atomic_config(data, path=CONFIG):
+def verify_deploy_generator(settings):
+    # Verify the installed normal deployment helper, without invoking deploy,
+    # against the intended settings. No changes to the helper or production.
+    import runpy
+    script = CONFIG.parent / "deploy_growth.py"
+    info = script.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise RuntimeError("unsafe_installed_deploy_helper")
+    try:
+        generate = runpy.run_path(str(script), run_name="booking_mode_preflight")["overlay_document"]
+        document = generate(settings, "booking-mode-check", "0" * 40)
+        services = document["services"]
+        env = services["api"]["environment"]
+        if (env.get(FLAG) != TRANSPORT[settings["booking_mcp_mode"]]
+                or any(env.get(k) != v for k, v in STATIC_FLAGS.items())
+                or any(env.get(k) != "${" + k + ":?Booking MCP key required}" for k in KEYS)
+                or not socket_mount_ok(services["api"].get("volumes", []))):
+            raise ValueError
+        for name in ("worker", "telegram"):
+            other = services[name]["environment"]
+            if (other.get(FLAG) != "rest" or any(other.get(k) != "" for k in KEYS)
+                    or any(other.get(k) != "false" for k in STATIC_FLAGS if k != "SERVGO_BOOKING_MCP_URL")):
+                raise ValueError
+    except Exception:
+        raise RuntimeError("installed_deploy_helper_not_mode_aware") from None
+
+
+def verify_minimal_diff(before, after, target):
+    import copy
+    expected = copy.deepcopy(before)
+    expected["services"]["api"]["environment"][FLAG] = TRANSPORT[target]
+    if expected != after:
+        raise RuntimeError("compose_candidate_changes_unrelated_settings")
+
+def atomic_config(data, path=None):
+    path = CONFIG if path is None else path
     old = path.stat()
     fd, temporary = tempfile.mkstemp(prefix=".booking-mode-", dir=path.parent)
     try:
@@ -259,32 +409,43 @@ def cutover(target, apply=False):
     if target not in TRANSPORT:
         raise RuntimeError("invalid_target")
     settings = load_root_json(CONFIG)
-    before = settings.get("booking_mcp_mode")
-    if before not in TRANSPORT:
-        raise RuntimeError("existing_mode_not_staged_or_read")
     files, cwd, overlay = running_set()
-    original = load_root_json(overlay)
-    candidate = candidate_overlay(original, before, target)
+    original = resolved_compose(files, cwd)
+    before = observed_mode(original, all_facts())
+    desired = reconciled_config(settings, before, target)
+    verify_deploy_generator(desired)
     actor, explicit = actor_scope()
     if before == target:
         run_probe("post", TRANSPORT[target], actor, explicit)
-        print("booking_read_mode=already_verified", flush=True)
+        if apply and desired != settings:
+            if load_root_json(CONFIG) != settings or running_set()[:2] != (files, cwd):
+                raise RuntimeError("deployment_changed_during_preflight")
+            if observed_mode(resolved_compose(files, cwd), all_facts()) != target:
+                raise RuntimeError("runtime_transport_mismatch")
+            atomic_config(desired)
+            print("booking_read_mode=config_reconciled", flush=True)
+        else:
+            print("booking_read_mode=already_verified", flush=True)
         return
     selected = run_probe("pre", TRANSPORT[before], actor, explicit)
     if not apply:
         print("booking_read_mode=preflight_ok_no_changes", flush=True)
         return
+    # Only a one-flag override is written, never the resolved secrets.
     fd, name = tempfile.mkstemp(prefix="overlay-booking-" + target + "-", suffix=".json", dir=overlay.parent)
     with os.fdopen(fd, "w") as stream:
-        json.dump(candidate, stream, indent=2)
+        json.dump({"services": {"api": {"environment": {FLAG: TRANSPORT[target]}}}}, stream)
         stream.flush()
         os.fsync(stream.fileno())
-    next_files = files[:-1] + [name]
+    next_files = files + [name]
     attempted = False
     try:
+        candidate = resolved_compose(next_files, cwd)
+        verify_minimal_diff(original, candidate, target)
         compose(next_files, cwd, False)
-        # Recheck the live source config and current Compose set before replacing API.
         if load_root_json(CONFIG) != settings or running_set()[:2] != (files, cwd):
+            raise RuntimeError("deployment_changed_during_preflight")
+        if resolved_compose(files, cwd) != original or observed_mode(original, all_facts()) != before:
             raise RuntimeError("deployment_changed_during_preflight")
         attempted = True
         compose(next_files, cwd, True)
@@ -292,13 +453,19 @@ def cutover(target, apply=False):
         run_probe("post", TRANSPORT[target], actor, explicit, selected)
         if running_set()[:2] != (next_files, cwd):
             raise RuntimeError("unexpected_active_compose_set")
-        atomic_config({**settings, "booking_mcp_mode": target})
+        final_document = resolved_compose(next_files, cwd)
+        if final_document != candidate:
+            raise RuntimeError("deployment_changed_during_postflight")
+        if observed_mode(final_document, all_facts()) != target:
+            raise RuntimeError("runtime_transport_mismatch")
+        atomic_config(desired)
     except BaseException:
         if attempted:
             try:
                 compose(files, cwd, True)
                 healthy()
-                if running_set()[:2] != (files, cwd):
+                if (running_set()[:2] != (files, cwd)
+                        or observed_mode(resolved_compose(files, cwd), all_facts()) != before):
                     raise RuntimeError("rollback_set_mismatch")
                 atomic_config(settings)
                 print("booking_read_mode=rollback_ok", flush=True)
