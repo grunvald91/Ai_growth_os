@@ -23,12 +23,14 @@ jobs:
           dir="$(mktemp -d)"
           trap 'rm -rf "$dir"' EXIT
           sudo apt-get install -y -qq sshpass >/dev/null
-          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST" > "$dir/scanned" 2>/dev/null
+          echo "SSH client ready"
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST" > "$dir/scanned" 2>/dev/null || test -s "$dir/scanned" || { echo "Host key lookup failed"; exit 1; }
           while IFS= read -r line; do
             printf '%s\n' "$line" > "$dir/one"
             if ssh-keygen -lf "$dir/one" 2>/dev/null | grep -q "SHA256:$HOST_FP "; then printf '%s\n' "$line" >> "$dir/known"; fi
           done < "$dir/scanned"
           test -s "$dir/known" || { echo 'Server host identity did not match'; exit 1; }
+          echo "Pinned host key verified"
           cat > "$dir/cert.pem" <<'CERT'
           -----BEGIN CERTIFICATE-----
           MIIEITCCAomgAwIBAgIUExk4SkmiB9S5mYyg5j8/6iGGr9MwDQYJKoZIhvcNAQEL
@@ -57,7 +59,7 @@ jobs:
           -----END CERTIFICATE-----
           CERT
           set +e
-          sshpass -e ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known" -o ConnectTimeout=15 "root@$HOST" 'python3 -B -' > "$dir/result" 2>/dev/null <<'PY'
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known" -o ConnectTimeout=15 "root@$HOST" 'python3 -B -' > "$dir/result" 2>"$dir/error" <<'PY'
           import asyncio, json, os, re, sys, subprocess
           from pathlib import Path
           BOOT = r"""
@@ -155,6 +157,12 @@ jobs:
           PY
           result=$?
           set -e
+          echo "Read-only command exit code: $result"
+          if [ "$result" -ne 0 ]; then
+            for marker in ModuleNotFoundError ImportError NoSuchFile FileNotFoundError "Permission denied" "Connection timed out" "Connection refused" "Host key verification failed" "Could not resolve" "Access denied" "shell request failed"; do
+              if grep -Fq "$marker" "$dir/error"; then printf 'Diagnostic category: %s\n' "$marker"; fi
+            done
+          fi
           if [ -s "$dir/result" ]; then
             printf 'SERVGO_AUDIT_CMS='
             openssl cms -encrypt -binary -aes-256-cbc -in "$dir/result" -outform DER "$dir/cert.pem" | base64 -w 0
