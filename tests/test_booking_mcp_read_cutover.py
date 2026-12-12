@@ -121,7 +121,7 @@ def test_legacy_defaults_and_boolean_spelling():
 def test_mixed_legacy_overlay_does_not_allow_worker_keys():
     source = overlay()
     source["services"]["telegram"]["environment"][cut.KEYS[0]] = "1"*64
-    with pytest.raises(RuntimeError, match="non_api_mode_mismatch"):
+    with pytest.raises(RuntimeError, match="runtime_mode_not_safe"):
         cut.observed_mode(source, facts(source))
 
 
@@ -371,3 +371,32 @@ def test_repair_rejects_candidate_keys_that_differ_from_live(host, monkeypatch):
 def test_runtime_probe_secret_fingerprints_are_not_raw_values():
     assert "get_secret_value()" in cut.SETTINGS_PROBE
     assert "hashlib.sha256(value.encode()).hexdigest()" in cut.SETTINGS_PROBE
+
+
+def test_real_compose_resolves_reference_and_hash(tmp_path, monkeypatch):
+    # No image pull or container creation: exercise the installed Compose CLI.
+    import os
+    import subprocess
+    if os.getenv("BOOKING_REQUIRE_COMPOSE") != "1":
+        pytest.skip("Compose CLI is required in the dedicated CI contract job")
+    env_file = tmp_path / ".env"
+    env_file.write_text("".join(f"{key}={i+1}" + str(i+1)*63 + "\n" for i,key in enumerate(cut.KEYS)))
+    base = tmp_path / "base.json"
+    initial = overlay()
+    for key in cut.KEYS:
+        initial["services"]["api"]["environment"][key] = cut.REFERENCES[key]
+    base.write_text(json.dumps(initial))
+    monkeypatch.setattr(cut, "PROJECT", ["docker", "compose", "--project-name", "booking-contract",
+                                        "--env-file", str(env_file)])
+    for key in cut.KEYS:
+        monkeypatch.delenv(key, raising=False)
+    initial_doc = cut.resolved_compose([str(base)], str(tmp_path))
+    initial_hash = cut.compose_hash([str(base)], str(tmp_path))
+    assert cut.socket_mount_ok(initial_doc["services"]["api"]["volumes"])
+    candidate = cut.write_override(tmp_path, "read", cut.canonical_override("read"))
+    files = [str(base), candidate]
+    after = cut.resolved_compose(files, str(tmp_path))
+    cut.verify_minimal_diff(initial_doc, after, "read", repair=True)
+    assert cut.compose_hash(files, str(tmp_path)) != initial_hash
+    restored = cut.write_override(tmp_path, "rollback", cut.canonical_override("staged"))
+    assert cut.compose_hash([str(base), restored], str(tmp_path)) == initial_hash
