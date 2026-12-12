@@ -1,0 +1,75 @@
+name: Booking MCP read mode
+on:
+  pull_request:
+    paths:
+      - 'deploy/ops/booking_mcp_read_cutover.py'
+      - 'tests/test_booking_mcp_read_cutover.py'
+      - '.github/workflows/booking-mcp-read-mode.yml'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'read = enable MCP reads; staged = return to REST reads'
+        type: choice
+        options:
+          - read
+          - staged
+        default: read
+      apply:
+        description: 'Apply the mode change (false = preflight only)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pytest
+      - run: python -m pytest -q tests/test_booking_mcp_read_cutover.py
+      - run: python -m py_compile deploy/ops/booking_mcp_read_cutover.py
+  cutover:
+    needs: contract
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    concurrency:
+      group: growth-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply or preflight reviewed mode transition via existing pinned SSH
+        env:
+          HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+          HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          TARGET: ${{ inputs.target }}
+          APPLY: ${{ inputs.apply && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in read|staged) ;; *) exit 1 ;; esac
+          case "$APPLY" in true|false) ;; *) exit 1 ;; esac
+          [ -n "$SSHPASS" ] || { echo "::error::Existing root deploy credential required"; exit 1; }
+          sudo apt-get install -y -qq sshpass >/dev/null
+          install -m 700 -d ~/.ssh
+          touch ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > /tmp/scanned
+          while read -r line; do
+            printf '%s\n' "$line" > /tmp/one
+            if ssh-keygen -lf /tmp/one 2>/dev/null | grep -q "SHA256:$HOST_FP "; then
+              printf '%s\n' "$line" >> ~/.ssh/known_hosts
+            fi
+          done < /tmp/scanned
+          [ -s ~/.ssh/known_hosts ] || { echo "::error::Server host key does not match pinned fingerprint"; exit 1; }
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts -o ConnectTimeout=20 "root@$HOST" \
+            "python3 -B - $TARGET $APPLY" < deploy/ops/booking_mcp_read_cutover.py
