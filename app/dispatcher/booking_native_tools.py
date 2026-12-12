@@ -5,6 +5,7 @@ read/prepare operation or a clarification; only trusted UI chips select a
 new contact and prepare a new booking. Confirm/receipt actions remain private.
 """
 import json
+import re
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -50,6 +51,8 @@ def native_tools():
     tools = [
         LLMTool(name=name,description=CAPABILITIES[cap].description +
                 (" Только подготовка карточки; запись не меняется." if name.startswith("prepare_") else ""),
+                (" Для новой записи даже без клиента, даты или времени это единственный правильный инструмент. "
+                 "Не добавляй find_contacts, booking_options или clarify_booking в тот же ход." if name == "prepare_admin_booking_draft" else ""),
                 parameters=_schema(name))
         for name,cap in NATIVE_CAPABILITIES.items()
     ]
@@ -76,7 +79,14 @@ def native_prompt():
     return ("Ты диспетчер ServGo. Используй ровно один из объявленных инструментов нативным вызовом функции. "
             "Не возвращай JSON-решение или текст вместо вызова. Если нужен вопрос, вызови clarify_booking. "
             "Для существующих записей prepare_reschedule, prepare_cancellation, prepare_service_change только готовят карточку. "
-            "Для редактирования используй" + domain)
+            "Для редактирования используй" + domain +
+            "\nВАЖНО: новая запись с неполными данными всегда один вызов prepare_admin_booking_draft; "
+            "отсутствие клиента не требует второго вызова find_contacts или clarify_booking. "
+            "В голосовом тексте возможны слипшиеся слова: «на завтрак Илье, на замену масла, на 9:15» "
+            "в контексте записи обычно означает «на завтра к Илье». Если дата действительно неоднозначна, "
+            "оставь day пустым, сохрани остальные известные поля в одном черновике. "
+            "Время передавай с ведущим нулём, неизвестные поля опускай. Не вызывай два инструмента. "
+            "Не подставляй выдуманные имена, номера или идентификаторы вместо отсутствующих данных.")
 
 
 def native_message(context,text):
@@ -115,11 +125,20 @@ def native_decision(reply, context):
         if any((type(v) is not int or v<0) if k=="revision" else (not isinstance(v,str) or len(v)>160)
                for k,v in raw.items()):
             raise ValueError("Invalid edit value")
+        if call.name == "edit_booking_draft" and re.fullmatch(r"[0-9]:[0-5][0-9]", raw.get("time", "")):
+            raw["time"] = "0" + raw["time"]
         return ScheduleDecision(intent="edit_draft" if call.name=="edit_booking_draft" else "edit_card",
                                 capability=None,params=_params(raw),confidence=1,reply_text="").dispatcher_decision(context.get("pending_draft"))
     capability=NATIVE_CAPABILITIES.get(call.name)
     if capability is None or (call.name=="prepare_admin_booking_draft" and "contact_key" in raw):
         raise ValueError("Unauthorized native tool")
+    # Normalize only an unambiguous single-digit hour in a read-only draft.
+    # No inferred date, contact, service or resource; all other validation
+    # (including unknown fields and unauthorized identities) stays strict.
+    if call.name == "prepare_admin_booking_draft":
+        time = raw.get("time")
+        if isinstance(time, str) and re.fullmatch(r"[0-9]:[0-5][0-9]", time):
+            raw["time"] = "0" + time
     # JSON strict validation preserves native number and date types.
     typed=CAPABILITIES[capability].params.model_validate_json(json.dumps(raw),strict=True)
     values=typed.model_dump(mode="json",exclude_unset=True,exclude_none=True)
