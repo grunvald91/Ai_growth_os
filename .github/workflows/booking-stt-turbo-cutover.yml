@@ -4,6 +4,7 @@ on:
     branches: [ops/booking-stt-turbo-cutover-20261212]
     paths:
       - 'deploy/ops/20261212/booking_stt_turbo_cutover.py'
+      - 'deploy/ops/20261212/test_booking_stt_semantic_gate.py'
       - '.github/workflows/booking-stt-turbo-cutover.yml'
 permissions:
   contents: read
@@ -23,6 +24,7 @@ jobs:
       - name: Validate release script
         run: |
           python3 -m py_compile deploy/ops/20261212/booking_stt_turbo_cutover.py
+          python3 deploy/ops/20261212/test_booking_stt_semantic_gate.py
           python3 -c 'import runpy; m=runpy.run_path("deploy/ops/20261212/booking_stt_turbo_cutover.py"); compile(m["CANDIDATE"], "CANDIDATE", "exec"); compile(m["LIVE"], "LIVE", "exec"); compile(m["MODEL_PROBE"], "MODEL_PROBE", "exec")'
       - name: Check known speech, switch only API STT, verify or restore previous overlay
         env:

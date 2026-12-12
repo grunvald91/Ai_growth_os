@@ -32,8 +32,25 @@ PHRASES=(("catalogue","Покажи список услуг","wav"),
          ("correction","Нет, не отменяй запись, перенеси на шестнадцать сорок пять","webm"))
 def norm(text):
     text=text.casefold().replace("ё","е")
-    text=re.sub(r"\b16\s*[:.]\s*45\b","шестнадцать сорок пять",text)
-    return re.findall(r"\w+",text)
+    # Equivalent written times only; do not infer missing digits or negation.
+    text=re.sub(r"\b16\s*(?:[:.\-]\s*|\s+)45\b","шестнадцать сорок пять",text)
+    text=re.sub(r"\b16\s+час(?:ов|а)?\s+45(?:\s+минут[ы]?)?\b","шестнадцать сорок пять",text)
+    text=re.sub(r"\bшестнадцать\s+часов\s+сорок\s+пять(?:\s+минут)?\b","шестнадцать сорок пять",text)
+    return " ".join(re.findall(r"\w+",text))
+def phrase_check(label,text):
+    value=norm(text)
+    if label=="catalogue":
+        ok=bool(re.fullmatch(r"(?:покажи|покажите|покажи мне|покажите мне) список услуг",value))
+        return {"pass":ok,"catalogue":ok,"empty":not value}
+    cancel=r"(?:не (?:отменяй|отменяйте|отменять|отмени|отмените)|не надо отменять|не нужно отменять)"
+    move=r"(?:перенеси|перенесите|перенести)"
+    time=r"шестнадцать сорок пять"
+    # Anchored, deliberately narrow grammar. Unknown additions are rejected.
+    ok=bool(re.fullmatch(r"(?:нет )?"+cancel+r" запись "+move+r"(?: ее| запись)? на "+time,value))
+    return {"pass":ok,"negated_cancel":bool(re.search(r"\b"+cancel+r"\b",value)),
+            "move":bool(re.search(r"\b"+move+r"\b",value)),
+            "time_1645":bool(re.search(r"\b"+time+r"\b",value)),
+            "empty":not value}
 async def main():
     s=get_settings()
     assert s.voice_stt_model in ("openai/whisper-large-v3","openai/whisper-large-v3-turbo")
@@ -41,8 +58,10 @@ async def main():
     assert s.dispatcher_llm_model=="kimi-2.7" and s.servgo_booking_read_transport=="mcp"
     assert urlsplit(s.voice_stt_base_url).hostname=="openrouter.ai"
     assert s.speechify_api_key and s.speechify_voice_id
-    target=get_stt(s.model_copy(update={"voice_stt_model":"openai/whisper-large-v3-turbo"}))
-    assert isinstance(target,OpenAICompatibleSTT)
+    models=("openai/whisper-large-v3","openai/whisper-large-v3-turbo")
+    providers={m:get_stt(s.model_copy(update={"voice_stt_model":m})) for m in models}
+    assert all(isinstance(p,OpenAICompatibleSTT) for p in providers.values())
+    results={m:[] for m in models}
     tts=SpeechifySpeechProvider(api_key=s.speechify_api_key,voice_override=s.speechify_voice_id)
     samples=[]
     for label,phrase,fmt in PHRASES:
@@ -60,15 +79,26 @@ async def main():
                                  input=audio,capture_output=True,check=True,timeout=20).stdout
         ms=round(len(raw)/32)
         assert 1200<len(audio)<=512000 and 500<=ms<=12000
-        tr=await asyncio.wait_for(target.transcribe(audio,filename="sample."+fmt,content_type="audio/"+fmt,language="ru"),timeout=45)
-        assert norm(speech_text(tr))==norm(phrase), "candidate_phrase_mismatch:"+label
+        for model,provider in providers.items():
+            try:
+                tr=await asyncio.wait_for(provider.transcribe(audio,filename="sample."+fmt,content_type="audio/"+fmt,language="ru"),timeout=45)
+                check=phrase_check(label,speech_text(tr))
+                raw_check=phrase_check(label,tr.text)
+                ok=check["pass"] and raw_check["pass"]
+                diagnostic={"model":model,"case":label,"format":fmt,"filtered":check,"raw":raw_check,"passed":ok}
+            except Exception:
+                ok=False
+                diagnostic={"model":model,"case":label,"format":fmt,"provider_error":True,"passed":False}
+            results[model].append(ok)
+            print("TURBO_DIAG:"+json.dumps(diagnostic,separators=(",",":")),file=sys.stderr,flush=True)
         samples.append({"label":label,"format":fmt,"audio":base64.b64encode(audio).decode(),"duration_ms":ms})
+    assert all(results[models[1]]) and len(results[models[1]])==len(PHRASES), "candidate_semantic_gate_failed"
     print(json.dumps(samples))
 try:
     asyncio.run(main())
 except Exception as exc:
     # Only emit fixed labels, not response text, credentials, or payloads.
-    tag=str(exc) if isinstance(exc,AssertionError) and str(exc) in ("candidate_phrase_mismatch:catalogue","candidate_phrase_mismatch:correction") else type(exc).__name__
+    tag=str(exc) if isinstance(exc,AssertionError) and str(exc) in ("candidate_semantic_gate_failed",) else type(exc).__name__
     print("CANDIDATE_ERROR:"+tag,file=sys.stderr)
     sys.exit(1)
 """
@@ -80,7 +110,26 @@ from app.api.voice import get_stt
 from app.voice.stt import OpenAICompatibleSTT
 PHRASES={"catalogue":"Покажи список услуг","correction":"Нет, не отменяй запись, перенеси на шестнадцать сорок пять"}
 def norm(text):
-    return re.findall(r"\w+",re.sub(r"\b16\s*[:.]\s*45\b","шестнадцать сорок пять",text.casefold().replace("ё","е")))
+    text=text.casefold().replace("ё","е")
+    # Equivalent written times only; do not infer missing digits or negation.
+    text=re.sub(r"\b16\s*(?:[:.\-]\s*|\s+)45\b","шестнадцать сорок пять",text)
+    text=re.sub(r"\b16\s+час(?:ов|а)?\s+45(?:\s+минут[ы]?)?\b","шестнадцать сорок пять",text)
+    text=re.sub(r"\bшестнадцать\s+часов\s+сорок\s+пять(?:\s+минут)?\b","шестнадцать сорок пять",text)
+    return " ".join(re.findall(r"\w+",text))
+def phrase_check(label,text):
+    value=norm(text)
+    if label=="catalogue":
+        ok=bool(re.fullmatch(r"(?:покажи|покажите|покажи мне|покажите мне) список услуг",value))
+        return {"pass":ok,"catalogue":ok,"empty":not value}
+    cancel=r"(?:не (?:отменяй|отменяйте|отменять|отмени|отмените)|не надо отменять|не нужно отменять)"
+    move=r"(?:перенеси|перенесите|перенести)"
+    time=r"шестнадцать сорок пять"
+    # Anchored, deliberately narrow grammar. Unknown additions are rejected.
+    ok=bool(re.fullmatch(r"(?:нет )?"+cancel+r" запись "+move+r"(?: ее| запись)? на "+time,value))
+    return {"pass":ok,"negated_cancel":bool(re.search(r"\b"+cancel+r"\b",value)),
+            "move":bool(re.search(r"\b"+move+r"\b",value)),
+            "time_1645":bool(re.search(r"\b"+time+r"\b",value)),
+            "empty":not value}
 async def main():
     s=get_settings()
     assert s.voice_stt_model=="openai/whisper-large-v3-turbo"
@@ -104,8 +153,8 @@ async def main():
             assert response.status_code==200
             body=response.json()
             assert body.get("empty") is False
-            assert norm(body.get("raw_text",""))==norm(PHRASES[sample["label"]]),"raw_mismatch:"+sample["label"]
-            assert norm(body.get("text",""))==norm(PHRASES[sample["label"]]),"cleaned_mismatch:"+sample["label"]
+            assert phrase_check(sample["label"],body.get("raw_text",""))["pass"],"raw_mismatch:"+sample["label"]
+            assert phrase_check(sample["label"],body.get("text",""))["pass"],"cleaned_mismatch:"+sample["label"]
             print("turbo_live_phrase=ok;case="+sample["label"]+";format="+fmt,flush=True)
     print("turbo_live_voice=ok;unauthorized_rejected=true;booking_writes=0")
 try:
@@ -167,6 +216,24 @@ def require(value,reason):
 
 def execute(args,*,cwd=None,input=None,timeout=90,tag=None):
     p=subprocess.run(args,cwd=cwd,input=input,text=True,capture_output=True,timeout=timeout)
+    # Log only structured diagnostics with fixed names and boolean values.
+    if tag=="candidate_failed":
+        for line in p.stderr.splitlines():
+            if not line.startswith("TURBO_DIAG:") or len(line)>1000:
+                continue
+            try:
+                obj=json.loads(line[len("TURBO_DIAG:"):])
+                if obj.get("model") not in (OLD,NEW) or obj.get("case") not in ("catalogue","correction") or obj.get("format") not in ("wav","webm") or type(obj.get("passed")) is not bool:
+                    continue
+                safe={k:obj[k] for k in ("model","case","format","passed")}
+                if obj.get("provider_error") is True:
+                    safe["provider_error"]=True
+                else:
+                    for side in ("raw","filtered"):
+                        safe[side]={k:v for k,v in obj.get(side,{}).items() if k in ("pass","catalogue","empty","negated_cancel","move","time_1645") and type(v) is bool}
+                print("turbo_semantic_diagnostic="+json.dumps(safe),flush=True)
+            except (ValueError,TypeError,AttributeError,KeyError):
+                continue
     if p.returncode:
         # Fixed allowlist of in-container diagnostic tags only.
         if tag:
@@ -259,7 +326,7 @@ def main():
     others={name:inspect(name)[0] for name in OTHERS}
     print("turbo_preflight=ok;release="+sha+";active="+old_model,flush=True)
     STAGE="candidate"
-    sample_data=execute(["docker","exec","-i",API,"python","-c",CANDIDATE],timeout=230,tag="candidate_failed")
+    sample_data=execute(["docker","exec","-i",API,"python","-c",CANDIDATE],timeout=330,tag="candidate_failed")
     require(len(sample_data)<1_500_000 and len(json.loads(sample_data))==2,"candidate_payload")
     print("turbo_candidate=ok;known_phrases=2;formats=wav,webm",flush=True)
     updated={**settings,"overlay_env":{**settings["overlay_env"],"VOICE_STT_MODEL":NEW}}
