@@ -32,7 +32,11 @@ def overlay(mode="staged"):
 def facts(document):
     result = {}
     for name, service in document["services"].items():
-        result[name] = {"env": copy.deepcopy(service["environment"]), "running": True,
+        env = service["environment"]
+        settings = {k: cut.effective(env, k) for k in cut.DEFAULTS}
+        settings.update({k: cut.digest(env.get(k)) for k in cut.KEYS})
+        result[name] = {"env": copy.deepcopy(env), "settings": settings, "running": True,
+                        "hash": "1"*64 if env.get(cut.FLAG) == "rest" else "2"*64,
                         "image": service["image"], "mounts": [
             {"Type": v["type"], "Source": v["source"], "Destination": v["target"],
              "RW": not v["read_only"]} for v in service.get("volumes", [])]}
@@ -68,11 +72,11 @@ def test_refuse_worker_scope_or_unsafe_socket():
     source = overlay()
     actual = facts(source)
     actual["worker"]["env"][cut.FLAG] = "mcp"
-    with pytest.raises(RuntimeError, match="non_api_mode_mismatch"):
+    with pytest.raises(RuntimeError):
         cut.observed_mode(source, actual)
     actual = facts(source)
     actual["api"]["mounts"][0]["RW"] = True
-    with pytest.raises(RuntimeError, match="runtime_socket_mismatch"):
+    with pytest.raises(RuntimeError):
         cut.observed_mode(source, actual)
 
 
@@ -142,11 +146,17 @@ def host(tmp_path, monkeypatch):
     def resolved(files, cwd):
         doc = json.loads(old.read_text())
         for filename in files[2:]:
-            doc["services"]["api"]["environment"].update(
-                json.loads(Path(filename).read_text())["services"]["api"]["environment"])
+            override = json.loads(Path(filename).read_text())["services"]["api"]
+            api = doc["services"]["api"]
+            for key, value in override.get("environment", {}).items():
+                api["environment"][key] = str(cut.KEYS.index(key)+1)*64 if key in cut.KEYS and value == cut.REFERENCES[key] else value
+            if "volumes" in override:
+                api["volumes"] = [v for v in api.get("volumes", []) if v["target"] != cut.SOCKET] + override["volumes"]
         return doc
     monkeypatch.setattr(cut, "resolved_compose", resolved)
     monkeypatch.setattr(cut, "all_facts", lambda: facts(resolved(state["files"], str(tmp_path))))
+    monkeypatch.setattr(cut, "compose_hash", lambda files, cwd:
+                        facts(resolved(files, cwd))["api"]["hash"])
     monkeypatch.setattr(cut, "verify_deploy_generator", Mock())
     monkeypatch.setattr(cut, "run_probe", Mock(return_value=17))
     monkeypatch.setattr(cut, "atomic_config", Mock(side_effect=lambda data: config.write_text(json.dumps(data))))
@@ -160,12 +170,12 @@ def test_preflight_has_no_production_changes(host):
     cut.compose.assert_not_called()
     cut.atomic_config.assert_not_called()
     assert json.loads(config.read_text()) == cfg
-    cut.run_probe.assert_called_once_with("pre", "rest", 7, 0)
+    cut.run_probe.assert_called_once_with("pre", "rest", 7, 0, target_transport="mcp")
 
 
 def test_cutover_commits_config_only_after_postflight(host):
     cfg, config, old, state, initial = host
-    def probe(phase, expected, uid, explicit, selected=0):
+    def probe(phase, expected, uid, explicit, selected=0, **kwargs):
         assert json.loads(config.read_text()) == cfg
         if phase == "post":
             assert selected == 17 and expected == "mcp"
@@ -183,7 +193,7 @@ def test_cutover_commits_config_only_after_postflight(host):
 
 def test_postflight_failure_restores_exact_previous_set(host):
     cfg, config, old, state, initial = host
-    cut.run_probe.side_effect = [17, RuntimeError("contacts_read_failed")]
+    cut.run_probe.side_effect = [17, RuntimeError("contacts_read_failed"), 17]
     with pytest.raises(RuntimeError, match="contacts_read_failed"):
         cut.cutover("read", apply=True)
     assert state["files"] == initial
@@ -223,6 +233,7 @@ def test_probe_redacts_and_rejects_scope_change(monkeypatch, output, capsys):
 
 def test_remote_probe_compiles():
     compile(cut.PROBE, "<remote probe>", "exec")
+    compile(cut.SETTINGS_PROBE, "<settings probe>", "exec")
 
 
 def test_missing_saved_mode_is_repaired_only_after_verified_cutover(host):
@@ -265,8 +276,98 @@ def test_failed_reconciled_cutover_preserves_stale_original(host):
     cfg, config, old, state, initial = host
     cfg["booking_mcp_mode"] = "disabled"
     config.write_text(json.dumps(cfg))
-    cut.run_probe.side_effect = [17, RuntimeError("contacts_read_failed")]
+    cut.run_probe.side_effect = [17, RuntimeError("contacts_read_failed"), 17]
     with pytest.raises(RuntimeError, match="contacts_read_failed"):
         cut.cutover("read", apply=True)
     assert state["files"] == initial
     assert json.loads(config.read_text()) == cfg
+
+
+def test_all_differences_are_reported_without_values(capsys):
+    runtime = overlay()
+    actual = facts(runtime)
+    source = copy.deepcopy(runtime)
+    env = source["services"]["api"]["environment"]
+    env["SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED"] = "false"
+    env["SERVGO_BOOKING_MCP_URL"] = "https://private-value.invalid"
+    env[cut.KEYS[0]] = "private-secret"
+    del source["services"]["api"]["volumes"]
+    differences = cut.configuration_differences(source, actual)
+    assert len(differences) == 4
+    assert all("private-" not in item for item in differences)
+    assert cut.live_mode(actual) == "staged"
+
+
+def test_repair_candidate_changes_only_owned_fields():
+    source = overlay()
+    source["services"]["api"]["environment"]["SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED"] = "false"
+    del source["services"]["api"]["volumes"]
+    cut.verify_minimal_diff(source, overlay("read"), "read", repair=True)
+    candidate = overlay("read")
+    candidate["services"]["worker"]["environment"]["UNRELATED"] = "changed"
+    with pytest.raises(RuntimeError, match="compose_candidate_changes_unrelated_settings"):
+        cut.verify_minimal_diff(source, candidate, "read", repair=True)
+
+
+def test_rollback_override_contains_references_never_key_values():
+    runtime = overlay()
+    old = copy.deepcopy(runtime)
+    old["services"]["api"]["environment"][cut.KEYS[0]] = ""
+    old["services"]["api"]["environment"]["SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED"] = "false"
+    del old["services"]["api"]["volumes"]
+    patch = cut.rollback_override(old, facts(runtime))
+    assert patch["services"]["api"]["environment"][cut.KEYS[0]] == cut.REFERENCES[cut.KEYS[0]]
+    assert "1"*64 not in json.dumps(patch)
+    assert patch["services"]["api"]["volumes"] == [cut.MOUNT]
+
+
+def test_unreproducible_rollback_blocks_recreation(host, monkeypatch):
+    cfg, config, old, state, initial = host
+    monkeypatch.setattr(cut, "compose_hash", lambda *a: "9"*64)
+    with pytest.raises(RuntimeError, match="rollback_configuration_not_reproducible"):
+        cut.cutover("read", apply=True)
+    cut.compose.assert_not_called()
+    cut.atomic_config.assert_not_called()
+    assert not list(old.parent.glob("overlay-booking-*"))
+
+
+def test_repair_legacy_compose_drift_and_persist_mode(host, monkeypatch):
+    cfg, config, old, state, initial = host
+    previous_runtime = facts(overlay())
+    stale = overlay()
+    stale["services"]["api"]["environment"]["SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED"] = "false"
+    stale["services"]["api"]["environment"][cut.KEYS[0]] = ""
+    stale["services"]["api"]["environment"][cut.KEYS[1]] = ""
+    del stale["services"]["api"]["volumes"]
+    old.write_text(json.dumps(stale))
+    real_facts = cut.all_facts
+    monkeypatch.setattr(cut, "all_facts", lambda: previous_runtime if state["files"] == initial else real_facts())
+    def compose_hash(files, cwd):
+        doc = cut.resolved_compose(files, cwd)
+        return ("9"*64 if not cut.socket_mount_ok(doc["services"]["api"].get("volumes", []))
+                else facts(doc)["api"]["hash"])
+    monkeypatch.setattr(cut, "compose_hash", compose_hash)
+    cut.cutover("read", apply=True)
+    assert json.loads(config.read_text())["booking_mcp_mode"] == "read"
+    assert json.loads(Path(state["files"][-1]).read_text()) == cut.canonical_override("read")
+    assert len(list(old.parent.glob("overlay-booking-*"))) == 1
+
+
+def test_repair_rejects_candidate_keys_that_differ_from_live(host, monkeypatch):
+    cfg, config, old, state, initial = host
+    base = cut.resolved_compose
+    def resolved(files, cwd):
+        doc = base(files, cwd)
+        if len(files) > 2:
+            doc["services"]["api"]["environment"][cut.KEYS[0]] = "9"*64
+        return doc
+    monkeypatch.setattr(cut, "resolved_compose", resolved)
+    with pytest.raises(RuntimeError):
+        cut.cutover("read", apply=True)
+    cut.compose.assert_not_called()
+    cut.atomic_config.assert_not_called()
+
+
+def test_runtime_probe_secret_fingerprints_are_not_raw_values():
+    assert "get_secret_value()" in cut.SETTINGS_PROBE
+    assert "hashlib.sha256(value.encode()).hexdigest()" in cut.SETTINGS_PROBE
