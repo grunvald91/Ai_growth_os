@@ -1,0 +1,145 @@
+name: AI Chat live economy catalog (read only)
+
+# Only a same-repository PR or an owner manual run may use the read-only SSH probe.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ai-chat-live-economy-catalog.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-chat-live-economy-catalog
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: >-
+      ${{ github.repository == 'grunvald91/Ai_growth_os' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository) ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.actor == github.repository_owner)) }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - name: Read exact ClaudeHub model IDs using running API configuration (no generation)
+        env:
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+          # Same pinned fingerprint as deploy-growth.yml.
+          HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${SSHPASS:-}" ]; then
+            echo "::error::CATALOG_PROBE_FAILED reason=read_only_ssh_credentials_unavailable"
+            exit 1
+          fi
+          if ! command -v sshpass >/dev/null 2>&1; then
+            sudo timeout 45 apt-get -qq update >/dev/null
+            sudo timeout 45 apt-get -y -qq install sshpass >/dev/null
+          fi
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkeys" || true
+          : > ~/.ssh/known_hosts
+          while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            printf '%s\n' "$line" > "$RUNNER_TEMP/onekey"
+            if ssh-keygen -lf "$RUNNER_TEMP/onekey" 2>/dev/null |
+                grep -Fq "SHA256:$HOST_FP "; then
+              printf '%s\n' "$line" >> ~/.ssh/known_hosts
+            fi
+          done < "$RUNNER_TEMP/hostkeys"
+          [ -s ~/.ssh/known_hosts ] || {
+            echo "::error::CATALOG_PROBE_FAILED reason=pinned_host_key_mismatch"
+            exit 1
+          }
+          # Only a GET /models against the configured trusted ClaudeHub endpoint.
+          if ! output="$(sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o BatchMode=no "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' 2>/dev/null <<'PY'
+          import asyncio
+          import json
+          from urllib.parse import urlsplit
+          groups = {
+              "deepseek_v41_flash": ["deepseek-v4.1-flash"],
+              "deepseek_v4_flash": ["deepseek-v4-flash"],
+              "deepseek_v41_flash_1017": ["deepseek-v4.1-flash-1017"],
+              "minimax_m3": ["minimax-m3"],
+              "minimax_m31_flash": ["minimax-m3.1-flash", "minimax-m3-1-flash"],
+              "kimi_27": ["kimi-2.7"],
+              "qwen_38_flash": ["qwen-3.8-flash", "qwen3.8-flash"],
+              "qwen_38_max": ["qwen-3.8-max", "qwen3.8-max"],
+              "gemini_38_flash": ["gemini-3.8-flash", "gemini-flash-3.8"],
+              "haiku_55": ["claude-haiku-5-5"],
+              "haiku_45": ["claude-haiku-4-5"],
+              "grok_46": ["grok-4.6"],
+              "grok_47": ["grok-4.7"],
+              "gemini_37_flash": ["gemini-3.7-flash"],
+              "glm_53_flash": ["glm-5.3-flash"],
+              "gpt_6_luna": ["gpt-6-luna"],
+              "gpt_54": ["gpt-5.4"],
+              "deepseek_chat": ["deepseek-chat"],
+              "gemini_25_flash": ["gemini-2.5-flash"],
+              "gemini_31_flash": ["gemini-3.1-flash"],
+              "gpt_5_nano": ["gpt-5-nano"],
+              "gpt_5_mini": ["gpt-5-mini"],
+              "gpt_41_nano": ["gpt-4.1-nano"],
+              "gpt_41_mini": ["gpt-4.1-mini"],
+              "gpt_4o_mini": ["gpt-4o-mini"],
+          }
+          report = {"stage": "import", "matches": [], "groups": 0, "current_enabled_groups": 0}
+          try:
+              from app.core.config import get_settings
+              from app.llm.model_catalog import list_gateway_models
+              from app.ai_chat.model_access import model_access
+              report["stage"] = "configuration"
+              s = get_settings()
+              u = urlsplit(s.xai_base_url)
+              if u.scheme != "https" or u.hostname != "api.claudehub.fun" or u.port not in (None, 443) or u.path.rstrip("/") != "/v1" or u.username or u.password or u.query or u.fragment:
+                  raise ValueError("untrusted endpoint")
+              report["stage"] = "catalog"
+              ids = set(asyncio.run(list_gateway_models(base_url=s.xai_base_url, api_key=s.xai_api_key or "")))
+              # Output only fixed candidate IDs, never arbitrary provider data.
+              for key, aliases in groups.items():
+                  present = [alias for alias in aliases if alias in ids]
+                  if present:
+                      report["groups"] += 1
+                      enabled = any(model_access(alias).enabled for alias in present)
+                      report["current_enabled_groups"] += int(enabled)
+                      report["matches"].append({"group": key, "ids": present, "currently_enabled": enabled})
+              report["stage"] = "complete"
+          except Exception:
+              pass
+          print(json.dumps(report))
+          PY
+          )"; then
+            echo "::error::CATALOG_PROBE_FAILED reason=api_probe_unavailable"
+            exit 1
+          fi
+          CATALOG_REPORT="$output" python3 - <<'PY'
+          import json, os, sys, re
+          try:
+              r = json.loads(os.environ["CATALOG_REPORT"].strip().splitlines()[-1])
+              if r.get("stage") != "complete":
+                  stage = r.get("stage")
+                  print("CATALOG_PROBE_FAILED stage=" + (stage if stage in {"import", "configuration", "catalog"} else "unknown"))
+                  sys.exit(1)
+              rows = r["matches"]
+              assert isinstance(rows, list) and len(rows) <= 25
+              assert type(r["groups"]) is int and r["groups"] == len(rows)
+              assert type(r["current_enabled_groups"]) is int and 0 <= r["current_enabled_groups"] <= len(rows)
+              for row in rows:
+                  assert re.fullmatch(r"[a-z0-9_]{1,40}", row["group"])
+                  assert type(row["currently_enabled"]) is bool
+                  assert 1 <= len(row["ids"]) <= 2
+                  assert all(re.fullmatch(r"[a-z0-9.-]{1,60}", mid) for mid in row["ids"])
+                  print("CATALOG_MATCH", row["group"], ",".join(row["ids"]), "current_enabled=" + str(row["currently_enabled"]).lower())
+              print("CATALOG_RESULT distinct_candidate_groups=" + str(r["groups"]) + " current_enabled_groups=" + str(r["current_enabled_groups"]) + " generation_calls=0")
+              if r["groups"] < 7:
+                  print("::warning::Fewer than seven known candidate groups; review exact provider aliases before enabling")
+          except (ValueError, TypeError, KeyError, IndexError, AssertionError):
+              print("::error::CATALOG_PROBE_FAILED reason=invalid_report")
+              sys.exit(1)
+          PY
