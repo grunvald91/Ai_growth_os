@@ -100,7 +100,7 @@ def test_refuse_unsupported_saved_mode(mode):
 def test_legacy_flags_removed_only_if_verified_and_secrets_refused():
     cfg = {"overlay_env": {cut.FLAG: "rest", "UNRELATED_FLAG": "keep"}}
     assert cut.reconciled_config(cfg, "staged", "read")["overlay_env"] == {"UNRELATED_FLAG": "keep"}
-    cfg["overlay_env"][cut.FLAG] = "mcp"
+    cfg["overlay_env"][cut.FLAG] = "unknown"
     with pytest.raises(RuntimeError, match="legacy_overlay_flag_conflict"):
         cut.reconciled_config(cfg, "staged", "read")
     cfg["overlay_env"][cut.KEYS[0]] = "secret"
@@ -400,3 +400,12 @@ def test_real_compose_resolves_reference_and_hash(tmp_path, monkeypatch):
     assert cut.compose_hash(files, str(tmp_path)) != initial_hash
     restored = cut.write_override(tmp_path, "rollback", cut.canonical_override("staged"))
     assert cut.compose_hash([str(base), restored], str(tmp_path)) == initial_hash
+
+
+def test_legacy_disabled_socket_and_empty_references_reconciled():
+    cfg = {"overlay_env": {cut.FLAG: "rest", "SERVGO_BOOKING_MCP_UNIX_SOCKET_ENABLED": False,
+                           cut.KEYS[0]: "", cut.KEYS[1]: cut.REFERENCES[cut.KEYS[1]], "OTHER": "keep"}}
+    assert cut.reconciled_config(cfg, "staged", "read")["overlay_env"] == {"OTHER": "keep"}
+    cfg["overlay_env"]["SERVGO_BOOKING_NATIVE_TOOLS_ENABLED"] = "true"
+    with pytest.raises(RuntimeError, match="legacy_overlay_flag_conflict"):
+        cut.reconciled_config(cfg, "staged", "read")
