@@ -1,0 +1,89 @@
+name: Booking native draft diagnostic
+on:
+  push:
+    branches: [ops/booking-native-draft-diagnose-20261213]
+    paths: ['.github/workflows/booking-native-draft-diagnose.yml']
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 8
+    steps:
+      - name: Inspect bounded error categories and replay two text commands without tools
+        env:
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+          HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          sudo apt-get install -y -qq sshpass >/dev/null
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > /tmp/scanned
+          while read -r line; do
+            printf '%s\n' "$line" > /tmp/one
+            ssh-keygen -lf /tmp/one 2>/dev/null | grep -q "SHA256:$HOST_FP " && printf '%s\n' "$line" >> ~/.ssh/known_hosts
+          done < /tmp/scanned
+          test -s ~/.ssh/known_hosts
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -B -' <<'PY'
+          import asyncio, json, re, subprocess
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          from app.core.config import get_settings
+          from app.api.dispatcher import get_dispatcher_llm
+          from app.dispatcher.booking_native_tools import native_tools,native_prompt,native_message,native_decision
+          from app.llm.schemas import LLMRequest, LLMMessage
+          from app.llm import xai
+          from pydantic import ValidationError
+
+          async def main():
+              s=get_settings()
+              print("runtime_native="+str(s.servgo_booking_native_tools_enabled),flush=True)
+              print("runtime_mcp="+str(s.servgo_booking_read_transport=="mcp"),flush=True)
+              llm=get_dispatcher_llm(s)
+              xai._RETRY_DELAYS_SECONDS=(0.25,)
+              context={"surface":"admin_schedule","today":datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat(),
+                       "selection":{"selected_date":None,"employee_id":None},"pending_booking_cards":[],
+                       "pending_draft":None,"recent_booking_choices":[]}
+              for tag,text in (("as_recognized","Запиши на завтрак Илье, на замену масла, на 9:15."),
+                               ("intended","Запиши на завтра к Илье, на замену масла, на 9:15.")):
+                  request=LLMRequest(system_prompt=native_prompt(),messages=[LLMMessage(role="user",content=native_message(context,text))],
+                      model=s.dispatcher_llm_model,max_tokens=900,tools=native_tools(),
+                      metadata={"team_role":"dispatcher","task_type":"dispatcher","reasoning_effort":"low"})
+                  try:
+                      reply=await asyncio.wait_for(llm.generate(request),timeout=45)
+                      calls=reply.tool_calls
+                      allowed={t.name for t in native_tools()}
+                      report={"case":tag,"call_count":len(calls),"stop_reason":reply.stop_reason if reply.stop_reason in ("tool_calls","end_turn","length") else "other"}
+                      if len(calls)==1:
+                          report["tool"]=calls[0].name if calls[0].name in allowed else "unknown"
+                          try:
+                              raw=json.loads(calls[0].arguments)
+                              if isinstance(raw,dict):
+                                  report["fields"]=sorted(k for k in raw if k in {"client_name","phone_hint","service_query","resource_query","service_id","resource_id","day","time","question"})
+                                  report["time_format"]=("single_digit_hour" if re.fullmatch(r"[0-9]:[0-5][0-9]",str(raw.get("time",""))) else "other")
+                          except ValueError:
+                              report["json_invalid"]=True
+                      try:
+                          d=native_decision(reply,context)
+                          report["decision"]=d.intent
+                          report["partial_draft"]=d.capability=="prepare_admin_booking_draft"
+                          report["has_service"]=bool(d.params.get("service_query") or d.params.get("service_id"))
+                          report["has_resource"]=bool(d.params.get("resource_query") or d.params.get("resource_id"))
+                          report["has_time"]=bool(d.params.get("time"))
+                          report["has_day"]=bool(d.params.get("day"))
+                      except ValidationError as e:
+                          report["errors"]=[{"field":str(x["loc"][0]) if x["loc"] and x["loc"][0] in {"client_name","phone_hint","service_query","resource_query","service_id","resource_id","day","time"} else "other","type":x["type"]} for x in e.errors(include_input=False,include_url=False)]
+                      except Exception as e:
+                          report["decision_error"]=type(e).__name__
+                      print(json.dumps(report),flush=True)
+                  except Exception as e:
+                      print(json.dumps({"case":tag,"provider_error":type(e).__name__}),flush=True)
+              print("executed_booking_tools=0",flush=True)
+          asyncio.run(main())
+          PY
+          # Original production errors: output only exception categories and counts, never logs or arguments.
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "docker logs --since 45m ai-growth-os-api-1 2>&1 | python3 -c 'import sys,re,collections; s=sys.stdin.read(); c=collections.Counter(re.findall(r\"dispatcher_(?:decision|provider)_failed surface=admin_schedule\",s)); print(dict(c)); print({k:len(re.findall(k,s)) for k in (\"Expected one native booking tool call\",\"provider_unexpected_tool_calls\",\"provider_invalid_tool_call\",\"provider_empty_assistant_content\",\"AdminBookingDraftParams\",\"string_pattern_mismatch\",\"TimeoutError\")})'"
