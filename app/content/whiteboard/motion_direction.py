@@ -11,7 +11,7 @@ from typing import Literal
 from pydantic import Field
 
 from .adapters import LLMStoryboardProvider, closing_beat
-from .contracts import WhiteboardBeat, WhiteboardRequest, WhiteboardScene, WhiteboardStoryboard
+from .contracts import WhiteboardBeat, WhiteboardRequest, WhiteboardScene, WhiteboardStoryboard, cta_location
 
 
 MotionEffect = Literal["fade", "camera", "focus", "pointer", "layer"]
@@ -48,11 +48,18 @@ def parse_motion_storyboard(content: str, request: WhiteboardRequest) -> MotionS
         raise ValueError("Motion storyboard scene count mismatch")
     if any(len(scene.beats) != 2 for scene in storyboard.scenes):
         raise ValueError("Motion storyboard requires exactly two authored beats per scene")
-    # Keep the existing locally appended closing beat. It needs no model call.
-    last = storyboard.scenes[-1]
-    closing = MotionBeat(**closing_beat(request).model_dump(), motion="fade")
-    return MotionStoryboard(scenes=[*storyboard.scenes[:-1],
-        MotionScene(title=last.title, beats=[*last.beats, closing])])
+    # Use the same placement rules as simple video without another model call.
+    location = cta_location(storyboard, request.cta_position)
+    if location is None:
+        return storyboard
+    index, insert_at = location
+    scenes = list(storyboard.scenes)
+    scene = scenes[index]
+    beats = list(scene.beats)
+    beats.insert(len(beats) if insert_at is None else insert_at,
+                 MotionBeat(**closing_beat(request).model_dump(), motion="fade"))
+    scenes[index] = MotionScene(title=scene.title, beats=beats)
+    return MotionStoryboard(scenes=scenes)
 
 
 class MotionStoryboardProvider(LLMStoryboardProvider):
