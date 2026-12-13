@@ -92,6 +92,8 @@ def to_dict(message: DispatcherMessage) -> dict:
     status = (message.params or {}).get("status") if message.capability == "task_result" else None
     if message.task_id and status in {"completed", "failed"}:
         response["task_result"] = {"task_id": str(message.task_id), "status": status}
+    if message.role == "assistant" and (message.params or {}).get("_video_launch_accepted") is True:
+        response["video_launch_accepted"] = True
     return response
 
 
@@ -1191,6 +1193,8 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
     params = {**params, "_reply_to": str(user.id)}
     if workflow_id:
         params = {**params, "_workflow_id": workflow_id}
+    if video_request_digest and outcome is not None and outcome.ok and outcome.task_id:
+        params = {**params, "_video_launch_accepted": True}
     answer = write_message(db, conversation, role="assistant", input_mode="text", text=reply_text, spoken=spoken,
                             blocks=clean_blocks(blocks),
                             intent=intent, capability=capability_id or (decision.capability if decision else None),
