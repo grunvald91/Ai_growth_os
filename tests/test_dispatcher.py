@@ -2273,6 +2273,13 @@ async def test_explicit_create_video_launch_is_idempotent(db, product, monkeypat
     assert len(jobs) == 1
     assert jobs[0].status == TaskStatus.QUEUED
     assert started == [jobs[0].id]
+    changed = creation.model_copy(update={"video": VideoSettings(length="30")})
+    with pytest.raises(service.FormPreparationError, match="Ключ запроса"):
+        await service.handle_message(db, ctx, None, text=topic, client_key="one-click",
+                                     creation=changed)
+    db.rollback()
+    assert len(tasks(db, "whiteboard_renderer")) == 1
+    assert started == [jobs[0].id]
 
 
 @pytest.mark.asyncio
