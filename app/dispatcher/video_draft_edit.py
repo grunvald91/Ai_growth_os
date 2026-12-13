@@ -105,7 +105,8 @@ def pending_video_cards(ctx, history):
             "confirmation_id": message.confirmation_id, "revision": block.get("revision", 0),
             "message_id": str(message.id), "editable_fields": sorted(VIDEO_EDIT_FIELDS),
             "topic": payload.request.topic, "length": str(payload.request.duration_seconds),
-            "call_to_action": payload.request.call_to_action, "image_model": payload.models.image,
+            "call_to_action": payload.request.call_to_action, "cta_position": payload.request.cta_position,
+            "image_model": payload.models.image,
             "speech_model": payload.models.speech, "voice": payload.request.voice,
             "visual_review": payload.visual_review, "science_mode": payload.request.science_mode,
             "max_api_calls": payload.max_api_calls,
@@ -149,7 +150,7 @@ def revised_video(payload, settings, patch):
 
     request = payload.request.model_dump()
     models = payload.models
-    for field in ("topic", "call_to_action", "science_mode"):
+    for field in ("topic", "call_to_action", "cta_position", "science_mode"):
         if field in patch:
             request[field] = patch[field] or ""
     if "length" in patch:
@@ -190,7 +191,9 @@ def video_change_rows(before, after):
             "Длительность": OPTION_LABELS[str(request["duration_seconds"])],
             "Озвучка": f"{models['speech']} · {request['voice']}",
             "Рисунки": OPTION_LABELS.get(models["image"], models["image"]),
-            "Призыв в конце": request.get("call_to_action") or "Обычный призыв",
+            "Призыв": ("Выключен" if request.get("cta_position") == "off" else
+                       {"start": "В начале", "middle": "В середине", "end": "В конце"}[request.get("cta_position", "end")]
+                       + ": " + (request.get("call_to_action") or "Обычный призыв")),
             "Проверка рисунков": "Да" if state["visual_review_enabled"] else "Нет",
             "Научная проверка": "Да" if mode == "scientific" else "Нет",
         }
