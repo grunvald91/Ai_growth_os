@@ -1598,3 +1598,21 @@ body[data-growth-design="v4"] .sg-create-screen #sg-create-script-clear{
   min-height:44px;border:0;background:transparent;color:var(--s-accent);font:inherit;cursor:pointer;
 }
 body[data-growth-design="v4"] .sg-create-screen #sg-create-script-help{margin:0;color:var(--s-muted);font-size:.875rem}
+
+/* CTA stays one compact shortcut; no extra row on the launch screen. */
+body[data-growth-design="v4"] .sg-create-screen .sg-create-video-quick-actions{grid-template-columns:repeat(3,minmax(0,1fr))}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-video-quick-actions .sg-create-sheet-trigger{
+  flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:2px;min-height:44px;
+}
+body[data-growth-design="v4"] .sg-create-screen #sg-create-cta-status{font-size:.75rem;color:var(--s-muted);font-weight:400}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-cta-editor{
+  flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:12px 16px;display:grid;align-content:start;gap:8px;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-cta-switch{
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;padding:3px;border:1px solid var(--s-line-2);border-radius:10px;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-cta-switch button{
+  min-height:44px;min-width:0;padding:4px 2px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--s-text);font:inherit;font-size:.8rem;cursor:pointer;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-cta-switch button[aria-pressed="true"]{border-color:var(--s-accent);background:var(--s-surface-2)}
+body[data-growth-design="v4"] .sg-create-screen #sg-create-cta-help{margin:0;color:var(--s-muted);font-size:.875rem}
