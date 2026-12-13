@@ -546,9 +546,8 @@ def main():
                                 page.locator('#dp-send').scroll_into_view_if_needed()
                                 page.screenshot(path=f'/tmp/growth-v4-create-layout-{kind}-{theme}-{width}-action.png')
                             if kind == 'whiteboard':
-                                advanced=page.locator('#sg-create-video-advanced')
-                                if not advanced.evaluate('e=>e.open'):
-                                    advanced.locator('summary').click()
+                                page.locator('#sg-create-sheet-trigger').click()
+                                expect(page.locator('#sg-create-video-sheet')).to_be_visible()
                                 toggle=page.locator('#sg-create-video-science')
                                 expect(toggle).to_be_visible()
                                 assert toggle.evaluate("""e=>{
@@ -562,7 +561,8 @@ def main():
                                 if width in (390, 1440):
                                     toggle.scroll_into_view_if_needed()
                                     page.screenshot(path=f'/tmp/growth-v4-create-layout-{kind}-{theme}-{width}-settings.png')
-                                advanced.locator('summary').click()
+                                page.locator('#sg-create-sheet-done').click()
+                                expect(page.locator('#sg-create-video-sheet')).to_be_hidden()
                             elif width in (390, 1440):
                                 common=page.locator('#sg-create-advanced')
                                 if not common.evaluate('e=>e.open'):
@@ -663,36 +663,46 @@ def main():
                 expect(page.locator('#sg-create-primary-platform')).to_be_visible()
                 expect(page.locator('#sg-create-history')).to_have_count(0)
                 choose_create_format('whiteboard')
-                settings = page.locator('#sg-create-video-settings')
+                sheet = page.locator('#sg-create-video-sheet')
                 grip = page.locator('#sg-create-video-grip')
-                expect(settings).to_have_attribute('open', '')
+                trigger = page.locator('#sg-create-sheet-trigger')
                 page.locator('[data-video-length="60"]').click()
                 expect(page.locator('[data-video-length="60"]')).to_have_attribute('aria-pressed', 'true')
                 expect(page.locator('#sg-create-video-length')).to_have_value('60')
-                page.locator('#sg-create-video-advanced summary').click()
                 expect(page.locator('#sg-create-video-image')).to_have_value('gemini-3.1-flash-image')
                 page.locator('#sg-create-video-image').select_option('gpt-image-2.5-sunburst')
-                expect(grip).to_contain_text('GPT Image')
+                trigger.click()
+                expect(sheet).to_be_visible()
+                expect(sheet).to_have_attribute('data-snap','compact')
                 page.locator('#sg-create-video-profile').select_option('configured')
-                expect(grip).to_contain_text('60 с')
                 grip.click()
-                expect(settings).not_to_have_attribute('open', '')
-                expect(grip).to_contain_text('Озвучка сервера')
+                expect(sheet).to_have_attribute('data-snap','full')
+                grip.click()
+                expect(sheet).to_have_attribute('data-snap','compact')
+                # Drag the whole sheet, then settle to the expanded snap.
                 grip.evaluate("""handle => {
                   handle.dispatchEvent(new PointerEvent('pointerdown',{
+                    bubbles:true,pointerType:'touch',pointerId:91,clientY:300}));
+                  handle.dispatchEvent(new PointerEvent('pointermove',{
                     bubbles:true,pointerType:'touch',pointerId:91,clientY:100}));
                   handle.dispatchEvent(new PointerEvent('pointerup',{
-                    bubbles:true,pointerType:'touch',pointerId:91,clientY:138}));
+                    bubbles:true,pointerType:'touch',pointerId:91,clientY:100}));
                 }""")
-                expect(settings).to_have_attribute('open', '')
-                expect(page.locator('#sg-create-video-length')).to_have_value('60')
+                expect(sheet).to_have_attribute('data-snap','full')
+                page.keyboard.press('Escape')
+                expect(sheet).to_be_hidden()
+                expect(trigger).to_be_focused()
+                expect(page.locator('[data-video-length="60"]')).to_be_visible()
+                trigger.click()
                 grip.evaluate("""handle => {
                   handle.dispatchEvent(new PointerEvent('pointerdown',{
-                    bubbles:true,pointerType:'touch',pointerId:92,clientY:138}));
-                  handle.dispatchEvent(new PointerEvent('pointerup',{
                     bubbles:true,pointerType:'touch',pointerId:92,clientY:100}));
+                  handle.dispatchEvent(new PointerEvent('pointermove',{
+                    bubbles:true,pointerType:'touch',pointerId:92,clientY:250}));
+                  handle.dispatchEvent(new PointerEvent('pointerup',{
+                    bubbles:true,pointerType:'touch',pointerId:92,clientY:250}));
                 }""")
-                expect(settings).not_to_have_attribute('open', '')
+                expect(sheet).to_be_hidden()
                 # Switching formats and reloading must restore the matching
                 # profile, not copy the other format or reset to server defaults.
                 choose_create_format('post')
