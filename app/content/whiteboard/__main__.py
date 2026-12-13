@@ -93,6 +93,8 @@ def render_checkpoint(directory: Path, destination: Path, *, width=720, height=1
         scenes.append(WhiteboardSceneAssets(scene, image, audio, regions))
     from .motion_style import MotionStyledRenderer
     renderer = (MotionStyledRenderer if motion else MarkerSweepRenderer)(width=width, height=height, fps=fps)
+    if request.logo_position != 'off':
+        renderer.logo_bytes = store.brand_logo()
     duration = renderer.render_sync(tuple(scenes), destination, request)
     if policy:
         metadata = destination.with_suffix('.json')

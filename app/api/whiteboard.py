@@ -44,6 +44,8 @@ class CreateJob(Contract):
     duration_seconds: Literal[30, 60] = 30
     # What the video ends with. Empty: a call to subscribe to the channel and like.
     call_to_action: str = Field(default='', max_length=200)
+    cta_position: Literal['start', 'middle', 'end', 'off'] = 'end'
+    logo_position: Literal['off', 'start', 'end', 'throughout', 'end_card'] = 'off'
     # Empty: exactly as many calls as this video needs.
     max_api_calls: int | None = Field(default=None, ge=13, le=MAX_API_CALLS)
     # An optional extra five calls are included in the *upfront* approval, never added later.
@@ -106,13 +108,30 @@ def _queue(db, product, body, settings):
         models, voice = generation_profile(settings, body.profile, body.image_model)
     except ValueError:
         raise HTTPException(503, MESSAGES['configuration_missing']) from None
+    logo = {}
+    if body.logo_position != 'off':
+        from app.brand_kit.service import read_state, verified_asset
+        from app.brand_kit.contracts import BrandStyle
+        try:
+            active, _, _ = read_state(db, product.id)
+            if active is None or active.status != 'approved':
+                raise LookupError('No approved brand style')
+            asset_id = BrandStyle.model_validate(active.config).logos.original
+            if asset_id is None:
+                raise LookupError('No approved logo')
+            asset, _ = verified_asset(db, settings.products_root, product.id, asset_id)
+            if asset.kind != 'original':
+                raise LookupError('Invalid logo variant')
+            logo = {'logo_position': body.logo_position, 'logo_asset_id': asset.id, 'logo_sha256': asset.sha256}
+        except (ValueError, LookupError, OSError):
+            raise HTTPException(422, 'Сначала загрузите и утвердите логотип в разделе «Фирменный стиль» или отключите логотип.') from None
     request = WhiteboardRequest(product_id=product.id, topic=body.topic, voice=voice,
                                 duration_seconds=body.duration_seconds, scenes=SCENES_FOR_SECONDS[body.duration_seconds],
                                 visual_style=body.video_format,
-                                call_to_action=body.call_to_action,
+                                call_to_action=body.call_to_action, cta_position=body.cta_position,
                                 source_script=body.source_script, background_notes=body.background_notes,
                                 reference_materials=body.reference_materials, science_mode='scientific' if body.science_mode == 'scientific' else 'general',
-                                science_policy_version=2)
+                                science_policy_version=2, **logo)
     needed = required_calls(request, visual_review=body.visual_review)
     if body.max_api_calls is not None and body.max_api_calls < needed:
         raise HTTPException(422, f'Для этого видео нужно не меньше {needed} вызовов. Выберите лимит {needed} или больше, либо минимальный автоматический лимит.')
@@ -216,7 +235,10 @@ def approval_card(state, product_id, error=None):
     models = ''.join(f'<li>{esc(value)}</li>' for value in state['models'].values())
     warning = f'<p class="sg-warning" role="alert">{esc(error)}</p>' if error else ''
     cta = state['request'].get('call_to_action')
-    cta_html = f'<p class="wb-cta"><strong>Призыв в конце:</strong> {esc(cta)}</p>' if cta else ''
+    position = state['request'].get('cta_position', 'end')
+    place = {'start': 'в начале', 'middle': 'в середине', 'end': 'в конце'}
+    cta_html = ('<p class="wb-cta">Призыв выключен</p>' if position == 'off' else
+                f'<p class="wb-cta"><strong>Призыв {place[position]}:</strong> {esc(cta or "Подписка и лайк")}</p>')
     inputs = state['request']
     source_description = (
         f'<p>Исходный сценарий: {len(inputs.get("source_script", ""))} символов; '
@@ -314,8 +336,11 @@ def job_html(state, product_id, *, error=None):
     beat = state.get('beat_index')
     scene_total = state['request'].get('scenes', 3)
     custom_call = state['request'].get('call_to_action')
+    position = state['request'].get('cta_position', 'end')
+    place = {'start': 'в начале', 'middle': 'в середине', 'end': 'в конце'}
     body += ('<p>' + ('Около минуты, 6 сцен' if scene_total == 6 else 'Около 30 секунд, 3 сцены')
-             + (' · призыв в конце: ' + esc(custom_call) if custom_call else '') + '</p>')
+             + (' · призыв выключен' if position == 'off' else
+                ' · призыв ' + place[position] + ': ' + esc(custom_call or 'Подписка и лайк')) + '</p>')
     if isinstance(scene, int) and 0 <= scene < scene_total:
         body += f'<p>Сцена {scene + 1} из {scene_total}'
         if isinstance(beat, int) and 0 <= beat < 6:

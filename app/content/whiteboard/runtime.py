@@ -119,6 +119,7 @@ MESSAGES = {
     'fish_unavailable': 'Fish Audio временно недоступен. Завершённые этапы сохранены.',
     'fish_key_invalid': 'Fish Audio не принял API-ключ или отклонил доступ.',
     'fish_request_rejected': 'Fish Audio отклонил параметры запроса или доступ к модели.',
+    'brand_logo_unavailable': 'Логотип изменён или недоступен. Создайте новое видео с актуальным фирменным стилем.',
     'motion_lite_disabled': 'Анимационное видео пока недоступно: проверяются ресурсы сервера.',
     'configuration_missing': 'Администратору нужно настроить ключи и модели генерации.',
     'openrouter_security_policy': 'OpenRouter отклонил доступ сервера: HTTP 403, Access denied by security policy. Новые вызовы остановлены. Администратору нужно обратиться в поддержку OpenRouter.',

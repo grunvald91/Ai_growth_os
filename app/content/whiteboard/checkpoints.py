@@ -76,6 +76,37 @@ class CheckpointStore:
         finally:
             temporary.unlink(missing_ok=True)
 
+    def brand_logo(self, data: bytes | None = None, *, allow_missing=False) -> bytes | None:
+        """Local immutable logo snapshot, not a provider stage or a billed call."""
+        request = self.identity['request']
+        expected = request.get('logo_sha256')
+        if not expected:
+            if data is not None:
+                raise CheckpointError('Unrequested brand logo')
+            return None
+        limit = 6 * 1024 * 1024
+
+        def verify(raw):
+            if not isinstance(raw, bytes) or not 0 < len(raw) <= limit or hashlib.sha256(raw).hexdigest() != expected:
+                raise CheckpointError('Brand logo integrity check failed')
+            return raw
+
+        with self._lock():
+            path = self._path('brand-logo.data')
+            if path.exists():
+                if not path.is_file() or not 0 < path.stat().st_size <= limit:
+                    raise CheckpointError('Invalid brand logo snapshot')
+                if data is not None:
+                    verify(data)
+                return verify(path.read_bytes())
+            if data is None:
+                if allow_missing:
+                    return None
+                raise CheckpointError('Missing brand logo snapshot')
+            verify(data)
+            self._atomic_write(path, data)
+            return data
+
     def _write_manifest(self, state: dict) -> None:
         self._atomic_write(self._path('manifest.json'), json.dumps(state, ensure_ascii=False, sort_keys=True, indent=2).encode())
 

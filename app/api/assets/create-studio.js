@@ -150,6 +150,23 @@
   if(aspect)aspect.addEventListener('change',updateSummary);
   platform.addEventListener('change',()=>{syncVkImage();refreshPlatformStatus();});
 
+  const allFormats=screen.querySelector('#sg-create-all-formats');
+  const formatButtons=Array.from(screen.querySelectorAll('[data-sg-format]'));
+  function updateFormatDensity(key,expanded=false){
+    const video=key==='whiteboard'||key==='motion_lite';
+    screen.dataset.videoMode=String(video);
+    screen.dataset.formatsExpanded=String(video&&expanded);
+    allFormats.hidden=!video;
+    allFormats.setAttribute('aria-expanded',String(video&&expanded));
+    allFormats.firstChild.textContent=video&&expanded?'Свернуть форматы ':'Все форматы ';
+    formatButtons.forEach(button=>{
+      const format=button.dataset.sgFormat;
+      button.hidden=video&&!expanded&&format!=='whiteboard'&&format!=='motion_lite';
+    });
+  }
+  allFormats.addEventListener('click',()=>{
+    updateFormatDensity(root.getAttribute('data-create-format'),allFormats.getAttribute('aria-expanded')!=='true');
+  });
   function chooseFormat(key){
     const selected=screen.querySelector('[data-sg-format="'+key+'"]');
     if(!selected)return;
@@ -159,7 +176,17 @@
       topics.hidden=true;
       topics.replaceChildren();
     }
+    const previousFormat=root.getAttribute('data-create-format');
     root.setAttribute('data-create-format',key);
+    updateFormatDensity(key);
+    if(previousFormat!==key){
+      restoreVideoPreferences(key);
+      if(key==='whiteboard'||key==='motion_lite'){
+        closeVideoSheet(false);
+      }
+    }
+    preferences.lastFormat=key;
+    storePreferences();
     screen.querySelectorAll('[data-sg-format]').forEach(button=>{
       button.setAttribute('aria-pressed',button===selected?'true':'false');
     });
@@ -190,10 +217,19 @@
     // The chosen format already appears above the editor;
     // repeat only special information that changes the decision to proceed.
     context.textContent=(key==='whiteboard'||key==='motion_lite')
-      ? 'Готовое видео MP4. Платный запуск — только после подтверждения.'
+      ? 'Платная генерация.'
       : '';
+    const action=document.getElementById('dp-send');
+    const actionLabel=key==='whiteboard'||key==='motion_lite'?'Создать видео':'Проверить задание';
+    action.firstChild.textContent=actionLabel+' ';
+    action.setAttribute('aria-label',actionLabel);
+    composer.setAttribute('enterkeyhint',key==='whiteboard'||key==='motion_lite'?'enter':'send');
+    const voiceLabel=document.getElementById('dp-voice-overlay-text');
+    if(voiceLabel)voiceLabel.textContent=key==='whiteboard'||key==='motion_lite'
+      ?'Отпустите, чтобы добавить тему':'Отпустите, чтобы отправить';
     if(advanced) advanced.hidden=(key==='whiteboard'||key==='motion_lite');
     if(videoAdvanced) videoAdvanced.hidden=(key!=='whiteboard'&&key!=='motion_lite');
+    if(key!=='whiteboard'&&key!=='motion_lite')closeVideoSheet(false);
     const examples={post:'Например: зачем бизнесу CRM?',story:'Например: 5 советов для клиентов',
       static_image:'Например: баннер о новой услуге',short_video:'Например: знакомство с продуктом',
       whiteboard:'Например: как работает онлайн-запись',motion_lite:'Например: как работает шумоподавление',package:'Например: запуск новой услуги'};
@@ -261,55 +297,291 @@
     }
   });
 
-  // A swipe on the settings handle is optional; taps and keyboard retain
-  // native details semantics. Never capture swipes over form controls.
+  // Quick settings stay visible. The modal sheet owns only advanced fields.
   const grip=document.getElementById('sg-create-video-grip');
-  const videoSummary=document.getElementById('sg-create-video-summary');
-  const videoLength=document.getElementById('sg-create-video-length');
-  const videoProfile=document.getElementById('sg-create-video-profile');
-  const videoImage=document.getElementById('sg-create-video-image');
-  function updateVideoSummary(){
-    videoSummary.textContent=videoLength.value+' с · '+(videoImage.selectedOptions?.[0]?.textContent?.split(' · ')[0]||videoImage.value)+' · '+
-      (({gemini_ru:'Авто',speechify:'Speechify · Егор',fish:'Fish Audio',grok:'Grok Voice'})[videoProfile.value]||'Озвучка сервера');
+  const sheet=document.getElementById('sg-create-video-sheet');
+  const sheetTrigger=document.getElementById('sg-create-sheet-trigger');
+  const sheetClose=document.getElementById('sg-create-sheet-close');
+  const sheetDone=document.getElementById('sg-create-sheet-done');
+  const scriptTrigger=document.getElementById('sg-create-script-trigger');
+  const scriptEditor=document.getElementById('sg-create-script-editor');
+  const scriptField=document.getElementById('sg-create-video-script');
+  const scriptCount=document.getElementById('sg-create-script-count');
+  const scriptStatus=document.getElementById('sg-create-script-status');
+  const settingsFields=sheet.querySelector('.sg-create-video-advanced-fields');
+  const sheetTitle=document.getElementById('sg-create-sheet-title');
+  const logoTrigger=document.getElementById('sg-create-logo-trigger');
+  const logoEditor=document.getElementById('sg-create-logo-editor');
+  const logoPosition=document.getElementById('sg-create-video-logo-position');
+  const logoPreview=document.getElementById('sg-create-logo-preview');
+  const logoAvailability=document.getElementById('sg-create-logo-availability');
+  document.getElementById('sg-create-brand-link').href=base+'/brand-kit';
+  function syncLogo(){
+    document.getElementById('sg-create-logo-status').textContent=({off:'Выкл.',start:'Начало',end:'Конец',throughout:'Весь ролик',end_card:'Заставка'})[logoPosition.value];
   }
-  videoLength.addEventListener('change',()=>{updateVideoSummary();updateSummary();});
-  videoProfile.addEventListener('change',updateVideoSummary);
-  videoImage.addEventListener('change',updateVideoSummary);
-  updateVideoSummary();
-  let gesture=null, suppressClickUntil=0;
-  function resetGrip(){
-    grip.style.transition=window.matchMedia('(prefers-reduced-motion: reduce)').matches?'none':'transform 160ms ease-out';
-    grip.style.transform='';
+  async function loadLogo(){
+    logoPreview.hidden=true;
+    logoPreview.removeAttribute('src');
+    logoAvailability.textContent='Проверяю фирменный стиль…';
+    try{
+      const response=await fetch(base+'/brand-kit/state',{credentials:'same-origin',cache:'no-store'});
+      if(!response.ok)throw Error('brand state');
+      const data=await response.json();
+      const active=data.versions.find(version=>version.id===data.active_version_id&&version.status==='approved');
+      const id=active?.config?.logos?.original;
+      if(typeof id!=='string'||!/^[0-9a-f-]{36}$/i.test(id)){
+        logoAvailability.textContent='Нет утверждённого логотипа';
+        return;
+      }
+      logoPreview.onload=()=>{logoPreview.hidden=false;logoAvailability.textContent='Логотип компании';};
+      logoPreview.onerror=()=>{logoPreview.hidden=true;logoAvailability.textContent='Логотип недоступен';};
+      logoPreview.src=base+'/brand-kit/assets/'+encodeURIComponent(id);
+    }catch(_){logoAvailability.textContent='Не удалось загрузить фирменный стиль';}
+  }
+  const ctaTrigger=document.getElementById('sg-create-cta-trigger');
+  const ctaEditor=document.getElementById('sg-create-cta-editor');
+  const ctaPosition=document.getElementById('sg-create-video-cta-position');
+  const ctaField=document.getElementById('sg-create-video-cta');
+  const ctaButtons=ctaEditor.querySelectorAll('[data-cta-position]');
+  function syncCTA(){
+    const pos=ctaPosition.value;
+    ctaButtons.forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.ctaPosition===pos)));
+    document.getElementById('sg-create-cta-status').textContent=({'start':'В начале','middle':'В середине','end':'В конце','off':'Выкл.'})[pos];
+    document.getElementById('sg-create-cta-text-row').hidden=pos==='off';
+  }
+  ctaButtons.forEach(button=>button.addEventListener('click',()=>{
+    ctaPosition.value=button.dataset.ctaPosition;
+    ctaPosition.dispatchEvent(new Event('change',{bubbles:true}));
+  }));
+  let activeSheetTrigger=sheetTrigger;
+  function syncScript(){
+    const count=scriptField.value.length;
+    scriptCount.textContent=count+' / 12000';
+    scriptStatus.textContent=scriptField.value.trim()?'Добавлен':'Добавить';
+  }
+  scriptField.addEventListener('input',syncScript);
+  document.getElementById('sg-create-script-clear').addEventListener('click',()=>{
+    scriptField.value='';syncScript();scriptField.focus();
+  });
+  syncScript();
+  const videoLength=document.getElementById('sg-create-video-length');
+  // Keep the dispatcher field as the sole payload value. The segmented
+  // control is progressive enhancement; without JS the native select remains.
+  const lengthSwitch=document.getElementById('sg-create-duration-switch');
+  const lengthButtons=lengthSwitch.querySelectorAll('[data-video-length]');
+  function syncLength(){
+    lengthButtons.forEach(button=>button.setAttribute('aria-pressed',
+      String(button.dataset.videoLength===videoLength.value)));
+  }
+  lengthButtons.forEach(button=>button.addEventListener('click',()=>{
+    videoLength.value=button.dataset.videoLength;
+    videoLength.dispatchEvent(new Event('change',{bubbles:true}));
+  }));
+  document.getElementById('sg-create-video-length-fallback').hidden=true;
+  lengthSwitch.hidden=false;
+
+  // Browser-local preferences, scoped to the current product. Do not retain
+  // topic, script, source material or background notes as reusable defaults.
+  const preferenceKey='sg-create-preferences-v1:'+base;
+  const preferenceFields=['length','image','profile','review','science','budget','cta-position','cta','logo-position'];
+  function clearVideoDraft(){
+    // These describe a single video, not the reusable company preferences.
+    ['script','notes','references'].forEach(id=>{
+      document.getElementById('sg-create-video-'+id).value='';
+    });
+    syncScript();
+  }
+  root.addEventListener('sg:create:new-topic',clearVideoDraft);
+  root.addEventListener('sg:create:video-submitted',event=>{
+    // A user may already be editing a new draft while the network returns.
+    const submitted=event.detail||{};
+    for(const [id,key] of [['script','source_script'],['notes','background_notes'],['references','reference_materials']]){
+      const field=document.getElementById('sg-create-video-'+id);
+      if(field.value.trim()===submitted[key])field.value='';
+    }
+    syncScript();
+  });
+  const videoField=id=>document.getElementById('sg-create-video-'+id);
+  const isVideo=key=>key==='whiteboard'||key==='motion_lite';
+  function currentValue(field){return field.type==='checkbox'?field.checked:field.value;}
+  const defaultVideo=Object.fromEntries(preferenceFields.map(id=>[id,currentValue(videoField(id))]));
+  let preferences={lastFormat:'post',video:{}};
+  try{
+    const saved=JSON.parse(localStorage.getItem(preferenceKey)||'null');
+    if(saved && typeof saved==='object' && typeof saved.lastFormat==='string' &&
+       saved.video && typeof saved.video==='object'){
+      preferences={lastFormat:saved.lastFormat,video:Object.fromEntries(
+        ['whiteboard','motion_lite'].filter(key=>saved.video[key] &&
+          typeof saved.video[key]==='object').map(key=>[key,saved.video[key]]))};
+    }
+  }catch(_){/* storage unavailable or invalid */}
+  function storePreferences(){
+    try{localStorage.setItem(preferenceKey,JSON.stringify(preferences));}catch(_){}
+  }
+  function saveVideoPreferences(){
+    const key=root.getAttribute('data-create-format');
+    if(!isVideo(key))return;
+    preferences.video[key]=Object.fromEntries(preferenceFields.map(id=>[id,currentValue(videoField(id))]));
+    storePreferences();
+  }
+  function restoreVideoPreferences(key){
+    if(!isVideo(key))return;
+    const saved=preferences.video[key]||{};
+    preferenceFields.forEach(id=>{
+      const field=videoField(id);
+      const value=saved[id];
+      if(field.type==='checkbox')field.checked=typeof value==='boolean'?value:defaultVideo[id];
+      else if(field.tagName==='TEXTAREA')field.value=typeof value==='string'?value.slice(0,200):defaultVideo[id];
+      else field.value=Array.from(field.options).some(option=>option.value===value)?value:defaultVideo[id];
+    });
+    syncLength();syncCTA();syncLogo();
+  }
+  preferenceFields.forEach(id=>videoField(id).addEventListener('change',()=>{
+    syncLength();syncCTA();syncLogo();updateSummary();saveVideoPreferences();
+  }));
+  syncLength();syncCTA();syncLogo();
+  ctaField.addEventListener('input',saveVideoPreferences);
+  // Native modal top layer avoids transformed/overflowing PWA ancestors.
+  // Height is anchored to the bottom; the entire sheet follows the handle.
+  let gesture=null, suppressClickUntil=0, closingAnimation=null;
+  const reducedMotion=()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function setSnap(snap){
+    sheet.dataset.snap=snap;
+    grip.setAttribute('aria-expanded',String(snap==='full'));
+    grip.setAttribute('aria-label',snap==='full'?'Свернуть настройки':'Развернуть настройки');
+    sheet.style.removeProperty('height');
+  }
+  function stopClosing(){
+    if(closingAnimation){closingAnimation.cancel();closingAnimation=null;}
+  }
+  function openVideoSheet(mode='settings'){
+    if(videoAdvanced.hidden)return;
+    if(sheet.open){stopClosing();return;}
+    const scriptMode=mode==='script',ctaMode=mode==='cta',logoMode=mode==='logo';
+    activeSheetTrigger=scriptMode?scriptTrigger:ctaMode?ctaTrigger:logoMode?logoTrigger:sheetTrigger;
+    sheet.dataset.mode=mode;
+    settingsFields.hidden=mode!=='settings';
+    scriptEditor.hidden=!scriptMode;
+    ctaEditor.hidden=!ctaMode;
+    logoEditor.hidden=!logoMode;
+    sheetTitle.textContent=scriptMode?'Свой сценарий':ctaMode?'Призыв к действию':logoMode?'Логотип':'Настройки видео';
+    sheetClose.setAttribute('aria-label',scriptMode?'Закрыть сценарий':ctaMode?'Закрыть призыв':logoMode?'Закрыть логотип':'Закрыть настройки');
+    if(logoMode)loadLogo();
+    setSnap(scriptMode?'full':'compact');
+    syncScript();syncCTA();
+    sheet.showModal();
+    activeSheetTrigger.setAttribute('aria-expanded','true');
+    sheetClose.focus({preventScroll:true});
+  }
+  function finishSheetClose(){
+    stopClosing();
+    gesture=null;
+    sheet.classList.remove('is-dragging');
+    sheet.style.removeProperty('height');
+    if(sheet.open)sheet.close();
+    sheetTrigger.setAttribute('aria-expanded','false');
+    scriptTrigger.setAttribute('aria-expanded','false');
+    ctaTrigger.setAttribute('aria-expanded','false');
+    logoTrigger.setAttribute('aria-expanded','false');
+    syncScript();syncCTA();syncLogo();
+  }
+  function closeVideoSheet(animate=true){
+    if(!sheet.open)return;
+    if(!animate||reducedMotion()||typeof sheet.animate!=='function'){
+      finishSheetClose();return;
+    }
+    if(closingAnimation)return;
+    const height=sheet.getBoundingClientRect().height;
+    const animation=sheet.animate([{height:height+'px'},{height:'0px'}],
+      {duration:180,easing:'ease-in',fill:'forwards'});
+    closingAnimation=animation;
+    animation.finished.then(()=>{
+      if(closingAnimation===animation)finishSheetClose();
+    }).catch(()=>{});
+  }
+  // Enter in an advanced setting must not submit the underlying paid form.
+  // The modal buttons are all type=button and the textareas retain newlines.
+  document.getElementById('dp-form').addEventListener('submit',event=>{
+    if(sheet.open){event.preventDefault();event.stopImmediatePropagation();}
+  },true);
+  sheetTrigger.addEventListener('click',()=>openVideoSheet('settings'));
+  scriptTrigger.addEventListener('click',()=>openVideoSheet('script'));
+  ctaTrigger.addEventListener('click',()=>openVideoSheet('cta'));
+  logoTrigger.addEventListener('click',()=>openVideoSheet('logo'));
+  sheetClose.addEventListener('click',()=>closeVideoSheet());
+  sheetDone.addEventListener('click',()=>closeVideoSheet());
+  sheet.addEventListener('cancel',event=>{event.preventDefault();closeVideoSheet();});
+  sheet.addEventListener('close',()=>{
+    if(sheet.open)return;
+    sheetTrigger.setAttribute('aria-expanded','false');
+    scriptTrigger.setAttribute('aria-expanded','false');
+    ctaTrigger.setAttribute('aria-expanded','false');
+    logoTrigger.setAttribute('aria-expanded','false');
+    syncScript();syncCTA();syncLogo();
+    if(!videoAdvanced.hidden)activeSheetTrigger.focus({preventScroll:true});
+  });
+  let backdropDown=false;
+  sheet.addEventListener('pointerdown',event=>{
+    const r=sheet.getBoundingClientRect();
+    backdropDown=event.target===sheet&&(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom);
+  });
+  sheet.addEventListener('click',event=>{
+    if(backdropDown&&event.target===sheet)closeVideoSheet();
+    backdropDown=false;
+  });
+  function snapBounds(){
+    const available=Math.min(window.innerHeight,window.visualViewport?.height||window.innerHeight);
+    return {compact:Math.min(available*.64,560),full:Math.min(available*.92,900)};
   }
   grip.addEventListener('pointerdown',event=>{
-    if((event.pointerType!=='touch' && event.pointerType!=='pen') || event.button!==0)return;
-    gesture={id:event.pointerId,y:event.clientY,lastY:event.clientY,lastTime:event.timeStamp,velocity:0,moved:false};
-    grip.style.transition='none';
+    if((event.pointerType!=='touch'&&event.pointerType!=='pen'&&event.pointerType!=='mouse')||event.button!==0||gesture)return;
+    // Capture the rendered height before interrupting an animation.
+    const height=sheet.getBoundingClientRect().height;
+    sheet.classList.add('is-dragging');
+    stopClosing();
+    sheet.style.height=height+'px';
+    gesture={id:event.pointerId,y:event.clientY,height,lastY:event.clientY,lastTime:event.timeStamp,velocity:0,moved:false,snap:sheet.dataset.snap};
     try{grip.setPointerCapture(event.pointerId);}catch(_){/* synthetic pointer */}
   });
   grip.addEventListener('pointermove',event=>{
-    if(!gesture || event.pointerId!==gesture.id)return;
-    gesture.velocity=(event.clientY-gesture.lastY)/Math.max(1,event.timeStamp-gesture.lastTime);
+    if(!gesture||gesture.id!==event.pointerId)return;
+    const elapsed=Math.max(1,event.timeStamp-gesture.lastTime);
+    gesture.velocity=Math.max(-2.5,Math.min(2.5,(event.clientY-gesture.lastY)/elapsed));
     gesture.lastY=event.clientY;gesture.lastTime=event.timeStamp;
     const delta=event.clientY-gesture.y;
     if(Math.abs(delta)>6)gesture.moved=true;
-    grip.style.transform='translate3d(0,'+Math.max(-36,Math.min(36,delta*.3))+'px,0)';
+    const bounds=snapBounds();
+    sheet.style.height=Math.max(72,Math.min(bounds.full,gesture.height-delta))+'px';
   });
-  grip.addEventListener('pointerup',event=>{
-    if(!gesture || event.pointerId!==gesture.id)return;
-    const delta=event.clientY-gesture.y,velocity=gesture.velocity;
-    if(gesture.moved || Math.abs(delta)>6)suppressClickUntil=performance.now()+350;
-    if(Math.abs(delta)>24 || (Math.abs(delta)>8 && Math.abs(velocity)>.65)){
-      videoSettings.open=delta>0;
+  function releaseGesture(event,cancelled=false){
+    if(!gesture||gesture.id!==event.pointerId)return;
+    const g=gesture;
+    gesture=null;
+    const delta=event.clientY-g.y;
+    const moved=g.moved||Math.abs(delta)>6;
+    if(moved)suppressClickUntil=performance.now()+350;
+    // Freeze the current rendered height, then animate to the chosen snap.
+    sheet.classList.remove('is-dragging');
+    if(cancelled||!moved){setSnap(g.snap);return;}
+    const bounds=snapBounds();
+    const velocity=event.timeStamp-g.lastTime<100?g.velocity:0;
+    const projected=g.height-delta-velocity*100;
+    if(projected<bounds.compact*.66||(g.snap==='compact'&&delta>75)){
+      closeVideoSheet();return;
     }
-    gesture=null;resetGrip();
-  });
-  grip.addEventListener('pointercancel',()=>{gesture=null;resetGrip();});
-  grip.addEventListener('lostpointercapture',()=>{if(gesture){gesture=null;resetGrip();}});
-  screen.addEventListener('keydown',event=>{if(event.key==='Escape'&&!panel.hidden){event.preventDefault();dismissInfo(true);}});
+    setSnap(projected>(bounds.compact+bounds.full)/2?'full':'compact');
+  }
+  grip.addEventListener('pointerup',event=>releaseGesture(event));
+  grip.addEventListener('pointercancel',event=>releaseGesture(event,true));
+  grip.addEventListener('lostpointercapture',event=>releaseGesture(event,true));
   grip.addEventListener('click',event=>{
-    if(event.detail!==0 && performance.now()<suppressClickUntil)event.preventDefault();
+    if(event.detail!==0&&performance.now()<suppressClickUntil){event.preventDefault();return;}
+    setSnap(sheet.dataset.snap==='full'?'compact':'full');
   });
+  screen.addEventListener('keydown',event=>{if(event.key==='Escape'&&!sheet.open&&!panel.hidden){event.preventDefault();dismissInfo(true);}});
+  if(formatButtons.some(button=>button.dataset.sgFormat===preferences.lastFormat)){
+    chooseFormat(preferences.lastFormat);
+  }
 
   // The current confirmation is inline, never a swipe-open conversation.
   const result=document.getElementById('sg-create-result');

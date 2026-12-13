@@ -31,6 +31,7 @@ function setup(format, options = {}) {
   };
   Object.assign(fieldValues, options);
   const sandbox = {
+    voiceWorking: false, recorder: null, micOpening: false, activeHold: null,
     root: {
       classList: { contains: value => value === "sg-create-dispatch" },
       getAttribute: name => name === "data-create-format" ? format : null
@@ -44,7 +45,8 @@ function setup(format, options = {}) {
     extract("isExplicitInstruction"),
     extract("createCommand"),
     extract("creationHints"),
-    extract("creationRequest")
+    extract("creationRequest"),
+    extract("createVoicePending")
   ].join("\n"), sandbox);
   return sandbox;
 }
@@ -210,6 +212,14 @@ test("typed validation retains the composer draft and never sends a request", ()
   assert.equal(events[0].bad, true);
 
   ui.input.value = "Зачем компании CRM?";
+  for (const pending of ["voiceWorking", "recorder", "micOpening", "activeHold"]) {
+    const original = ui[pending];
+    ui[pending] = true;
+    ui.sendText();
+    assert.equal(ui.input.value, "Зачем компании CRM?", pending);
+    assert.equal(events.filter(event => event.sent).length, 0, pending);
+    ui[pending] = original;
+  }
   ui.sendText();
   assert.equal(ui.input.value, "");
   assert.equal(events.filter(event => event.sent).length, 1);
@@ -285,4 +295,40 @@ test("motion selection preserves its explicit format and video settings", () => 
   assert.equal(request.creation.video.image_model, "gpt-image-2.6");
   assert.equal(request.creation.platform, null);
   assert.equal(setup("whiteboard").creationRequest("Как работает шумоподавление").creation.format, "whiteboard");
+});
+
+
+test("only explicit video submit authorizes immediate launch", () => {
+  for (const format of ["whiteboard", "motion_lite"]) {
+    const ui=setup(format);
+    assert.equal(ui.creationRequest("Как работает CRM").creation.direct_video_launch, undefined);
+    assert.equal(ui.creationRequest("Как работает CRM",true).creation.direct_video_launch,true);
+  }
+  assert.equal(setup("post").creationRequest("Как работает CRM",true).creation.direct_video_launch,undefined);
+});
+
+
+test("CTA position and custom phrase travel in both video formats; off omits phrase", () => {
+  for (const format of ["whiteboard","motion_lite"]) {
+    for (const position of ["start","middle","end","off"]) {
+      const video=setup(format,{"sg-create-video-cta-position":position,"sg-create-video-cta":"Посетите наш сайт"}).creationRequest("Как работает CRM",true).creation.video;
+      assert.equal(video.cta_position,position);
+      assert.equal(video.call_to_action,position==="off"?null:"Посетите наш сайт");
+    }
+  }
+});
+
+
+test("logo mode is sent for both video formats and is disabled by default", () => {
+  for (const format of ["whiteboard","motion_lite"]) {
+    assert.equal(setup(format).creationRequest("Как работает CRM",true).creation.video.logo_position,"off");
+    assert.equal(setup(format,{"sg-create-video-logo-position":"end_card"}).creationRequest("Как работает CRM",true).creation.video.logo_position,"end_card");
+  }
+});
+
+
+test("Create does not submit or reset a topic while voice input is pending", () => {
+  assert.match(source, /function sendText\(\) \{\s*if \(createVoicePending\(\)\) return;/);
+  assert.match(source, /newButton\.addEventListener\('click', function \(\) \{\s*if \(busy \|\| createVoicePending\(\)\) return;/);
+  assert.match(source, /recordingCreateFormat !== root\.getAttribute\('data-create-format'\)[\s\S]*?insertText\(transcript\);[\s\S]*?return;/);
 });

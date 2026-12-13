@@ -19,7 +19,7 @@ import httpx
 from .provider_trace import traced_post
 
 from app.content.whiteboard.contracts import (
-    DEFAULT_CALL_TO_ACTION, DEFAULT_CALL_TO_ACTION_VISUAL, WhiteboardBeat,
+    DEFAULT_CALL_TO_ACTION, DEFAULT_CALL_TO_ACTION_VISUAL, WhiteboardBeat, cta_location,
     WhiteboardRegionPlan, WhiteboardRequest, WhiteboardScene, WhiteboardStoryboard,
 )
 from app.llm.schemas import LLMMessage, LLMRequest
@@ -114,14 +114,17 @@ def closing_beat(request: WhiteboardRequest) -> WhiteboardBeat:
 
 
 def with_call_to_action(storyboard: WhiteboardStoryboard, request: WhiteboardRequest) -> WhiteboardStoryboard:
-    """Append the closing call to action to the last scene; the story itself is not changed.
-
-    This is plain code, not another model call: the call is spoken exactly as the owner wrote it.
-    """
-    last = storyboard.scenes[-1]
-    beats = [*last.beats[:5], closing_beat(request)]  # a scene holds at most six beats
-    return WhiteboardStoryboard(scenes=[*storyboard.scenes[:-1],
-                                        WhiteboardScene(title=last.title, beats=beats)])
+    """Place the exact owner phrase without another model call."""
+    location = cta_location(storyboard, request.cta_position)
+    if location is None:
+        return storyboard
+    index, insert_at = location
+    scenes = list(storyboard.scenes)
+    scene = scenes[index]
+    beats = list(scene.beats[:5])
+    beats.insert(len(beats) if insert_at is None else insert_at, closing_beat(request))
+    scenes[index] = WhiteboardScene(title=scene.title, beats=beats)
+    return WhiteboardStoryboard(scenes=scenes)
 
 
 def storyboard_schema(scenes: int) -> dict:
@@ -175,7 +178,7 @@ class LLMStoryboardProvider:
             "each visual description is at least one full sentence. No empty strings, placeholders or one-word fields. "
             "Specify essential attachment points, orientation, relative position and motion direction for technical objects. "
             "Simplify shapes, never the underlying mechanism. Describe visible evidence, not abstract labels alone. "
-            "Do not write a call to action, a goodbye or a request to subscribe or like: the closing call is added separately after your last scene. "
+            "Do not write a call to action, a goodbye or a request to subscribe or like: any requested call is added separately in code. "
             "Avoid unsupported factual claims, "
             "personal data, URLs, and promises. Do not add markdown. "
             "When the user provides an existing script, keep its factual meaning and "
@@ -263,7 +266,7 @@ class OpenRouterImageProvider(OpenRouterBase):
             prompt += (' Title in the top 12% of the canvas. Below it, three separate full-width horizontal '
                        'bands stacked top to bottom in narration order, each about a third of the remaining '
                        'height, with clear white gutters between them. Keep every part, arrow and label '
-                       'inside its own band; the last band is the closing call to action.')
+                       'inside its own band, preserving the specified narration order.')
         if corrections:
             prompt += ('\nThe primary author accepted ONLY these necessary corrections. Redraw this same scene, '
                        'preserving topic, labels, diagram order and other correct elements: ' +

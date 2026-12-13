@@ -6,6 +6,7 @@ A message either arrives as a hint chip (a complete request, no model call) or a
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -91,6 +92,8 @@ def to_dict(message: DispatcherMessage) -> dict:
     status = (message.params or {}).get("status") if message.capability == "task_result" else None
     if message.task_id and status in {"completed", "failed"}:
         response["task_result"] = {"task_id": str(message.task_id), "status": status}
+    if message.role == "assistant" and (message.params or {}).get("_video_launch_accepted") is True:
+        response["video_launch_accepted"] = True
     return response
 
 
@@ -535,7 +538,7 @@ class FormPreparationError(ValueError):
     """An owner-facing failure from a validated preparation capability."""
 
 
-async def _prepare_form(ctx: Context, capability_id: str, params: dict):
+async def _prepare_form(ctx: Context, capability_id: str, params: dict, *, launch_video=False):
     # The caller has flushed the submission and owns the transaction. Existing
     # executors (notably whiteboard) may commit/rollback their own work. Bind
     # those commits to savepoints until the reply and draft can commit together.
@@ -544,6 +547,17 @@ async def _prepare_form(ctx: Context, capability_id: str, params: dict):
         outcome, confirmation, capability = await act(scoped, capability_id, params)
         if not outcome.ok:
             raise FormPreparationError(outcome.text)
+        if launch_video and confirmation is not None:
+            # One explicit owner action authorizes this exact immutable job.
+            # Reuse the digest, provider preflight, queue and approval ledger.
+            if capability != "whiteboard_video":
+                raise FormPreparationError("Прямой запуск разрешён только для видео")
+            stored = confirmation.params
+            outcome = await executors.confirm_whiteboard_video(scoped, stored, "button")
+            if not outcome.ok:
+                raise FormPreparationError(outcome.text)
+            _record_tool_call(work, scoped, capability, stored, outcome)
+            confirmation = None
         work.commit()
         return outcome, confirmation, capability
 
@@ -715,6 +729,20 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
     """Process one owner message and return the user and assistant messages."""
     if ctx.admin_schedule is not None and (creation is not None or form_submission is not None):
         raise PermissionError("Из расписания доступны только операции записи.")
+    direct_video = False
+    video_request_digest = None
+    if creation is not None and creation.direct_video_launch:
+        if (ctx.studio_role not in (None, "owner", "co_owner")
+                or chip is not None or form_submission is not None or mode != "text"
+                or not client_key or creation.topic != text.strip()):
+            raise FormPreparationError("Прямой запуск доступен владельцу из формы создания видео")
+        # A non-minimal API allowance still goes through the existing review.
+        direct_video = creation.video.max_api_calls is None and not creation.video.recovery_budget
+        # Bind a retry key to the complete validated request, without duplicating
+        # private scripts or reference material in the dispatcher message.
+        video_request_digest = hashlib.sha256(json.dumps(
+            creation.model_dump(mode="json"), sort_keys=True, ensure_ascii=False,
+            separators=(",", ":")).encode("utf-8")).hexdigest()
     turn_deadline = time.monotonic() + DECISION_TIMEOUT_SECONDS
     conversation = open_conversation(db, ctx.product.id, ctx.account)
     # One message at a time per conversation; a retry with the same key returns the first answer.
@@ -757,6 +785,9 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
         existing = db.scalar(select(DispatcherMessage).where(
             DispatcherMessage.conversation_id == conversation.id, DispatcherMessage.client_key == client_key))
         if existing is not None:
+            previous_video_digest = (existing.params or {}).get("_video_launch_digest")
+            if (previous_video_digest is not None or video_request_digest is not None) and previous_video_digest != video_request_digest:
+                raise FormPreparationError("Ключ запроса уже использован для другого задания. Начните новую тему.")
             if preparing:
                 previous = {key: value for key, value in (existing.params or {}).items() if key != "_linked_reply"}
                 if previous != submitted:
@@ -787,11 +818,12 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
     booking_snapshot = pending_booking_cards(history)
     form_snapshot = pending_video_forms(history) + pending_read_forms(history) + pending_prepare_forms(history)
     label = (chip or {}).get("label") or text
-    write_message = _add if preparing else _add_committed
+    write_message = _add if preparing or direct_video else _add_committed
     try:
         user = write_message(db, conversation, role="user", input_mode=mode, text=label, client_key=client_key,
                               capability=(chip or {}).get("capability"),
-                              params={**((chip or {}).get("params") or {}), "_linked_reply": True})
+                              params={**((chip or {}).get("params") or {}), "_linked_reply": True,
+                                      **({"_video_launch_digest": video_request_digest} if video_request_digest else {})})
     except IntegrityError:
         db.rollback()
         return {"messages": [], "replayed": True}
@@ -1030,9 +1062,10 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
                 reply_text = decision.reply_text or "Уточните, пожалуйста, что именно сделать?"
                 spoken = reply_text
             else:
-                if preparing:
+                if preparing or direct_video:
                     try:
-                        outcome, confirmation, capability_id = await _prepare_form(ctx, decision.capability, decision.params)
+                        outcome, confirmation, capability_id = await _prepare_form(
+                            ctx, decision.capability, decision.params, launch_video=direct_video)
                     except FormPreparationError:
                         db.rollback()
                         raise
@@ -1160,13 +1193,15 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
     params = {**params, "_reply_to": str(user.id)}
     if workflow_id:
         params = {**params, "_workflow_id": workflow_id}
+    if video_request_digest and outcome is not None and outcome.ok and outcome.task_id:
+        params = {**params, "_video_launch_accepted": True}
     answer = write_message(db, conversation, role="assistant", input_mode="text", text=reply_text, spoken=spoken,
                             blocks=clean_blocks(blocks),
                             intent=intent, capability=capability_id or (decision.capability if decision else None),
                             params=params, confidence=(decision.confidence if decision else None),
                             task_id=outcome.task_id if outcome else None, model=model_name,
                             confirmation_id=confirmation_id, confirmation_state="pending" if confirmation else None)
-    if preparing:
+    if preparing or direct_video:
         db.commit()
     return {"messages": [to_dict(user), to_dict(answer)], "replayed": False}
 

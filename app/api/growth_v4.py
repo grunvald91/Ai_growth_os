@@ -74,11 +74,11 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
         ("story", "Stories", "Сценарий и готовые изображения каждого экрана. Доступны PNG и ZIP."),
         ("static_image", "Изображение", "Готовая картинка PNG с возможностью скачать файл."),
         ("short_video", "Видеосценарий", "Сценарий, кадры и озвучка, без готового MP4."),
-        ("whiteboard", "Простое видео", "Анимированный MP4 с озвучкой и субтитрами; платный запуск подтверждается отдельно."),
+        ("whiteboard", "Простое видео", "Анимированный MP4 с озвучкой и субтитрами; платная генерация."),
         ("package", "Полный пакет", "Статья, адаптации и сценарии. Готовый MP4 пока в этот пакет не включён."),
     ]
     if motion_lite:
-        formats.insert(-1, ("motion_lite", "Анимационное видео", "Живые иллюстрации, плавная анимация и озвучка. Платный запуск подтверждается отдельно."))
+        formats.insert(-1, ("motion_lite", "Анимационное видео", "Живые иллюстрации, плавная анимация и озвучка. Платная генерация."))
     summaries = {
         "post": "Текст для публикации",
         "story": "Экраны и изображения",
@@ -120,26 +120,39 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
         </label>
     '''
     duration = '''
-        <details id="sg-create-video-settings" open hidden>
-          <summary id="sg-create-video-grip" class="sg-create-video-grip"><span>Настройки видео</span><small id="sg-create-video-summary"></small></summary>
+        <div id="sg-create-video-settings" hidden>
           <div class="sg-create-video-fields">
-          <label class="sg-create-setting"><span>Длительность</span>
+          <label class="sg-create-setting" id="sg-create-video-length-fallback"><span>Длительность</span>
             <select id="sg-create-video-length" name="video_length" form="dp-form">
               <option value="30">30 секунд · 3 сцены</option><option value="60">60 секунд · 6 сцен</option>
             </select>
           </label>
+          <div class="sg-create-duration-switch" id="sg-create-duration-switch" role="group" aria-label="Длительность видео" hidden>
+            <button type="button" data-video-length="30" aria-pressed="true">30 сек</button>
+            <button type="button" data-video-length="60" aria-pressed="false">60 сек</button>
           </div>
-        </details>
-    '''
-    video_advanced = '''
-        <details class="sg-create-advanced" id="sg-create-video-advanced" hidden>
-            <summary>Дополнительные настройки видео</summary>
-            <div class="sg-create-video-advanced-fields">
           <label class="sg-create-setting"><span>Модель рисунков</span>
             <select id="sg-create-video-image" form="dp-form">
               ''' + image_model_options(provider=True) + '''
             </select>
           </label>
+          </div>
+        </div>
+    '''
+    video_advanced = '''
+        <div id="sg-create-video-advanced" hidden>
+            <div class="sg-create-video-quick-actions">
+              <button type="button" class="sg-create-sheet-trigger sg-create-script-trigger" id="sg-create-script-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false">Сценарий <span id="sg-create-script-status">Добавить</span></button>
+              <button type="button" class="sg-create-sheet-trigger" id="sg-create-cta-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false">Призыв <span id="sg-create-cta-status">В конце</span></button>
+              <button type="button" class="sg-create-sheet-trigger" id="sg-create-logo-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false">Логотип <span id="sg-create-logo-status">Выкл.</span></button>
+              <button type="button" class="sg-create-sheet-trigger" id="sg-create-sheet-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false">Настройки <span aria-hidden="true">⌃</span></button>
+            </div>
+            <dialog id="sg-create-video-sheet" class="sg-create-video-sheet" aria-labelledby="sg-create-sheet-title" data-snap="compact">
+              <header class="sg-create-sheet-header">
+                <button type="button" id="sg-create-video-grip" class="sg-create-sheet-grip" aria-label="Развернуть настройки" aria-expanded="false"><span aria-hidden="true"></span></button>
+                <div class="sg-create-sheet-heading"><h2 id="sg-create-sheet-title">Настройки видео</h2><button type="button" id="sg-create-sheet-close" aria-label="Закрыть настройки">×</button></div>
+              </header>
+              <div class="sg-create-video-advanced-fields">
           <label class="sg-create-setting"><span>Модель озвучки</span>
             <select id="sg-create-video-profile" name="video_profile" form="dp-form">
               <option value="gemini_ru">Автоматический выбор озвучки</option>
@@ -160,12 +173,41 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
             <label class="sg-create-setting"><span>Лимит API-вызовов</span>
               <select id="sg-create-video-budget"><option value="auto">Минимальный</option><option value="robust">До 5 дополнительных</option><option value="19">19</option><option value="25">25</option><option value="34">34</option><option value="45">45</option></select>
             </label>
-            <label class="sg-create-setting"><span>Призыв в конце</span><input id="sg-create-video-cta" maxlength="200" placeholder="Подписка и лайк — по умолчанию"></label>
-            <label class="sg-create-setting"><span>Готовый сценарий</span><textarea id="sg-create-video-script" maxlength="12000" rows="3"></textarea></label>
             <label class="sg-create-setting"><span>Дополнительная информация</span><textarea id="sg-create-video-notes" maxlength="6000" rows="2"></textarea></label>
             <label class="sg-create-setting"><span>Материалы для проверки фактов</span><textarea id="sg-create-video-references" maxlength="6000" rows="2"></textarea></label>
-            </div>
-          </details>
+              </div>
+              <div class="sg-create-script-editor" id="sg-create-script-editor" hidden>
+                <label class="sg-create-setting" for="sg-create-video-script">
+                  <span>Готовый сценарий</span>
+                  <textarea id="sg-create-video-script" maxlength="12000" rows="8" placeholder="Вставьте или напишите свой сценарий…" aria-describedby="sg-create-script-help sg-create-script-count"></textarea>
+                </label>
+                <div class="sg-create-script-meta"><small id="sg-create-script-count">0 / 12000</small><button type="button" id="sg-create-script-clear">Очистить</button></div>
+                <p id="sg-create-script-help">ИИ адаптирует сценарий под длительность видео, сохраняя смысл.</p>
+              </div>
+              <div class="sg-create-cta-editor" id="sg-create-cta-editor" hidden>
+                <span>Где разместить</span>
+                <select id="sg-create-video-cta-position" aria-label="Положение призыва" hidden>
+                  <option value="start">В начале</option><option value="middle">В середине</option><option value="end" selected>В конце</option><option value="off">Выкл.</option>
+                </select>
+                <div class="sg-create-cta-switch" role="group" aria-label="Положение призыва">
+                  <button type="button" data-cta-position="start" aria-pressed="false">Начало</button><button type="button" data-cta-position="middle" aria-pressed="false">Середина</button><button type="button" data-cta-position="end" aria-pressed="true">Конец</button><button type="button" data-cta-position="off" aria-pressed="false">Выкл.</button>
+                </div>
+                <label class="sg-create-setting" id="sg-create-cta-text-row"><span>Своя фраза</span>
+                  <textarea id="sg-create-video-cta" maxlength="200" rows="3" placeholder="Подпишитесь на канал и поставьте лайк, если было интересно!" aria-describedby="sg-create-cta-help"></textarea>
+                </label>
+                <p id="sg-create-cta-help">Если поле пустое, используется обычный призыв. Собственная фраза — от 6 до 200 символов. В начале призыв звучит после первой вступительной реплики.</p>
+              </div>
+              <div class="sg-create-logo-editor" id="sg-create-logo-editor" hidden>
+                <div class="sg-create-logo-preview"><img id="sg-create-logo-preview" alt="Логотип компании" hidden><span id="sg-create-logo-availability" role="status">Проверяю фирменный стиль…</span></div>
+                <label class="sg-create-setting"><span>Размещение</span>
+                  <select id="sg-create-video-logo-position"><option value="off">Без логотипа</option><option value="start">В начале</option><option value="end">В конце</option><option value="throughout">Весь ролик</option><option value="end_card">Финальная заставка</option></select>
+                </label>
+                <p>Логотип накладывается на готовое видео без генерации ИИ. Заставка — отдельный финальный экран после озвучки, если позволяет длительность.</p>
+                <a id="sg-create-brand-link">Загрузить или изменить логотип в фирменном стиле →</a>
+              </div>
+              <footer class="sg-create-sheet-footer"><button type="button" id="sg-create-sheet-done">Готово</button></footer>
+            </dialog>
+          </div>
     '''
     count = '''
         <label class="sg-create-setting" id="sg-create-count-row" hidden>
@@ -245,8 +287,9 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
           <div class="sg-create-main">
             {warning}
             <div class="sg-create-label">1. Что создаём?</div>
-            <div class="sg-create-picks" role="group" aria-label="Формат материала">{cards}</div>
+            <div class="sg-create-picks" id="sg-create-format-picks" role="group" aria-label="Формат материала">{cards}</div>
             <div class="sg-create-format-actions">
+              <button type="button" class="sg-create-all-formats" id="sg-create-all-formats" aria-expanded="false" aria-controls="sg-create-format-picks" hidden>Все форматы <span aria-hidden="true">⌄</span></button>
               <details class="sg-create-format-more">
                 <summary>Что входит?</summary>
                 <p class="sg-create-format-help" id="sg-create-format-help">{html.escape(formats[0][2])}</p>
@@ -349,13 +392,13 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
           <aside class="sg-create-aside" aria-label="Дополнительные возможности">
             <div class="sg-create-result-guide">
               <strong>Что дальше?</strong>
-              <p>После проверки параметров подтвердите запуск. Материал появится в заданиях, а публикация выполняется отдельно.</p>
+              <p>Видео запускается кнопкой создания; для других материалов и увеличенного лимита может потребоваться подтверждение. Публикация выполняется отдельно.</p>
               <a class="sg-create-work-link" href="{base}/work">Открыть задания →</a>
             </div>
         <details class="sg-create-timing" id="sg-create-timing">
           <summary>Сколько занимает создание?</summary>
           <p>Зависит от формата, выбранной модели и количества материалов.
-          После подтверждения следите за фактическим статусом на странице задания;
+          После запуска следите за фактическим статусом на странице задания;
           точное время заранее не гарантируется.</p>
         </details>
         <details class="sg-create-extra">

@@ -124,7 +124,9 @@ async def test_storyboard_request_matches_the_chosen_length(scenes, seconds, wor
     request = long_request(duration_seconds=seconds, scenes=scenes)
     got = await LLMStoryboardProvider(service, model='test-model').plan(request)
     asked = seen['request']
-    assert words in asked.system_prompt and 'closing call is added separately' in asked.system_prompt
+    assert words in asked.system_prompt
+    assert 'Do not write a call to action' in asked.system_prompt
+    assert 'any requested call is added separately in code' in asked.system_prompt
     assert asked.response_schema['properties']['scenes']['minItems'] == scenes
     assert asked.response_schema['properties']['scenes']['maxItems'] == scenes
     assert len(got.scenes) == scenes and len(got.scenes[-1].beats) == 3
@@ -426,3 +428,25 @@ def test_valid_three_beat_plan_is_kept_unchanged():
 def test_too_short_call_to_action_is_refused_before_any_paid_call():
     with pytest.raises(ValidationError):
         long_request(call_to_action='Да')
+
+
+@pytest.mark.parametrize("seconds,scenes", [(30, 3), (60, 6)])
+@pytest.mark.parametrize("style", ["whiteboard_marker", "motion_lite"])
+@pytest.mark.parametrize("position", ["start", "middle", "end", "off"])
+def test_custom_cta_position_preserves_story_and_legacy_budget(seconds, scenes, style, position):
+    from app.content.whiteboard.contracts import factual_narrations
+    text = "Посетите наш сайт и оставьте заявку"
+    request = long_request(duration_seconds=seconds, scenes=scenes, visual_style=style,
+                           call_to_action=text, cta_position=position)
+    original = story(scenes)
+    result = with_call_to_action(original, request)
+    assert len(result.scenes) == scenes
+    flat = [beat.narration for scene in result.scenes for beat in scene.beats]
+    assert flat.count(text) == (0 if position == "off" else 1)
+    if position != "off":
+        assert flat.index(text) == {"start": 1, "middle": scenes, "end": 2 * scenes}[position]
+    assert factual_narrations(result, request) == [beat.narration for scene in original.scenes for beat in scene.beats]
+    assert required_calls(request) == 1 + 4 * scenes + (position != "off")
+    assert WhiteboardRequest.model_validate_json(request.model_dump_json()) == request
+    if position == "end":
+        assert "cta_position" not in request.model_dump()

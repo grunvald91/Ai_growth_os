@@ -348,6 +348,11 @@ def main():
                 page.reload()
                 after = page.evaluate(snapshot)
                 assert after == before, (before,after)
+                def choose_create_format(kind):
+                    target=page.locator(f'[data-sg-format="{kind}"]')
+                    if not target.is_visible():
+                        page.locator('#sg-create-all-formats').click()
+                    target.click()
                 # No home-only state on Create after format changes or feed updates.
                 page.evaluate("""() => {
                   const root=document.querySelector('.sg-create-dispatch');
@@ -506,7 +511,7 @@ def main():
                     for width in (320, 390, 768, 1440):
                         page.set_viewport_size({'width':width,'height':844})
                         for kind in ('post','story','static_image','short_video','whiteboard','package'):
-                            page.locator(f'[data-sg-format="{kind}"]').click()
+                            choose_create_format(kind)
                             expect(page.locator('#dp-input')).to_be_visible()
                             expect(page.locator('#dp-send')).to_be_visible()
                             expect(page.locator('[data-sg-format][aria-pressed="true"]')).to_have_count(1)
@@ -536,14 +541,13 @@ def main():
                               return action.top>=scroll.top-1 && action.bottom<=scroll.bottom+1;
                             }"""), (theme,width,kind,'action-fully-visible')
                             if width in (390, 1440):
-                                page.locator('[data-sg-format="post"]').scroll_into_view_if_needed()
+                                page.locator('.sg-create-picks').scroll_into_view_if_needed()
                                 page.screenshot(path=f'/tmp/growth-v4-create-layout-{kind}-{theme}-{width}-top.png')
                                 page.locator('#dp-send').scroll_into_view_if_needed()
                                 page.screenshot(path=f'/tmp/growth-v4-create-layout-{kind}-{theme}-{width}-action.png')
                             if kind == 'whiteboard':
-                                advanced=page.locator('#sg-create-video-advanced')
-                                if not advanced.evaluate('e=>e.open'):
-                                    advanced.locator('summary').click()
+                                page.locator('#sg-create-sheet-trigger').click()
+                                expect(page.locator('#sg-create-video-sheet')).to_be_visible()
                                 toggle=page.locator('#sg-create-video-science')
                                 expect(toggle).to_be_visible()
                                 assert toggle.evaluate("""e=>{
@@ -557,7 +561,8 @@ def main():
                                 if width in (390, 1440):
                                     toggle.scroll_into_view_if_needed()
                                     page.screenshot(path=f'/tmp/growth-v4-create-layout-{kind}-{theme}-{width}-settings.png')
-                                advanced.locator('summary').click()
+                                page.locator('#sg-create-sheet-done').click()
+                                expect(page.locator('#sg-create-video-sheet')).to_be_hidden()
                             elif width in (390, 1440):
                                 common=page.locator('#sg-create-advanced')
                                 if not common.evaluate('e=>e.open'):
@@ -577,7 +582,7 @@ def main():
                                 expect(page.locator('#sg-create-count-row')).to_be_visible()
                             if kind == 'static_image':
                                 expect(page.locator('#sg-create-aspect-row')).to_be_visible()
-                        page.locator('[data-sg-format="post"]').click()
+                        choose_create_format('post')
                 page.evaluate("()=>window.ServGoTheme.setPreference('light')")
                 page.set_viewport_size({'width':390,'height':844})
                 # Format-specific controls must be next to the relevant action.
@@ -643,49 +648,161 @@ def main():
                 assert suggestions_race, 'stale-topic-suggestions'
 
                 expect(page.locator('#sg-create-format-help')).to_contain_text('площадки')
-                page.locator('[data-sg-format="story"]').click()
+                choose_create_format('story')
                 expect(page.locator('#sg-create-count-row')).to_be_visible()
                 expect(page.locator('#sg-create-model-row')).to_be_visible()
                 expect(page.locator('#sg-create-extra-settings-slot')).to_be_visible()
                 page.locator('#sg-create-advanced summary').click()
                 expect(page.locator('#sg-create-audience')).to_be_visible()
                 expect(page.locator('#sg-create-vk-image-primary')).to_be_hidden()
-                page.locator('[data-sg-format="whiteboard"]').click()
+                choose_create_format('whiteboard')
                 expect(page.locator('#sg-create-topic-label')).to_have_text('2. О чём материал?')
                 expect(page.locator('#sg-create-advanced')).to_be_hidden()
-                page.locator('[data-sg-format="post"]').click()
+                choose_create_format('post')
                 expect(page.locator('#sg-create-topic-label')).to_have_text('2. О чём материал?')
                 expect(page.locator('#sg-create-primary-platform')).to_be_visible()
                 expect(page.locator('#sg-create-history')).to_have_count(0)
-                page.locator('[data-sg-format="whiteboard"]').click()
-                settings = page.locator('#sg-create-video-settings')
+                choose_create_format('whiteboard')
+                sheet = page.locator('#sg-create-video-sheet')
                 grip = page.locator('#sg-create-video-grip')
-                expect(settings).to_have_attribute('open', '')
-                page.locator('#sg-create-video-length').select_option('60')
-                page.locator('#sg-create-video-advanced summary').click()
+                trigger = page.locator('#sg-create-sheet-trigger')
+                page.locator('[data-video-length="60"]').click()
+                expect(page.locator('[data-video-length="60"]')).to_have_attribute('aria-pressed', 'true')
+                expect(page.locator('#sg-create-video-length')).to_have_value('60')
                 expect(page.locator('#sg-create-video-image')).to_have_value('gemini-3.1-flash-image')
                 page.locator('#sg-create-video-image').select_option('gpt-image-2.5-sunburst')
-                expect(grip).to_contain_text('GPT Image')
+                trigger.click()
+                expect(sheet).to_be_visible()
+                expect(sheet).to_have_attribute('data-snap','compact')
                 page.locator('#sg-create-video-profile').select_option('configured')
-                expect(grip).to_contain_text('60 с')
                 grip.click()
-                expect(settings).not_to_have_attribute('open', '')
-                expect(grip).to_contain_text('Озвучка сервера')
+                expect(sheet).to_have_attribute('data-snap','full')
+                grip.click()
+                expect(sheet).to_have_attribute('data-snap','compact')
+                # Drag the whole sheet, then settle to the expanded snap.
                 grip.evaluate("""handle => {
                   handle.dispatchEvent(new PointerEvent('pointerdown',{
+                    bubbles:true,pointerType:'touch',pointerId:91,clientY:300}));
+                  handle.dispatchEvent(new PointerEvent('pointermove',{
                     bubbles:true,pointerType:'touch',pointerId:91,clientY:100}));
                   handle.dispatchEvent(new PointerEvent('pointerup',{
-                    bubbles:true,pointerType:'touch',pointerId:91,clientY:138}));
+                    bubbles:true,pointerType:'touch',pointerId:91,clientY:100}));
                 }""")
-                expect(settings).to_have_attribute('open', '')
-                expect(page.locator('#sg-create-video-length')).to_have_value('60')
+                expect(sheet).to_have_attribute('data-snap','full')
+                page.keyboard.press('Escape')
+                expect(sheet).to_be_hidden()
+                expect(trigger).to_be_focused()
+                expect(page.locator('[data-video-length="60"]')).to_be_visible()
+                trigger.click()
                 grip.evaluate("""handle => {
                   handle.dispatchEvent(new PointerEvent('pointerdown',{
-                    bubbles:true,pointerType:'touch',pointerId:92,clientY:138}));
-                  handle.dispatchEvent(new PointerEvent('pointerup',{
                     bubbles:true,pointerType:'touch',pointerId:92,clientY:100}));
+                  handle.dispatchEvent(new PointerEvent('pointermove',{
+                    bubbles:true,pointerType:'touch',pointerId:92,clientY:250}));
+                  handle.dispatchEvent(new PointerEvent('pointerup',{
+                    bubbles:true,pointerType:'touch',pointerId:92,clientY:250}));
                 }""")
-                expect(settings).not_to_have_attribute('open', '')
+                expect(sheet).to_be_hidden()
+                # Switching formats and reloading must restore the matching
+                # profile, not copy the other format or reset to server defaults.
+                choose_create_format('post')
+                choose_create_format('whiteboard')
+                expect(page.locator('#sg-create-video-length')).to_have_value('60')
+                expect(page.locator('#sg-create-video-image')).to_have_value('gpt-image-2.5-sunburst')
+                expect(page.locator('#sg-create-video-profile')).to_have_value('configured')
+                page.reload()
+                expect(page.locator('[data-sg-format="whiteboard"]')).to_have_attribute('aria-pressed', 'true')
+                expect(page.locator('[data-video-length="60"]')).to_have_attribute('aria-pressed', 'true')
+                expect(page.locator('#sg-create-video-image')).to_have_value('gpt-image-2.5-sunburst')
+                expect(page.locator('#sg-create-video-profile')).to_have_value('configured')
+                if page.locator('[data-sg-format="motion_lite"]').count():
+                    choose_create_format('motion_lite')
+                    expect(page.locator('#sg-create-video-length')).to_have_value('30')
+                    expect(page.locator('#sg-create-video-image')).to_have_value('gemini-3.1-flash-image')
+                    choose_create_format('whiteboard')
+                    expect(page.locator('#sg-create-video-length')).to_have_value('60')
+                    expect(page.locator('#sg-create-video-image')).to_have_value('gpt-image-2.5-sunburst')
+                # A new video must not silently reuse the previous script.
+                expect(page.locator('#dp-send')).to_have_accessible_name('Создать видео')
+                page.locator('#dp-input').fill('Тема для ролика')
+                page.locator('#dp-input').press('Enter')
+                expect(page.locator('#dp-input')).to_have_value('Тема для ролика\n')
+                page.locator('#dp-input').fill('')
+                script_trigger = page.locator('#sg-create-script-trigger')
+                script_trigger.click()
+                expect(sheet).to_have_attribute('data-mode','script')
+                expect(sheet).to_have_attribute('data-snap','full')
+                expect(page.locator('#sg-create-video-profile')).to_be_hidden()
+                page.locator('#sg-create-video-script').fill('Сценарий предыдущего ролика')
+                expect(page.locator('#sg-create-script-count')).to_have_text(f"{len('Сценарий предыдущего ролика')} / 12000")
+                page.locator('#sg-create-sheet-done').click()
+                expect(sheet).to_be_hidden()
+                expect(script_trigger).to_be_focused()
+                expect(page.locator('#sg-create-script-status')).to_have_text('Добавлен')
+                script_trigger.click()
+                expect(page.locator('#sg-create-video-script')).to_have_value('Сценарий предыдущего ролика')
+                page.keyboard.press('Escape')
+                expect(sheet).to_be_hidden()
+                expect(script_trigger).to_be_focused()
+                page.evaluate("""() => document.querySelector('.sg-create-dispatch')
+                    .dispatchEvent(new CustomEvent('sg:create:new-topic'))""")
+                expect(page.locator('#sg-create-video-script')).to_have_value('')
+                expect(page.locator('#sg-create-script-status')).to_have_text('Добавить')
+                expect(page.locator('[data-video-length="60"]')).to_have_attribute('aria-pressed','true')
+                cta_trigger = page.locator('#sg-create-cta-trigger')
+                cta_trigger.click()
+                expect(sheet).to_have_attribute('data-mode','cta')
+                page.locator('[data-cta-position="middle"]').click()
+                page.locator('#sg-create-video-cta').fill('Посетите наш сайт')
+                page.locator('#sg-create-sheet-done').click()
+                expect(sheet).to_be_hidden()
+                expect(cta_trigger).to_be_focused()
+                expect(page.locator('#sg-create-cta-status')).to_have_text('В середине')
+                page.reload()
+                expect(page.locator('#sg-create-cta-status')).to_have_text('В середине')
+                cta_trigger.click()
+                expect(page.locator('#sg-create-video-cta')).to_have_value('Посетите наш сайт')
+                page.locator('[data-cta-position="off"]').click()
+                expect(page.locator('#sg-create-video-cta')).to_be_hidden()
+                page.locator('[data-cta-position="end"]').click()
+                expect(page.locator('#sg-create-video-cta')).to_have_value('Посетите наш сайт')
+                page.locator('#sg-create-sheet-done').click()
+                expect(sheet).to_be_hidden()
+                logo_trigger = page.locator('#sg-create-logo-trigger')
+                logo_trigger.click()
+                expect(sheet).to_have_attribute('data-mode','logo')
+                assert page.locator('#sg-create-brand-link').get_attribute('href').endswith('/brand-kit')
+                page.locator('#sg-create-video-logo-position').select_option('end_card')
+                page.locator('#sg-create-sheet-done').click()
+                expect(sheet).to_be_hidden()
+                expect(logo_trigger).to_be_focused()
+                expect(page.locator('#sg-create-logo-status')).to_have_text('Заставка')
+                page.reload()
+                expect(page.locator('#sg-create-logo-status')).to_have_text('Заставка')
+                logo_trigger.click()
+                page.locator('#sg-create-video-logo-position').select_option('off')
+                page.locator('#sg-create-sheet-done').click()
+                expect(sheet).to_be_hidden()
+                # Video-first format picker: no secondary cards in the compact
+                # state, yet every original format remains reachable.
+                for width,height in ((360,800),(390,844)):
+                    page.set_viewport_size({'width':width,'height':height})
+                    page.locator('.sg-create-scroll').evaluate("e=>e.scrollTop=0")
+                    expect(page.locator('[data-sg-format="post"]')).to_be_hidden()
+                    expect(page.locator('#sg-create-all-formats')).to_have_attribute('aria-expanded','false')
+                    expect(page.locator('[data-video-length="60"]')).to_be_visible()
+                    expect(page.locator('#sg-create-video-image')).to_be_visible()
+                    expect(script_trigger).to_be_visible()
+                    assert page.evaluate("""() => {
+                      const action=document.querySelector('#dp-send').getBoundingClientRect();
+                      const viewport=document.querySelector('.sg-create-scroll').getBoundingClientRect();
+                      return action.top>=viewport.top-1 && action.bottom<=viewport.bottom+1;
+                    }"""), (width,height,'compact video submit visible without scrolling')
+                    page.locator('#sg-create-all-formats').click()
+                    expect(page.locator('[data-sg-format="post"]')).to_be_visible()
+                    page.locator('#sg-create-all-formats').click()
+                    expect(page.locator('[data-sg-format="post"]')).to_be_hidden()
+                page.set_viewport_size({'width':390,'height':844})
                 # Current confirmation stays inline and focuses without history.
                 page.evaluate("""() => {
                   const root=document.querySelector('.sg-create-dispatch');

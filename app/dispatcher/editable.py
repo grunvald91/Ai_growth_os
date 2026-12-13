@@ -66,7 +66,7 @@ class EditCreation(BaseModel):
 
 
 class CreateHints(BaseModel):
-    """Create-page selection and optional settings; executor still requires approval."""
+    """Explicit Create-page selection; only an owner launch action can start video."""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     format: Literal["post", "story", "short_video", "static_image", "whiteboard", "motion_lite", "package"] | None = None
     # The Create page explicitly asks for a topic. Sending that topic separately
@@ -79,9 +79,13 @@ class CreateHints(BaseModel):
     image_model: Literal["none", "auto", "gemini", "openai"] | None = None
     aspect_ratio: Literal["9:16", "4:5", "1:1", "16:9"] | None = None
     video: VideoSettings | None = None
+    direct_video_launch: bool = False
 
     @model_validator(mode="after")
     def valid_combination(self):
+        if self.direct_video_launch and (self.format not in ("whiteboard", "motion_lite")
+                                         or self.topic is None or self.video is None):
+            raise ValueError("Прямой запуск требует тему, формат и параметры видео")
         if self.video is not None and self.format not in ("whiteboard", "motion_lite"):
             raise ValueError("Video settings require simple video format")
         if self.format in ("whiteboard", "motion_lite") and self.topic and len(self.topic) < 8:

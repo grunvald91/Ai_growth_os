@@ -303,3 +303,32 @@ def test_corrupted_unused_logo_can_be_purged_to_release_company_quota(studio):
     assert result.status_code == 303
     assert db.get(BrandAsset, asset.id) is None
     assert not location.exists()
+
+
+def test_video_pins_only_own_approved_brand_logo(studio):
+    from app.api.whiteboard import CreateJob, _queue, job_state
+    from fastapi import HTTPException
+    client, db, a, b, root = studio
+    assert upload(client, a).status_code == 303
+    asset = db.scalar(select(BrandAsset).where(BrandAsset.product_id == a.id))
+    assert client.post(f"/studio/products/{a.id}/brand-kit/versions",
+                       data=fields(asset.id), follow_redirects=False).status_code == 303
+    draft = db.scalar(select(BrandVersion).where(BrandVersion.product_id == a.id))
+    settings = get_settings().model_copy(update={"whiteboard_storyboard_model":"fixture/story",
+                                                "products_root":root})
+    body = CreateJob(topic="Как работает онлайн-запись",logo_position="end_card")
+    with pytest.raises(HTTPException) as pending:
+        _queue(db,a,body,settings)
+    assert pending.value.status_code == 422
+    assert client.post(f"/studio/products/{a.id}/brand-kit/versions/{draft.id}/approve",
+                       follow_redirects=False).status_code == 303
+    task = _queue(db,a,body,settings)
+    request = job_state(db,a.id,task.id)["request"]
+    assert request["logo_asset_id"] == str(asset.id)
+    assert request["logo_sha256"] == asset.sha256
+    assert request["logo_position"] == "end_card"
+    with pytest.raises(HTTPException) as foreign:
+        _queue(db,b,body,settings)
+    assert foreign.value.status_code == 422
+    plain = _queue(db,b,CreateJob(topic=body.topic),settings)
+    assert "logo_asset_id" not in job_state(db,b.id,plain.id)["request"]
