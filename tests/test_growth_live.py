@@ -325,6 +325,7 @@ def test_create_v4_layout_follows_visible_task_flow(live):
     assert "extrasSlot.appendChild(videoAdvanced)" not in js
     assert html.index('id="sg-create-extra-settings-slot"') < html.index('id="sg-create-advanced"') < html.index('id="sg-create-video-advanced"') < html.index('id="dp-send"')
     assert 'id="sg-create-video-advanced" hidden' in html
+    assert '<dialog id="sg-create-video-sheet"' in html
     assert 'type="checkbox" role="switch" id="sg-create-video-science"' in html
     assert '.sg-create-toggle input' in client.get('/studio/assets/growth-live.css').text
     assert "formatOptionsSlot.appendChild(row)" not in js
