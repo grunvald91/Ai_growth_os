@@ -722,6 +722,20 @@ def main():
                     choose_create_format('whiteboard')
                     expect(page.locator('#sg-create-video-length')).to_have_value('60')
                     expect(page.locator('#sg-create-video-image')).to_have_value('gpt-image-2.5-sunburst')
+                # A new video must not silently reuse the previous script.
+                expect(page.locator('#dp-send')).to_have_accessible_name('Создать видео')
+                page.locator('#dp-input').fill('Тема для ролика')
+                page.locator('#dp-input').press('Enter')
+                expect(page.locator('#dp-input')).to_have_value('Тема для ролика\n')
+                page.locator('#dp-input').fill('')
+                page.locator('#sg-create-sheet-trigger').click()
+                page.locator('#sg-create-video-script').fill('Сценарий предыдущего ролика')
+                page.locator('#sg-create-sheet-done').click()
+                expect(sheet).to_be_hidden()
+                page.evaluate("""() => document.querySelector('.sg-create-dispatch')
+                    .dispatchEvent(new CustomEvent('sg:create:new-topic'))""")
+                expect(page.locator('#sg-create-video-script')).to_have_value('')
+                expect(page.locator('[data-video-length="60"]')).to_have_attribute('aria-pressed','true')
                 # Video-first format picker: no secondary cards in the compact
                 # state, yet every original format remains reachable.
                 for width,height in ((360,800),(390,844)):
