@@ -728,13 +728,26 @@ def main():
                 page.locator('#dp-input').press('Enter')
                 expect(page.locator('#dp-input')).to_have_value('Тема для ролика\n')
                 page.locator('#dp-input').fill('')
-                page.locator('#sg-create-sheet-trigger').click()
+                script_trigger = page.locator('#sg-create-script-trigger')
+                script_trigger.click()
+                expect(sheet).to_have_attribute('data-mode','script')
+                expect(sheet).to_have_attribute('data-snap','full')
+                expect(page.locator('#sg-create-video-profile')).to_be_hidden()
                 page.locator('#sg-create-video-script').fill('Сценарий предыдущего ролика')
+                expect(page.locator('#sg-create-script-count')).to_have_text(f"{len('Сценарий предыдущего ролика')} / 12000")
                 page.locator('#sg-create-sheet-done').click()
                 expect(sheet).to_be_hidden()
+                expect(script_trigger).to_be_focused()
+                expect(page.locator('#sg-create-script-status')).to_have_text('Добавлен')
+                script_trigger.click()
+                expect(page.locator('#sg-create-video-script')).to_have_value('Сценарий предыдущего ролика')
+                page.keyboard.press('Escape')
+                expect(sheet).to_be_hidden()
+                expect(script_trigger).to_be_focused()
                 page.evaluate("""() => document.querySelector('.sg-create-dispatch')
                     .dispatchEvent(new CustomEvent('sg:create:new-topic'))""")
                 expect(page.locator('#sg-create-video-script')).to_have_value('')
+                expect(page.locator('#sg-create-script-status')).to_have_text('Добавить')
                 expect(page.locator('[data-video-length="60"]')).to_have_attribute('aria-pressed','true')
                 # Video-first format picker: no secondary cards in the compact
                 # state, yet every original format remains reachable.
@@ -745,6 +758,7 @@ def main():
                     expect(page.locator('#sg-create-all-formats')).to_have_attribute('aria-expanded','false')
                     expect(page.locator('[data-video-length="60"]')).to_be_visible()
                     expect(page.locator('#sg-create-video-image')).to_be_visible()
+                    expect(script_trigger).to_be_visible()
                     assert page.evaluate("""() => {
                       const action=document.querySelector('#dp-send').getBoundingClientRect();
                       const viewport=document.querySelector('.sg-create-scroll').getBoundingClientRect();
