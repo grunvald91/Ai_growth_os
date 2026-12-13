@@ -144,6 +144,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
             <div class="sg-create-video-quick-actions">
               <button type="button" class="sg-create-sheet-trigger sg-create-script-trigger" id="sg-create-script-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false">Сценарий <span id="sg-create-script-status">Добавить</span></button>
               <button type="button" class="sg-create-sheet-trigger" id="sg-create-cta-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false">Призыв <span id="sg-create-cta-status">В конце</span></button>
+              <button type="button" class="sg-create-sheet-trigger" id="sg-create-logo-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false">Логотип <span id="sg-create-logo-status">Выкл.</span></button>
               <button type="button" class="sg-create-sheet-trigger" id="sg-create-sheet-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false">Настройки <span aria-hidden="true">⌃</span></button>
             </div>
             <dialog id="sg-create-video-sheet" class="sg-create-video-sheet" aria-labelledby="sg-create-sheet-title" data-snap="compact">
@@ -195,6 +196,14 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
                   <textarea id="sg-create-video-cta" maxlength="200" rows="3" placeholder="Подпишитесь на канал и поставьте лайк, если было интересно!" aria-describedby="sg-create-cta-help"></textarea>
                 </label>
                 <p id="sg-create-cta-help">Если поле пустое, используется обычный призыв. Собственная фраза — от 6 до 200 символов. В начале призыв звучит после первой вступительной реплики.</p>
+              </div>
+              <div class="sg-create-logo-editor" id="sg-create-logo-editor" hidden>
+                <div class="sg-create-logo-preview"><img id="sg-create-logo-preview" alt="Логотип компании" hidden><span id="sg-create-logo-availability" role="status">Проверяю фирменный стиль…</span></div>
+                <label class="sg-create-setting"><span>Размещение</span>
+                  <select id="sg-create-video-logo-position"><option value="off">Без логотипа</option><option value="start">В начале</option><option value="end">В конце</option><option value="throughout">Весь ролик</option><option value="end_card">Финальная заставка</option></select>
+                </label>
+                <p>Логотип накладывается на готовое видео без генерации ИИ. Заставка — отдельный финальный экран после озвучки, если позволяет длительность.</p>
+                <a id="sg-create-brand-link">Загрузить или изменить логотип в фирменном стиле →</a>
               </div>
               <footer class="sg-create-sheet-footer"><button type="button" id="sg-create-sheet-done">Готово</button></footer>
             </dialog>
