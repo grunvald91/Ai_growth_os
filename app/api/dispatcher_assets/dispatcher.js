@@ -1756,7 +1756,7 @@
       feed.appendChild(dots);
     }
     if (!value && pending) pending.remove();
-    syncConversationLayout();
+    if (root.classList.contains('sg-create-dispatch')) syncConversationLayout();
     if (!value && voiceDispatchPending) {
       voiceDispatchPending = false;
       hideLive();
@@ -1844,8 +1844,8 @@
       applyResult(data);
       if (videoSignature) {
         pendingVideoRetry = null;
-        if ((data.messages || []).some(function (message) { return message.role === 'assistant' && message.task_id; })) {
-          root.dispatchEvent(new CustomEvent('sg:create:video-submitted'));
+        if ((data.messages || []).some(function (message) { return message.role === 'assistant' && message.video_launch_accepted === true; })) {
+          root.dispatchEvent(new CustomEvent('sg:create:video-submitted', {detail:body.creation.video}));
         }
       }
       if (root.classList.contains('sg-create-dispatch')) {
