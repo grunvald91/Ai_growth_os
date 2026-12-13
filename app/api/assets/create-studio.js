@@ -217,8 +217,15 @@
     // The chosen format already appears above the editor;
     // repeat only special information that changes the decision to proceed.
     context.textContent=(key==='whiteboard'||key==='motion_lite')
-      ? 'Платный запуск после подтверждения.'
+      ? 'Платная генерация.'
       : '';
+    const action=document.getElementById('dp-send');
+    const actionLabel=key==='whiteboard'||key==='motion_lite'?'Создать видео':'Проверить задание';
+    action.firstChild.textContent=actionLabel+' ';
+    action.setAttribute('aria-label',actionLabel);
+    const voiceLabel=document.getElementById('dp-voice-overlay-text');
+    if(voiceLabel)voiceLabel.textContent=key==='whiteboard'||key==='motion_lite'
+      ?'Отпустите, чтобы добавить тему':'Отпустите, чтобы отправить';
     if(advanced) advanced.hidden=(key==='whiteboard'||key==='motion_lite');
     if(videoAdvanced) videoAdvanced.hidden=(key!=='whiteboard'&&key!=='motion_lite');
     if(key!=='whiteboard'&&key!=='motion_lite')closeVideoSheet(false);
