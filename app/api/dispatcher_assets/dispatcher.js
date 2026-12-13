@@ -1949,7 +1949,8 @@
         science_mode:document.getElementById('sg-create-video-science')?.checked ? 'scientific' : 'general',
         max_api_calls:['auto','robust'].includes(videoField('budget','auto')) ? null : Number(videoField('budget','auto')),
         recovery_budget:videoField('budget','auto')==='robust',
-        call_to_action:videoField('cta','') || null,
+        cta_position:videoField('cta-position','end'),
+        call_to_action:videoField('cta-position','end')==='off' ? null : videoField('cta','') || null,
         source_script:videoField('script',''),
         background_notes:videoField('notes',''),
         reference_materials:videoField('references','')
@@ -1985,6 +1986,9 @@
         return {validation_error:(hints.format === 'whiteboard' || hints.format === 'motion_lite')
           ? 'Сократите тему видео до 300 символов. Подробные настройки доступны в разделе «Видео».'
           : 'Сократите тему до 300 символов. Подробности можно указать в дополнительных требованиях.'};
+      }
+      if (hints.video?.call_to_action && Array.from(hints.video.call_to_action).length < 6) {
+        return {validation_error:'Призыв должен содержать не менее 6 символов. Измените его в настройке «Призыв».'};
       }
       hints.topic = text;
       if (explicitSubmit && (hints.format==='whiteboard'||hints.format==='motion_lite')) {
