@@ -251,6 +251,9 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
             store = CheckpointStore(directory / 'stages', payload.request, models=payload.models.model_dump(),
                                     visual_review=payload.visual_review,
                                     image_provider='claudehub' if payload.image_provider == 'claudehub' else None)
+            if logo_bytes is not None:
+                # Offline reconstruction must use the exact bytes approved for this job.
+                logo_bytes = store.brand_logo(logo_bytes)
             if resuming:
                 # The owner confirmed a paid continuation of the failed stage.
                 store.reset_unfinished()
