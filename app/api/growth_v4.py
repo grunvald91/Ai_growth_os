@@ -141,7 +141,10 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
     '''
     video_advanced = '''
         <div id="sg-create-video-advanced" hidden>
-            <button type="button" class="sg-create-sheet-trigger" id="sg-create-sheet-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false">Дополнительные настройки <span aria-hidden="true">⌃</span></button>
+            <div class="sg-create-video-quick-actions">
+              <button type="button" class="sg-create-sheet-trigger sg-create-script-trigger" id="sg-create-script-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false">Сценарий <span id="sg-create-script-status">Добавить</span></button>
+              <button type="button" class="sg-create-sheet-trigger" id="sg-create-sheet-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false">Настройки <span aria-hidden="true">⌃</span></button>
+            </div>
             <dialog id="sg-create-video-sheet" class="sg-create-video-sheet" aria-labelledby="sg-create-sheet-title" data-snap="compact">
               <header class="sg-create-sheet-header">
                 <button type="button" id="sg-create-video-grip" class="sg-create-sheet-grip" aria-label="Развернуть настройки" aria-expanded="false"><span aria-hidden="true"></span></button>
@@ -169,9 +172,16 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
               <select id="sg-create-video-budget"><option value="auto">Минимальный</option><option value="robust">До 5 дополнительных</option><option value="19">19</option><option value="25">25</option><option value="34">34</option><option value="45">45</option></select>
             </label>
             <label class="sg-create-setting"><span>Призыв в конце</span><input id="sg-create-video-cta" maxlength="200" placeholder="Подписка и лайк — по умолчанию"></label>
-            <label class="sg-create-setting"><span>Готовый сценарий</span><textarea id="sg-create-video-script" maxlength="12000" rows="3"></textarea></label>
             <label class="sg-create-setting"><span>Дополнительная информация</span><textarea id="sg-create-video-notes" maxlength="6000" rows="2"></textarea></label>
             <label class="sg-create-setting"><span>Материалы для проверки фактов</span><textarea id="sg-create-video-references" maxlength="6000" rows="2"></textarea></label>
+              </div>
+              <div class="sg-create-script-editor" id="sg-create-script-editor" hidden>
+                <label class="sg-create-setting" for="sg-create-video-script">
+                  <span>Готовый сценарий</span>
+                  <textarea id="sg-create-video-script" maxlength="12000" rows="8" placeholder="Вставьте или напишите свой сценарий…" aria-describedby="sg-create-script-help sg-create-script-count"></textarea>
+                </label>
+                <div class="sg-create-script-meta"><small id="sg-create-script-count">0 / 12000</small><button type="button" id="sg-create-script-clear">Очистить</button></div>
+                <p id="sg-create-script-help">ИИ адаптирует сценарий под длительность видео, сохраняя смысл.</p>
               </div>
               <footer class="sg-create-sheet-footer"><button type="button" id="sg-create-sheet-done">Готово</button></footer>
             </dialog>
