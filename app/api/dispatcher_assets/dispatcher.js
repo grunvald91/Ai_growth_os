@@ -1803,6 +1803,7 @@
 
   // ---- sending ----------------------------------------------------------------------------
 
+  var pendingVideoRetry = null;
   function send(body, echo, voiceRequest, onSettled) {
     if (busy) return false;
     // Never send a request into an invisible Create conversation panel.
@@ -1810,8 +1811,11 @@
       root.dispatchEvent(new CustomEvent('sg:dispatcher:outgoing'));
     }
     // Preserve the same idempotency key when retrying an ambiguous network failure.
-    var key = body.client_key || newKey();
+    var videoSignature = body.creation?.direct_video_launch ? JSON.stringify(body.creation) : null;
+    var key = body.client_key || (videoSignature && pendingVideoRetry?.signature === videoSignature
+      ? pendingVideoRetry.key : newKey());
     body.client_key = key;
+    if (videoSignature) pendingVideoRetry = {signature:videoSignature,key:key};
     var echoNode = null;
     // Detach rather than destroy the current form. A failed request must
     // restore its actual controls and the closure holding the retry key.
@@ -1835,6 +1839,7 @@
         throw new Error('Ответ ещё не получен. Повторите запрос с теми же параметрами.');
       }
       applyResult(data);
+      if (videoSignature) pendingVideoRetry = null;
       if (root.classList.contains('sg-create-dispatch')) {
         root.dispatchEvent(new CustomEvent('sg:dispatcher:response',
           {detail:{source:'create',hasConfirmation:Array.from(feed.querySelectorAll('.dp-confirm'))
@@ -1956,7 +1961,7 @@
     };
   }
 
-  function creationRequest(text) {
+  function creationRequest(text, explicitSubmit=false) {
     var hints = creationHints();
     if (hints && hints.format) {
       // Create is a form, not a free-form command box. Once a material type is
@@ -1974,6 +1979,9 @@
           : 'Сократите тему до 300 символов. Подробности можно указать в дополнительных требованиях.'};
       }
       hints.topic = text;
+      if (explicitSubmit && (hints.format==='whiteboard'||hints.format==='motion_lite')) {
+        hints.direct_video_launch = true;
+      }
       return {text:text, creation:hints};
     }
     return {text:createCommand(text), creation:hints};
@@ -1991,7 +1999,7 @@
   function sendText() {
     var text = input.value.trim();
     if (!text || busy) return;
-    var request = creationRequest(text);
+    var request = creationRequest(text,true);
     if (request.validation_error) {
       markCreateTopicInvalid(true);
       showNote(request.validation_error, true);
@@ -2033,7 +2041,7 @@
     // Start a new conversation without opening the Android keyboard.
     if (voiceHoldEnabled) input.blur();
     post('/new', {}).then(function (data) {
-      feed.textContent = ''; submittedForms = Object.create(null); syncConversationLayout();
+      feed.textContent = ''; submittedForms = Object.create(null); pendingVideoRetry = null; syncConversationLayout();
       state.hints = data.hints || []; renderHints();
       if (voiceHoldEnabled) {
         input.value = '';
@@ -2331,6 +2339,13 @@
             insertText(transcript);
             showNote(request.validation_error, true);
             hideLive();
+            setVoiceState('idle');
+            return;
+          }
+          if (request.creation && (request.creation.format==='whiteboard'||request.creation.format==='motion_lite')) {
+            // Voice fills the topic. The paid action is the visible Create button.
+            insertText(transcript);
+            showNote('');
             setVoiceState('idle');
             return;
           }
