@@ -36,10 +36,9 @@ OUTAGE_ATTEMPT_LIMIT = 12
 
 def required_calls(request: WhiteboardRequest, *, visual_review: bool = False) -> int:
     """Calls a video needs when nothing fails: script, a picture and region plan per scene,
-    one speech call per beat (every scene has two beats, the last one a third: the closing
-    call to action). With the picture review: the critic, the author's decision and,
+    one speech call per beat (two per scene, plus an optional call to action). With the picture review: the critic, the author's decision and,
     at worst, one redrawn picture per scene."""
-    beats = 2 * request.scenes + 1
+    beats = 2 * request.scenes + int(request.cta_position != "off")
     calls = 1 + 2 * request.scenes + beats
     return calls + (2 + request.scenes if visual_review else 0) + (1 if requires_science_review(request) else 0)
 
