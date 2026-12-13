@@ -74,11 +74,11 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
         ("story", "Stories", "Сценарий и готовые изображения каждого экрана. Доступны PNG и ZIP."),
         ("static_image", "Изображение", "Готовая картинка PNG с возможностью скачать файл."),
         ("short_video", "Видеосценарий", "Сценарий, кадры и озвучка, без готового MP4."),
-        ("whiteboard", "Простое видео", "Анимированный MP4 с озвучкой и субтитрами; платная генерация."),
+        ("whiteboard", "Простое видео", "Анимированный MP4 с озвучкой и субтитрами."),
         ("package", "Полный пакет", "Статья, адаптации и сценарии. Готовый MP4 пока в этот пакет не включён."),
     ]
     if motion_lite:
-        formats.insert(-1, ("motion_lite", "Анимационное видео", "Живые иллюстрации, плавная анимация и озвучка. Платная генерация."))
+        formats.insert(-1, ("motion_lite", "Анимационное видео", "Живые иллюстрации, плавная анимация и озвучка."))
     summaries = {
         "post": "Текст для публикации",
         "story": "Экраны и изображения",
@@ -127,13 +127,16 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
               <option value="30">30 секунд · 3 сцены</option><option value="60">60 секунд · 6 сцен</option>
             </select>
           </label>
-          <div class="sg-create-duration-switch" id="sg-create-duration-switch" role="group" aria-label="Длительность видео" hidden>
-            <button type="button" data-video-length="30" aria-pressed="true">30 сек</button>
-            <button type="button" data-video-length="60" aria-pressed="false">60 сек</button>
+          <div class="sg-create-duration-row">
+            <span class="sg-create-duration-label">Длительность</span>
+            <div class="sg-create-duration-switch" id="sg-create-duration-switch" role="group" aria-label="Длительность видео" hidden>
+              <button type="button" data-video-length="30" aria-pressed="true">30 сек</button>
+              <button type="button" data-video-length="60" aria-pressed="false">60 сек</button>
+            </div>
           </div>
-          <label class="sg-create-setting"><span>Модель рисунков</span>
-            <select id="sg-create-video-image" form="dp-form">
-              ''' + image_model_options(provider=True) + '''
+          <label class="sg-create-setting sg-create-model-line"><span>Модель</span>
+            <select id="sg-create-video-image" form="dp-form" aria-label="Модель рисунков">
+              ''' + image_model_options() + '''
             </select>
           </label>
           </div>
@@ -142,10 +145,10 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
     video_advanced = '''
         <div id="sg-create-video-advanced" hidden>
             <div class="sg-create-video-quick-actions">
-              <button type="button" class="sg-create-sheet-trigger sg-create-script-trigger" id="sg-create-script-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false">Сценарий <span id="sg-create-script-status">Добавить</span></button>
-              <button type="button" class="sg-create-sheet-trigger" id="sg-create-cta-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false">Призыв <span id="sg-create-cta-status">В конце</span></button>
-              <button type="button" class="sg-create-sheet-trigger" id="sg-create-logo-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false">Логотип <span id="sg-create-logo-status">Выкл.</span></button>
-              <button type="button" class="sg-create-sheet-trigger" id="sg-create-sheet-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false">Настройки <span aria-hidden="true">⌃</span></button>
+              <button type="button" class="sg-create-sheet-trigger sg-create-script-trigger" id="sg-create-script-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false"><svg class="sg-create-quick-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l4 4v14H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M14 3v5h5M9 12h6M9 16h6"/></svg><span class="sg-create-quick-label">Сценарий</span><span id="sg-create-script-status">Добавить</span></button>
+              <button type="button" class="sg-create-sheet-trigger" id="sg-create-cta-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false"><svg class="sg-create-quick-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11v2a2 2 0 0 0 2 2h3l10 4V5L8 9H5a2 2 0 0 0-2 2ZM8 15l2 5h3l-2-4M21 10v4"/></svg><span class="sg-create-quick-label">Призыв</span><span id="sg-create-cta-status">В конце</span></button>
+              <button type="button" class="sg-create-sheet-trigger" id="sg-create-logo-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false"><svg class="sg-create-quick-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3 17 5-5 4 4 4-5 5 6"/></svg><span class="sg-create-quick-label">Логотип</span><span id="sg-create-logo-status">Выкл.</span></button>
+              <button type="button" class="sg-create-sheet-trigger" id="sg-create-sheet-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false"><svg class="sg-create-quick-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="var(--s-surface)"/><circle cx="16" cy="12" r="2" fill="var(--s-surface)"/><circle cx="10" cy="18" r="2" fill="var(--s-surface)"/></svg><span class="sg-create-quick-label">Настройки</span><span class="sg-create-quick-sub">Ещё</span></button>
             </div>
             <dialog id="sg-create-video-sheet" class="sg-create-video-sheet" aria-labelledby="sg-create-sheet-title" data-snap="compact">
               <header class="sg-create-sheet-header">
@@ -287,9 +290,10 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
           <div class="sg-create-main">
             {warning}
             <div class="sg-create-label">1. Что создаём?</div>
+            <div class="sg-create-format-selector">
             <div class="sg-create-picks" id="sg-create-format-picks" role="group" aria-label="Формат материала">{cards}</div>
             <div class="sg-create-format-actions">
-              <button type="button" class="sg-create-all-formats" id="sg-create-all-formats" aria-expanded="false" aria-controls="sg-create-format-picks" hidden>Все форматы <span aria-hidden="true">⌄</span></button>
+              <button type="button" class="sg-create-all-formats" id="sg-create-all-formats" aria-expanded="false" aria-controls="sg-create-format-picks" hidden aria-label="Все форматы" title="Все форматы"><span class="sg-create-all-formats-label">Все форматы</span><svg class="sg-create-quick-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
               <details class="sg-create-format-more">
                 <summary>Что входит?</summary>
                 <p class="sg-create-format-help" id="sg-create-format-help">{html.escape(formats[0][2])}</p>
@@ -297,6 +301,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
               <div class="sg-create-seo-link sg-create-seo-link-main">
                 <a href="{base}/seo" aria-label="Нужна SEO-статья? Открыть SEO-завод">SEO-статья →</a>
               </div>
+            </div>
             </div>
             <label class="sg-create-label sg-create-topic-label" id="sg-create-topic-label" for="dp-input">2. О чём материал?</label>
         <div class="sg-create-context" id="sg-create-context" aria-live="polite"></div>
