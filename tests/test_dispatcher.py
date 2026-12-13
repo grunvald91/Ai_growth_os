@@ -2267,7 +2267,9 @@ async def test_explicit_create_video_launch_is_idempotent(db, product, monkeypat
     first = await run()
     second = await run()
     assert not any(b["type"] == "confirm" for b in first["messages"][-1]["blocks"])
+    assert first["messages"][-1]["video_launch_accepted"] is True
     assert second["replayed"]
+    assert second["messages"][-1]["video_launch_accepted"] is True
     db.expire_all()
     jobs = tasks(db, "whiteboard_renderer")
     assert len(jobs) == 1
