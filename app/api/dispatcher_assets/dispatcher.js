@@ -1950,6 +1950,7 @@
         max_api_calls:['auto','robust'].includes(videoField('budget','auto')) ? null : Number(videoField('budget','auto')),
         recovery_budget:videoField('budget','auto')==='robust',
         cta_position:videoField('cta-position','end'),
+        logo_position:videoField('logo-position','off'),
         call_to_action:videoField('cta-position','end')==='off' ? null : videoField('cta','') || null,
         source_script:videoField('script',''),
         background_notes:videoField('notes',''),
