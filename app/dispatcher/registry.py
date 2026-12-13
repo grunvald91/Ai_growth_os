@@ -175,9 +175,11 @@ class VideoSettings(_Params):
                                   "если владелец просит минутное, длинное или более подробное видео.")
     call_to_action: str | None = Field(
         default=None, min_length=6, max_length=200,
-        description="Призыв в конце видео, только если владелец сам его назвал, его словами. "
+        description="Призыв в видео, только если владелец сам его назвал, его словами. "
                     "Не назвал — не указывай: видео позовёт подписаться на канал и поставить лайк.")
 
+    cta_position: Literal["start", "middle", "end", "off"] = Field(
+        default="end", description="Положение призыва: начало после вступления, середина, конец или выключен.")
     profile: Literal["configured", "gemini_ru", "speechify", "fish", "grok"] = "gemini_ru"
     image_model: VideoImageModel = DEFAULT_IMAGE_MODEL
     visual_review: bool = False
