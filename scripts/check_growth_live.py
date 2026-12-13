@@ -806,12 +806,19 @@ def main():
                       return more.left>=picks.right && Math.abs(more.top-picks.top)<=3 &&
                         [...model.options].every(o=>canvas.measureText(o.text).width<=available+1);
                     }"""), (width,height,'one-line format selector and full model labels')
-                    assert page.evaluate("""() => {
+                    geometry = page.evaluate("""() => {
                       const action=document.querySelector('#dp-send').getBoundingClientRect();
                       const viewport=document.querySelector('.sg-create-scroll').getBoundingClientRect();
-                      return action.top>=viewport.top-1 && action.bottom<=viewport.bottom+1 &&
-                        viewport.bottom-action.bottom<=32;
-                    }"""), (width,height,'compact video submit visible near bottom without scrolling')
+                      return {top:action.top,bottom:action.bottom,viewportTop:viewport.top,viewportBottom:viewport.bottom,
+                        layoutHeight:document.querySelector('.sg-create-layout').getBoundingClientRect().height,
+                        formHeight:document.querySelector('#dp-form').getBoundingClientRect().height};
+                    }""")
+                    page.screenshot(path=f'/tmp/v4-video-polish-{width}.png')
+                    assert geometry['top'] >= geometry['viewportTop']-1 and geometry['bottom'] <= geometry['viewportBottom']+1 and geometry['viewportBottom']-geometry['bottom'] <= 32, (width,height,geometry)
+                    page.locator('#dp-input').focus()
+                    expect(page.locator('#dp-input')).to_have_attribute('placeholder','О чём будет видео?')
+                    page.locator('#dp-input').blur()
+                    expect(page.locator('#dp-input')).to_have_attribute('placeholder','О чём будет видео?')
                     page.locator('#sg-create-all-formats').click()
                     expect(page.locator('[data-sg-format="post"]')).to_be_visible()
                     page.locator('#sg-create-all-formats').click()
