@@ -76,7 +76,7 @@ class CheckpointStore:
         finally:
             temporary.unlink(missing_ok=True)
 
-    def brand_logo(self, data: bytes | None = None) -> bytes | None:
+    def brand_logo(self, data: bytes | None = None, *, allow_missing=False) -> bytes | None:
         """Local immutable logo snapshot, not a provider stage or a billed call."""
         request = self.identity['request']
         expected = request.get('logo_sha256')
@@ -100,6 +100,8 @@ class CheckpointStore:
                     verify(data)
                 return verify(path.read_bytes())
             if data is None:
+                if allow_missing:
+                    return None
                 raise CheckpointError('Missing brand logo snapshot')
             verify(data)
             self._atomic_write(path, data)
