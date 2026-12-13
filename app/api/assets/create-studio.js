@@ -310,6 +310,21 @@
   const scriptStatus=document.getElementById('sg-create-script-status');
   const settingsFields=sheet.querySelector('.sg-create-video-advanced-fields');
   const sheetTitle=document.getElementById('sg-create-sheet-title');
+  const ctaTrigger=document.getElementById('sg-create-cta-trigger');
+  const ctaEditor=document.getElementById('sg-create-cta-editor');
+  const ctaPosition=document.getElementById('sg-create-video-cta-position');
+  const ctaField=document.getElementById('sg-create-video-cta');
+  const ctaButtons=ctaEditor.querySelectorAll('[data-cta-position]');
+  function syncCTA(){
+    const pos=ctaPosition.value;
+    ctaButtons.forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.ctaPosition===pos)));
+    document.getElementById('sg-create-cta-status').textContent=({'start':'В начале','middle':'В середине','end':'В конце','off':'Выкл.'})[pos];
+    document.getElementById('sg-create-cta-text-row').hidden=pos==='off';
+  }
+  ctaButtons.forEach(button=>button.addEventListener('click',()=>{
+    ctaPosition.value=button.dataset.ctaPosition;
+    ctaPosition.dispatchEvent(new Event('change',{bubbles:true}));
+  }));
   let activeSheetTrigger=sheetTrigger;
   function syncScript(){
     const count=scriptField.value.length;
@@ -340,7 +355,7 @@
   // Browser-local preferences, scoped to the current product. Do not retain
   // topic, script, source material or background notes as reusable defaults.
   const preferenceKey='sg-create-preferences-v1:'+base;
-  const preferenceFields=['length','image','profile','review','science','budget'];
+  const preferenceFields=['length','image','profile','review','science','budget','cta-position','cta'];
   function clearVideoDraft(){
     // These describe a single video, not the reusable company preferences.
     ['script','notes','references'].forEach(id=>{
@@ -388,14 +403,16 @@
       const field=videoField(id);
       const value=saved[id];
       if(field.type==='checkbox')field.checked=typeof value==='boolean'?value:defaultVideo[id];
+      else if(field.tagName==='TEXTAREA')field.value=typeof value==='string'?value.slice(0,200):defaultVideo[id];
       else field.value=Array.from(field.options).some(option=>option.value===value)?value:defaultVideo[id];
     });
-    syncLength();
+    syncLength();syncCTA();
   }
   preferenceFields.forEach(id=>videoField(id).addEventListener('change',()=>{
-    syncLength();updateSummary();saveVideoPreferences();
+    syncLength();syncCTA();updateSummary();saveVideoPreferences();
   }));
-  syncLength();
+  syncLength();syncCTA();
+  ctaField.addEventListener('input',saveVideoPreferences);
   // Native modal top layer avoids transformed/overflowing PWA ancestors.
   // Height is anchored to the bottom; the entire sheet follows the handle.
   let gesture=null, suppressClickUntil=0, closingAnimation=null;
@@ -412,15 +429,16 @@
   function openVideoSheet(mode='settings'){
     if(videoAdvanced.hidden)return;
     if(sheet.open){stopClosing();return;}
-    const scriptMode=mode==='script';
-    activeSheetTrigger=scriptMode?scriptTrigger:sheetTrigger;
+    const scriptMode=mode==='script',ctaMode=mode==='cta';
+    activeSheetTrigger=scriptMode?scriptTrigger:ctaMode?ctaTrigger:sheetTrigger;
     sheet.dataset.mode=mode;
-    settingsFields.hidden=scriptMode;
+    settingsFields.hidden=mode!=='settings';
     scriptEditor.hidden=!scriptMode;
-    sheetTitle.textContent=scriptMode?'Свой сценарий':'Настройки видео';
-    sheetClose.setAttribute('aria-label',scriptMode?'Закрыть сценарий':'Закрыть настройки');
+    ctaEditor.hidden=!ctaMode;
+    sheetTitle.textContent=scriptMode?'Свой сценарий':ctaMode?'Призыв к действию':'Настройки видео';
+    sheetClose.setAttribute('aria-label',scriptMode?'Закрыть сценарий':ctaMode?'Закрыть призыв':'Закрыть настройки');
     setSnap(scriptMode?'full':'compact');
-    syncScript();
+    syncScript();syncCTA();
     sheet.showModal();
     activeSheetTrigger.setAttribute('aria-expanded','true');
     sheetClose.focus({preventScroll:true});
@@ -433,7 +451,8 @@
     if(sheet.open)sheet.close();
     sheetTrigger.setAttribute('aria-expanded','false');
     scriptTrigger.setAttribute('aria-expanded','false');
-    syncScript();
+    ctaTrigger.setAttribute('aria-expanded','false');
+    syncScript();syncCTA();
   }
   function closeVideoSheet(animate=true){
     if(!sheet.open)return;
@@ -456,6 +475,7 @@
   },true);
   sheetTrigger.addEventListener('click',()=>openVideoSheet('settings'));
   scriptTrigger.addEventListener('click',()=>openVideoSheet('script'));
+  ctaTrigger.addEventListener('click',()=>openVideoSheet('cta'));
   sheetClose.addEventListener('click',()=>closeVideoSheet());
   sheetDone.addEventListener('click',()=>closeVideoSheet());
   sheet.addEventListener('cancel',event=>{event.preventDefault();closeVideoSheet();});
@@ -463,7 +483,8 @@
     if(sheet.open)return;
     sheetTrigger.setAttribute('aria-expanded','false');
     scriptTrigger.setAttribute('aria-expanded','false');
-    syncScript();
+    ctaTrigger.setAttribute('aria-expanded','false');
+    syncScript();syncCTA();
     if(!videoAdvanced.hidden)activeSheetTrigger.focus({preventScroll:true});
   });
   let backdropDown=false;
