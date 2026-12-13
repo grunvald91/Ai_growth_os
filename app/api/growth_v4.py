@@ -143,6 +143,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
         <div id="sg-create-video-advanced" hidden>
             <div class="sg-create-video-quick-actions">
               <button type="button" class="sg-create-sheet-trigger sg-create-script-trigger" id="sg-create-script-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false">Сценарий <span id="sg-create-script-status">Добавить</span></button>
+              <button type="button" class="sg-create-sheet-trigger" id="sg-create-cta-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false">Призыв <span id="sg-create-cta-status">В конце</span></button>
               <button type="button" class="sg-create-sheet-trigger" id="sg-create-sheet-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false">Настройки <span aria-hidden="true">⌃</span></button>
             </div>
             <dialog id="sg-create-video-sheet" class="sg-create-video-sheet" aria-labelledby="sg-create-sheet-title" data-snap="compact">
@@ -171,7 +172,6 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
             <label class="sg-create-setting"><span>Лимит API-вызовов</span>
               <select id="sg-create-video-budget"><option value="auto">Минимальный</option><option value="robust">До 5 дополнительных</option><option value="19">19</option><option value="25">25</option><option value="34">34</option><option value="45">45</option></select>
             </label>
-            <label class="sg-create-setting"><span>Призыв в конце</span><input id="sg-create-video-cta" maxlength="200" placeholder="Подписка и лайк — по умолчанию"></label>
             <label class="sg-create-setting"><span>Дополнительная информация</span><textarea id="sg-create-video-notes" maxlength="6000" rows="2"></textarea></label>
             <label class="sg-create-setting"><span>Материалы для проверки фактов</span><textarea id="sg-create-video-references" maxlength="6000" rows="2"></textarea></label>
               </div>
@@ -182,6 +182,19 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
                 </label>
                 <div class="sg-create-script-meta"><small id="sg-create-script-count">0 / 12000</small><button type="button" id="sg-create-script-clear">Очистить</button></div>
                 <p id="sg-create-script-help">ИИ адаптирует сценарий под длительность видео, сохраняя смысл.</p>
+              </div>
+              <div class="sg-create-cta-editor" id="sg-create-cta-editor" hidden>
+                <span>Где разместить</span>
+                <select id="sg-create-video-cta-position" aria-label="Положение призыва" hidden>
+                  <option value="start">В начале</option><option value="middle">В середине</option><option value="end" selected>В конце</option><option value="off">Выкл.</option>
+                </select>
+                <div class="sg-create-cta-switch" role="group" aria-label="Положение призыва">
+                  <button type="button" data-cta-position="start" aria-pressed="false">Начало</button><button type="button" data-cta-position="middle" aria-pressed="false">Середина</button><button type="button" data-cta-position="end" aria-pressed="true">Конец</button><button type="button" data-cta-position="off" aria-pressed="false">Выкл.</button>
+                </div>
+                <label class="sg-create-setting" id="sg-create-cta-text-row"><span>Своя фраза</span>
+                  <textarea id="sg-create-video-cta" maxlength="200" rows="3" placeholder="Подпишитесь на канал и поставьте лайк, если было интересно!" aria-describedby="sg-create-cta-help"></textarea>
+                </label>
+                <p id="sg-create-cta-help">Если поле пустое, используется обычный призыв. Собственная фраза — от 6 до 200 символов. В начале призыв звучит после первой вступительной реплики.</p>
               </div>
               <footer class="sg-create-sheet-footer"><button type="button" id="sg-create-sheet-done">Готово</button></footer>
             </dialog>
