@@ -2223,7 +2223,8 @@ async def test_motion_full_ui_sdk_form_voice_edit_and_submit(db, product):
     assert changed["messages"][-1]["intent"] == "edit_form", changed["messages"][-1]["text"]
     block = next(b for b in changed["messages"][1]["blocks"] if b["type"] == "tool_form")
     fields = {f["name"]: f["value"] for f in block["fields"] if f["value"] != ""}
-    assert len(fields) == 13 and fields["video_format"] == "motion_lite"
+    assert len(fields) == 15 and fields["video_format"] == "motion_lite"
+    assert fields["cta_position"] == "end" and fields["logo_position"] == "off"
     assert block["revision"] == 1
     assert not tasks(db, "whiteboard_renderer")
     submission = FormSubmissionIn(message_id=original["id"], revision=1, params=fields)
