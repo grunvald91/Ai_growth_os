@@ -220,3 +220,29 @@ def test_motion_uses_existing_mp4_pipeline(tmp_path, tone):
     assert manifest["completion_policy"] == "full_canvas_at_scene_boundary"
     assert len(manifest["beats"]) == 6
     assert all(destination.with_suffix(suffix).is_file() for suffix in (".mp4", ".json", ".png", ".srt"))
+
+
+@pytest.mark.parametrize("motion", [False, True])
+def test_video_brand_logo_and_end_card_are_rendered_without_provider(tmp_path, tone, motion):
+    import hashlib
+    from app.content.whiteboard.motion_style import MotionStyledRenderer
+    out = io.BytesIO()
+    Image.new("RGBA", (90, 50), (255, 0, 0, 255)).save(out, format="PNG")
+    logo = out.getvalue()
+    request = req().model_copy(update={"logo_position":"end_card", "logo_asset_id":uuid4(),
+                                     "logo_sha256":hashlib.sha256(logo).hexdigest(),
+                                     "visual_style":"motion_lite" if motion else "whiteboard_marker"})
+    renderer = (MotionStyledRenderer if motion else MarkerSweepRenderer)(width=180,height=320,fps=5)
+    renderer.logo_bytes = logo
+    path = tmp_path / "brand.mp4"
+    assert renderer.render_sync((assets(tone),)*3,path,request) == 30
+    metadata = json.loads(path.with_suffix(".json").read_text())
+    assert metadata["logo_sha256"] == request.logo_sha256 and metadata["logo_end_card"] is True
+    frame = subprocess.check_output(["ffmpeg","-v","error","-ss","29","-i",str(path),"-frames:v","1","-f","image2pipe","-vcodec","png","pipe:1"])
+    rgb = Image.open(io.BytesIO(frame)).convert("RGB")
+    r,g,b = rgb.getpixel((90,160))
+    assert r > 200 and g < 40 and b < 40
+    renderer.logo_bytes = b"wrong"
+    with pytest.raises(ValueError,match="Pinned logo"):
+        renderer.render_sync((assets(tone),)*3,tmp_path/"bad.mp4",request)
+    assert not (tmp_path/"bad.mp4").exists()
