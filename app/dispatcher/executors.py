@@ -784,7 +784,7 @@ async def whiteboard_video(ctx: Context, params: VideoParams) -> Outcome:
     try:
         body = CreateJob(topic=params.topic, duration_seconds=int(params.length),
                          video_format=params.video_format,
-                         call_to_action=params.call_to_action or "", cta_position=params.cta_position,
+                         call_to_action=params.call_to_action or "", cta_position=params.cta_position, logo_position=params.logo_position,
                          profile=params.profile, image_model=params.image_model, visual_review=params.visual_review,
                          science_mode=params.science_mode, max_api_calls=params.max_api_calls,
                          recovery_budget=params.recovery_budget,
@@ -815,6 +815,9 @@ def whiteboard_confirmation(task_id, state):
                  "Призыв выключен." if request.get("cta_position") == "off" else
                  "Призыв " + {"start": "в начале", "middle": "в середине", "end": "в конце"}[request.get("cta_position", "end")]
                  + ": " + (request.get("call_to_action") or "подписаться на канал и поставить лайк") + ".",
+                 *([] if request.get("logo_position", "off") == "off" else [
+                     "Логотип: " + {"start":"в начале", "end":"в конце", "throughout":"весь ролик",
+                                     "end_card":"финальная заставка"}[request["logo_position"]] + "."]),
                  f"Рисунки: {state['models']['image']}.",
                  f"Озвучка: {state['models']['speech']} · {state['request']['voice']}.",
                  f"Научное подтверждение: {'включено' if state['request'].get('science_mode') == 'scientific' else 'выключено'}.",
