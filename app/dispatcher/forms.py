@@ -13,7 +13,7 @@ from app.tools import ToolOperation
 # Audited individually. ANALYTICS alone is insufficient: some tools save settings.
 READ_FORMS = frozenset({"list_tasks", "list_publications", "show_schedule", "show_insights"})
 PREPARE_FORMS = frozenset({"create_post", "create_package", "whiteboard_video", "create_creative"})
-VIDEO_EDIT_FIELDS = frozenset({"topic", "length", "call_to_action", "profile", "image_model", "visual_review", "science_mode"})
+VIDEO_EDIT_FIELDS = frozenset({"topic", "length", "call_to_action", "cta_position", "profile", "image_model", "visual_review", "science_mode"})
 # Before submission the owner may choose a format. Existing confirmation cards
 # retain their bound format and use the narrower VIDEO_EDIT_FIELDS.
 VIDEO_FORM_EDIT_FIELDS = VIDEO_EDIT_FIELDS | {"video_format"}
@@ -26,7 +26,7 @@ FIELD_LABELS = {
     "list_presentation": "Представление списка", "page": "Страница",
     "audience": "Аудитория", "editorial_brief": "Дополнительные требования",
     "image_model": "Модель изображения", "image_ratio": "Пропорции изображения",
-    "video_format": "Вид видео", "length": "Длительность", "call_to_action": "Призыв в конце", "profile": "Профиль моделей",
+    "video_format": "Вид видео", "length": "Длительность", "call_to_action": "Призыв", "cta_position": "Положение призыва", "profile": "Профиль моделей",
     "visual_review": "Проверка рисунков", "science_mode": "Научное подтверждение",
     "max_api_calls": "Лимит вызовов ИИ", "recovery_budget": "Дополнительный резерв вызовов",
     "source_script": "Исходный сценарий", "background_notes": "Дополнительный контекст",
@@ -55,6 +55,7 @@ OPTION_LABELS = {
     "gemini_ru": "Автоматический выбор озвучки", "speechify": "Speechify Simba 3.5 — Егор", "fish": "Fish Audio", "grok": "Grok",
     "whiteboard_marker": "Простое видео", "motion_lite": "Анимационное видео",
     **IMAGE_MODEL_LABELS, "general": "Общий", "scientific": "Научный",
+    "start": "В начале", "middle": "В середине", "end": "В конце", "off": "Выключен",
 }
 
 
