@@ -159,7 +159,11 @@
       topics.hidden=true;
       topics.replaceChildren();
     }
+    const previousFormat=root.getAttribute('data-create-format');
     root.setAttribute('data-create-format',key);
+    if(previousFormat!==key)restoreVideoPreferences(key);
+    preferences.lastFormat=key;
+    storePreferences();
     screen.querySelectorAll('[data-sg-format]').forEach(button=>{
       button.setAttribute('aria-pressed',button===selected?'true':'false');
     });
@@ -272,10 +276,67 @@
     videoSummary.textContent=videoLength.value+' с · '+(videoImage.selectedOptions?.[0]?.textContent?.split(' · ')[0]||videoImage.value)+' · '+
       (({gemini_ru:'Авто',speechify:'Speechify · Егор',fish:'Fish Audio',grok:'Grok Voice'})[videoProfile.value]||'Озвучка сервера');
   }
-  videoLength.addEventListener('change',()=>{updateVideoSummary();updateSummary();});
-  videoProfile.addEventListener('change',updateVideoSummary);
-  videoImage.addEventListener('change',updateVideoSummary);
-  updateVideoSummary();
+  // Keep the dispatcher field as the sole payload value. The segmented
+  // control is progressive enhancement; without JS the native select remains.
+  const lengthSwitch=document.getElementById('sg-create-duration-switch');
+  const lengthButtons=lengthSwitch.querySelectorAll('[data-video-length]');
+  function syncLength(){
+    lengthButtons.forEach(button=>button.setAttribute('aria-pressed',
+      String(button.dataset.videoLength===videoLength.value)));
+  }
+  lengthButtons.forEach(button=>button.addEventListener('click',()=>{
+    videoLength.value=button.dataset.videoLength;
+    videoLength.dispatchEvent(new Event('change',{bubbles:true}));
+  }));
+  document.getElementById('sg-create-video-length-fallback').hidden=true;
+  lengthSwitch.hidden=false;
+
+  // Browser-local preferences, scoped to the current product. Do not retain
+  // topic, script, source material or background notes as reusable defaults.
+  const preferenceKey='sg-create-preferences-v1:'+base;
+  const preferenceFields=['length','image','profile','review','science','budget'];
+  const videoField=id=>document.getElementById('sg-create-video-'+id);
+  const isVideo=key=>key==='whiteboard'||key==='motion_lite';
+  function currentValue(field){return field.type==='checkbox'?field.checked:field.value;}
+  const defaultVideo=Object.fromEntries(preferenceFields.map(id=>[id,currentValue(videoField(id))]));
+  let preferences={lastFormat:'post',video:{}};
+  try{
+    const saved=JSON.parse(localStorage.getItem(preferenceKey)||'null');
+    if(saved && typeof saved==='object' && typeof saved.lastFormat==='string' &&
+       saved.video && typeof saved.video==='object'){
+      preferences={lastFormat:saved.lastFormat,video:Object.fromEntries(
+        ['whiteboard','motion_lite'].filter(key=>saved.video[key] &&
+          typeof saved.video[key]==='object').map(key=>[key,saved.video[key]]))};
+    }
+  }catch(_){/* storage unavailable or invalid */}
+  function storePreferences(){
+    try{localStorage.setItem(preferenceKey,JSON.stringify(preferences));}catch(_){}
+  }
+  function saveVideoPreferences(){
+    const key=root.getAttribute('data-create-format');
+    if(!isVideo(key))return;
+    preferences.video[key]=Object.fromEntries(preferenceFields.map(id=>[id,currentValue(videoField(id))]));
+    storePreferences();
+  }
+  function restoreVideoPreferences(key){
+    if(!isVideo(key))return;
+    const saved=preferences.video[key]||{};
+    preferenceFields.forEach(id=>{
+      const field=videoField(id);
+      const value=saved[id];
+      if(field.type==='checkbox')field.checked=typeof value==='boolean'?value:defaultVideo[id];
+      else field.value=Array.from(field.options).some(option=>option.value===value)?value:defaultVideo[id];
+    });
+    syncLength();updateVideoSummary();
+  }
+  preferenceFields.forEach(id=>videoField(id).addEventListener('change',()=>{
+    syncLength();updateVideoSummary();updateSummary();saveVideoPreferences();
+  }));
+  syncLength();updateVideoSummary();
+  if(screen.querySelectorAll('[data-sg-format]').length &&
+      Array.from(screen.querySelectorAll('[data-sg-format]')).some(button=>button.dataset.sgFormat===preferences.lastFormat)){
+    chooseFormat(preferences.lastFormat);
+  }
   let gesture=null, suppressClickUntil=0;
   function resetGrip(){
     grip.style.transition=window.matchMedia('(prefers-reduced-motion: reduce)').matches?'none':'transform 160ms ease-out';
