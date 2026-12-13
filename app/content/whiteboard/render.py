@@ -79,6 +79,7 @@ class MarkerSweepRenderer:
         if not 5 <= fps <= 30 or not 10 <= timeout <= 600:
             raise ValueError("Invalid renderer resource limits")
         self.size, self.fps, self.timeout = (width, height), fps, timeout
+        self.logo_bytes: bytes | None = None
 
     async def render(self, scenes: tuple[WhiteboardSceneAssets, ...], destination: Path, request: WhiteboardRequest) -> float:
         return await asyncio.to_thread(self.render_sync, scenes, destination, request)
@@ -124,6 +125,36 @@ class MarkerSweepRenderer:
         """Frame at scene boundary; legacy output stays identical."""
         return image
 
+    def _prepare_logo(self, request: WhiteboardRequest):
+        if request.logo_position == "off":
+            return None, None
+        if not self.logo_bytes or hashlib.sha256(self.logo_bytes).hexdigest() != request.logo_sha256:
+            raise ValueError("Pinned logo is missing or changed")
+        with Image.open(io.BytesIO(self.logo_bytes)) as source:
+            logo = source.convert("RGBA")
+        bbox = logo.getbbox()
+        if bbox is None:
+            raise ValueError("Logo is fully transparent")
+        logo = logo.crop(bbox)
+        w, h = self.size
+        stamp = logo.copy()
+        stamp.thumbnail((max(1, int(w*.22)), max(1, int(h*.09))), Image.Resampling.LANCZOS)
+        card_logo = logo.copy()
+        card_logo.thumbnail((int(w*.64), int(h*.26)), Image.Resampling.LANCZOS)
+        card = Image.new("RGB", self.size, "white")
+        card.paste(card_logo, ((w-card_logo.width)//2, (h-card_logo.height)//2), card_logo)
+        return stamp, card
+
+    def _stamp_logo(self, frame: Image.Image, stamp: Image.Image) -> Image.Image:
+        result = frame.copy()
+        w, h = self.size
+        x, y = int(w*.05), int(h*.76)
+        pad = max(2, int(w*.012))
+        ImageDraw.Draw(result).rounded_rectangle(
+            (x-pad, y-pad, x+stamp.width+pad, y+stamp.height+pad), radius=pad, fill="white")
+        result.paste(stamp, (x, y), stamp)
+        return result
+
     def render_sync(self, scenes: tuple[WhiteboardSceneAssets, ...], destination: Path, request: WhiteboardRequest) -> float:
         destination = Path(destination)
         if destination.suffix.lower() != ".mp4" or not destination.parent.is_dir():
@@ -136,6 +167,7 @@ class MarkerSweepRenderer:
         if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
             raise RuntimeError("FFmpeg and FFprobe are required")
         limit_seconds = max_video_seconds(request)
+        stamp, card = self._prepare_logo(request)
         images = []
         for assets in scenes:
             assets.validate()
@@ -178,7 +210,10 @@ class MarkerSweepRenderer:
                 durations.append(tuple(scene_durations))
                 ends.append(total_samples / SAMPLE_RATE)
             narration = total_samples / SAMPLE_RATE
-            seconds = max(request.duration_seconds, min(limit_seconds, math.ceil(narration + 0.5)))
+            card_enabled = request.logo_position == "end_card" and narration <= limit_seconds - 2
+            seconds = max(request.duration_seconds, min(limit_seconds, math.ceil(narration + (2 if card_enabled else 0.5))))
+            card_start = seconds - 2 if card_enabled else None
+            card_bytes = card.tobytes() if card_enabled else None
             pcm_path = root / "narration.pcm"
             pcm_path.write_bytes(b"".join(chunks) + b"\0\0" * (seconds * SAMPLE_RATE - total_samples))
             rendered = root / "video.mp4"
@@ -192,22 +227,32 @@ class MarkerSweepRenderer:
                     # tails do not need repeated resize, typography or conversion.
                     held_scene = -1
                     held_bytes = b""
+                    held_logo = False
                     for index in range(seconds * self.fps):
                         elapsed = index / self.fps
+                        if card_enabled and elapsed >= card_start:
+                            process.stdin.write(card_bytes)
+                            continue
+                        show_logo = stamp is not None and (
+                            request.logo_position == "throughout" or
+                            (request.logo_position == "start" and elapsed < 3) or
+                            (request.logo_position in ("end", "end_card") and not card_enabled and elapsed >= seconds - 3))
                         scene_index = min(bisect.bisect_right(ends, elapsed), len(scenes) - 1)
                         offset = ends[scene_index - 1] if scene_index else 0.0
                         # Frame sampling can skip the final 15% of a short beat.
                         # Keep one complete frame immediately before each switch.
                         if elapsed + 1 / self.fps >= ends[scene_index]:
-                            if held_scene != scene_index:
-                                held_bytes = self.complete_frame(images[scene_index], scenes[scene_index]).tobytes()
+                            if held_scene != scene_index or held_logo != show_logo:
+                                frame = self.complete_frame(images[scene_index], scenes[scene_index])
+                                held_bytes = (self._stamp_logo(frame, stamp) if show_logo else frame).tobytes()
                                 held_scene = scene_index
+                                held_logo = show_logo
                             process.stdin.write(held_bytes)
                         else:
                             held_bytes = b""
                             held_scene = -1
                             frame = self.frame(images[scene_index], scenes[scene_index], durations[scene_index], elapsed - offset)
-                            process.stdin.write(frame.tobytes())
+                            process.stdin.write((self._stamp_logo(frame, stamp) if show_logo else frame).tobytes())
                     process.stdin.close()
                     if process.wait(timeout=10) != 0:
                         raise RuntimeError("Video encoding failed or timed out")
@@ -228,8 +273,9 @@ class MarkerSweepRenderer:
                 raise RuntimeError("Encoded video failed media verification")
             srt, cover, manifest = root / "captions.srt", root / "cover.png", root / "manifest.json"
             srt.write_text("\n".join(subtitles), encoding="utf-8")
-            images[0].save(cover, format="PNG")
-            manifest.write_text(json.dumps({"renderer": self.renderer_id, "completion_policy": self.completion_policy, "product_id": str(request.product_id), "duration_seconds": duration, "narration_seconds": total_samples / SAMPLE_RATE, "width": self.size[0], "height": self.size[1], "fps": self.fps, "beats": timeline, "video_sha256": hashlib.sha256(rendered.read_bytes()).hexdigest()}, ensure_ascii=False, indent=2), encoding="utf-8")
+            first = self._stamp_logo(images[0], stamp) if stamp is not None and request.logo_position in ("start", "throughout") else images[0]
+            first.save(cover, format="PNG")
+            manifest.write_text(json.dumps({"renderer": self.renderer_id, "completion_policy": self.completion_policy, "product_id": str(request.product_id), "duration_seconds": duration, "narration_seconds": total_samples / SAMPLE_RATE, "width": self.size[0], "height": self.size[1], "fps": self.fps, "beats": timeline, **({"logo_position": request.logo_position, "logo_sha256": request.logo_sha256, "logo_end_card": card_enabled} if stamp is not None else {}), "video_sha256": hashlib.sha256(rendered.read_bytes()).hexdigest()}, ensure_ascii=False, indent=2), encoding="utf-8")
             try:
                 # Same-filesystem hard links publish complete files without overwrite.
                 for source, target in zip((rendered, srt, cover, manifest), targets, strict=True):
