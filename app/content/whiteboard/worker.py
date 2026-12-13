@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import logging
@@ -200,6 +201,16 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                 source, state, approval, payload = records(db, task)
                 if approval.status != 'approved' or source.status != ArtifactStatus.APPROVED:
                     raise ReadinessError('approval_invalid')
+                logo_bytes = None
+                if payload.request.logo_position != 'off':
+                    from app.brand_kit.service import verified_asset
+                    try:
+                        _, logo_path = verified_asset(db, settings.products_root, product_id, payload.request.logo_asset_id)
+                        logo_bytes = logo_path.read_bytes()
+                        if hashlib.sha256(logo_bytes).hexdigest() != payload.request.logo_sha256:
+                            raise ValueError('Logo hash mismatch')
+                    except (LookupError, ValueError, OSError):
+                        raise ReadinessError('brand_logo_unavailable') from None
                 value = json.loads(state.content); value.update(stage='preflight', error=None)
                 for key in ('retry_at', 'failed_stage', 'diagnostic'):
                     value.pop(key, None)
@@ -256,6 +267,8 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                 if requires_science_review(payload.request):
                     models['science_model'] = science_review_model(value, payload)
                 pipeline = build_pipeline(job_settings, execution_payload, store, **models)
+            if logo_bytes is not None:
+                pipeline.renderer.logo_bytes = logo_bytes
             pipeline.cached_audio_only = payload.visual_repair_from is not None
             def progress(update):
                 with session_factory() as db:
