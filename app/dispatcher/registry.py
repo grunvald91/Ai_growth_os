@@ -180,6 +180,8 @@ class VideoSettings(_Params):
 
     cta_position: Literal["start", "middle", "end", "off"] = Field(
         default="end", description="Положение призыва: начало после вступления, середина, конец или выключен.")
+    logo_position: Literal["off", "start", "end", "throughout", "end_card"] = Field(
+        default="off", description="Логотип из утверждённого фирменного стиля. Только по явной просьбе владельца.")
     profile: Literal["configured", "gemini_ru", "speechify", "fish", "grok"] = "gemini_ru"
     image_model: VideoImageModel = DEFAULT_IMAGE_MODEL
     visual_review: bool = False
