@@ -124,7 +124,9 @@ async def test_storyboard_request_matches_the_chosen_length(scenes, seconds, wor
     request = long_request(duration_seconds=seconds, scenes=scenes)
     got = await LLMStoryboardProvider(service, model='test-model').plan(request)
     asked = seen['request']
-    assert words in asked.system_prompt and 'closing call is added separately' in asked.system_prompt
+    assert words in asked.system_prompt
+    assert 'Do not write a call to action' in asked.system_prompt
+    assert 'any requested call is added separately in code' in asked.system_prompt
     assert asked.response_schema['properties']['scenes']['minItems'] == scenes
     assert asked.response_schema['properties']['scenes']['maxItems'] == scenes
     assert len(got.scenes) == scenes and len(got.scenes[-1].beats) == 3
