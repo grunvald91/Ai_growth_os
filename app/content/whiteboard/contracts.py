@@ -32,6 +32,7 @@ class WhiteboardRequest(Contract):
     voice: str = Field(default="default", min_length=1, max_length=80)
     # What the closing beat asks the viewer to do. Empty: subscribe to the channel and like.
     call_to_action: str = Field(default="", max_length=200)
+    cta_position: Literal["start", "middle", "end", "off"] = "end"
     # Source material is frozen into the same immutable owner-approved request.
     source_script: str = Field(default="", max_length=12000)
     background_notes: str = Field(default="", max_length=6000)
@@ -59,6 +60,8 @@ class WhiteboardRequest(Contract):
         for field in ("call_to_action", "source_script", "background_notes", "reference_materials"):
             if not data.get(field):
                 data.pop(field, None)
+        if data.get("cta_position") == "end":
+            data.pop("cta_position", None)
         if data.get("science_mode") == "general":
             data.pop("science_mode", None)
         if not data.get("science_policy_version"):
@@ -79,6 +82,26 @@ class WhiteboardScene(Contract):
 
 class WhiteboardStoryboard(Contract):
     scenes: list[WhiteboardScene] = Field(min_length=3, max_length=6)
+
+
+def cta_location(storyboard: WhiteboardStoryboard, position: str):
+    """Scene and insertion index. None means append to the scene."""
+    if position == "off":
+        return None
+    if position == "start":
+        return (0, 1)
+    if position == "middle":
+        count = len(storyboard.scenes)
+        return ((count - 1) // 2, 1 if count % 2 else None)
+    return (len(storyboard.scenes) - 1, None)
+
+
+def factual_narrations(storyboard: WhiteboardStoryboard, request: WhiteboardRequest):
+    location = cta_location(storyboard, request.cta_position)
+    return [beat.narration for i, scene in enumerate(storyboard.scenes)
+            for j, beat in enumerate(scene.beats)
+            if location is None or i != location[0]
+            or j != (len(scene.beats) - 1 if location[1] is None else location[1])]
 
 
 class WhiteboardRegion(Contract):
