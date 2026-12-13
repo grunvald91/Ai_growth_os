@@ -688,6 +688,25 @@ def main():
                     bubbles:true,pointerType:'touch',pointerId:92,clientY:100}));
                 }""")
                 expect(settings).not_to_have_attribute('open', '')
+                # Switching formats and reloading must restore the matching
+                # profile, not copy the other format or reset to server defaults.
+                page.locator('[data-sg-format="post"]').click()
+                page.locator('[data-sg-format="whiteboard"]').click()
+                expect(page.locator('#sg-create-video-length')).to_have_value('60')
+                expect(page.locator('#sg-create-video-image')).to_have_value('gpt-image-2.5-sunburst')
+                expect(page.locator('#sg-create-video-profile')).to_have_value('configured')
+                page.reload()
+                expect(page.locator('[data-sg-format="whiteboard"]')).to_have_attribute('aria-pressed', 'true')
+                expect(page.locator('[data-video-length="60"]')).to_have_attribute('aria-pressed', 'true')
+                expect(page.locator('#sg-create-video-image')).to_have_value('gpt-image-2.5-sunburst')
+                expect(page.locator('#sg-create-video-profile')).to_have_value('configured')
+                if page.locator('[data-sg-format="motion_lite"]').count():
+                    page.locator('[data-sg-format="motion_lite"]').click()
+                    expect(page.locator('#sg-create-video-length')).to_have_value('30')
+                    expect(page.locator('#sg-create-video-image')).to_have_value('gemini-3.1-flash-image')
+                    page.locator('[data-sg-format="whiteboard"]').click()
+                    expect(page.locator('#sg-create-video-length')).to_have_value('60')
+                    expect(page.locator('#sg-create-video-image')).to_have_value('gpt-image-2.5-sunburst')
                 # Current confirmation stays inline and focuses without history.
                 page.evaluate("""() => {
                   const root=document.querySelector('.sg-create-dispatch');
