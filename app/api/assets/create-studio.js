@@ -232,7 +232,8 @@
     const examples={post:'Например: зачем бизнесу CRM?',story:'Например: 5 советов для клиентов',
       static_image:'Например: баннер о новой услуге',short_video:'Например: знакомство с продуктом',
       whiteboard:'О чём будет видео?',motion_lite:'О чём будет видео?',package:'Например: запуск новой услуги'};
-    composer.placeholder=examples[key] || examples.post;
+    composer.dataset.createTopicPlaceholder=examples[key] || examples.post;
+    composer.placeholder=composer.dataset.createTopicPlaceholder;
 
   }
   screen.querySelectorAll('[data-sg-format]').forEach(button=>{
