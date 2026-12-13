@@ -2055,17 +2055,31 @@
     if (busy) return;
     // Start a new conversation without opening the Android keyboard.
     if (voiceHoldEnabled) input.blur();
+    // A new conversation and a paid submit must not race each other.
+    var createPage = root.classList.contains('sg-create-dispatch');
+    if (createPage) {
+      busy = true;
+      sendButton.disabled = true;
+      newButton.disabled = true;
+    }
     post('/new', {}).then(function (data) {
       feed.textContent = ''; submittedForms = Object.create(null); pendingVideoRetry = null; syncConversationLayout();
-      if (root.classList.contains('sg-create-dispatch')) root.dispatchEvent(new CustomEvent('sg:create:new-topic'));
+      if (createPage) root.dispatchEvent(new CustomEvent('sg:create:new-topic'));
       state.hints = data.hints || []; renderHints();
-      if (voiceHoldEnabled) {
+      if (voiceHoldEnabled || createPage) {
         input.value = '';
         grow();
-        input.blur();
         showNote('');
-      } else input.focus();
-    }).catch(function (error) { notify(error.message); });
+      }
+      if (voiceHoldEnabled) input.blur();
+      else input.focus();
+    }).catch(function (error) { notify(error.message); }).finally(function () {
+      if (createPage) {
+        busy = false;
+        sendButton.disabled = false;
+        newButton.disabled = false;
+      }
+    });
   });
 
   // The classic Studio mic remains click-to-record; v4 uses the entire composer as hold-to-talk.
