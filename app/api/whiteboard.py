@@ -45,6 +45,7 @@ class CreateJob(Contract):
     # What the video ends with. Empty: a call to subscribe to the channel and like.
     call_to_action: str = Field(default='', max_length=200)
     cta_position: Literal['start', 'middle', 'end', 'off'] = 'end'
+    logo_position: Literal['off', 'start', 'end', 'throughout', 'end_card'] = 'off'
     # Empty: exactly as many calls as this video needs.
     max_api_calls: int | None = Field(default=None, ge=13, le=MAX_API_CALLS)
     # An optional extra five calls are included in the *upfront* approval, never added later.
@@ -107,13 +108,30 @@ def _queue(db, product, body, settings):
         models, voice = generation_profile(settings, body.profile, body.image_model)
     except ValueError:
         raise HTTPException(503, MESSAGES['configuration_missing']) from None
+    logo = {}
+    if body.logo_position != 'off':
+        from app.brand_kit.service import read_state, verified_asset
+        from app.brand_kit.contracts import BrandStyle
+        try:
+            active, _, _ = read_state(db, product.id)
+            if active is None or active.status != 'approved':
+                raise LookupError('No approved brand style')
+            asset_id = BrandStyle.model_validate(active.config).logos.original
+            if asset_id is None:
+                raise LookupError('No approved logo')
+            asset, _ = verified_asset(db, settings.products_root, product.id, asset_id)
+            if asset.kind != 'original':
+                raise LookupError('Invalid logo variant')
+            logo = {'logo_position': body.logo_position, 'logo_asset_id': asset.id, 'logo_sha256': asset.sha256}
+        except (ValueError, LookupError, OSError):
+            raise HTTPException(422, 'Сначала загрузите и утвердите логотип в разделе «Фирменный стиль» или отключите логотип.') from None
     request = WhiteboardRequest(product_id=product.id, topic=body.topic, voice=voice,
                                 duration_seconds=body.duration_seconds, scenes=SCENES_FOR_SECONDS[body.duration_seconds],
                                 visual_style=body.video_format,
                                 call_to_action=body.call_to_action, cta_position=body.cta_position,
                                 source_script=body.source_script, background_notes=body.background_notes,
                                 reference_materials=body.reference_materials, science_mode='scientific' if body.science_mode == 'scientific' else 'general',
-                                science_policy_version=2)
+                                science_policy_version=2, **logo)
     needed = required_calls(request, visual_review=body.visual_review)
     if body.max_api_calls is not None and body.max_api_calls < needed:
         raise HTTPException(422, f'Для этого видео нужно не меньше {needed} вызовов. Выберите лимит {needed} или больше, либо минимальный автоматический лимит.')
