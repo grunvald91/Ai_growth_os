@@ -1749,11 +1749,14 @@
     var pending = feed.querySelector('.dp-typing');
     if (value && !pending) {
       var dots = el('div', 'dp-msg bot dp-typing',
-        root.classList.contains('sg-create-dispatch') ? 'Готовлю параметры задания…' : 'Думаю…');
+        root.classList.contains('sg-create-dispatch')
+          ? (['whiteboard','motion_lite'].includes(root.getAttribute('data-create-format')) ? 'Подготавливаю видео…' : 'Готовлю параметры задания…')
+          : 'Думаю…');
       dots.setAttribute('role', 'status');
       feed.appendChild(dots);
     }
     if (!value && pending) pending.remove();
+    syncConversationLayout();
     if (!value && voiceDispatchPending) {
       voiceDispatchPending = false;
       hideLive();
@@ -1839,7 +1842,12 @@
         throw new Error('Ответ ещё не получен. Повторите запрос с теми же параметрами.');
       }
       applyResult(data);
-      if (videoSignature) pendingVideoRetry = null;
+      if (videoSignature) {
+        pendingVideoRetry = null;
+        if ((data.messages || []).some(function (message) { return message.role === 'assistant' && message.task_id; })) {
+          root.dispatchEvent(new CustomEvent('sg:create:video-submitted'));
+        }
+      }
       if (root.classList.contains('sg-create-dispatch')) {
         root.dispatchEvent(new CustomEvent('sg:dispatcher:response',
           {detail:{source:'create',hasConfirmation:Array.from(feed.querySelectorAll('.dp-confirm'))
@@ -2029,6 +2037,8 @@
   });
   input.addEventListener('keydown', function (event) {
     if (event.key === 'Enter' && !event.shiftKey) {
+      if (root.classList.contains('sg-create-dispatch') &&
+          ['whiteboard','motion_lite'].includes(root.getAttribute('data-create-format'))) return;
       // Safari may report the IME confirmation Enter after compositionend.
       // keyCode 229 complements isComposing so unfinished text is not submitted.
       event.preventDefault();
@@ -2042,6 +2052,7 @@
     if (voiceHoldEnabled) input.blur();
     post('/new', {}).then(function (data) {
       feed.textContent = ''; submittedForms = Object.create(null); pendingVideoRetry = null; syncConversationLayout();
+      if (root.classList.contains('sg-create-dispatch')) root.dispatchEvent(new CustomEvent('sg:create:new-topic'));
       state.hints = data.hints || []; renderHints();
       if (voiceHoldEnabled) {
         input.value = '';
