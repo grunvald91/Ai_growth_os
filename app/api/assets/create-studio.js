@@ -303,6 +303,24 @@
   const sheetTrigger=document.getElementById('sg-create-sheet-trigger');
   const sheetClose=document.getElementById('sg-create-sheet-close');
   const sheetDone=document.getElementById('sg-create-sheet-done');
+  const scriptTrigger=document.getElementById('sg-create-script-trigger');
+  const scriptEditor=document.getElementById('sg-create-script-editor');
+  const scriptField=document.getElementById('sg-create-video-script');
+  const scriptCount=document.getElementById('sg-create-script-count');
+  const scriptStatus=document.getElementById('sg-create-script-status');
+  const settingsFields=sheet.querySelector('.sg-create-video-advanced-fields');
+  const sheetTitle=document.getElementById('sg-create-sheet-title');
+  let activeSheetTrigger=sheetTrigger;
+  function syncScript(){
+    const count=scriptField.value.length;
+    scriptCount.textContent=count+' / 12000';
+    scriptStatus.textContent=scriptField.value.trim()?'Добавлен':'Добавить';
+  }
+  scriptField.addEventListener('input',syncScript);
+  document.getElementById('sg-create-script-clear').addEventListener('click',()=>{
+    scriptField.value='';syncScript();scriptField.focus();
+  });
+  syncScript();
   const videoLength=document.getElementById('sg-create-video-length');
   // Keep the dispatcher field as the sole payload value. The segmented
   // control is progressive enhancement; without JS the native select remains.
@@ -328,6 +346,7 @@
     ['script','notes','references'].forEach(id=>{
       document.getElementById('sg-create-video-'+id).value='';
     });
+    syncScript();
   }
   root.addEventListener('sg:create:new-topic',clearVideoDraft);
   root.addEventListener('sg:create:video-submitted',event=>{
@@ -337,6 +356,7 @@
       const field=document.getElementById('sg-create-video-'+id);
       if(field.value.trim()===submitted[key])field.value='';
     }
+    syncScript();
   });
   const videoField=id=>document.getElementById('sg-create-video-'+id);
   const isVideo=key=>key==='whiteboard'||key==='motion_lite';
@@ -389,12 +409,20 @@
   function stopClosing(){
     if(closingAnimation){closingAnimation.cancel();closingAnimation=null;}
   }
-  function openVideoSheet(){
+  function openVideoSheet(mode='settings'){
     if(videoAdvanced.hidden)return;
     if(sheet.open){stopClosing();return;}
-    setSnap('compact');
+    const scriptMode=mode==='script';
+    activeSheetTrigger=scriptMode?scriptTrigger:sheetTrigger;
+    sheet.dataset.mode=mode;
+    settingsFields.hidden=scriptMode;
+    scriptEditor.hidden=!scriptMode;
+    sheetTitle.textContent=scriptMode?'Свой сценарий':'Настройки видео';
+    sheetClose.setAttribute('aria-label',scriptMode?'Закрыть сценарий':'Закрыть настройки');
+    setSnap(scriptMode?'full':'compact');
+    syncScript();
     sheet.showModal();
-    sheetTrigger.setAttribute('aria-expanded','true');
+    activeSheetTrigger.setAttribute('aria-expanded','true');
     sheetClose.focus({preventScroll:true});
   }
   function finishSheetClose(){
@@ -404,6 +432,8 @@
     sheet.style.removeProperty('height');
     if(sheet.open)sheet.close();
     sheetTrigger.setAttribute('aria-expanded','false');
+    scriptTrigger.setAttribute('aria-expanded','false');
+    syncScript();
   }
   function closeVideoSheet(animate=true){
     if(!sheet.open)return;
@@ -424,13 +454,17 @@
   document.getElementById('dp-form').addEventListener('submit',event=>{
     if(sheet.open){event.preventDefault();event.stopImmediatePropagation();}
   },true);
-  sheetTrigger.addEventListener('click',openVideoSheet);
+  sheetTrigger.addEventListener('click',()=>openVideoSheet('settings'));
+  scriptTrigger.addEventListener('click',()=>openVideoSheet('script'));
   sheetClose.addEventListener('click',()=>closeVideoSheet());
   sheetDone.addEventListener('click',()=>closeVideoSheet());
   sheet.addEventListener('cancel',event=>{event.preventDefault();closeVideoSheet();});
   sheet.addEventListener('close',()=>{
+    if(sheet.open)return;
     sheetTrigger.setAttribute('aria-expanded','false');
-    if(!sheet.open&&!videoAdvanced.hidden)sheetTrigger.focus({preventScroll:true});
+    scriptTrigger.setAttribute('aria-expanded','false');
+    syncScript();
+    if(!videoAdvanced.hidden)activeSheetTrigger.focus({preventScroll:true});
   });
   let backdropDown=false;
   sheet.addEventListener('pointerdown',event=>{
