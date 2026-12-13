@@ -132,10 +132,23 @@ def test_doctor_does_not_print_keys_or_assume_valid_access(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_complete_run_can_be_rendered_again_without_provider_calls(tmp_path, tone):
+@pytest.mark.parametrize("branded", [False, True])
+async def test_complete_run_can_be_rendered_again_without_provider_calls(tmp_path, tone, branded):
+    import hashlib
+    import io
+    from PIL import Image
     item = assets(tone)
     req = request()
+    logo = None
+    if branded:
+        buffer = io.BytesIO()
+        Image.new("RGBA", (90, 50), (255, 0, 0, 255)).save(buffer, format="PNG")
+        logo = buffer.getvalue()
+        req = WhiteboardRequest.model_validate({**req.model_dump(), 'logo_position':'end_card',
+            'logo_asset_id':uuid4(), 'logo_sha256':hashlib.sha256(logo).hexdigest()})
     store = CheckpointStore(tmp_path / 'run', req, models=MODELS)
+    if branded:
+        store.brand_logo(logo)
     calls = []
     class Planner:
         async def plan(self, request):
@@ -153,8 +166,10 @@ async def test_complete_run_can_be_rendered_again_without_provider_calls(tmp_pat
         async def detect(self, scene, image_png):
             calls.append('regions')
             return item.regions
+    renderer = MarkerSweepRenderer(width=180, height=320, fps=5)
+    renderer.logo_bytes = logo
     pipeline = WhiteboardPipeline(storyboard=Planner(), images=Images(), speech=Speech(),
-        regions=Regions(), renderer=MarkerSweepRenderer(width=180, height=320, fps=5),
+        regions=Regions(), renderer=renderer,
         sanitizer=PrivacyGateway(), checkpoints=store)
     await pipeline.produce(req, tmp_path / 'first.mp4', approval_verified=True)
     seen = list(calls)
@@ -165,6 +180,10 @@ async def test_complete_run_can_be_rendered_again_without_provider_calls(tmp_pat
     assert calls == seen and local['provider_calls'] == 0
     assert abs(local['duration_seconds'] - 30) < 0.1
     assert Path(local['video']).is_file()
+    if branded:
+        metadata = json.loads((tmp_path / 'third.json').read_text())
+        assert metadata['logo_end_card'] is True
+        assert metadata['logo_sha256'] == req.logo_sha256
 
 
 def test_brand_logo_snapshot_is_private_and_request_bound(tmp_path):
@@ -173,6 +192,7 @@ def test_brand_logo_snapshot_is_private_and_request_bound(tmp_path):
     req = WhiteboardRequest.model_validate({**request().model_dump(), 'logo_position':'end_card',
         'logo_asset_id':uuid4(), 'logo_sha256':hashlib.sha256(logo).hexdigest()})
     store = CheckpointStore(tmp_path / 'brand-run', req, models=MODELS)
+    assert store.brand_logo(allow_missing=True) is None
     with pytest.raises(CheckpointError, match='Missing brand logo'):
         store.brand_logo()
     with pytest.raises(CheckpointError, match='integrity'):
@@ -185,6 +205,8 @@ def test_brand_logo_snapshot_is_private_and_request_bound(tmp_path):
     path = store.directory / 'brand-logo.data'
     assert path.stat().st_mode & 0o777 == 0o600
     path.write_bytes(b'changed')
+    with pytest.raises(CheckpointError, match='integrity'):
+        reopened.brand_logo(allow_missing=True)
     with pytest.raises(CheckpointError, match='integrity'):
         reopened.brand_logo(logo)
     path.unlink()
