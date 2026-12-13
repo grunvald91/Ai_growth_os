@@ -310,6 +310,34 @@
   const scriptStatus=document.getElementById('sg-create-script-status');
   const settingsFields=sheet.querySelector('.sg-create-video-advanced-fields');
   const sheetTitle=document.getElementById('sg-create-sheet-title');
+  const logoTrigger=document.getElementById('sg-create-logo-trigger');
+  const logoEditor=document.getElementById('sg-create-logo-editor');
+  const logoPosition=document.getElementById('sg-create-video-logo-position');
+  const logoPreview=document.getElementById('sg-create-logo-preview');
+  const logoAvailability=document.getElementById('sg-create-logo-availability');
+  document.getElementById('sg-create-brand-link').href=base+'/brand-kit';
+  function syncLogo(){
+    document.getElementById('sg-create-logo-status').textContent=({off:'Выкл.',start:'Начало',end:'Конец',throughout:'Весь ролик',end_card:'Заставка'})[logoPosition.value];
+  }
+  async function loadLogo(){
+    logoPreview.hidden=true;
+    logoPreview.removeAttribute('src');
+    logoAvailability.textContent='Проверяю фирменный стиль…';
+    try{
+      const response=await fetch(base+'/brand-kit/state',{credentials:'same-origin',cache:'no-store'});
+      if(!response.ok)throw Error('brand state');
+      const data=await response.json();
+      const active=data.versions.find(version=>version.id===data.active_version_id&&version.status==='approved');
+      const id=active?.config?.logos?.original;
+      if(typeof id!=='string'||!/^[0-9a-f-]{36}$/i.test(id)){
+        logoAvailability.textContent='Нет утверждённого логотипа';
+        return;
+      }
+      logoPreview.onload=()=>{logoPreview.hidden=false;logoAvailability.textContent='Логотип компании';};
+      logoPreview.onerror=()=>{logoPreview.hidden=true;logoAvailability.textContent='Логотип недоступен';};
+      logoPreview.src=base+'/brand-kit/assets/'+encodeURIComponent(id);
+    }catch(_){logoAvailability.textContent='Не удалось загрузить фирменный стиль';}
+  }
   const ctaTrigger=document.getElementById('sg-create-cta-trigger');
   const ctaEditor=document.getElementById('sg-create-cta-editor');
   const ctaPosition=document.getElementById('sg-create-video-cta-position');
@@ -355,7 +383,7 @@
   // Browser-local preferences, scoped to the current product. Do not retain
   // topic, script, source material or background notes as reusable defaults.
   const preferenceKey='sg-create-preferences-v1:'+base;
-  const preferenceFields=['length','image','profile','review','science','budget','cta-position','cta'];
+  const preferenceFields=['length','image','profile','review','science','budget','cta-position','cta','logo-position'];
   function clearVideoDraft(){
     // These describe a single video, not the reusable company preferences.
     ['script','notes','references'].forEach(id=>{
@@ -406,12 +434,12 @@
       else if(field.tagName==='TEXTAREA')field.value=typeof value==='string'?value.slice(0,200):defaultVideo[id];
       else field.value=Array.from(field.options).some(option=>option.value===value)?value:defaultVideo[id];
     });
-    syncLength();syncCTA();
+    syncLength();syncCTA();syncLogo();
   }
   preferenceFields.forEach(id=>videoField(id).addEventListener('change',()=>{
-    syncLength();syncCTA();updateSummary();saveVideoPreferences();
+    syncLength();syncCTA();syncLogo();updateSummary();saveVideoPreferences();
   }));
-  syncLength();syncCTA();
+  syncLength();syncCTA();syncLogo();
   ctaField.addEventListener('input',saveVideoPreferences);
   // Native modal top layer avoids transformed/overflowing PWA ancestors.
   // Height is anchored to the bottom; the entire sheet follows the handle.
@@ -429,14 +457,16 @@
   function openVideoSheet(mode='settings'){
     if(videoAdvanced.hidden)return;
     if(sheet.open){stopClosing();return;}
-    const scriptMode=mode==='script',ctaMode=mode==='cta';
-    activeSheetTrigger=scriptMode?scriptTrigger:ctaMode?ctaTrigger:sheetTrigger;
+    const scriptMode=mode==='script',ctaMode=mode==='cta',logoMode=mode==='logo';
+    activeSheetTrigger=scriptMode?scriptTrigger:ctaMode?ctaTrigger:logoMode?logoTrigger:sheetTrigger;
     sheet.dataset.mode=mode;
     settingsFields.hidden=mode!=='settings';
     scriptEditor.hidden=!scriptMode;
     ctaEditor.hidden=!ctaMode;
-    sheetTitle.textContent=scriptMode?'Свой сценарий':ctaMode?'Призыв к действию':'Настройки видео';
-    sheetClose.setAttribute('aria-label',scriptMode?'Закрыть сценарий':ctaMode?'Закрыть призыв':'Закрыть настройки');
+    logoEditor.hidden=!logoMode;
+    sheetTitle.textContent=scriptMode?'Свой сценарий':ctaMode?'Призыв к действию':logoMode?'Логотип':'Настройки видео';
+    sheetClose.setAttribute('aria-label',scriptMode?'Закрыть сценарий':ctaMode?'Закрыть призыв':logoMode?'Закрыть логотип':'Закрыть настройки');
+    if(logoMode)loadLogo();
     setSnap(scriptMode?'full':'compact');
     syncScript();syncCTA();
     sheet.showModal();
@@ -452,7 +482,8 @@
     sheetTrigger.setAttribute('aria-expanded','false');
     scriptTrigger.setAttribute('aria-expanded','false');
     ctaTrigger.setAttribute('aria-expanded','false');
-    syncScript();syncCTA();
+    logoTrigger.setAttribute('aria-expanded','false');
+    syncScript();syncCTA();syncLogo();
   }
   function closeVideoSheet(animate=true){
     if(!sheet.open)return;
@@ -476,6 +507,7 @@
   sheetTrigger.addEventListener('click',()=>openVideoSheet('settings'));
   scriptTrigger.addEventListener('click',()=>openVideoSheet('script'));
   ctaTrigger.addEventListener('click',()=>openVideoSheet('cta'));
+  logoTrigger.addEventListener('click',()=>openVideoSheet('logo'));
   sheetClose.addEventListener('click',()=>closeVideoSheet());
   sheetDone.addEventListener('click',()=>closeVideoSheet());
   sheet.addEventListener('cancel',event=>{event.preventDefault();closeVideoSheet();});
@@ -484,7 +516,8 @@
     sheetTrigger.setAttribute('aria-expanded','false');
     scriptTrigger.setAttribute('aria-expanded','false');
     ctaTrigger.setAttribute('aria-expanded','false');
-    syncScript();syncCTA();
+    logoTrigger.setAttribute('aria-expanded','false');
+    syncScript();syncCTA();syncLogo();
     if(!videoAdvanced.hidden)activeSheetTrigger.focus({preventScroll:true});
   });
   let backdropDown=false;
