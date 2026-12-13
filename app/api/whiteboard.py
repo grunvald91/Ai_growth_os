@@ -44,6 +44,7 @@ class CreateJob(Contract):
     duration_seconds: Literal[30, 60] = 30
     # What the video ends with. Empty: a call to subscribe to the channel and like.
     call_to_action: str = Field(default='', max_length=200)
+    cta_position: Literal['start', 'middle', 'end', 'off'] = 'end'
     # Empty: exactly as many calls as this video needs.
     max_api_calls: int | None = Field(default=None, ge=13, le=MAX_API_CALLS)
     # An optional extra five calls are included in the *upfront* approval, never added later.
@@ -109,7 +110,7 @@ def _queue(db, product, body, settings):
     request = WhiteboardRequest(product_id=product.id, topic=body.topic, voice=voice,
                                 duration_seconds=body.duration_seconds, scenes=SCENES_FOR_SECONDS[body.duration_seconds],
                                 visual_style=body.video_format,
-                                call_to_action=body.call_to_action,
+                                call_to_action=body.call_to_action, cta_position=body.cta_position,
                                 source_script=body.source_script, background_notes=body.background_notes,
                                 reference_materials=body.reference_materials, science_mode='scientific' if body.science_mode == 'scientific' else 'general',
                                 science_policy_version=2)
@@ -216,7 +217,10 @@ def approval_card(state, product_id, error=None):
     models = ''.join(f'<li>{esc(value)}</li>' for value in state['models'].values())
     warning = f'<p class="sg-warning" role="alert">{esc(error)}</p>' if error else ''
     cta = state['request'].get('call_to_action')
-    cta_html = f'<p class="wb-cta"><strong>Призыв в конце:</strong> {esc(cta)}</p>' if cta else ''
+    position = state['request'].get('cta_position', 'end')
+    place = {'start': 'в начале', 'middle': 'в середине', 'end': 'в конце'}
+    cta_html = ('<p class="wb-cta">Призыв выключен</p>' if position == 'off' else
+                f'<p class="wb-cta"><strong>Призыв {place[position]}:</strong> {esc(cta or "Подписка и лайк")}</p>')
     inputs = state['request']
     source_description = (
         f'<p>Исходный сценарий: {len(inputs.get("source_script", ""))} символов; '
@@ -314,8 +318,11 @@ def job_html(state, product_id, *, error=None):
     beat = state.get('beat_index')
     scene_total = state['request'].get('scenes', 3)
     custom_call = state['request'].get('call_to_action')
+    position = state['request'].get('cta_position', 'end')
+    place = {'start': 'в начале', 'middle': 'в середине', 'end': 'в конце'}
     body += ('<p>' + ('Около минуты, 6 сцен' if scene_total == 6 else 'Около 30 секунд, 3 сцены')
-             + (' · призыв в конце: ' + esc(custom_call) if custom_call else '') + '</p>')
+             + (' · призыв выключен' if position == 'off' else
+                ' · призыв ' + place[position] + ': ' + esc(custom_call or 'Подписка и лайк')) + '</p>')
     if isinstance(scene, int) and 0 <= scene < scene_total:
         body += f'<p>Сцена {scene + 1} из {scene_total}'
         if isinstance(beat, int) and 0 <= beat < 6:
