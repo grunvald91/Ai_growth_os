@@ -33,6 +33,9 @@ class WhiteboardRequest(Contract):
     # What the closing beat asks the viewer to do. Empty: subscribe to the channel and like.
     call_to_action: str = Field(default="", max_length=200)
     cta_position: Literal["start", "middle", "end", "off"] = "end"
+    logo_position: Literal["off", "start", "end", "throughout", "end_card"] = "off"
+    logo_asset_id: UUID | None = None
+    logo_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     # Source material is frozen into the same immutable owner-approved request.
     source_script: str = Field(default="", max_length=12000)
     background_notes: str = Field(default="", max_length=6000)
@@ -50,6 +53,11 @@ class WhiteboardRequest(Contract):
         # It becomes a spoken beat, which needs at least 6 characters (WhiteboardBeat.narration).
         if self.call_to_action and len(self.call_to_action) < 6:
             raise ValueError("The call to action is too short")
+        if self.logo_position == "off":
+            if self.logo_asset_id is not None or self.logo_sha256 is not None:
+                raise ValueError("Disabled logo cannot reference an asset")
+        elif self.logo_asset_id is None or self.logo_sha256 is None:
+            raise ValueError("A branded video requires a pinned logo asset")
         return self
 
     @model_serializer(mode="wrap")
@@ -60,6 +68,9 @@ class WhiteboardRequest(Contract):
         for field in ("call_to_action", "source_script", "background_notes", "reference_materials"):
             if not data.get(field):
                 data.pop(field, None)
+        if data.get("logo_position") == "off":
+            for key in ("logo_position", "logo_asset_id", "logo_sha256"):
+                data.pop(key, None)
         if data.get("cta_position") == "end":
             data.pop("cta_position", None)
         if data.get("science_mode") == "general":
