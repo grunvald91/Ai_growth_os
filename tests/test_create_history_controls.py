@@ -20,7 +20,9 @@ def test_create_video_gestures_and_current_response():
     script = (ASSETS / "create-studio.js").read_text(encoding="utf-8")
     dispatcher = (Path(__file__).resolve().parents[1] /
                   "app/api/dispatcher_assets/dispatcher.js").read_text(encoding="utf-8")
-    assert "videoSettings.open=delta>0" in script
+    assert "sheet.showModal()" in script
+    assert "gesture.height-delta" in script
+    assert 'id="sg-create-video-sheet"' in create_workspace_v4("fixture-company", "", voice_project="")
     assert "grip.setPointerCapture(event.pointerId)" in script
     assert "showHistory" not in script
     assert "sg:dispatcher:response" in script
