@@ -296,3 +296,14 @@ test("only explicit video submit authorizes immediate launch", () => {
   }
   assert.equal(setup("post").creationRequest("Как работает CRM",true).creation.direct_video_launch,undefined);
 });
+
+
+test("CTA position and custom phrase travel in both video formats; off omits phrase", () => {
+  for (const format of ["whiteboard","motion_lite"]) {
+    for (const position of ["start","middle","end","off"]) {
+      const video=setup(format,{"sg-create-video-cta-position":position,"sg-create-video-cta":"Посетите наш сайт"}).creationRequest("Как работает CRM",true).creation.video;
+      assert.equal(video.cta_position,position);
+      assert.equal(video.call_to_action,position==="off"?null:"Посетите наш сайт");
+    }
+  }
+});
