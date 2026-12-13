@@ -330,13 +330,14 @@ def test_create_v4_layout_follows_visible_task_flow(live):
     assert '.sg-create-toggle input' in client.get('/studio/assets/growth-live.css').text
     assert "formatOptionsSlot.appendChild(row)" not in js
     assert html.index('id="dp-input"') < html.index('id="sg-create-format-options-slot"') < html.index('id="sg-create-video-settings"') < html.index('id="dp-send"')
-    assert "Math.abs(velocity)>.65" in js
-    assert "translate3d(0," in js
+    assert "g.height-delta-velocity*100" in js
+    assert "gesture.height-delta" in js
     css = client.get('/studio/assets/growth-live.css').text
     assert '.sg-create-layout' in css
     assert '.sg-create-dispatch .command-dock' in css
     assert 'container-type:inline-size' in css
-    assert 'touch-action:pan-x' in css
+    assert 'touch-action:none' in css
+    assert '.sg-create-video-sheet' in css
     assert 'Screenshot-led Create editor refinement' in css
     assert 'Voice guidance belongs inside the empty topic field' in css
     assert '#dp-input:not(:placeholder-shown)' in css
