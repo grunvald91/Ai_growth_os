@@ -296,8 +296,6 @@
   const sheetClose=document.getElementById('sg-create-sheet-close');
   const sheetDone=document.getElementById('sg-create-sheet-done');
   const videoLength=document.getElementById('sg-create-video-length');
-  const videoProfile=document.getElementById('sg-create-video-profile');
-  const videoImage=document.getElementById('sg-create-video-image');
   // Keep the dispatcher field as the sole payload value. The segmented
   // control is progressive enhancement; without JS the native select remains.
   const lengthSwitch=document.getElementById('sg-create-duration-switch');
@@ -397,6 +395,11 @@
       if(closingAnimation===animation)finishSheetClose();
     }).catch(()=>{});
   }
+  // Enter in an advanced setting must not submit the underlying paid form.
+  // The modal buttons are all type=button and the textareas retain newlines.
+  document.getElementById('dp-form').addEventListener('submit',event=>{
+    if(sheet.open){event.preventDefault();event.stopImmediatePropagation();}
+  },true);
   sheetTrigger.addEventListener('click',openVideoSheet);
   sheetClose.addEventListener('click',()=>closeVideoSheet());
   sheetDone.addEventListener('click',()=>closeVideoSheet());
