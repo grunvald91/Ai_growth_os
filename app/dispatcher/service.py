@@ -6,6 +6,7 @@ A message either arrives as a hint chip (a complete request, no model call) or a
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -727,6 +728,7 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
     if ctx.admin_schedule is not None and (creation is not None or form_submission is not None):
         raise PermissionError("Из расписания доступны только операции записи.")
     direct_video = False
+    video_request_digest = None
     if creation is not None and creation.direct_video_launch:
         if (ctx.studio_role not in (None, "owner", "co_owner")
                 or chip is not None or form_submission is not None or mode != "text"
@@ -734,6 +736,11 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
             raise FormPreparationError("Прямой запуск доступен владельцу из формы создания видео")
         # A non-minimal API allowance still goes through the existing review.
         direct_video = creation.video.max_api_calls is None and not creation.video.recovery_budget
+        # Bind a retry key to the complete validated request, without duplicating
+        # private scripts or reference material in the dispatcher message.
+        video_request_digest = hashlib.sha256(json.dumps(
+            creation.model_dump(mode="json"), sort_keys=True, ensure_ascii=False,
+            separators=(",", ":")).encode("utf-8")).hexdigest()
     turn_deadline = time.monotonic() + DECISION_TIMEOUT_SECONDS
     conversation = open_conversation(db, ctx.product.id, ctx.account)
     # One message at a time per conversation; a retry with the same key returns the first answer.
@@ -776,6 +783,9 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
         existing = db.scalar(select(DispatcherMessage).where(
             DispatcherMessage.conversation_id == conversation.id, DispatcherMessage.client_key == client_key))
         if existing is not None:
+            previous_video_digest = (existing.params or {}).get("_video_launch_digest")
+            if (previous_video_digest is not None or video_request_digest is not None) and previous_video_digest != video_request_digest:
+                raise FormPreparationError("Ключ запроса уже использован для другого задания. Начните новую тему.")
             if preparing:
                 previous = {key: value for key, value in (existing.params or {}).items() if key != "_linked_reply"}
                 if previous != submitted:
@@ -810,7 +820,8 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
     try:
         user = write_message(db, conversation, role="user", input_mode=mode, text=label, client_key=client_key,
                               capability=(chip or {}).get("capability"),
-                              params={**((chip or {}).get("params") or {}), "_linked_reply": True})
+                              params={**((chip or {}).get("params") or {}), "_linked_reply": True,
+                                      **({"_video_launch_digest": video_request_digest} if video_request_digest else {})})
     except IntegrityError:
         db.rollback()
         return {"messages": [], "replayed": True}
