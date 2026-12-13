@@ -37,3 +37,11 @@ def test_create_accordion_icons_are_identical_and_beside_titles():
     assert ':is(.sg-create-advanced,.sg-create-extra,.sg-create-timing)[open]>summary::after' in css
     assert 'content:"⌄"' not in css
     assert 'content:"⌃"' not in css
+
+def test_video_duration_has_two_direct_choices_and_native_fallback():
+    markup = create_workspace_v4("fixture-company", "", voice_project="", motion_lite=True)
+    assert 'id="sg-create-duration-switch"' in markup
+    assert 'data-video-length="30" aria-pressed="true"' in markup
+    assert 'data-video-length="60" aria-pressed="false"' in markup
+    assert 'id="sg-create-video-length-fallback"' in markup
+    assert markup.index('id="sg-create-video-image"') < markup.index('id="sg-create-video-advanced"')
