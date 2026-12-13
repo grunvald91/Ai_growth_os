@@ -165,3 +165,33 @@ async def test_complete_run_can_be_rendered_again_without_provider_calls(tmp_pat
     assert calls == seen and local['provider_calls'] == 0
     assert abs(local['duration_seconds'] - 30) < 0.1
     assert Path(local['video']).is_file()
+
+
+def test_brand_logo_snapshot_is_private_and_request_bound(tmp_path):
+    import hashlib
+    logo = b'fixture-logo-bytes'
+    req = WhiteboardRequest.model_validate({**request().model_dump(), 'logo_position':'end_card',
+        'logo_asset_id':uuid4(), 'logo_sha256':hashlib.sha256(logo).hexdigest()})
+    store = CheckpointStore(tmp_path / 'brand-run', req, models=MODELS)
+    with pytest.raises(CheckpointError, match='Missing brand logo'):
+        store.brand_logo()
+    with pytest.raises(CheckpointError, match='integrity'):
+        store.brand_logo(b'other')
+    assert store.brand_logo(logo) == logo
+    reopened = CheckpointStore(store.directory, req, models=MODELS)
+    assert reopened.brand_logo() == logo
+    manifest = json.loads((store.directory / 'manifest.json').read_text())
+    assert manifest['stages'] == {}
+    path = store.directory / 'brand-logo.data'
+    assert path.stat().st_mode & 0o777 == 0o600
+    path.write_bytes(b'changed')
+    with pytest.raises(CheckpointError, match='integrity'):
+        reopened.brand_logo(logo)
+    path.unlink()
+    path.symlink_to(tmp_path / 'unrelated')
+    with pytest.raises(CheckpointError, match='Symlink'):
+        reopened.brand_logo()
+    plain = CheckpointStore(tmp_path / 'plain-run', request(), models=MODELS)
+    assert plain.brand_logo() is None
+    with pytest.raises(CheckpointError, match='Unrequested'):
+        plain.brand_logo(logo)
