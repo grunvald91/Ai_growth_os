@@ -383,7 +383,8 @@ def test_create_has_only_dispatcher_submit_and_reusable_details(live):
     assert "document.getElementById('sg-create-count')" in js.text
     assert "Only the lower dispatcher composer can submit" in js.text
     dispatcher = client.get('/studio/assets/dispatcher.js').text
-    assert "function creationRequest(text)" in dispatcher
+    assert "function creationRequest(text, explicitSubmit=false)" in dispatcher
+    assert "hints.direct_video_launch = true" in dispatcher
     assert "hints.topic = text;" in dispatcher
     assert "creation: creationHints()" not in dispatcher
     assert "frame_count:selected==='story'" in dispatcher
