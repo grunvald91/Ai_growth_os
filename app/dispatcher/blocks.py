@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 # Pages outside Studio that a link block may open. Everything else must be a Studio path.
 EXTERNAL_HOSTS = frozenset({"servgo.ru", "growth.servgo.ru"})
-MAX_TOOL_FORM_FIELDS = 13
+MAX_TOOL_FORM_FIELDS = 15
 
 
 def safe_href(href: str) -> bool:
