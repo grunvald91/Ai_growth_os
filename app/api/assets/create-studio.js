@@ -182,8 +182,7 @@
     if(previousFormat!==key){
       restoreVideoPreferences(key);
       if(key==='whiteboard'||key==='motion_lite'){
-        videoSettings.open=true;
-        videoAdvanced.open=false;
+        closeVideoSheet(false);
       }
     }
     preferences.lastFormat=key;
@@ -222,6 +221,7 @@
       : '';
     if(advanced) advanced.hidden=(key==='whiteboard'||key==='motion_lite');
     if(videoAdvanced) videoAdvanced.hidden=(key!=='whiteboard'&&key!=='motion_lite');
+    if(key!=='whiteboard'&&key!=='motion_lite')closeVideoSheet(false);
     const examples={post:'Например: зачем бизнесу CRM?',story:'Например: 5 советов для клиентов',
       static_image:'Например: баннер о новой услуге',short_video:'Например: знакомство с продуктом',
       whiteboard:'Например: как работает онлайн-запись',motion_lite:'Например: как работает шумоподавление',package:'Например: запуск новой услуги'};
@@ -289,17 +289,15 @@
     }
   });
 
-  // A swipe on the settings handle is optional; taps and keyboard retain
-  // native details semantics. Never capture swipes over form controls.
+  // Quick settings stay visible. The modal sheet owns only advanced fields.
   const grip=document.getElementById('sg-create-video-grip');
-  const videoSummary=document.getElementById('sg-create-video-summary');
+  const sheet=document.getElementById('sg-create-video-sheet');
+  const sheetTrigger=document.getElementById('sg-create-sheet-trigger');
+  const sheetClose=document.getElementById('sg-create-sheet-close');
+  const sheetDone=document.getElementById('sg-create-sheet-done');
   const videoLength=document.getElementById('sg-create-video-length');
   const videoProfile=document.getElementById('sg-create-video-profile');
   const videoImage=document.getElementById('sg-create-video-image');
-  function updateVideoSummary(){
-    videoSummary.textContent=videoLength.value+' с · '+(videoImage.selectedOptions?.[0]?.textContent?.split(' · ')[0]||videoImage.value)+' · '+
-      (({gemini_ru:'Авто',speechify:'Speechify · Егор',fish:'Fish Audio',grok:'Grok Voice'})[videoProfile.value]||'Озвучка сервера');
-  }
   // Keep the dispatcher field as the sole payload value. The segmented
   // control is progressive enhancement; without JS the native select remains.
   const lengthSwitch=document.getElementById('sg-create-duration-switch');
@@ -351,50 +349,123 @@
       if(field.type==='checkbox')field.checked=typeof value==='boolean'?value:defaultVideo[id];
       else field.value=Array.from(field.options).some(option=>option.value===value)?value:defaultVideo[id];
     });
-    syncLength();updateVideoSummary();
+    syncLength();
   }
   preferenceFields.forEach(id=>videoField(id).addEventListener('change',()=>{
-    syncLength();updateVideoSummary();updateSummary();saveVideoPreferences();
+    syncLength();updateSummary();saveVideoPreferences();
   }));
-  syncLength();updateVideoSummary();
-  if(screen.querySelectorAll('[data-sg-format]').length &&
-      Array.from(screen.querySelectorAll('[data-sg-format]')).some(button=>button.dataset.sgFormat===preferences.lastFormat)){
-    chooseFormat(preferences.lastFormat);
+  syncLength();
+  // Native modal top layer avoids transformed/overflowing PWA ancestors.
+  // Height is anchored to the bottom; the entire sheet follows the handle.
+  let gesture=null, suppressClickUntil=0, closingAnimation=null;
+  const reducedMotion=()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function setSnap(snap){
+    sheet.dataset.snap=snap;
+    grip.setAttribute('aria-expanded',String(snap==='full'));
+    grip.setAttribute('aria-label',snap==='full'?'Свернуть настройки':'Развернуть настройки');
+    sheet.style.removeProperty('height');
   }
-  let gesture=null, suppressClickUntil=0;
-  function resetGrip(){
-    grip.style.transition=window.matchMedia('(prefers-reduced-motion: reduce)').matches?'none':'transform 160ms ease-out';
-    grip.style.transform='';
+  function stopClosing(){
+    if(closingAnimation){closingAnimation.cancel();closingAnimation=null;}
+  }
+  function openVideoSheet(){
+    if(videoAdvanced.hidden)return;
+    if(sheet.open){stopClosing();return;}
+    setSnap('compact');
+    sheet.showModal();
+    sheetTrigger.setAttribute('aria-expanded','true');
+    sheetClose.focus({preventScroll:true});
+  }
+  function finishSheetClose(){
+    stopClosing();
+    gesture=null;
+    sheet.classList.remove('is-dragging');
+    sheet.style.removeProperty('height');
+    if(sheet.open)sheet.close();
+    sheetTrigger.setAttribute('aria-expanded','false');
+  }
+  function closeVideoSheet(animate=true){
+    if(!sheet.open)return;
+    if(!animate||reducedMotion()||typeof sheet.animate!=='function'){
+      finishSheetClose();return;
+    }
+    if(closingAnimation)return;
+    const animation=sheet.animate([{transform:'translateY(0)'},{transform:'translateY(100%)'}],
+      {duration:180,easing:'ease-in',fill:'forwards'});
+    closingAnimation=animation;
+    animation.finished.then(()=>{
+      if(closingAnimation===animation)finishSheetClose();
+    }).catch(()=>{});
+  }
+  sheetTrigger.addEventListener('click',openVideoSheet);
+  sheetClose.addEventListener('click',()=>closeVideoSheet());
+  sheetDone.addEventListener('click',()=>closeVideoSheet());
+  sheet.addEventListener('cancel',event=>{event.preventDefault();closeVideoSheet();});
+  sheet.addEventListener('close',()=>{
+    sheetTrigger.setAttribute('aria-expanded','false');
+    if(!videoAdvanced.hidden)sheetTrigger.focus({preventScroll:true});
+  });
+  let backdropDown=false;
+  sheet.addEventListener('pointerdown',event=>{
+    const r=sheet.getBoundingClientRect();
+    backdropDown=event.target===sheet&&(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom);
+  });
+  sheet.addEventListener('click',event=>{
+    if(backdropDown&&event.target===sheet)closeVideoSheet();
+    backdropDown=false;
+  });
+  function snapBounds(){
+    const available=Math.min(window.innerHeight,window.visualViewport?.height||window.innerHeight);
+    return {compact:Math.min(available*.64,560),full:Math.min(available*.92,900)};
   }
   grip.addEventListener('pointerdown',event=>{
-    if((event.pointerType!=='touch' && event.pointerType!=='pen') || event.button!==0)return;
-    gesture={id:event.pointerId,y:event.clientY,lastY:event.clientY,lastTime:event.timeStamp,velocity:0,moved:false};
-    grip.style.transition='none';
+    if((event.pointerType!=='touch'&&event.pointerType!=='pen'&&event.pointerType!=='mouse')||event.button!==0||gesture)return;
+    stopClosing();
+    const height=sheet.getBoundingClientRect().height;
+    sheet.classList.add('is-dragging');
+    sheet.style.height=height+'px';
+    gesture={id:event.pointerId,y:event.clientY,height,lastY:event.clientY,lastTime:event.timeStamp,velocity:0,moved:false,snap:sheet.dataset.snap};
     try{grip.setPointerCapture(event.pointerId);}catch(_){/* synthetic pointer */}
   });
   grip.addEventListener('pointermove',event=>{
-    if(!gesture || event.pointerId!==gesture.id)return;
-    gesture.velocity=(event.clientY-gesture.lastY)/Math.max(1,event.timeStamp-gesture.lastTime);
+    if(!gesture||gesture.id!==event.pointerId)return;
+    const elapsed=Math.max(1,event.timeStamp-gesture.lastTime);
+    gesture.velocity=(event.clientY-gesture.lastY)/elapsed;
     gesture.lastY=event.clientY;gesture.lastTime=event.timeStamp;
     const delta=event.clientY-gesture.y;
     if(Math.abs(delta)>6)gesture.moved=true;
-    grip.style.transform='translate3d(0,'+Math.max(-36,Math.min(36,delta*.3))+'px,0)';
+    const bounds=snapBounds();
+    sheet.style.height=Math.max(72,Math.min(bounds.full,gesture.height-delta))+'px';
   });
-  grip.addEventListener('pointerup',event=>{
-    if(!gesture || event.pointerId!==gesture.id)return;
-    const delta=event.clientY-gesture.y,velocity=gesture.velocity;
-    if(gesture.moved || Math.abs(delta)>6)suppressClickUntil=performance.now()+350;
-    if(Math.abs(delta)>24 || (Math.abs(delta)>8 && Math.abs(velocity)>.65)){
-      videoSettings.open=delta>0;
+  function releaseGesture(event,cancelled=false){
+    if(!gesture||gesture.id!==event.pointerId)return;
+    const g=gesture;
+    gesture=null;
+    const delta=event.clientY-g.y;
+    const moved=g.moved||Math.abs(delta)>6;
+    if(moved)suppressClickUntil=performance.now()+350;
+    // Freeze the current rendered height, then animate to the chosen snap.
+    sheet.classList.remove('is-dragging');
+    if(cancelled||!moved){setSnap(g.snap);return;}
+    const bounds=snapBounds();
+    const velocity=event.timeStamp-g.lastTime<100?g.velocity:0;
+    const projected=g.height-delta-velocity*100;
+    if(projected<bounds.compact*.66||(g.snap==='compact'&&delta>75)){
+      closeVideoSheet();return;
     }
-    gesture=null;resetGrip();
-  });
-  grip.addEventListener('pointercancel',()=>{gesture=null;resetGrip();});
-  grip.addEventListener('lostpointercapture',()=>{if(gesture){gesture=null;resetGrip();}});
-  screen.addEventListener('keydown',event=>{if(event.key==='Escape'&&!panel.hidden){event.preventDefault();dismissInfo(true);}});
+    setSnap(projected>(bounds.compact+bounds.full)/2?'full':'compact');
+  }
+  grip.addEventListener('pointerup',event=>releaseGesture(event));
+  grip.addEventListener('pointercancel',event=>releaseGesture(event,true));
+  grip.addEventListener('lostpointercapture',event=>releaseGesture(event,true));
   grip.addEventListener('click',event=>{
-    if(event.detail!==0 && performance.now()<suppressClickUntil)event.preventDefault();
+    if(event.detail!==0&&performance.now()<suppressClickUntil){event.preventDefault();return;}
+    setSnap(sheet.dataset.snap==='full'?'compact':'full');
   });
+  screen.addEventListener('keydown',event=>{if(event.key==='Escape'&&!sheet.open&&!panel.hidden){event.preventDefault();dismissInfo(true);}});
+  if(formatButtons.some(button=>button.dataset.sgFormat===preferences.lastFormat)){
+    chooseFormat(preferences.lastFormat);
+  }
 
   // The current confirmation is inline, never a swipe-open conversation.
   const result=document.getElementById('sg-create-result');
