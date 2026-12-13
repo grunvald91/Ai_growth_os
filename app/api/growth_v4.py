@@ -123,9 +123,18 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
         <details id="sg-create-video-settings" open hidden>
           <summary id="sg-create-video-grip" class="sg-create-video-grip"><span>Настройки видео</span><small id="sg-create-video-summary"></small></summary>
           <div class="sg-create-video-fields">
-          <label class="sg-create-setting"><span>Длительность</span>
+          <label class="sg-create-setting" id="sg-create-video-length-fallback"><span>Длительность</span>
             <select id="sg-create-video-length" name="video_length" form="dp-form">
               <option value="30">30 секунд · 3 сцены</option><option value="60">60 секунд · 6 сцен</option>
+            </select>
+          </label>
+          <div class="sg-create-duration-switch" id="sg-create-duration-switch" role="group" aria-label="Длительность видео" hidden>
+            <button type="button" data-video-length="30" aria-pressed="true">30 сек</button>
+            <button type="button" data-video-length="60" aria-pressed="false">60 сек</button>
+          </div>
+          <label class="sg-create-setting"><span>Модель рисунков</span>
+            <select id="sg-create-video-image" form="dp-form">
+              ''' + image_model_options(provider=True) + '''
             </select>
           </label>
           </div>
@@ -135,11 +144,6 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
         <details class="sg-create-advanced" id="sg-create-video-advanced" hidden>
             <summary>Дополнительные настройки видео</summary>
             <div class="sg-create-video-advanced-fields">
-          <label class="sg-create-setting"><span>Модель рисунков</span>
-            <select id="sg-create-video-image" form="dp-form">
-              ''' + image_model_options(provider=True) + '''
-            </select>
-          </label>
           <label class="sg-create-setting"><span>Модель озвучки</span>
             <select id="sg-create-video-profile" name="video_profile" form="dp-form">
               <option value="gemini_ru">Автоматический выбор озвучки</option>
