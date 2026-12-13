@@ -120,8 +120,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
         </label>
     '''
     duration = '''
-        <details id="sg-create-video-settings" open hidden>
-          <summary id="sg-create-video-grip" class="sg-create-video-grip"><span>Настройки видео</span><small id="sg-create-video-summary"></small></summary>
+        <div id="sg-create-video-settings" hidden>
           <div class="sg-create-video-fields">
           <label class="sg-create-setting" id="sg-create-video-length-fallback"><span>Длительность</span>
             <select id="sg-create-video-length" name="video_length" form="dp-form">
@@ -138,12 +137,17 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
             </select>
           </label>
           </div>
-        </details>
+        </div>
     '''
     video_advanced = '''
-        <details class="sg-create-advanced" id="sg-create-video-advanced" hidden>
-            <summary>Дополнительные настройки видео</summary>
-            <div class="sg-create-video-advanced-fields">
+        <div id="sg-create-video-advanced" hidden>
+            <button type="button" class="sg-create-sheet-trigger" id="sg-create-sheet-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false">Дополнительные настройки <span aria-hidden="true">⌃</span></button>
+            <dialog id="sg-create-video-sheet" class="sg-create-video-sheet" aria-labelledby="sg-create-sheet-title" data-snap="compact">
+              <header class="sg-create-sheet-header">
+                <button type="button" id="sg-create-video-grip" class="sg-create-sheet-grip" aria-label="Развернуть настройки" aria-expanded="false"><span aria-hidden="true"></span></button>
+                <div class="sg-create-sheet-heading"><h2 id="sg-create-sheet-title">Настройки видео</h2><button type="button" id="sg-create-sheet-close" aria-label="Закрыть настройки">×</button></div>
+              </header>
+              <div class="sg-create-video-advanced-fields">
           <label class="sg-create-setting"><span>Модель озвучки</span>
             <select id="sg-create-video-profile" name="video_profile" form="dp-form">
               <option value="gemini_ru">Автоматический выбор озвучки</option>
@@ -168,8 +172,10 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
             <label class="sg-create-setting"><span>Готовый сценарий</span><textarea id="sg-create-video-script" maxlength="12000" rows="3"></textarea></label>
             <label class="sg-create-setting"><span>Дополнительная информация</span><textarea id="sg-create-video-notes" maxlength="6000" rows="2"></textarea></label>
             <label class="sg-create-setting"><span>Материалы для проверки фактов</span><textarea id="sg-create-video-references" maxlength="6000" rows="2"></textarea></label>
-            </div>
-          </details>
+              </div>
+              <footer class="sg-create-sheet-footer"><button type="button" id="sg-create-sheet-done">Готово</button></footer>
+            </dialog>
+          </div>
     '''
     count = '''
         <label class="sg-create-setting" id="sg-create-count-row" hidden>
