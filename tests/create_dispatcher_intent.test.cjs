@@ -307,3 +307,11 @@ test("CTA position and custom phrase travel in both video formats; off omits phr
     }
   }
 });
+
+
+test("logo mode is sent for both video formats and is disabled by default", () => {
+  for (const format of ["whiteboard","motion_lite"]) {
+    assert.equal(setup(format).creationRequest("Как работает CRM",true).creation.video.logo_position,"off");
+    assert.equal(setup(format,{"sg-create-video-logo-position":"end_card"}).creationRequest("Как работает CRM",true).creation.video.logo_position,"end_card");
+  }
+});
