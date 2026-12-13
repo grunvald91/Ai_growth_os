@@ -784,7 +784,7 @@ async def whiteboard_video(ctx: Context, params: VideoParams) -> Outcome:
     try:
         body = CreateJob(topic=params.topic, duration_seconds=int(params.length),
                          video_format=params.video_format,
-                         call_to_action=params.call_to_action or "",
+                         call_to_action=params.call_to_action or "", cta_position=params.cta_position,
                          profile=params.profile, image_model=params.image_model, visual_review=params.visual_review,
                          science_mode=params.science_mode, max_api_calls=params.max_api_calls,
                          recovery_budget=params.recovery_budget,
@@ -812,8 +812,9 @@ def whiteboard_confirmation(task_id, state):
         title=("Запустить анимационное видео?" if request.get("visual_style") == "motion_lite" else "Запустить рисованное видео?"),
         details=[f"Тема: {request['topic']}" + ("" if request["topic"].endswith((".", "?", "!")) else "."),
                  "Длина: около минуты, 6 сцен." if request["duration_seconds"] == 60 else "Длина: около 30 секунд, 3 сцены.",
-                 f"Призыв в конце: {request['call_to_action']}." if request.get("call_to_action")
-                 else "Призыв в конце: подписаться на канал и поставить лайк.",
+                 "Призыв выключен." if request.get("cta_position") == "off" else
+                 "Призыв " + {"start": "в начале", "middle": "в середине", "end": "в конце"}[request.get("cta_position", "end")]
+                 + ": " + (request.get("call_to_action") or "подписаться на канал и поставить лайк") + ".",
                  f"Рисунки: {state['models']['image']}.",
                  f"Озвучка: {state['models']['speech']} · {state['request']['voice']}.",
                  f"Научное подтверждение: {'включено' if state['request'].get('science_mode') == 'scientific' else 'выключено'}.",
