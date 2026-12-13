@@ -2238,3 +2238,51 @@ async def test_motion_full_ui_sdk_form_voice_edit_and_submit(db, product):
     assert saved["request"]["visual_style"] == "motion_lite"
     assert saved["request"]["duration_seconds"] == 60 and saved["max_api_calls"] == 45
     assert saved["calls"] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("format", ["whiteboard", "motion_lite"])
+async def test_explicit_create_video_launch_is_idempotent(db, product, monkeypatch, format):
+    from dataclasses import replace
+    from app.dispatcher.editable import CreateHints
+    from app.dispatcher.registry import VideoSettings
+    from app.content.whiteboard.jobs import approve_job
+    import app.api.whiteboard as whiteboard
+    started = []
+
+    async def approve(db_, product_id, task_id, body, actor, settings_):
+        started.append(task_id)
+        return approve_job(db_, product_id, task_id, request_digest=body.request_digest,
+                           confirmed=body.confirmed, decided_by=actor)
+
+    monkeypatch.setattr(whiteboard, "_approve", approve)
+    ctx = context(db, product)
+    ctx = replace(ctx, settings=ctx.settings.model_copy(update={"motion_lite_enabled": True}))
+    topic = "Как работает онлайн-запись"
+    creation = CreateHints(format=format, topic=topic, video=VideoSettings(length="60"),
+                           direct_video_launch=True)
+    async def run():
+        return await service.handle_message(db, ctx, None, text=topic, client_key="one-click",
+                                            creation=creation)
+    first = await run()
+    second = await run()
+    assert not any(b["type"] == "confirm" for b in first["messages"][-1]["blocks"])
+    assert second["replayed"]
+    db.expire_all()
+    jobs = tasks(db, "whiteboard_renderer")
+    assert len(jobs) == 1
+    assert jobs[0].status == TaskStatus.QUEUED
+    assert started == [jobs[0].id]
+
+
+@pytest.mark.asyncio
+async def test_explicit_video_with_extra_allowance_still_requires_confirmation(db, product):
+    from app.dispatcher.editable import CreateHints
+    from app.dispatcher.registry import VideoSettings
+    topic = "Как работает онлайн-запись"
+    creation = CreateHints(format="whiteboard", topic=topic, video=VideoSettings(recovery_budget=True),
+                           direct_video_launch=True)
+    result = await service.handle_message(db, context(db, product), None, text=topic,
+                                          client_key="extra", creation=creation)
+    assert any(b["type"] == "confirm" for b in result["messages"][-1]["blocks"])
+    assert tasks(db, "whiteboard_renderer")[0].status == TaskStatus.WAITING_APPROVAL
