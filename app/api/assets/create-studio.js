@@ -330,7 +330,14 @@
     });
   }
   root.addEventListener('sg:create:new-topic',clearVideoDraft);
-  root.addEventListener('sg:create:video-submitted',clearVideoDraft);
+  root.addEventListener('sg:create:video-submitted',event=>{
+    // A user may already be editing a new draft while the network returns.
+    const submitted=event.detail||{};
+    for(const [id,key] of [['script','source_script'],['notes','background_notes'],['references','reference_materials']]){
+      const field=document.getElementById('sg-create-video-'+id);
+      if(field.value.trim()===submitted[key])field.value='';
+    }
+  });
   const videoField=id=>document.getElementById('sg-create-video-'+id);
   const isVideo=key=>key==='whiteboard'||key==='motion_lite';
   function currentValue(field){return field.type==='checkbox'?field.checked:field.value;}
