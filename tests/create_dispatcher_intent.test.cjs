@@ -31,6 +31,7 @@ function setup(format, options = {}) {
   };
   Object.assign(fieldValues, options);
   const sandbox = {
+    voiceWorking: false, recorder: null, micOpening: false, activeHold: null,
     root: {
       classList: { contains: value => value === "sg-create-dispatch" },
       getAttribute: name => name === "data-create-format" ? format : null
@@ -44,7 +45,8 @@ function setup(format, options = {}) {
     extract("isExplicitInstruction"),
     extract("createCommand"),
     extract("creationHints"),
-    extract("creationRequest")
+    extract("creationRequest"),
+    extract("createVoicePending")
   ].join("\n"), sandbox);
   return sandbox;
 }
@@ -210,6 +212,14 @@ test("typed validation retains the composer draft and never sends a request", ()
   assert.equal(events[0].bad, true);
 
   ui.input.value = "Зачем компании CRM?";
+  for (const pending of ["voiceWorking", "recorder", "micOpening", "activeHold"]) {
+    const original = ui[pending];
+    ui[pending] = true;
+    ui.sendText();
+    assert.equal(ui.input.value, "Зачем компании CRM?", pending);
+    assert.equal(events.filter(event => event.sent).length, 0, pending);
+    ui[pending] = original;
+  }
   ui.sendText();
   assert.equal(ui.input.value, "");
   assert.equal(events.filter(event => event.sent).length, 1);
