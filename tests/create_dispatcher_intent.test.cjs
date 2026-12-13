@@ -286,3 +286,13 @@ test("motion selection preserves its explicit format and video settings", () => 
   assert.equal(request.creation.platform, null);
   assert.equal(setup("whiteboard").creationRequest("Как работает шумоподавление").creation.format, "whiteboard");
 });
+
+
+test("only explicit video submit authorizes immediate launch", () => {
+  for (const format of ["whiteboard", "motion_lite"]) {
+    const ui=setup(format);
+    assert.equal(ui.creationRequest("Как работает CRM").creation.direct_video_launch, undefined);
+    assert.equal(ui.creationRequest("Как работает CRM",true).creation.direct_video_launch,true);
+  }
+  assert.equal(setup("post").creationRequest("Как работает CRM",true).creation.direct_video_launch,undefined);
+});
