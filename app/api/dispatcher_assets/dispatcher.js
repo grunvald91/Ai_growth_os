@@ -2113,6 +2113,14 @@
   var voiceProject = root.getAttribute('data-voice-project') || '';
   var voiceMax = parseInt(root.getAttribute('data-voice-max'), 10) || 300;
   var defaultPlaceholder = input.getAttribute('placeholder');
+  function restingPlaceholder(typing) {
+    // Create owns format-specific copy; the shared recorder must not restore
+    // the initial post placeholder after focus, blur or transcription.
+    if (root.classList.contains('sg-create-dispatch') && input.dataset.createTopicPlaceholder) {
+      return input.dataset.createTopicPlaceholder;
+    }
+    return typing ? typingPlaceholder : defaultPlaceholder;
+  }
   var recorder = null, recordStream = null, recordChunks = [], recordStarted = 0, recordTimer = null;
   var voiceWorking = false, micOpening = false;
   var recordingCreateFormat = null;
@@ -2188,10 +2196,10 @@
       form.setAttribute('aria-busy', mode === 'processing' || mode === 'sending' ? 'true' : 'false');
       sendButton.disabled = busy || mode !== 'idle';
       input.setAttribute('placeholder',
-        form.classList.contains('voice-text-editing') ? typingPlaceholder : defaultPlaceholder);
+        restingPlaceholder(form.classList.contains('voice-text-editing')));
     } else {
       var message = mode === 'processing' ? 'Распознаю…'
-        : mode === 'recording' ? 'Говорите…' : defaultPlaceholder;
+        : mode === 'recording' ? 'Говорите…' : restingPlaceholder(false);
       input.setAttribute('placeholder', message);
     }
   }
@@ -2468,7 +2476,7 @@
   }
   if (voiceHoldEnabled && !supportedVoice) {
     defaultPlaceholder = 'Напишите команду';
-    input.setAttribute('placeholder', defaultPlaceholder);
+    input.setAttribute('placeholder', restingPlaceholder(false));
     form.classList.add('voice-unavailable');
   }
   if (voiceHoldEnabled && supportedVoice) {
@@ -2478,19 +2486,19 @@
       if (busy || voiceWorking || recorder || micOpening) return;
       form.classList.add('voice-text-editing');
       if (modeMicButton) modeMicButton.hidden = false;
-      input.setAttribute('placeholder', typingPlaceholder);
+      input.setAttribute('placeholder', restingPlaceholder(true));
     }
     function leaveTypingMode() {
       input.blur();
       form.classList.remove('voice-text-editing');
       if (modeMicButton) modeMicButton.hidden = true;
-      input.setAttribute('placeholder', defaultPlaceholder);
+      input.setAttribute('placeholder', restingPlaceholder(false));
     }
     input.addEventListener('focus', enterTypingMode);
     input.addEventListener('blur', function () {
       form.classList.remove('voice-text-editing');
       if (modeMicButton) modeMicButton.hidden = true;
-      input.setAttribute('placeholder', defaultPlaceholder);
+      input.setAttribute('placeholder', restingPlaceholder(false));
     });
     if (modeMicButton) {
       modeMicButton.addEventListener('pointerdown', function (event) {
