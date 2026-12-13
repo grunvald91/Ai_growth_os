@@ -2009,7 +2009,11 @@
     if(invalid)describedBy.push('dp-voice-note');
     input.setAttribute('aria-describedby', describedBy.join(' '));
   }
+  function createVoicePending() {
+    return root.classList.contains('sg-create-dispatch') && (voiceWorking || recorder || micOpening || activeHold);
+  }
   function sendText() {
+    if (createVoicePending()) return;
     var text = input.value.trim();
     if (!text || busy) return;
     var request = creationRequest(text,true);
@@ -2052,7 +2056,7 @@
     }
   });
   newButton.addEventListener('click', function () {
-    if (busy) return;
+    if (busy || createVoicePending()) return;
     // Start a new conversation without opening the Android keyboard.
     if (voiceHoldEnabled) input.blur();
     // A new conversation and a paid submit must not race each other.
@@ -2111,6 +2115,7 @@
   var defaultPlaceholder = input.getAttribute('placeholder');
   var recorder = null, recordStream = null, recordChunks = [], recordStarted = 0, recordTimer = null;
   var voiceWorking = false, micOpening = false;
+  var recordingCreateFormat = null;
   var lastInsert = null;
 
   function mimeCandidate() {
@@ -2251,6 +2256,8 @@
   function startRecording() {
     if (voiceWorking || recorder || micOpening || busy || (voiceHoldEnabled && !activeHold)) return;
     var intent = activeHold;
+    recordingCreateFormat = root.classList.contains('sg-create-dispatch')
+      ? root.getAttribute('data-create-format') : null;
     discardRecording = false;
     showNote('');
     if (voiceHoldEnabled) input.blur(); // close the keyboard before showing the recording glow
@@ -2288,7 +2295,8 @@
       }
       if (voiceHoldEnabled && window.VoiceGlow) window.VoiceGlow.start(stream);
       recordingId += 1; lastLive = '';
-      showLive(voiceHoldEnabled ? 'Говорите · отпустите, чтобы отправить' : 'Слушаю…', '', false);
+      showLive(voiceHoldEnabled ? (['whiteboard','motion_lite'].includes(recordingCreateFormat)
+        ? 'Говорите · отпустите, чтобы добавить тему' : 'Говорите · отпустите, чтобы отправить') : 'Слушаю…', '', false);
       schedulePreview(2500, recordingId);
       setVoiceState('recording');
       var tick = function () {
@@ -2361,6 +2369,13 @@
           var transcript = String(data.text).trim();
           if (data.fallback_reason) {
             showNote('Редактор не завершил правку: передаю распознанный текст.', false);
+          }
+          // A format switch during microphone acquisition or recognition must
+          // not turn a dictated video topic into another material request.
+          if (recordingCreateFormat && recordingCreateFormat !== root.getAttribute('data-create-format')) {
+            insertText(transcript);
+            showNote('Формат изменился. Текст сохранён в теме.', false);
+            return;
           }
           var request = creationRequest(transcript);
           if (request.validation_error) {
