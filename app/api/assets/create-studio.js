@@ -158,7 +158,10 @@
     screen.dataset.formatsExpanded=String(video&&expanded);
     allFormats.hidden=!video;
     allFormats.setAttribute('aria-expanded',String(video&&expanded));
-    allFormats.firstChild.textContent=video&&expanded?'Свернуть форматы ':'Все форматы ';
+    const formatsLabel=video&&expanded?'Свернуть форматы':'Все форматы';
+    allFormats.querySelector('.sg-create-all-formats-label').textContent=formatsLabel;
+    allFormats.setAttribute('aria-label',formatsLabel);
+    allFormats.title=formatsLabel;
     formatButtons.forEach(button=>{
       const format=button.dataset.sgFormat;
       button.hidden=video&&!expanded&&format!=='whiteboard'&&format!=='motion_lite';
@@ -214,11 +217,7 @@
     const context=document.getElementById('sg-create-context');
     const formatHelp=document.getElementById('sg-create-format-help');
     if(formatHelp)formatHelp.textContent=selected.dataset.sgDescription || '';
-    // The chosen format already appears above the editor;
-    // repeat only special information that changes the decision to proceed.
-    context.textContent=(key==='whiteboard'||key==='motion_lite')
-      ? 'Платная генерация.'
-      : '';
+    context.textContent='';
     const action=document.getElementById('dp-send');
     const actionLabel=key==='whiteboard'||key==='motion_lite'?'Создать видео':'Проверить задание';
     action.firstChild.textContent=actionLabel+' ';
@@ -232,7 +231,7 @@
     if(key!=='whiteboard'&&key!=='motion_lite')closeVideoSheet(false);
     const examples={post:'Например: зачем бизнесу CRM?',story:'Например: 5 советов для клиентов',
       static_image:'Например: баннер о новой услуге',short_video:'Например: знакомство с продуктом',
-      whiteboard:'Например: как работает онлайн-запись',motion_lite:'Например: как работает шумоподавление',package:'Например: запуск новой услуги'};
+      whiteboard:'О чём будет видео?',motion_lite:'О чём будет видео?',package:'Например: запуск новой услуги'};
     composer.placeholder=examples[key] || examples.post;
 
   }
