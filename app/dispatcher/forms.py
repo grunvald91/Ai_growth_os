@@ -144,7 +144,7 @@ def form_for(capability_id: str | None, params: dict, *, partial: bool = True) -
             raise ValueError("Не поддерживается форма параметра.")
         fields.append(field)
     if capability_id == "whiteboard_video":
-        order = ("topic", "video_format", "length", "image_model", "call_to_action", "profile", "science_mode",
+        order = ("topic", "video_format", "length", "image_model", "call_to_action", "cta_position", "profile", "science_mode",
                  "visual_review", "source_script", "background_notes", "reference_materials",
                  "max_api_calls", "recovery_budget")
         fields.sort(key=lambda field: order.index(field["name"]))
