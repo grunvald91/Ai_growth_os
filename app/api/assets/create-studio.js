@@ -223,6 +223,7 @@
     const actionLabel=key==='whiteboard'||key==='motion_lite'?'Создать видео':'Проверить задание';
     action.firstChild.textContent=actionLabel+' ';
     action.setAttribute('aria-label',actionLabel);
+    composer.setAttribute('enterkeyhint',key==='whiteboard'||key==='motion_lite'?'enter':'send');
     const voiceLabel=document.getElementById('dp-voice-overlay-text');
     if(voiceLabel)voiceLabel.textContent=key==='whiteboard'||key==='motion_lite'
       ?'Отпустите, чтобы добавить тему':'Отпустите, чтобы отправить';
@@ -322,6 +323,14 @@
   // topic, script, source material or background notes as reusable defaults.
   const preferenceKey='sg-create-preferences-v1:'+base;
   const preferenceFields=['length','image','profile','review','science','budget'];
+  function clearVideoDraft(){
+    // These describe a single video, not the reusable company preferences.
+    ['script','notes','references'].forEach(id=>{
+      document.getElementById('sg-create-video-'+id).value='';
+    });
+  }
+  root.addEventListener('sg:create:new-topic',clearVideoDraft);
+  root.addEventListener('sg:create:video-submitted',clearVideoDraft);
   const videoField=id=>document.getElementById('sg-create-video-'+id);
   const isVideo=key=>key==='whiteboard'||key==='motion_lite';
   function currentValue(field){return field.type==='checkbox'?field.checked:field.value;}
@@ -395,7 +404,8 @@
       finishSheetClose();return;
     }
     if(closingAnimation)return;
-    const animation=sheet.animate([{transform:'translateY(0)'},{transform:'translateY(100%)'}],
+    const height=sheet.getBoundingClientRect().height;
+    const animation=sheet.animate([{height:height+'px'},{height:'0px'}],
       {duration:180,easing:'ease-in',fill:'forwards'});
     closingAnimation=animation;
     animation.finished.then(()=>{
@@ -413,7 +423,7 @@
   sheet.addEventListener('cancel',event=>{event.preventDefault();closeVideoSheet();});
   sheet.addEventListener('close',()=>{
     sheetTrigger.setAttribute('aria-expanded','false');
-    if(!videoAdvanced.hidden)sheetTrigger.focus({preventScroll:true});
+    if(!sheet.open&&!videoAdvanced.hidden)sheetTrigger.focus({preventScroll:true});
   });
   let backdropDown=false;
   sheet.addEventListener('pointerdown',event=>{
@@ -430,9 +440,10 @@
   }
   grip.addEventListener('pointerdown',event=>{
     if((event.pointerType!=='touch'&&event.pointerType!=='pen'&&event.pointerType!=='mouse')||event.button!==0||gesture)return;
-    stopClosing();
+    // Capture the rendered height before interrupting an animation.
     const height=sheet.getBoundingClientRect().height;
     sheet.classList.add('is-dragging');
+    stopClosing();
     sheet.style.height=height+'px';
     gesture={id:event.pointerId,y:event.clientY,height,lastY:event.clientY,lastTime:event.timeStamp,velocity:0,moved:false,snap:sheet.dataset.snap};
     try{grip.setPointerCapture(event.pointerId);}catch(_){/* synthetic pointer */}
@@ -440,7 +451,7 @@
   grip.addEventListener('pointermove',event=>{
     if(!gesture||gesture.id!==event.pointerId)return;
     const elapsed=Math.max(1,event.timeStamp-gesture.lastTime);
-    gesture.velocity=(event.clientY-gesture.lastY)/elapsed;
+    gesture.velocity=Math.max(-2.5,Math.min(2.5,(event.clientY-gesture.lastY)/elapsed));
     gesture.lastY=event.clientY;gesture.lastTime=event.timeStamp;
     const delta=event.clientY-gesture.y;
     if(Math.abs(delta)>6)gesture.moved=true;
