@@ -249,8 +249,9 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
           <div class="sg-create-main">
             {warning}
             <div class="sg-create-label">1. Что создаём?</div>
-            <div class="sg-create-picks" role="group" aria-label="Формат материала">{cards}</div>
+            <div class="sg-create-picks" id="sg-create-format-picks" role="group" aria-label="Формат материала">{cards}</div>
             <div class="sg-create-format-actions">
+              <button type="button" class="sg-create-all-formats" id="sg-create-all-formats" aria-expanded="false" aria-controls="sg-create-format-picks" hidden>Все форматы <span aria-hidden="true">⌄</span></button>
               <details class="sg-create-format-more">
                 <summary>Что входит?</summary>
                 <p class="sg-create-format-help" id="sg-create-format-help">{html.escape(formats[0][2])}</p>
