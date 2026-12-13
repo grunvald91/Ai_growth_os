@@ -315,3 +315,10 @@ test("logo mode is sent for both video formats and is disabled by default", () =
     assert.equal(setup(format,{"sg-create-video-logo-position":"end_card"}).creationRequest("Как работает CRM",true).creation.video.logo_position,"end_card");
   }
 });
+
+
+test("Create does not submit or reset a topic while voice input is pending", () => {
+  assert.match(source, /function sendText\(\) \{\s*if \(createVoicePending\(\)\) return;/);
+  assert.match(source, /newButton\.addEventListener\('click', function \(\) \{\s*if \(busy \|\| createVoicePending\(\)\) return;/);
+  assert.match(source, /recordingCreateFormat !== root\.getAttribute\('data-create-format'\)[\s\S]*?insertText\(transcript\);[\s\S]*?return;/);
+});
