@@ -1466,3 +1466,19 @@ body[data-growth-design="v4"] .sg-create-screen .sg-create-setting textarea::pla
     min-height:44px;white-space:normal;
   }
 }
+
+/* Fast video controls: two direct duration choices, native model picker. */
+body[data-growth-design="v4"] .sg-create-duration-switch:not([hidden]){
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;
+  padding:3px;border:1px solid var(--line);border-radius:12px;background:var(--card);
+}
+body[data-growth-design="v4"] .sg-create-duration-switch button{
+  min-width:0;min-height:44px;border:1px solid transparent;border-radius:9px;
+  background:transparent;color:var(--text);font:inherit;font-weight:600;cursor:pointer;
+}
+body[data-growth-design="v4"] .sg-create-duration-switch button[aria-pressed="true"]{
+  border-color:var(--blue);background:var(--blue-soft);color:var(--text);
+}
+body[data-growth-design="v4"] .sg-create-duration-switch button:focus-visible{
+  outline:2px solid var(--blue);outline-offset:2px;
+}
