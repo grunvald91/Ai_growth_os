@@ -126,3 +126,24 @@ def test_direction_changes_frame_without_new_asset():
             assert ImageChops.difference(renderer.frame(image, directed, (1.0, 1.0), 2.0), image).getbbox() is None
         assert ImageChops.difference(frames["fade"], frames["camera"]).getbbox()
         assert ImageChops.difference(frames["fade"], frames["focus"]).getbbox()
+
+
+@pytest.mark.parametrize("count", [3, 6])
+@pytest.mark.parametrize("position", ["start", "middle", "end", "off"])
+def test_motion_cta_position_retains_effects(count, position):
+    from app.content.whiteboard.contracts import factual_narrations
+    raw = payload()
+    if count == 6:
+        raw["scenes"] = raw["scenes"] * 2
+    text = "Посетите наш сайт и оставьте заявку"
+    req = request(duration_seconds=30 if count == 3 else 60, scenes=count,
+                  call_to_action=text, cta_position=position)
+    result = parse_motion_storyboard(json.dumps(raw), req)
+    flat = [b for scene in result.scenes for b in scene.beats]
+    assert len(flat) == 2 * count + (position != "off")
+    if position != "off":
+        at = {"start": 1, "middle": count, "end": 2 * count}[position]
+        assert flat[at].narration == text and flat[at].motion == "fade"
+        flat.pop(at)
+    assert [b.motion for b in flat] == ["camera", "focus"] * count
+    assert factual_narrations(result, req) == [b.narration for b in flat]
