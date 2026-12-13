@@ -768,6 +768,21 @@ def main():
                 expect(page.locator('#sg-create-video-cta')).to_have_value('Посетите наш сайт')
                 page.locator('#sg-create-sheet-done').click()
                 expect(sheet).to_be_hidden()
+                logo_trigger = page.locator('#sg-create-logo-trigger')
+                logo_trigger.click()
+                expect(sheet).to_have_attribute('data-mode','logo')
+                assert page.locator('#sg-create-brand-link').get_attribute('href').endswith('/brand-kit')
+                page.locator('#sg-create-video-logo-position').select_option('end_card')
+                page.locator('#sg-create-sheet-done').click()
+                expect(sheet).to_be_hidden()
+                expect(logo_trigger).to_be_focused()
+                expect(page.locator('#sg-create-logo-status')).to_have_text('Заставка')
+                page.reload()
+                expect(page.locator('#sg-create-logo-status')).to_have_text('Заставка')
+                logo_trigger.click()
+                page.locator('#sg-create-video-logo-position').select_option('off')
+                page.locator('#sg-create-sheet-done').click()
+                expect(sheet).to_be_hidden()
                 # Video-first format picker: no secondary cards in the compact
                 # state, yet every original format remains reachable.
                 for width,height in ((360,800),(390,844)):
