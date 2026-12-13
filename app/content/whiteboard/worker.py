@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import os
 import logging
@@ -202,14 +201,21 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                 if approval.status != 'approved' or source.status != ArtifactStatus.APPROVED:
                     raise ReadinessError('approval_invalid')
                 logo_bytes = None
+                store = None
                 if payload.request.logo_position != 'off':
                     from app.brand_kit.service import verified_asset
+                    # An existing private snapshot belongs to this exact approved
+                    # job. Only a genuinely absent snapshot may use the library.
+                    # Corrupt snapshots must fail closed, not be overwritten.
+                    store = CheckpointStore(directory / 'stages', payload.request,
+                        models=payload.models.model_dump(), visual_review=payload.visual_review,
+                        image_provider='claudehub' if payload.image_provider == 'claudehub' else None)
                     try:
-                        _, logo_path = verified_asset(db, settings.products_root, product_id, payload.request.logo_asset_id)
-                        logo_bytes = logo_path.read_bytes()
-                        if hashlib.sha256(logo_bytes).hexdigest() != payload.request.logo_sha256:
-                            raise ValueError('Logo hash mismatch')
-                    except (LookupError, ValueError, OSError):
+                        logo_bytes = store.brand_logo(allow_missing=True)
+                        if logo_bytes is None:
+                            _, logo_path = verified_asset(db, settings.products_root, product_id, payload.request.logo_asset_id)
+                            logo_bytes = store.brand_logo(logo_path.read_bytes())
+                    except (CheckpointError, LookupError, ValueError, OSError):
                         raise ReadinessError('brand_logo_unavailable') from None
                 value = json.loads(state.content); value.update(stage='preflight', error=None)
                 for key in ('retry_at', 'failed_stage', 'diagnostic'):
@@ -248,12 +254,10 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                     db.commit()
             else:
                 await readiness(job_settings, execution_models, speech_voice)
-            store = CheckpointStore(directory / 'stages', payload.request, models=payload.models.model_dump(),
-                                    visual_review=payload.visual_review,
-                                    image_provider='claudehub' if payload.image_provider == 'claudehub' else None)
-            if logo_bytes is not None:
-                # Offline reconstruction must use the exact bytes approved for this job.
-                logo_bytes = store.brand_logo(logo_bytes)
+            if store is None:
+                store = CheckpointStore(directory / 'stages', payload.request, models=payload.models.model_dump(),
+                                        visual_review=payload.visual_review,
+                                        image_provider='claudehub' if payload.image_provider == 'claudehub' else None)
             if resuming:
                 # The owner confirmed a paid continuation of the failed stage.
                 store.reset_unfinished()
