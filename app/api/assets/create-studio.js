@@ -150,6 +150,23 @@
   if(aspect)aspect.addEventListener('change',updateSummary);
   platform.addEventListener('change',()=>{syncVkImage();refreshPlatformStatus();});
 
+  const allFormats=screen.querySelector('#sg-create-all-formats');
+  const formatButtons=Array.from(screen.querySelectorAll('[data-sg-format]'));
+  function updateFormatDensity(key,expanded=false){
+    const video=key==='whiteboard'||key==='motion_lite';
+    screen.dataset.videoMode=String(video);
+    screen.dataset.formatsExpanded=String(video&&expanded);
+    allFormats.hidden=!video;
+    allFormats.setAttribute('aria-expanded',String(video&&expanded));
+    allFormats.firstChild.textContent=video&&expanded?'Свернуть форматы ':'Все форматы ';
+    formatButtons.forEach(button=>{
+      const format=button.dataset.sgFormat;
+      button.hidden=video&&!expanded&&format!=='whiteboard'&&format!=='motion_lite';
+    });
+  }
+  allFormats.addEventListener('click',()=>{
+    updateFormatDensity(root.getAttribute('data-create-format'),allFormats.getAttribute('aria-expanded')!=='true');
+  });
   function chooseFormat(key){
     const selected=screen.querySelector('[data-sg-format="'+key+'"]');
     if(!selected)return;
@@ -161,7 +178,14 @@
     }
     const previousFormat=root.getAttribute('data-create-format');
     root.setAttribute('data-create-format',key);
-    if(previousFormat!==key)restoreVideoPreferences(key);
+    updateFormatDensity(key);
+    if(previousFormat!==key){
+      restoreVideoPreferences(key);
+      if(key==='whiteboard'||key==='motion_lite'){
+        videoSettings.open=true;
+        videoAdvanced.open=false;
+      }
+    }
     preferences.lastFormat=key;
     storePreferences();
     screen.querySelectorAll('[data-sg-format]').forEach(button=>{
@@ -194,7 +218,7 @@
     // The chosen format already appears above the editor;
     // repeat only special information that changes the decision to proceed.
     context.textContent=(key==='whiteboard'||key==='motion_lite')
-      ? 'Готовое видео MP4. Платный запуск — только после подтверждения.'
+      ? 'Платный запуск после подтверждения.'
       : '';
     if(advanced) advanced.hidden=(key==='whiteboard'||key==='motion_lite');
     if(videoAdvanced) videoAdvanced.hidden=(key!=='whiteboard'&&key!=='motion_lite');
