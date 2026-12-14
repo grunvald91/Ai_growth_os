@@ -749,7 +749,7 @@ def render_v4(page, request, pid, switch):
             f'<script src="{create_asset}"></script>'
             '<script>delete document.documentElement.dataset.sgCreateBoot;</script>'
         )
-        extras += '<script src="/studio/assets/dispatcher.js?v=create-network-20261214-r9"></script>'
+        extras += '<script src="/studio/assets/dispatcher.js?v=create-network-20261214-r10"></script>'
     if pid and (home or current == base+'/create'):
         if '/studio/assets/resource-widgets.js' not in extras:
             extras += '<script src="/studio/assets/resource-widgets.js?v=2"></script>'
