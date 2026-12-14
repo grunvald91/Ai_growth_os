@@ -1923,7 +1923,14 @@
       }
       if (!reconciled) notify(error.message);
       if (voiceRequest && reconciled) {
-        showNote('Предыдущая команда найдена. Новая не отправлена.', true);
+        // Preserve the unsent transcript as a draft, not as a retry button
+        // carrying the old operation key. Review before explicit submission.
+        var unsent = echo || body.text || '';
+        if (unsent && input.value.trim() !== unsent) {
+          input.value = unsent + (input.value.trim() ? '\n' + input.value : '');
+          grow();
+        }
+        showNote('Предыдущая команда найдена. Новая не отправлена. Проверьте текст команды.', true);
       } else if (voiceRequest) {
         var retry = el('button', 'dp-voice-undo', 'Отправить ещё раз');
         retry.type = 'button';
