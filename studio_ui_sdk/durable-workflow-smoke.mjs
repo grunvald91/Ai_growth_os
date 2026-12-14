@@ -48,7 +48,7 @@ function block(position = 0, revision = 1, done = false) {
 }
 let live = block();
 function html() {
-  const state = {messages:[{
+  const state = {conversation_id:'fixture-durable-thread',messages:[{
     id:"workflow-message",seq:1,role:"assistant",text:"Поручение сохранено.",
     blocks:[{type:"text",text:"Поручение сохранено."},block()]
   }],hints:[],workflows:[]};
