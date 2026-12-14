@@ -30,7 +30,7 @@ function materialMessage(id, seq, materialId, body, revisionOf = null) {
 }
 const original = materialMessage("message-original", 1, postId, oldBody);
 function pageHtml() {
-  const state = JSON.stringify({conversation_id:'fixture-inline-thread',messages:[original], hints:[]});
+  const state = JSON.stringify({conversation_id:'fixture-inline-thread',storage_scope:'fixture-account',messages:[original], hints:[]});
   return `<!doctype html><html lang="ru"><head><meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <link rel="stylesheet" href="/dispatcher.css"></head>
