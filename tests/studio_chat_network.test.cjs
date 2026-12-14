@@ -187,3 +187,17 @@ test('late stream snapshot cannot affect a different conversation',async()=>{
   await read;
   assert.equal(h.state.messages[0].content,'partial');
 });
+
+test('opening history containing queued or active generation never executes a stream',async()=>{
+  const {h,calls}=chatHarness();
+  h.updateMessageInPlace=()=>{};
+  const read=h.selectConversation('A');
+  calls[0].resolve({conversation:{title:'A'},messages:[
+    {id:'queued',role:'assistant',status:'pending',request_id:'r1'},
+    {id:'active',role:'assistant',status:'streaming',request_id:'r2'}
+  ]});
+  await read;
+  assert.equal(calls.length,1);
+  assert.equal(h.state.messages[0].streamInterrupted,true);
+  assert.equal(h.state.messages[1].streamInterrupted,true);
+});
