@@ -54,15 +54,9 @@
     }
     el.chatTitle.textContent = detail.conversation.title;
     renderMessages();
-    // Clear only the old acknowledged text, not a new draft or new attachments.
-    if (!messageId && !state.pendingAttachments.length && !state.quote) {
-      const sent = detail.messages.find(msg => msg.id === receipt.user_message_id);
-      if (sent && el.composerInput.value.trim() === sent.content.trim()) {
-        localStorage.removeItem(draftKey(convId));
-        el.composerInput.value = "";
-        autoResizeTextarea();
-      }
-    }
+    // Reconciliation is invoked for a different payload. Equal text does
+    // not imply equal model, mode, specialist, attachments or quote. Keep
+    // the whole current draft intact; the user can submit it explicitly.
     await finishWrite(scope, record.key);
     showToast("Предыдущий запрос найден в истории. Новый запрос не отправлен.");
   }
@@ -1787,7 +1781,7 @@
     try {
       const payload = {model_id: state.selectedModelId};
       clientKey = await writeKey(writeScope, payload);
-      const resp = await apiFetch(`/conversations/${state.activeConversationId}/messages/${messageId}/retry`, {
+      const resp = await apiFetch(`/conversations/${convId}/messages/${messageId}/retry`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({...payload, client_key: clientKey}),
