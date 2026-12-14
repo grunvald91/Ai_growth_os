@@ -44,8 +44,10 @@
       });
       signal.throwIfAborted();
       if (!response.ok) {
-        const error = new Error('Не удалось загрузить данные');
+        const data = await response.json().catch(() => null);
+        const error = new Error(typeof data?.detail === 'string' ? data.detail : 'Не удалось загрузить данные');
         error.status = response.status;
+        if (typeof data?.code === 'string') error.code = data.code;
         throw error;
       }
       return response.json();
@@ -79,7 +81,8 @@
           const error = new Error(typeof detail === 'string' ? detail : 'Ошибка запроса (' + response.status + ')');
           error.status = response.status;
           error.httpStatus = response.status;
-          if (response.status >= 500) error.outcomeUnknown = true;
+          if (typeof data?.code === 'string') error.code = data.code;
+          if (response.status >= 500 || error.code === 'operation_key_conflict') error.outcomeUnknown = true;
           throw error;
         }
         return data;
@@ -91,6 +94,7 @@
       unknown.name = error.name || 'Error';
       unknown.status = error.status;
       unknown.httpStatus = error.httpStatus;
+      unknown.code = error.code;
       unknown.outcomeUnknown = true;
       throw unknown;
     }
@@ -122,9 +126,16 @@
       const locks = root.navigator?.locks;
       return locks ? locks.request(name(scope), work) : work();
     }
+    function canonical(value) {
+      if (Array.isArray(value)) return value.map(canonical);
+      if (value !== null && typeof value === 'object') {
+        return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
+      }
+      return value;
+    }
     async function fingerprint(key, payload) {
       if (!root.crypto?.subtle) throw unavailable();
-      const bytes = new TextEncoder().encode(key + '\\n' + JSON.stringify(payload));
+      const bytes = new TextEncoder().encode(key + '\\n' + JSON.stringify(canonical(payload)));
       const digest = await root.crypto.subtle.digest('SHA-256', bytes);
       return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
     }
