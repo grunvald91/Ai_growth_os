@@ -367,3 +367,35 @@ test('new topic handler does not use a successful topic creation as a payment re
   assert.ok(handler.indexOf('await canStartNewTopic')<handler.indexOf("post('/new'"));
   assert.doesNotMatch(handler,/journal\.finish\(/);
 });
+
+
+test('paid confirmation recovery reads only and distinguishes saved decision from result',async()=>{
+  const calls=[],applied=[],notices=[];
+  let receipt={confirmation_id:'card-1',conversation_id:'A',decision:'confirmed',
+    result_saved:false,messages:[{id:'card'}]};
+  const h={URLSearchParams,state:{conversation_id:'A'},
+    read:async path=>{calls.push(path);return receipt;},
+    applyResult:data=>applied.push(data),notify:s=>notices.push(s)};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'recoverConfirmation',true),h);
+  assert.equal(await h.recoverConfirmation({confirmation_id:'card-1'},'A'),'confirmed');
+  assert.match(calls[0],/^\/confirmation-receipt\?confirmation_id=card-1$/);
+  assert.equal(applied.length,1);
+  assert.match(notices[0],/результат пока не сохранён/);
+  receipt={...receipt,result_saved:true,messages:[{id:'card'},{id:'exact-reply'}]};
+  await h.recoverConfirmation({confirmation_id:'card-1'},'A');
+  assert.equal(applied[1].messages[1].id,'exact-reply');
+  assert.equal(notices.length,1);
+});
+
+test('confirmation recovery never applies a receipt to another topic or card',async()=>{
+  const h={URLSearchParams,state:{conversation_id:'B'},
+    read:async()=>({confirmation_id:'card-1',conversation_id:'A',decision:'confirmed',
+      result_saved:true,messages:[{id:'old'}]}),
+    applyResult(){throw Error('unexpected render');},notify(){}};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'recoverConfirmation',true),h);
+  await assert.rejects(h.recoverConfirmation({confirmation_id:'card-1'},'A'),/текущей теме/);
+  h.state.conversation_id='A';
+  await assert.rejects(h.recoverConfirmation({confirmation_id:'card-2'},'A'),/текущей теме/);
+});
