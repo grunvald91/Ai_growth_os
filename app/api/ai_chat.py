@@ -57,7 +57,7 @@ from app.api.studio_mobile_nav import STUDIO_MOBILE_GROUPS
 from app.voice.dictionary import SLUG as VOICE_PROJECT_SLUG
 
 ASSETS = Path(__file__).parent / "ai_chat_assets"
-ASSET_VERSION = "14"
+ASSET_VERSION = "15"
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
 
@@ -293,6 +293,7 @@ def ai_chat_css():
 @router.get("/studio/assets/ai-chat.js", include_in_schema=False)
 def ai_chat_js():
     response = Response(
+        (ASSETS.parent / "assets" / "studio-network.js").read_text(encoding="utf-8") + "\n" +
         (ASSETS / "ai-chat.js").read_text(encoding="utf-8"),
         media_type="application/javascript",
     )
