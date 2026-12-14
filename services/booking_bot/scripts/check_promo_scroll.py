@@ -20,19 +20,22 @@ async def run():
     async with TestClient(TestServer(create_webapp())) as client:
         origin = str(client.make_url("/"))
         async with async_playwright() as pw:
-            browser = await pw.chromium.launch(channel="chrome", headless=True)
+            browser = await pw.chromium.launch(channel="chrome", headless=True, args=["--autoplay-policy=no-user-gesture-required"])
             for name, width, height, theme, reduced, js in (
                 ("desktop", 1440, 900, "light", "no-preference", True),
                 ("desktop-dark", 1440, 900, "dark", "no-preference", True),
                 ("mobile", 390, 844, "light", "no-preference", True),
+                ("mobile-dark", 390, 844, "dark", "no-preference", True),
                 ("small", 320, 720, "dark", "no-preference", True),
+                ("short", 390, 360, "light", "no-preference", True),
+                ("mobile-reduced", 390, 844, "dark", "reduce", True),
                 ("reduced", 1440, 900, "light", "reduce", True),
-                ("no-js", 1440, 900, "light", "no-preference", False),
+                ("no-js", 390, 844, "light", "no-preference", False),
             ):
                 context = await browser.new_context(
                     viewport={"width": width, "height": height},
                     color_scheme=theme, reduced_motion=reduced,
-                    java_script_enabled=js,
+                    java_script_enabled=js, is_mobile=width <= 900, has_touch=width <= 900,
                 )
 
                 async def local_only(route):
@@ -56,24 +59,48 @@ async def run():
                 assert await page.locator(".story-voice-board").is_visible(), name
                 await page.screenshot(path=str(output / f"{name}-hero.png"))
                 if js:
-                    animated = width >= 1000 and height >= 780 and reduced == "no-preference"
+                    animated = reduced == "no-preference" and name != "short"
                     act = page.locator("[data-story-voice-act]")
                     if animated:
                         await page.wait_for_function(
                             "document.documentElement.classList.contains('sc-ready')"
                         )
                         assert await act.get_attribute("data-sc-act") == "pin", name
+                        assert await act.get_attribute("data-story-mode") == (
+                            "mobile-pin" if width <= 900 else "desktop-pin"
+                        ), name
+                        assert await page.locator("[data-story-stage]").evaluate(
+                            "el => getComputedStyle(el).position === 'sticky'"
+                        ), name
                         values = []
+                        phases = []
                         for n in (0, 0.25, 0.5, 0.75, 1):
                             await act.evaluate(
                                 "(el,p) => window.scrollTo({top:el.getBoundingClientRect().top + scrollY + (el.offsetHeight-innerHeight)*p,behavior:'instant'})", n
                             )
-                            await page.wait_for_timeout(150)
+                            await page.wait_for_function(
+                                """p => Math.abs(Number(document.querySelector('[data-story-voice-act]').style.getPropertyValue('--sc-p')) - p) < .035""", arg=n
+                            )
+                            await page.wait_for_timeout(120)
                             values.append(float(await act.evaluate(
                                 "el => el.style.getPropertyValue('--sc-p')"
                             )))
+                            phases.append(await act.get_attribute("data-story-phase"))
+                            assert await page.evaluate("""() => {
+                                const board = document.querySelector('.story-voice-board').getBoundingClientRect();
+                                const dock = document.querySelector('.dock');
+                                const bottom = getComputedStyle(dock).display === 'none'
+                                    ? innerHeight : dock.getBoundingClientRect().top;
+                                return board.top >= -2 && board.bottom <= bottom + 2;
+                            }"""), (name, n, "scene clipped or covered by dock")
                             await page.screenshot(path=str(output / f"{name}-voice-{n}.png"))
                         assert values[-1] - values[0] > .8, (name, values)
+                        assert phases[0] == "say" and phases[2] == "parse" and phases[-1] == "book", (name, phases)
+                        if name == "mobile":
+                            await page.set_viewport_size({"width": 390, "height": 360})
+                            await page.wait_for_function("document.querySelector('[data-story-voice-act]').dataset.storyMode === 'flow'")
+                            await page.set_viewport_size({"width": 390, "height": 844})
+                            await page.wait_for_function("document.querySelector('[data-story-voice-act]').dataset.storyMode === 'mobile-pin'")
                         # Native video is not attached to the muted scrub engine.
                         assert await page.evaluate("ScrollCraft.instances[0].clips.length") == 0
                         await page.emulate_media(reduced_motion="reduce")
@@ -83,6 +110,8 @@ async def run():
                         assert await act.get_attribute("data-sc-act") == "flow"
                     else:
                         assert await act.get_attribute("data-sc-act") == "flow", name
+                        if name == "short":
+                            await page.wait_for_function("document.querySelector('[data-story-voice-act]').dataset.storyMode === 'flow'")
                     assert await page.evaluate(
                         "document.documentElement.scrollWidth <= innerWidth + 1"
                     ), name
@@ -94,7 +123,7 @@ async def run():
                     assert await page.locator("[data-connect-modal]").is_visible(), name
                     await page.locator("[data-close-connect-form]").first.click()
                     assert not await page.locator("[data-connect-modal]").is_visible(), name
-                    if name == "desktop":
+                    if name in ("desktop", "mobile"):
                         await video.scroll_into_view_if_needed()
                         await video.evaluate("async v => { await v.play(); }")
                         await page.wait_for_function(
