@@ -220,6 +220,51 @@ def test_operation_receipt_and_topic_binding(env):
     assert db.scalar(select(Task).where(Task.assigned_agent == "content_factory")) is None
 
 
+def test_release_missing_operation_fences_delayed_post_and_is_repeatable(env):
+    db, _, servgo, other, _ = env
+    client = TestClient(app)
+    base = f"/studio/products/{servgo.id}/dispatch"
+    old = client.get(base + "/operation-scope").json()["conversation_id"]
+    params = {"conversation_id": old, "client_key": "missing-key"}
+    assert client.post(f"/studio/products/{other.id}/dispatch/operation-release",
+                       params=params).status_code == 409
+    released = client.post(base + "/operation-release", params=params)
+    assert released.status_code == 200
+    assert released.headers["cache-control"] == "private, no-store"
+    assert released.json() == {"released": True, "conversation_id": old}
+    late = client.post(base + "/messages", json={**chip_body("missing-key"), "conversation_id": old})
+    assert late.status_code == 409 and late.json()["code"] == "conversation_changed"
+    new = client.get(base + "/operation-scope").json()["conversation_id"]
+    assert new != old
+    # A lost release acknowledgement can be checked again without closing the new topic.
+    assert client.post(base + "/operation-release", params=params).json() == released.json()
+    assert client.get(base + "/operation-scope").json()["conversation_id"] == new
+    assert db.scalar(select(DispatcherMessage)) is None
+    assert db.scalar(select(Task)) is None
+
+
+def test_release_refuses_accepted_command_without_linked_reply(env):
+    from uuid import UUID
+    db, _, servgo, _, _ = env
+    client = TestClient(app)
+    base = f"/studio/products/{servgo.id}/dispatch"
+    conversation = client.get(base + "/operation-scope").json()["conversation_id"]
+    db.add(DispatcherMessage(conversation_id=UUID(conversation), product_id=servgo.id,
+                             seq=1, role="user", text="Команда", client_key="in-flight",
+                             params={"_linked_reply": True}))
+    db.commit()
+    params = {"conversation_id": conversation, "client_key": "in-flight"}
+    receipt = client.get(base + "/operation-receipt", params=params).json()
+    assert receipt["accepted"] is True
+    assert [message["role"] for message in receipt["messages"]] == ["user"]
+    released = client.post(base + "/operation-release", params=params)
+    assert released.json() == {"released": False, "reason": "accepted"}
+    assert client.get(base + "/operation-scope").json()["conversation_id"] == conversation
+    assert client.get(base + "/operation-receipt", params=params).json() == receipt
+    assert db.scalar(select(Task)) is None
+
+
+
 def test_inline_edit_endpoint_changes_same_card_without_starting_work(env):
     db, settings, servgo, other, _ = env
     client = TestClient(app)
