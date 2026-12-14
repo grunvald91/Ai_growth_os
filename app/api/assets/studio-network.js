@@ -118,7 +118,8 @@
         const record = JSON.parse(raw);
         if (!record || typeof record.key !== 'string' || record.key.length > 100 ||
             !record.key || !/^[0-9a-f]{64}$/.test(record.fingerprint) ||
-            !Number.isSafeInteger(record.attempts) || record.attempts < 1) throw Error('Invalid record');
+            !Number.isSafeInteger(record.attempts) || record.attempts < 1 ||
+            (record.context != null && (typeof record.context !== 'string' || record.context.length > 200))) throw Error('Invalid record');
         return record;
       } catch (_) { throw unavailable(); }
     }
@@ -139,7 +140,7 @@
       const digest = await root.crypto.subtle.digest('SHA-256', bytes);
       return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
     }
-    async function begin(scope, payload, newKey) {
+    async function begin(scope, payload, newKey, context = null) {
       return locked(scope, async () => {
         let previous = read(scope);
         let key = previous?.key || newKey();
@@ -166,7 +167,7 @@
         }
         try {
           root.localStorage.setItem(name(scope), JSON.stringify({
-            key, fingerprint:hash, attempts: (previous?.attempts || 0) + 1
+            key, fingerprint:hash, context, attempts: (previous?.attempts || 0) + 1
           }));
         } catch (_) { throw unavailable(); }
         return key;
