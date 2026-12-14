@@ -58,6 +58,11 @@ async def run():
                 assert await video.get_attribute("preload") == "none", name
                 assert await page.locator(".story-voice-board").is_visible(), name
                 await page.screenshot(path=str(output / f"{name}-hero.png"))
+                assert await page.locator("#growth").count() == 1
+                assert await page.locator("#studio").count() == 1
+                assert await page.locator("#growth").evaluate(
+                    "el => !!(el.compareDocumentPosition(document.querySelector('#how')) & Node.DOCUMENT_POSITION_FOLLOWING)"
+                ), name
                 if js:
                     animated = reduced == "no-preference" and name != "short"
                     act = page.locator("[data-story-voice-act]")
@@ -74,6 +79,8 @@ async def run():
                         ), name
                         values = []
                         phases = []
+                        stage_positions = []
+                        token_positions = []
                         for n in (0, 0.25, 0.5, 0.75, 1):
                             await act.evaluate(
                                 "(el,p) => window.scrollTo({top:el.getBoundingClientRect().top + scrollY + (el.offsetHeight-innerHeight)*p,behavior:'instant'})", n
@@ -86,6 +93,13 @@ async def run():
                                 "el => el.style.getPropertyValue('--sc-p')"
                             )))
                             phases.append(await act.get_attribute("data-story-phase"))
+                            stage_positions.append(await page.locator("[data-story-stage]").evaluate(
+                                "el => el.getBoundingClientRect().top"
+                            ))
+                            token_positions.append(await page.locator(".story-token").evaluate(
+                                "(el, mobile) => mobile ? el.getBoundingClientRect().top : el.getBoundingClientRect().left",
+                                width <= 900,
+                            ))
                             assert await page.evaluate("""() => {
                                 const board = document.querySelector('.story-voice-board').getBoundingClientRect();
                                 const dock = document.querySelector('.dock');
@@ -95,13 +109,17 @@ async def run():
                             }"""), (name, n, "scene clipped or covered by dock")
                             await page.screenshot(path=str(output / f"{name}-voice-{n}.png"))
                         assert values[-1] - values[0] > .8, (name, values)
+                        assert max(abs(y) for y in stage_positions[1:4]) < 3, (name, stage_positions)
+                        assert token_positions[-1] - token_positions[0] > 30, (name, token_positions)
                         assert phases[0] == "say" and phases[2] == "parse" and phases[-1] == "book", (name, phases)
                         if name == "mobile":
                             field = page.locator('input[name="clients"]')
                             await field.focus()
+                            pinned_height = await act.evaluate("el => el.offsetHeight")
                             await page.set_viewport_size({"width": 390, "height": 360})
                             await page.wait_for_timeout(200)
                             assert await act.get_attribute("data-story-mode") == "mobile-pin"
+                            assert await act.evaluate("el => el.offsetHeight") == pinned_height
                             await field.blur()
                             await page.wait_for_function("document.querySelector('[data-story-voice-act]').dataset.storyMode === 'flow'")
                             await page.set_viewport_size({"width": 390, "height": 844})
