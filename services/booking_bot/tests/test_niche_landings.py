@@ -61,6 +61,8 @@ class NicheLandingsRenderTest(unittest.IsolatedAsyncioTestCase):
             for marker in (
                 'class="promo-premium"', 'class="premium-hero"',
                 'data-story-voice-act', 'class="story-voice-board"',
+                'id="growth"', 'class="growth-orbit"', 'AI-команда',
+                'Ваш бизнес. <em>На новый уровень.</em>',
                 'id="studio"', 'id="management"', 'Иллюстрация интерфейса',
                 '/static/vendor/scrollcraft/scrollcraft.js',
                 '/static/js/promo-scroll-story.js',
@@ -72,6 +74,9 @@ class NicheLandingsRenderTest(unittest.IsolatedAsyncioTestCase):
             ):
                 self.assertIn(marker, html)
             self.assertEqual(html.count('/static/promo/voice-booking.mp4'), 1)
+            self.assertLess(html.index('id="growth"'), html.index('id="studio"'))
+            self.assertLess(html.index('id="studio"'), html.index('id="how"'))
+            self.assertIn('регулярный режим дорабатывается', html)
             css = await client.get('/static/css/promo-premium.css')
             self.assertEqual(css.status, 200)
             self.assertEqual(css.content_type, 'text/css')
