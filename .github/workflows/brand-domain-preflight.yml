@@ -1,0 +1,98 @@
+name: ServGo brand domain preflight (read-only)
+
+on:
+  push:
+    branches: [ops/brand-domain-preflight]
+    paths: ['.github/workflows/brand-domain-preflight.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-nginx
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    env:
+      SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+      HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+      HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+    steps:
+      - name: Check public DNS and HTTPS
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, socket, ssl
+          domain = 'brand.servgo.ru'
+          try:
+              actual = {item[4][0] for item in socket.getaddrinfo(domain, 443, type=socket.SOCK_STREAM)}
+          except socket.gaierror:
+              actual = set()
+          try:
+              expected = {item[4][0] for item in socket.getaddrinfo(os.environ['HOST'], 443, type=socket.SOCK_STREAM)}
+          except socket.gaierror:
+              expected = set()
+          print('DNS resolves:', bool(actual))
+          print('DNS matches direct deployment host:', bool(actual and expected and actual <= expected))
+          print('IPv6 records:', sum(':' in ip for ip in actual))
+          if actual:
+              try:
+                  with socket.create_connection((domain, 443), timeout=5) as conn:
+                      with ssl.create_default_context().wrap_socket(conn, server_hostname=domain):
+                          print('Public TLS valid: True')
+              except (OSError, ssl.SSLError):
+                  print('Public TLS valid: False')
+          PY
+      - name: Read-only server inspection
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "$SSHPASS" ] || { echo "::error::Existing deployment secret unavailable"; exit 1; }
+          sudo apt-get install -y -qq sshpass >/dev/null
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > /tmp/brand-host-keys
+          : > ~/.ssh/brand_known_hosts
+          while read -r line; do
+            printf '%s\n' "$line" > /tmp/brand-one-key
+            ssh-keygen -lf /tmp/brand-one-key 2>/dev/null | grep -q "SHA256:$HOST_FP " && printf '%s\n' "$line" >> ~/.ssh/brand_known_hosts
+          done < /tmp/brand-host-keys
+          [ -s ~/.ssh/brand_known_hosts ] || { echo "::error::Pinned host key mismatch"; exit 1; }
+          chmod 600 ~/.ssh/brand_known_hosts
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/brand_known_hosts" -o ConnectTimeout=20 "root@$HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          if nginx -t >/dev/null 2>&1; then echo 'NGINX config valid: true'; else echo 'NGINX config valid: false'; exit 1; fi
+          cfg="$(nginx -T 2>/dev/null)"
+          if printf '%s\n' "$cfg" | awk '/^[[:space:]]*server_name[[:space:]]/ { for(i=2;i<=NF;i++) { gsub(/;$/, "", $i); if($i=="brand.servgo.ru") found=1 } } END { exit !found }'; then
+            echo 'Exact brand vhost present: true'
+          else
+            echo 'Exact brand vhost present: false'
+          fi
+          if printf '%s\n' "$cfg" | awk '/^[[:space:]]*server_name[[:space:]]/ { for(i=2;i<=NF;i++) { gsub(/;$/, "", $i); if($i=="*.servgo.ru" || $i==".servgo.ru") found=1 } } END { exit !found }'; then
+            echo 'Wildcard ServGo vhost present: true'
+          else
+            echo 'Wildcard ServGo vhost present: false'
+          fi
+          if printf '%s\n' "$cfg" | grep -Eq '^[[:space:]]*include[[:space:]]+/etc/nginx/conf\.d/\*\.conf;'; then
+            echo 'conf.d included: true'
+          else
+            echo 'conf.d included: false'
+          fi
+          cert_found=false
+          for f in /etc/letsencrypt/live/*/fullchain.pem; do
+            [ -r "$f" ] || continue
+            if openssl x509 -in "$f" -noout -checkhost brand.servgo.ru 2>/dev/null | grep -q 'does match certificate' && openssl x509 -in "$f" -noout -checkend 604800 >/dev/null 2>&1 && [ -r "${f%/*}/privkey.pem" ]; then
+              cert_found=true
+              break
+            fi
+          done
+          echo "Matching certificate (valid for at least 7 days): $cert_found"
+          if command -v certbot >/dev/null 2>&1; then echo 'Certbot installed: true'; else echo 'Certbot installed: false'; fi
+          echo 'Preflight complete; no files, services or DNS records modified.'
+          REMOTE
