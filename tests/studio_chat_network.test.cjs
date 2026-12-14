@@ -409,14 +409,21 @@ test('confirmation recovery displays only a verified linked video task',async()=
     task_receipt:{task_id:id,status:'running',href:base+'/whiteboard/'+id}};
   const h={URLSearchParams,api:base+'/dispatch',state:{conversation_id:'A'},
     read:async()=>receipt,applyResult(){},notify:s=>notices.push(s),
-    renderTask:task=>{rendered.push(task);return task;},
-    feed:{appendChild:task=>appended.push(task)},syncConversationLayout(){},toBottom(){}};
+    renderTask:task=>{
+      rendered.push(task);
+      const node={dataset:{},remove(){appended.splice(appended.indexOf(node),1);}};
+      return node;
+    },
+    feed:{appendChild:node=>appended.push(node),querySelectorAll:()=>[...appended]},
+    syncConversationLayout(){},toBottom(){}};
   vm.createContext(h);
   vm.runInContext(extract(dispatch,'recoverConfirmation',true),h);
   await h.recoverConfirmation({confirmation_id:'card-1'},'A');
   assert.equal(rendered[0].task_id,id);
   assert.equal(rendered[0].status,'running');
   assert.equal(appended.length,1);
+  await h.recoverConfirmation({confirmation_id:'card-1'},'A');
+  assert.equal(appended.length,1,'repeated checks replace rather than duplicate the card');
   receipt.task_receipt.href='/studio/products/other/whiteboard/'+id;
   await h.recoverConfirmation({confirmation_id:'card-1'},'A');
   assert.equal(appended.length,1);
