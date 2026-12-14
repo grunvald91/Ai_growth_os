@@ -1834,6 +1834,15 @@
       'Предыдущая команда найдена в другой теме. Новый запрос не отправлен.');
     return true;
   }
+  async function canStartNewTopic(journal, conversationId) {
+    if (!journal.read('send')) return true;
+    // A new conversation is not a receipt for the previous command.
+    // Reconcile by GET only, and leave the result visible for review.
+    if (!(await reconcileMessage(journal, 'send', conversationId))) {
+      notify('Предыдущая команда ещё не подтверждена. Проверьте её результат или повторите исходную команду без изменений.');
+    }
+    return false;
+  }
   function send(body, echo, voiceRequest, onSettled) {
     if (busy) return false;
     if (updatesBlocked) {
@@ -1913,7 +1922,9 @@
         }
       }
       if (!reconciled) notify(error.message);
-      if (voiceRequest) {
+      if (voiceRequest && reconciled) {
+        showNote('Предыдущая команда найдена. Новая не отправлена.', true);
+      } else if (voiceRequest) {
         var retry = el('button', 'dp-voice-undo', 'Отправить ещё раз');
         retry.type = 'button';
         retry.addEventListener('click', function () {
@@ -1924,7 +1935,7 @@
           showLive('Повторно передаю команду…', '', true);
           send(body, echo, true);
         });
-        showNote(reconciled ? 'Предыдущая команда найдена. Новая ещё не отправлена.' : 'Голосовая команда сохранена, отправка не удалась.', true, retry);
+        showNote('Голосовая команда сохранена, отправка не удалась.', true, retry);
       } else if (body.mode === 'text') {
         var restored = createPage && echo ? echo : body.text;
         if (input.value.trim() !== restored) input.value = restored + (input.value.trim() ? '\n' + input.value : '');
@@ -2120,14 +2131,12 @@
     busy = true;
     sendButton.disabled = true;
     newButton.disabled = true;
-    var journal, pending;
     (async function () {
-      // Do not silently abandon a lost acknowledgement by starting a new
-      // topic, including after reload on Create. Starting over never retries it.
+      // Home and Create must retain an unresolved operation across topic
+      // changes. Only a verified receipt can release its journal marker.
       await messageScope();
-      journal = dispatcherJournal();
-      pending = journal.read('send');
-      if (pending && !window.confirm('Предыдущая команда ещё не подтверждена. Она могла быть выполнена. Начать новую тему без повторной отправки?')) return;
+      var journal = dispatcherJournal();
+      if (!(await canStartNewTopic(journal, state.conversation_id))) return;
       var data = await post('/new', {});
       if (!data?.conversation_id) {
         var unknown = new Error('Создание темы не подтверждено. Обновите страницу.');
@@ -2136,7 +2145,6 @@
       }
       feed.textContent = ''; submittedForms = Object.create(null); syncConversationLayout();
       state.conversation_id = data.conversation_id || null;
-      if (pending) await journal.finish('send', pending.key);
       resultCursor = 0; updatesBlocked = false;
       if (createPage) root.dispatchEvent(new CustomEvent('sg:create:new-topic'));
       state.hints = data.hints || []; renderHints();
