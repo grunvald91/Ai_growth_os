@@ -59,7 +59,7 @@
   // Bound only dispatcher messages: other confirmation requests have different budgets.
   // Keep the idempotency key in the caller so a mobile retry cannot duplicate an action.
   function post(path, body, timeoutMs) {
-    if (updatesBlocked && path !== '/new') {
+    if (updatesBlocked && path !== '/new' && !path.startsWith('/operation-release?')) {
       return Promise.reject(new Error('Разговор изменился в другой вкладке. Обновите страницу или начните новую тему.'));
     }
     // Never automatically replay writes. The caller retains the key/receipt
@@ -1835,13 +1835,32 @@
     return true;
   }
   async function canStartNewTopic(journal, conversationId) {
-    if (!journal.read('send')) return true;
-    // A new conversation is not a receipt for the previous command.
-    // Reconcile by GET only, and leave the result visible for review.
-    if (!(await reconcileMessage(journal, 'send', conversationId))) {
-      notify('Предыдущая команда ещё не подтверждена. Проверьте её результат или повторите исходную команду без изменений.');
+    var pending = journal.read('send');
+    if (!pending) return true;
+    // A recovered result stays visible; never start new work automatically.
+    if (await reconcileMessage(journal, 'send', conversationId)) return false;
+    var current = journal.read('send');
+    if (state.conversation_id !== conversationId || !current ||
+        current.key !== pending.key || current.context !== pending.context ||
+        !pending.context) {
+      notify('Состояние команды изменилось. Проверьте его ещё раз.');
+      return false;
     }
-    return false;
+    if (!window.confirm('Проверить и закрыть старую тему, только если сервер не принял предыдущую команду? Принятая команда не будет повторена или отменена.')) return false;
+    // A negative read-only receipt is insufficient. The server must fence
+    // the exact original topic against late bound POSTs before key removal.
+    var params = new URLSearchParams({conversation_id:pending.context, client_key:pending.key});
+    var result = await post('/operation-release?' + params, {}, 55000);
+    if (!result || result.released !== true || result.conversation_id !== pending.context) {
+      notify('Предыдущая команда уже принята или её результат не подтверждён. Проверьте поручения; не запускайте её повторно.');
+      return false;
+    }
+    await journal.finish('send', pending.key);
+    if (state.conversation_id !== conversationId || journal.read('send')) {
+      notify('Состояние темы изменилось. Обновите страницу для проверки.');
+      return false;
+    }
+    return true;
   }
   function send(body, echo, voiceRequest, onSettled) {
     if (busy) return false;
