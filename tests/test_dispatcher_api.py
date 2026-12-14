@@ -203,13 +203,16 @@ def test_operation_receipt_and_topic_binding(env):
                       params=params).status_code == 409
     repeat = client.post(base + "/messages", json=body)
     assert repeat.status_code == 200 and repeat.json()["replayed"] is True
+    changed = client.post(base + "/messages", json={**body, "text": "создай другую публикацию"})
+    assert changed.status_code == 409 and changed.json()["code"] == "operation_key_conflict"
     assert len(client.get(base + "/state").json()["messages"]) == 2
     assert db.scalar(select(Task).where(Task.assigned_agent == "content_factory")) is None
 
     fresh = client.post(base + "/new")
     assert fresh.status_code == 200
     assert fresh.json()["conversation_id"] != conversation_id
-    assert client.post(base + "/messages", json=body).status_code == 409
+    stale = client.post(base + "/messages", json=body)
+    assert stale.status_code == 409 and stale.json()["code"] == "conversation_changed"
     assert client.get(base + "/operation-receipt", params=params).status_code == 409
     assert client.get(base + "/state").json()["messages"] == []
     assert db.scalar(select(Task).where(Task.assigned_agent == "content_factory")) is None
