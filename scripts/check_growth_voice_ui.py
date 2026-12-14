@@ -166,7 +166,7 @@ def run_fixture(db_path):
                     route.fulfill(status=503 if len(dispatch_calls)==1 else 200,
                         content_type='application/json',
                         body=json.dumps({'detail':'Временная ошибка' } if len(dispatch_calls)==1
-                                        else {'messages':[],'hints':[]}))
+                                        else {'messages':[{'id':'voice-reply-'+str(len(dispatch_calls)), 'seq':len(dispatch_calls)+1, 'role':'assistant', 'text':'Команда принята', 'blocks':[{'type':'text','text':'Команда принята'}]}],'hints':[]}))
                 page.route('**/studio/voice/dictate',mock_voice)
                 page.route('**/studio/products/*/dispatch/messages',mock_dispatch)
                 page.set_viewport_size({'width':390,'height':844})
@@ -583,7 +583,7 @@ def run_fixture(db_path):
                     'placeholder_integrated':True})
                 page.route('**/studio/products/*/dispatch/new',
                            lambda route:route.fulfill(status=200,content_type='application/json',
-                               body=json.dumps({'hints':[]})))
+                               body=json.dumps({'hints':[], 'conversation_id':'new-topic-fixture'})))
                 page.locator('#dp-new').click()
                 page.wait_for_function("() => document.body.classList.contains('home-empty') && !document.querySelector('.dp-home').classList.contains('has-feed')")
                 assert page.locator('#dp-new').is_hidden()

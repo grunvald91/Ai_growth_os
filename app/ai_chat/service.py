@@ -12,7 +12,7 @@ from pathlib import Path
 import time
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -552,6 +552,7 @@ def create_message_turn(
                 select(AiChatRequest).where(
                     AiChatRequest.conversation_id == conv.id,
                     AiChatRequest.user_message_id == existing_user.id,
+                    AiChatRequest.idempotency_key == body.client_key,
                 )
             )
             existing_assistant = (
@@ -563,6 +564,13 @@ def create_message_turn(
                 db.scalars(select(AiChatAttachment).where(AiChatAttachment.message_id == existing_user.id))
             )
             if existing_assistant is not None and existing_req is not None:
+                # A key acknowledges the original operation, not a modified draft.
+                if (existing_user.content != (body.content or "").strip()
+                        or existing_user.mode != body.mode or existing_user.model_id != body.model_id
+                        or existing_user.quote_message_id != body.quote_message_id
+                        or existing_user.quote_text != ((body.quote_text or "").strip() or None)
+                        or {att.id for att in atts} != set(body.attachment_ids)):
+                    raise ChatConflictError("Ключ запроса уже использован для другого сообщения.")
                 return (
                     conv,
                     serialize_message(existing_user, attachments=atts),
@@ -609,9 +617,10 @@ def create_message_turn(
         model_id=body.model_id,
         status="pending",
     )
+    user_msg.id = uuid4()
+    assistant_msg.id = uuid4()
     db.add(user_msg)
     db.add(assistant_msg)
-    db.flush()
 
     for att in attachments:
         att.conversation_id = conv.id
@@ -642,7 +651,12 @@ def create_message_turn(
     except IntegrityError:
         db.rollback()
         if body.client_key:
-            return create_message_turn(db, settings, principal, conversation_id, body)
+            existing = db.scalar(select(AiChatMessage).where(
+                AiChatMessage.conversation_id == conversation_id,
+                AiChatMessage.client_key == body.client_key,
+            ))
+            if existing is not None:
+                return create_message_turn(db, settings, principal, conversation_id, body)
         raise
     db.refresh(conv)
     db.refresh(user_msg)
@@ -665,12 +679,31 @@ def retry_assistant_turn(
     message_id: UUID,
     *,
     model_id: str | None = None,
+    client_key: str | None = None,
 ) -> tuple[AiChatConversation, MessageOut, AiChatRequest]:
     """Explicit conscious retry requested by the user for an assistant response."""
     conv = get_owned_conversation(db, principal, conversation_id)
     target = db.get(AiChatMessage, message_id)
     if target is None or target.conversation_id != conv.id or target.role != "assistant":
         raise ChatNotFoundError("Сообщение для повтора не найдено.")
+
+    # Retry keys are scoped to this conversation and the exact source reply.
+    # The existing unique request constraint prevents duplicate queued work.
+    retry_key = f"retry:{message_id}:{client_key}" if client_key else f"retry:{uuid4()}"
+    if len(retry_key) > 120:
+        import hashlib
+        retry_key = "retry:" + hashlib.sha256(retry_key.encode()).hexdigest()
+    if client_key:
+        previous = db.scalar(select(AiChatRequest).where(
+            AiChatRequest.conversation_id == conv.id,
+            AiChatRequest.idempotency_key == retry_key,
+        ))
+        if previous is not None:
+            if model_id and previous.model_id != model_id:
+                raise ChatConflictError("Ключ повтора уже использован для другой модели.")
+            previous_msg = db.get(AiChatMessage, previous.assistant_message_id)
+            if previous_msg is not None:
+                return conv, serialize_message(previous_msg, request_id=previous.id), previous
 
     active_req = db.scalar(
         select(AiChatRequest).where(
@@ -727,8 +760,10 @@ def retry_assistant_turn(
         model_id=chosen_model,
         status="pending",
     )
+    # Assign the UUID before flushing so both inserts participate in the
+    # same protected transaction and concurrent unique-key conflicts recover.
+    assistant_msg.id = uuid4()
     db.add(assistant_msg)
-    db.flush()
 
     req = AiChatRequest(
         owner_account=principal.owner_account,
@@ -740,12 +775,24 @@ def retry_assistant_turn(
         model_id=chosen_model,
         provider="claudehub",
         status="queued",
-        idempotency_key=f"retry:{uuid4()}",
+        idempotency_key=retry_key,
     )
     db.add(req)
     conv.selected_model = chosen_model
     conv.last_message_at = _utcnow()
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if client_key:
+            existing = db.scalar(select(AiChatRequest).where(
+                AiChatRequest.conversation_id == conversation_id,
+                AiChatRequest.idempotency_key == retry_key,
+            ))
+            if existing is not None:
+                return retry_assistant_turn(db, settings, principal, conversation_id, message_id,
+                                            model_id=model_id, client_key=client_key)
+        raise
     db.refresh(conv)
     db.refresh(assistant_msg)
     db.refresh(req)
@@ -941,9 +988,21 @@ async def stream_request_events(
             yield _sse("error", {"status": "error", "error": msg, "outcome_unknown": False})
             return
 
-        # Claim queued request for execution.
-        req.status = "streaming"
-        req.started_at = _utcnow()
+        # Atomically claim the queued request. A second connection cannot
+        # start another provider call even if it read the same queued row.
+        claimed = db.execute(update(AiChatRequest).where(
+            AiChatRequest.id == request_id, AiChatRequest.status == "queued",
+        ).values(status="streaming", started_at=_utcnow())
+          .execution_options(synchronize_session=False))
+        if claimed.rowcount != 1:
+            db.rollback()
+            current = db.get(AiChatRequest, request_id)
+            message = db.get(AiChatMessage, current.assistant_message_id) if current else None
+            if message is not None:
+                yield _sse("done", {"status": message.status,
+                    "message": serialize_message(message, request_id=request_id).model_dump(mode="json")})
+            return
+        db.refresh(req)
         assistant_msg.status = "streaming"
 
         image_size = None
@@ -992,9 +1051,8 @@ async def stream_request_events(
     cancel_event = asyncio.Event()
     _ACTIVE_CANCELS[request_id] = cancel_event
 
-    yield _sse("status", {"status": "streaming", "request_id": str(request_id)})
-
     try:
+        yield _sse("status", {"status": "streaming", "request_id": str(request_id)})
         if mode == "image":
             result = await client.generate_image(
                 model=model_id,
@@ -1134,13 +1192,28 @@ async def stream_request_events(
                         "message": serialize_message(msg, request_id=req.id).model_dump(mode="json"),
                     },
                 )
+    except (asyncio.CancelledError, GeneratorExit):
+        # The provider may already have accepted the call. Never mark it
+        # queued or automatically invoke it again after a lost connection.
+        with session_factory() as db:
+            req = db.get(AiChatRequest, request_id)
+            msg = db.get(AiChatMessage, assistant_msg_id)
+            if req and msg and req.status == "streaming":
+                req.status = "outcome_unknown"
+                req.error_code = "stream_disconnected"
+                req.error_detail = "stream_disconnected"
+                req.finished_at = _utcnow()
+                msg.status = "outcome_unknown"
+                msg.error_message = "Соединение прервано. Результат генерации не подтверждён."
+                db.commit()
+        raise
     except AiChatOutcomeUnknownError as exc:
         _logger.warning("ai_chat_outcome_unknown request_id=%s", request_id)
         with session_factory() as db:
             req = db.get(AiChatRequest, request_id)
             msg = db.get(AiChatMessage, assistant_msg_id)
             if req and msg:
-                msg.status = "error"
+                msg.status = "outcome_unknown"
                 msg.error_message = str(exc)
                 req.status = "outcome_unknown"
                 req.error_code = "outcome_unknown"

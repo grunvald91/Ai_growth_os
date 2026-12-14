@@ -233,7 +233,7 @@ def test_chat_page_renders_without_growth_design_wrapper_and_serves_assets(chat_
         assert "Вернуть как сказано" in js.text
         assert "const VOICE_HOLD_START_MS = 120;" in js.text
         assert 'performance.measure("servgo:voice-startup"' in js.text
-        assert 'ai-chat.js?v=15' in page.text
+        assert 'ai-chat.js?v=16' in page.text
 
 
 def test_chat_requires_auth_and_csrf_when_configured(chat_env):
@@ -476,13 +476,31 @@ def test_capability_validation_no_auto_retry_and_manual_retry(chat_env):
 
         # Manual retry runs once after explicit user click
         fake_client.raise_on_chat = None
-        retry_res = client.post(
-            f"/studio/api/ai-chat/conversations/{conv_id}/messages/{r['assistant_message']['id']}/retry",
-            json={"model_id": "gemini-3.1-flash"},
-        )
+        retry_url = f"/studio/api/ai-chat/conversations/{conv_id}/messages/{r['assistant_message']['id']}/retry"
+        retry_body = {"model_id": "gemini-3.1-flash", "client_key": "same-manual-retry"}
+        retry_res = client.post(retry_url, json=retry_body)
         assert retry_res.status_code == 201
-        retry_sse = client.get(f"/studio/api/ai-chat/requests/{retry_res.json()['request']['id']}/events")
+        repeated = client.post(retry_url, json=retry_body)
+        assert repeated.status_code == 201
+        assert repeated.json()["request"]["id"] == retry_res.json()["request"]["id"]
+        assert repeated.json()["assistant_message"]["id"] == retry_res.json()["assistant_message"]["id"]
+        events_url = f"/studio/api/ai-chat/requests/{retry_res.json()['request']['id']}/events"
+        retry_sse = client.get(events_url)
         assert _parse_sse(retry_sse.text)[-1][0] == "done"
+        assert _parse_sse(client.get(events_url).text)[-1][0] == "done"
+        assert len(fake_client.chat_calls) == 2
+
+        # Reload preserves uncertainty; replay of the original key must not
+        # accidentally acknowledge the later manual regeneration.
+        original = {"content": "Проверь таймаут", "mode": "text",
+                    "model_id": "gemini-3.1-flash", "client_key": "timeout-1"}
+        replay = client.post(f"/studio/api/ai-chat/conversations/{conv_id}/messages", json=original)
+        assert replay.status_code == 201
+        assert replay.json()["request"]["id"] == r["request"]["id"]
+        assert replay.json()["assistant_message"]["status"] == "outcome_unknown"
+        conflict = client.post(f"/studio/api/ai-chat/conversations/{conv_id}/messages",
+                               json={**original, "content": "Изменённый запрос"})
+        assert conflict.status_code == 409
         assert len(fake_client.chat_calls) == 2
 
 
@@ -1051,7 +1069,7 @@ def test_standalone_ai_chat_uses_shared_floating_header_design(chat_env):
     with TestClient(app) as client:
         page=client.get("/studio/chat")
         assert page.status_code == 200
-        assert "ai-chat.css?v=15" in page.text
+        assert "ai-chat.css?v=16" in page.text
         css=client.get("/studio/assets/ai-chat.css")
         assert css.status_code == 200
         source=css.text.split("/* ServGo Studio — unified floating controls for standalone AI Chat.", 1)[1]
@@ -1119,3 +1137,44 @@ def test_standalone_chat_mobile_navigation_is_company_scoped(chat_env):
         assert 'id="ai-nav-more"' in nav
         assert "__MOBILE_NAV__" not in page.text
         assert "Приложение ServGo" not in nav
+
+
+@pytest.mark.asyncio
+async def test_stream_disconnect_persists_unknown_outcome_without_restarting(chat_env):
+    from sqlalchemy.orm import sessionmaker
+    from app.ai_chat.schemas import ConversationCreateIn, MessageCreateIn
+    from app.ai_chat.service import ChatPrincipal, create_conversation, create_message_turn, stream_request_events
+
+    db, settings, company, _, fake = chat_env
+    principal = ChatPrincipal(owner_account="local-owner", allowed_product_ids=None)
+    conv = create_conversation(db, principal, ConversationCreateIn(product_id=company.id))
+    _, _, assistant, req, _ = create_message_turn(
+        db, settings, principal, conv.id,
+        MessageCreateIn(content="Проверь сохранение", model_id="gemini-3.1-flash", mode="text", client_key="disconnect-test"),
+    )
+    request_id, message_id = req.id, assistant.id
+    factory = sessionmaker(bind=db.get_bind(), expire_on_commit=False, autoflush=False)
+    db.rollback()
+    stream = stream_request_events(session_factory=factory, settings=settings,
+                                   principal=principal, request_id=request_id, client=fake)
+    try:
+        # Start the provider, then lose the connection after receiving one delta.
+        while True:
+            event = await anext(stream)
+            if event.startswith("event: delta"):
+                break
+        assert len(fake.chat_calls) == 1
+        # A concurrent reader receives the existing snapshot, not another call.
+        concurrent = [part async for part in stream_request_events(
+            session_factory=factory, settings=settings, principal=principal, request_id=request_id, client=fake)]
+        assert any(part.startswith("event: done") for part in concurrent)
+        assert len(fake.chat_calls) == 1
+    finally:
+        await stream.aclose()
+    db.expire_all()
+    assert db.get(AiChatRequest, request_id).status == "outcome_unknown"
+    assert db.get(AiChatMessage, message_id).status == "outcome_unknown"
+    replay = [part async for part in stream_request_events(
+        session_factory=factory, settings=settings, principal=principal, request_id=request_id, client=fake)]
+    assert any(part.startswith("event: done") for part in replay)
+    assert len(fake.chat_calls) == 1

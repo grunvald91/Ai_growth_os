@@ -8,6 +8,7 @@ import {expect} from "playwright/test";
 const assets={};
 for(const file of ["dispatcher.js","dispatcher.css","resource-widgets.js","resource-widgets.css","ui-sdk-pilot.bundle.js"])
   assets[file]=await readFile(resolve("../app/api/dispatcher_assets",file));
+assets["dispatcher.js"]=Buffer.concat([await readFile(resolve("../app/api/assets/studio-network.js")),Buffer.from("\n"),assets["dispatcher.js"]]);
 const form={id:"contact",seq:1,role:"assistant",text:"Новый клиент",blocks:[{type:"new_booking_contact"}]};
 const card=(revision,state="pending")=>({id:"booking",seq:2,role:"assistant",text:"Запись",
   blocks:[{type:"confirm",confirmation_id:"booking-test",title:"Создать запись клиента?",

@@ -62,34 +62,13 @@
     if (updatesBlocked && path !== '/new') {
       return Promise.reject(new Error('Разговор изменился в другой вкладке. Обновите страницу или начните новую тему.'));
     }
-    var controller = timeoutMs && window.AbortController ? new AbortController() : null;
-    var timer = controller ? setTimeout(function () { controller.abort(); }, timeoutMs) : null;
-    var request = fetch(api + path, {
-      method: 'POST', credentials: 'same-origin',
+    // Never automatically replay writes. The caller retains the key/receipt
+    // and decides whether a retry is safe for its operation.
+    return window.ServGoNetwork.writeJson(api + path, {
+      method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
       body: JSON.stringify(body || {}),
-      signal: controller ? controller.signal : undefined
-    }).then(function (response) {
-      return response.json().catch(function () { return {}; }).then(function (data) {
-        if (!response.ok) {
-          var error = new Error((data && data.detail) || 'Не получилось. Попробуйте ещё раз.');
-          error.httpStatus = response.status;
-          throw error;
-        }
-        return data;
-      });
-    }).catch(function (error) {
-      if (error && error.name === 'AbortError') {
-        throw new Error('Диспетчер отвечает слишком долго. Попробуйте ещё раз — команда не будет выполнена повторно.');
-      }
-      throw error;
-    });
-    return request.then(function (value) {
-      if (timer) clearTimeout(timer);
-      return value;
-    }, function (error) {
-      if (timer) clearTimeout(timer);
-      throw error;
+      timeoutMs: timeoutMs || 120000
     });
   }
 
@@ -1817,6 +1796,7 @@
   // ---- sending ----------------------------------------------------------------------------
 
   var pendingVideoRetry = null;
+  var pendingMessageKeys = new Map();
   function send(body, echo, voiceRequest, onSettled) {
     if (busy) return false;
     if (updatesBlocked) {
@@ -1830,9 +1810,11 @@
     }
     // Preserve the same idempotency key when retrying an ambiguous network failure.
     var videoSignature = body.creation?.direct_video_launch ? JSON.stringify(body.creation) : null;
-    var key = body.client_key || (videoSignature && pendingVideoRetry?.signature === videoSignature
-      ? pendingVideoRetry.key : newKey());
+    var signature = JSON.stringify(Object.assign({}, body, {client_key:undefined}));
+    var key = pendingMessageKeys.get(signature) || body.client_key ||
+      (videoSignature && pendingVideoRetry?.signature === videoSignature ? pendingVideoRetry.key : newKey());
     body.client_key = key;
+    pendingMessageKeys.set(signature, key);
     if (videoSignature) pendingVideoRetry = {signature:videoSignature,key:key};
     var echoNode = null;
     // Detach rather than destroy the current form. A failed request must
@@ -1853,10 +1835,16 @@
     setBusy(true);
     post('/messages', body, 55000).then(function (data) {
       if (echoNode) echoNode.remove();
-      if ((previousCreateNodes || body.form_submission) && !(data.messages || []).some(function (message) { return message.role === 'assistant'; })) {
-        throw new Error('Ответ ещё не получен. Повторите запрос с теми же параметрами.');
+      if (!(data?.messages || []).some(function (message) { return message.role === 'assistant'; })) {
+        var unknown = new Error('Ответ ещё не получен. Повторите запрос с теми же параметрами.');
+        unknown.outcomeUnknown = true;
+        throw unknown;
       }
-      applyResult(data);
+      // Keep the key if rendering the acknowledgement fails; retrying the
+      // identical operation is safer than generating a fresh key.
+      try { applyResult(data); }
+      catch (error) { error.outcomeUnknown = true; throw error; }
+      pendingMessageKeys.delete(signature);
       if (videoSignature) {
         pendingVideoRetry = null;
         if ((data.messages || []).some(function (message) { return message.role === 'assistant' && message.video_launch_accepted === true; })) {
@@ -1871,6 +1859,7 @@
       if (onSettled) onSettled(true);
       if (voiceRequest) showNote('');
     }).catch(function (error) {
+      if (!error.outcomeUnknown) pendingMessageKeys.delete(signature);
       if (echoNode) echoNode.remove();
       restoreCreateDraft();
       if (onSettled) onSettled(false);
@@ -2081,7 +2070,12 @@
     sendButton.disabled = true;
     newButton.disabled = true;
     post('/new', {}).then(function (data) {
-      feed.textContent = ''; submittedForms = Object.create(null); pendingVideoRetry = null; syncConversationLayout();
+      if (!data?.conversation_id) {
+        var unknown = new Error('Создание темы не подтверждено. Обновите страницу.');
+        unknown.outcomeUnknown = true;
+        throw unknown;
+      }
+      feed.textContent = ''; submittedForms = Object.create(null); pendingVideoRetry = null; pendingMessageKeys.clear(); syncConversationLayout();
       state.conversation_id = data.conversation_id || null;
       resultCursor = 0; updatesBlocked = false;
       if (createPage) root.dispatchEvent(new CustomEvent('sg:create:new-topic'));
@@ -2093,7 +2087,12 @@
       }
       if (voiceHoldEnabled) input.blur();
       else input.focus();
-    }).catch(function (error) { notify(error.message); }).finally(function () {
+    }).catch(function (error) {
+      if (error.outcomeUnknown) {
+        updatesBlocked = true;
+        notify('Создание темы не подтверждено. Обновите страницу, чтобы восстановить актуальный разговор.');
+      } else notify(error.message);
+    }).finally(function () {
       busy = false;
       sendButton.disabled = false;
       newButton.disabled = false;
@@ -2272,17 +2271,13 @@
     if (voiceProject) form.append('project', voiceProject);
     var controller = new AbortController();
     previewAbort = controller;
-    fetch(previewUrl, { method: 'POST', credentials: 'same-origin', headers: { 'Accept': 'application/json' },
-                        body: form, signal: controller.signal })
-      .then(function (response) {
-        if (response.status === 503) previewOff = true;
-        return response.ok ? response.json() : null;
-      })
+    window.ServGoNetwork.writeJson(previewUrl, { method: 'POST', headers: { 'Accept': 'application/json' },
+                        body: form, signal: controller.signal, timeoutMs: 15000 })
       .then(function (data) {
         if (id !== recordingId || !recorder) return;
         if (data && data.text) { lastLive = data.text; showLive('Слушаю…', data.text, false); }
       })
-      .catch(function () {})
+      .catch(function (error) { if (error.status === 503) previewOff = true; })
       .then(function () {
         if (previewAbort === controller) previewAbort = null;
         if (id === recordingId && recorder && recorder.state !== 'inactive') schedulePreview(1500, id);
@@ -2392,13 +2387,8 @@
     form.append('duration_ms', String(millis));
     form.append('context', JSON.stringify(recentLines()));
     if (voiceProject) form.append('project', voiceProject);
-    fetch(voiceUrl, { method: 'POST', credentials: 'same-origin', headers: { 'Accept': 'application/json' }, body: form })
-      .then(function (response) {
-        return response.json().catch(function () { return {}; }).then(function (data) {
-          if (!response.ok) throw new Error((data && data.detail) || 'Не получилось распознать. Попробуйте ещё раз.');
-          return data;
-        });
-      })
+    window.ServGoNetwork.writeJson(voiceUrl, { method: 'POST', headers: { 'Accept': 'application/json' },
+      body: form, timeoutMs: 120000 })
       .then(function (data) {
         hideLive();
         if (voiceHoldEnabled) {

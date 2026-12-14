@@ -23,6 +23,24 @@
   ]);
   const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
 
+  // Only keep unacknowledged operation keys in memory; no extra private draft storage.
+  const pendingWrites = new Map();
+  function writeKey(scope, payload) {
+    const signature = JSON.stringify(payload);
+    const previous = pendingWrites.get(scope);
+    if (previous && previous.signature === signature) return previous.key;
+    if (previous) {
+      const error = new Error("Предыдущий запрос не подтверждён. Повторите его с прежними параметрами или проверьте историю.");
+      error.outcomeUnknown = true;
+      throw error;
+    }
+    const key = genClientKey();
+    pendingWrites.set(scope, {signature, key});
+    return key;
+  }
+  function finishWrite(scope, error) {
+    if (!error || !error.outcomeUnknown) pendingWrites.delete(scope);
+  }
   const state = {
     catalog: {
       models: [],
@@ -182,27 +200,9 @@
         ...options, timeoutMs: path === "/models" ? 30000 : 15000,
       });
     }
-    const resp = await fetch(`${API_BASE}${path}`, {
-      credentials: "same-origin",
-      ...options,
+    return window.ServGoNetwork.writeJson(API_BASE + path, {
+      ...options, timeoutMs: path === "/files" ? 120000 : 60000,
     });
-    if (resp.status === 204) return null;
-    const text = await resp.text();
-    let data = null;
-    if (text) {
-      try {
-        data = JSON.parse(text);
-      } catch {
-        data = { detail: text };
-      }
-    }
-    if (!resp.ok) {
-      const msg = (data && (data.detail || data.message)) || `Ошибка запроса (${resp.status})`;
-      const err = new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
-      err.status = resp.status;
-      throw err;
-    }
-    return data;
   }
 
   async function copyText(text) {
@@ -1055,8 +1055,8 @@
       case "streaming": return "Генерация";
       case "completed":
       case "done": return "Готово";
-      case "error":
-      case "outcome_unknown": return "Ошибка";
+      case "error": return "Ошибка";
+      case "outcome_unknown": return "Результат не подтверждён";
       case "stopped": return "Остановлено";
       default: return status;
     }
@@ -1232,8 +1232,35 @@
         card.appendChild(errBox);
       }
 
+      if (msg.streamInterrupted && msg.status === "pending" && msg.request_id) {
+        const resume = document.createElement("button");
+        resume.type = "button";
+        resume.className = "ai-icon-action-btn";
+        resume.textContent = "Получить ответ";
+        resume.addEventListener("click", async () => {
+          if (state.isSending || state.conversationLoading || state.activeConversationId !== msg.conversation_id) return;
+          // Execute the existing queued request only after an explicit click.
+          msg.streamInterrupted = false;
+          msg.error_message = null;
+          updateMessageInPlace(msg.id);
+          await consumeRequestStream(msg.request_id, msg.id);
+        });
+        card.appendChild(resume);
+      }
+      if (msg.streamInterrupted && msg.request_id) {
+        const check = document.createElement("button");
+        check.type = "button";
+        check.className = "ai-icon-action-btn";
+        check.textContent = "Проверить состояние";
+        check.addEventListener("click", async () => {
+          check.disabled = true;
+          try { await refreshStreamSnapshot(msg.id, msg.request_id, msg.conversation_id); }
+          finally { check.disabled = false; }
+        });
+        card.appendChild(check);
+      }
       // Action bar on completed/error/stopped assistant messages
-      if (msg.status !== "pending" && msg.status !== "streaming") {
+      if (!["pending","streaming"].includes(msg.status)) {
         const actBar = document.createElement("div");
         actBar.className = "ai-msg-actions";
 
@@ -1250,14 +1277,17 @@
           actBar.appendChild(copyBtn);
         }
 
-        const retryLabel = msg.mode === "image" ? "Перегенерировать" : "Повторить";
+        const retryLabel = msg.status === "outcome_unknown" ? "Запустить новую генерацию" : (msg.mode === "image" ? "Перегенерировать" : "Повторить");
         const retryBtn = document.createElement("button");
         retryBtn.type = "button";
         retryBtn.className = "ai-icon-action-btn";
         retryBtn.title = retryLabel;
         retryBtn.setAttribute("aria-label", retryLabel);
         retryBtn.appendChild(createIcon("refresh", 15));
-        retryBtn.addEventListener("click", () => retryAssistantMessage(msg.id));
+        retryBtn.addEventListener("click", () => {
+          if (msg.status === "outcome_unknown" && !window.confirm("Предыдущий результат не подтверждён. Новый запрос может потребовать дополнительной оплаты. Запустить новую генерацию?")) return;
+          retryAssistantMessage(msg.id);
+        });
         actBar.appendChild(retryBtn);
 
         if (msg.mode !== "image") {
@@ -1480,54 +1510,86 @@
     validateComposerCapabilities();
   }
 
-  async function consumeRequestStream(requestId, assistantMessageId) {
-    if (state.activeStreamController) {
-      state.activeStreamController.abort();
-    }
-    const controller = new AbortController();
-    state.activeStreamController = controller;
-    setSendingUI(true, requestId);
-
+  // Reconciliation reads only saved messages. It never reconnects to /events,
+  // because opening that endpoint can execute a queued paid request.
+  async function refreshStreamSnapshot(assistantMessageId, requestId, convId, signal) {
+    const epoch = state.composerEpoch;
+    const current = () => state.activeConversationId === convId && state.composerEpoch === epoch && !signal?.aborted;
     try {
-      const resp = await fetch(`${API_BASE}/requests/${requestId}/events`, {
-        credentials: "same-origin",
-        headers: { Accept: "text/event-stream" },
-        signal: controller.signal,
-      });
-      if (!resp.ok || !resp.body) {
-        throw new Error(`Ошибка подключения к потоку (${resp.status})`);
-      }
+      const detail = await apiFetch(`/conversations/${convId}`, {signal});
+      if (!current()) return;
+      const snapshot = detail.messages.find(msg => msg.id === assistantMessageId && msg.request_id === requestId);
+      const msg = state.messages.find(msg => msg.id === assistantMessageId);
+      if (!snapshot || !msg) return;
+      const uncertain = ["pending", "streaming"].includes(snapshot.status);
+      Object.assign(msg, snapshot);
+      msg.streamInterrupted = uncertain;
+      if (uncertain) msg.error_message = "Связь прервана. Состояние генерации ещё не подтверждено.";
+      updateMessageInPlace(assistantMessageId);
+    } catch (error) {
+      if (!current()) return;
+      const msg = state.messages.find(msg => msg.id === assistantMessageId);
+      if (!msg || !["pending", "streaming"].includes(msg.status)) return;
+      msg.streamInterrupted = true;
+      msg.error_message = "Не удалось проверить результат. Проверьте подключение и состояние запроса.";
+      updateMessageInPlace(assistantMessageId);
+    }
+  }
 
+  async function consumeRequestStream(requestId, assistantMessageId) {
+    if (state.activeStreamController) state.activeStreamController.abort();
+    const controller = new AbortController();
+    const wire = new AbortController();
+    const abortWire = () => wire.abort(controller.signal.reason);
+    controller.signal.addEventListener("abort", abortWire, {once:true});
+    state.activeStreamController = controller;
+    const convId = state.activeConversationId;
+    setSendingUI(true, requestId);
+    const current = () => state.activeStreamController === controller && !controller.signal.aborted;
+    const transport = window.ServGoNetwork;
+    try {
+      // Only bound the initial headers and idle time between chunks, not
+      // the entire duration of an active long-running generation.
+      const resp = await transport.withDeadline(() => fetch(`${API_BASE}/requests/${requestId}/events`, {
+        credentials: "same-origin", cache: "no-store",
+        headers: { Accept: "text/event-stream" },
+        signal: wire.signal,
+      }), {signal:controller.signal, timeoutMs:30000});
+      if (!resp.ok || !resp.body) throw new Error(`Ошибка подключения к потоку (${resp.status})`);
       const reader = resp.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (state.activeStreamController !== controller || controller.signal.aborted || done) break;
-        buffer += decoder.decode(value, { stream: true });
+      while (current()) {
+        const {value, done} = await transport.withDeadline(() => reader.read(), {signal:controller.signal, timeoutMs:120000});
+        if (!current() || done) break;
+        buffer += decoder.decode(value, {stream:true});
         let sepIdx;
-        while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
+        while (current() && (sepIdx = buffer.indexOf("\n\n")) !== -1) {
           const rawBlock = buffer.slice(0, sepIdx);
           buffer = buffer.slice(sepIdx + 2);
           handleSseBlock(rawBlock, assistantMessageId);
         }
       }
     } catch (err) {
-      if (state.activeStreamController === controller && !controller.signal.aborted && err.name !== "AbortError") {
-        const msg = state.messages.find((m) => m.id === assistantMessageId);
-        if (msg && (msg.status === "pending" || msg.status === "streaming")) {
-          msg.status = "error";
-          msg.error_message = err.message || "Соединение прервано";
+      // A transport failure is not a confirmed provider failure.
+      if (current()) wire.abort();
+    } finally {
+      wire.abort();
+      controller.signal.removeEventListener("abort", abortWire);
+      if (current()) {
+        const msg = state.messages.find(m => m.id === assistantMessageId);
+        if (msg && ["pending", "streaming"].includes(msg.status)) {
+          msg.streamInterrupted = true;
+          msg.error_message = "Соединение прервано. Проверяю сохранённый результат.";
           updateMessageInPlace(assistantMessageId);
+          await refreshStreamSnapshot(assistantMessageId, requestId, convId, controller.signal);
+        }
+        if (current()) {
+          state.activeStreamController = null;
+          setSendingUI(false, null);
+          void loadConversations();
         }
       }
-    } finally {
-      if (state.activeStreamController === controller) {
-        state.activeStreamController = null;
-        setSendingUI(false, null);
-      }
-      loadConversations().catch(() => {});
     }
   }
 
@@ -1579,13 +1641,12 @@
         }
       }
       updateMessageInPlace(assistantMessageId);
-      setSendingUI(false, null);
+      // The stream owner releases the sending lock after processing the final chunk.
       renderContextChips();
     } else if (eventName === "error") {
-      msg.status = payload.status || "error";
+      msg.status = payload.outcome_unknown ? "outcome_unknown" : (payload.status || "error");
       msg.error_message = payload.error || payload.message || "Не удалось получить ответ";
       updateMessageInPlace(assistantMessageId);
-      setSendingUI(false, null);
     }
   }
 
@@ -1629,23 +1690,32 @@
     if (!validateComposerCapabilities()) return;
 
     const currentDraftConv = state.activeConversationId;
+    let writeScope = null;
     setSendingUI(true, null);
 
     try {
       const convId = await ensureConversation();
+      const payload = {
+        content,
+        mode: state.mode,
+        model_id: state.selectedModelId,
+        attachment_ids: state.pendingAttachments.map((a) => a.id),
+        quote_message_id: state.quote ? state.quote.messageId : null,
+        quote_text: state.quote ? state.quote.text : null,
+      };
+      writeScope = "send:" + convId;
+      const clientKey = writeKey(writeScope, payload);
       const resp = await apiFetch(`/conversations/${convId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          content,
-          mode: state.mode,
-          model_id: state.selectedModelId,
-          attachment_ids: state.pendingAttachments.map((a) => a.id),
-          quote_message_id: state.quote ? state.quote.messageId : null,
-          quote_text: state.quote ? state.quote.text : null,
-          client_key: genClientKey(),
-        }),
+        body: JSON.stringify({...payload, client_key: clientKey}),
       });
+      if (!resp?.request?.id || !resp.user_message?.id || !resp.assistant_message?.id) {
+        const err = new Error("Ответ не подтверждён. Повторите исходную отправку с теми же параметрами.");
+        err.outcomeUnknown = true;
+        throw err;
+      }
+      finishWrite(writeScope);
 
       if (!isExplicitVoiceText) {
         // Clear typed draft only when the typed message itself was sent.
@@ -1658,7 +1728,11 @@
       renderPendingAttachments();
       clearQuote();
 
-      state.messages.push(resp.user_message, resp.assistant_message);
+      for (const msg of [resp.user_message, resp.assistant_message]) {
+        const index = state.messages.findIndex(existing => existing.id === msg.id);
+        if (index < 0) state.messages.push(msg);
+        else state.messages[index] = msg;
+      }
       el.chatTitle.textContent = resp.conversation.title;
       state.autoScrollPinned = true;
       renderMessages();
@@ -1667,6 +1741,7 @@
       void loadConversations();
       await consumeRequestStream(resp.request.id, resp.assistant_message.id);
     } catch (err) {
+      if (writeScope) finishWrite(writeScope, err);
       showToast(err.message || "Ошибка отправки сообщения");
       setSendingUI(false, null);
     }
@@ -1676,18 +1751,30 @@
     if (!state.activeConversationId || state.isSending) return;
     if (!validateComposerCapabilities()) return;
     setSendingUI(true, null);
+    const writeScope = "retry:" + state.activeConversationId + ":" + messageId;
     try {
+      const payload = {model_id: state.selectedModelId};
+      const clientKey = writeKey(writeScope, payload);
       const resp = await apiFetch(`/conversations/${state.activeConversationId}/messages/${messageId}/retry`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model_id: state.selectedModelId }),
+        body: JSON.stringify({...payload, client_key: clientKey}),
       });
-      state.messages.push(resp.assistant_message);
+      if (!resp?.request?.id || !resp.assistant_message?.id) {
+        const err = new Error("Ответ не подтверждён. Проверьте историю.");
+        err.outcomeUnknown = true;
+        throw err;
+      }
+      finishWrite(writeScope);
+      const index = state.messages.findIndex(msg => msg.id === resp.assistant_message.id);
+      if (index < 0) state.messages.push(resp.assistant_message);
+      else state.messages[index] = resp.assistant_message;
       state.autoScrollPinned = true;
       renderMessages();
       scrollToBottom(true);
       await consumeRequestStream(resp.request.id, resp.assistant_message.id);
     } catch (err) {
+      finishWrite(writeScope, err);
       showToast(err.message || "Не удалось повторить запрос");
       setSendingUI(false, null);
     }
@@ -1761,12 +1848,13 @@
     autoResizeTextarea();
     validateComposerCapabilities();
 
-    // If an assistant message is still pending/streaming after page reload, re-attach
-    const activeAssistant = [...state.messages].reverse().find(
-      (m) => m.role === "assistant" && (m.status === "pending" || m.status === "streaming") && m.request_id
-    );
-    if (activeAssistant) {
-      await consumeRequestStream(activeAssistant.request_id, activeAssistant.id);
+    // Opening history is read-only. Pending requests have an explicit action;
+    // a streaming request can be checked without invoking the provider again.
+    for (const msg of state.messages) {
+      if (msg.role === "assistant" && ["pending", "streaming"].includes(msg.status) && msg.request_id) {
+        msg.streamInterrupted = true;
+        updateMessageInPlace(msg.id);
+      }
     }
   }
 
@@ -2241,17 +2329,10 @@
       if (VOICE_PROJECT) fd.append("project", VOICE_PROJECT);
       const controller = new AbortController();
       previewAbort = controller;
-      fetch(VOICE_PREVIEW_URL, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { Accept: "application/json" },
-        body: fd,
-        signal: controller.signal,
+      window.ServGoNetwork.writeJson(VOICE_PREVIEW_URL, {
+        method: "POST", headers: { Accept: "application/json" },
+        body: fd, signal: controller.signal, timeoutMs: 15000,
       })
-        .then((resp) => {
-          if (resp.status === 503) previewOff = true;
-          return resp.ok ? resp.json() : null;
-        })
         .then((data) => {
           if (id !== recordingId || !recorder) return;
           if (data && data.text) {
@@ -2259,7 +2340,7 @@
             showLive("Слушаю…", data.text, false);
           }
         })
-        .catch(() => {})
+        .catch(error => { if (error.status === 503) previewOff = true; })
         .finally(() => {
           if (previewAbort === controller) previewAbort = null;
           if (id === recordingId && recorder && recorder.state !== "inactive") {
@@ -2431,18 +2512,10 @@
 
       const epoch = voiceEpoch;
       let dispatchedVoice = false;
-      fetch(VOICE_URL, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { Accept: "application/json" },
-        body: fd,
+      window.ServGoNetwork.writeJson(VOICE_URL, {
+        method: "POST", headers: { Accept: "application/json" },
+        body: fd, timeoutMs: 120000,
       })
-        .then((resp) => resp.json().catch(() => ({})).then((data) => {
-          if (!resp.ok) {
-            throw new Error((data && data.detail) || "Не получилось распознать. Попробуйте ещё раз.");
-          }
-          return data;
-        }))
         .then(async (data) => {
           hideLive();
           if (epoch !== state.composerEpoch) {
