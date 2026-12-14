@@ -6,8 +6,8 @@ The user approved using Scroll Craft for a premium ServGo promo presentation, wi
 
 - Audience: owners and administrators of service businesses.
 - Vibe: calm, dimensional, confident, technological; retain the ServGo Soft palette and Onest typography.
-- Journey: introduction → voice booking → AI marketing → client and team management → client-base calculator → offer and connection.
-- Energy: a restrained opening, one pronounced voice-to-booking peak, quieter practical sections, direct connection CTA.
+- Journey: growth platform introduction → CRM-powered growth journey → AI marketing team → voice booking demonstration → client and team management → client-base calculator → offer and connection.
+- Energy: a restrained opening, one pronounced product demonstration inside the broader growth-platform story, quieter practical sections, direct connection CTA.
 - Remembered moment: a spoken appointment command becomes a structured booking and occupies a calendar slot.
 - Signature move: the booking trace travels from the command through the draft to the appointment as the visitor scrolls; static text makes the process understandable without motion.
 - Style range: premium-minimal, not a continuous world or a generic card grid.
@@ -41,3 +41,7 @@ Run the existing PR checks and the dedicated promo browser workflow; use the upl
 ## Mobile-first decision
 
 The owner explicitly prioritized smartphones as the primary content-consumption surface. Pinning is now expected at 390 × 844 and 320 × 720, with a vertical scene and a smaller independent hero motion composition. The browser test requires these modes; no claim of actual iOS/Android device verification until tested on hardware. The poster has an explicit image/webp FileResponse because the first real route regression exposed an incorrect MIME type on the CI runner.
+
+## Growth positioning — owner direction, 2026-12-14
+
+ServGo is presented as a business growth platform, not as a CRM or voice booking product. CRM and booking history supply the foundation; analytics helps identify opportunities; specialist AI roles help with research, marketing strategy, content and editorial review. The objective is more customers and higher profitability, not a guaranteed outcome. The main page now introduces the conceptual CRM → analytics → AI team → promotion cycle, followed by a dedicated marketing team scene before voice booking. Keep the actual video and its mobile pin. Distinguish available workflows from unverified automation: the October roadmap describes booking analysis on request and ongoing work on regular analysis and customer reactivation. Do not promise fully autonomous end-to-end CRM-driven marketing or verified attribution. Sources: products/servgo/company-profile.json, ARCHITECTURE.md, services/booking_bot/webapp/roadmap.yaml, app/workflows/team_contracts.py. Pricing is unchanged in this PR; the canonical profile flags the combined Growth offer pricing as under review.
