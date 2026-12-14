@@ -1472,7 +1472,7 @@
 
       while (true) {
         const { value, done } = await reader.read();
-        if (done) break;
+        if (state.activeStreamController !== controller || controller.signal.aborted || done) break;
         buffer += decoder.decode(value, { stream: true });
         let sepIdx;
         while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
@@ -1482,7 +1482,7 @@
         }
       }
     } catch (err) {
-      if (err.name !== "AbortError") {
+      if (state.activeStreamController === controller && !controller.signal.aborted && err.name !== "AbortError") {
         const msg = state.messages.find((m) => m.id === assistantMessageId);
         if (msg && (msg.status === "pending" || msg.status === "streaming")) {
           msg.status = "error";
@@ -1582,7 +1582,7 @@
     localStorage.removeItem(pendingSpecialistKey());
     localStorage.setItem(activeConvStorageKey(), conv.id);
     renderSpecialistPicker();
-    await loadConversations();
+    void loadConversations();
     return conv.id;
   }
 
@@ -1632,7 +1632,7 @@
       renderMessages();
       scrollToBottom(true);
 
-      await loadConversations();
+      void loadConversations();
       await consumeRequestStream(resp.request.id, resp.assistant_message.id);
     } catch (err) {
       showToast(err.message || "Ошибка отправки сообщения");
