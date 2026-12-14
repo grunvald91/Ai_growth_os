@@ -133,6 +133,8 @@ Loading, empty, error и success — разные состояния. Повто
 
 ## 9. Источники и обновление
 
+Визуальная версия: [brand-site/index.html](brand-site/index.html); [инструкция размещения](brand-site/README.md). Исторический брендбук Air найден в [services/booking_bot/docs/brand/servgo-air.md](../services/booking_bot/docs/brand/servgo-air.md), [его токены](../services/booking_bot/docs/brand/tokens.json). Он остаётся действующим для Air; этот документ объединяет профили и не отменяет прежние правила без отдельной миграции.
+
 - [Soft PR #607](https://github.com/grunvald91/Ai_growth_os/pull/607), [первый кадр PR #608](https://github.com/grunvald91/Ai_growth_os/pull/608).
 - [Soft CSS](https://github.com/grunvald91/Ai_growth_os/blob/main/app/api/assets/growth-servgo-air.css), [runtime CSS](https://github.com/grunvald91/Ai_growth_os/blob/main/app/api/assets/growth-live.css), [браузерные проверки](https://github.com/grunvald91/Ai_growth_os/blob/main/scripts/check_growth_live.py).
 - [Air BookingBot](https://github.com/grunvald91/booking_bot/blob/main/web/frontend/src/styles/design-system.css), [Logo](https://github.com/grunvald91/booking_bot/blob/main/web/frontend/src/components/Logo.tsx).
