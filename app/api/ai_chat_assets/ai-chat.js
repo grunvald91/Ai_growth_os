@@ -1232,6 +1232,21 @@
         card.appendChild(errBox);
       }
 
+      if (msg.streamInterrupted && msg.status === "pending" && msg.request_id) {
+        const resume = document.createElement("button");
+        resume.type = "button";
+        resume.className = "ai-icon-action-btn";
+        resume.textContent = "Получить ответ";
+        resume.addEventListener("click", async () => {
+          if (state.isSending || state.conversationLoading || state.activeConversationId !== msg.conversation_id) return;
+          // Execute the existing queued request only after an explicit click.
+          msg.streamInterrupted = false;
+          msg.error_message = null;
+          updateMessageInPlace(msg.id);
+          await consumeRequestStream(msg.request_id, msg.id);
+        });
+        card.appendChild(resume);
+      }
       if (msg.streamInterrupted && msg.request_id) {
         const check = document.createElement("button");
         check.type = "button";
@@ -1245,7 +1260,7 @@
         card.appendChild(check);
       }
       // Action bar on completed/error/stopped assistant messages
-      if (!["pending","streaming","outcome_unknown"].includes(msg.status)) {
+      if (!["pending","streaming"].includes(msg.status)) {
         const actBar = document.createElement("div");
         actBar.className = "ai-msg-actions";
 
@@ -1262,14 +1277,17 @@
           actBar.appendChild(copyBtn);
         }
 
-        const retryLabel = msg.mode === "image" ? "Перегенерировать" : "Повторить";
+        const retryLabel = msg.status === "outcome_unknown" ? "Запустить новую генерацию" : (msg.mode === "image" ? "Перегенерировать" : "Повторить");
         const retryBtn = document.createElement("button");
         retryBtn.type = "button";
         retryBtn.className = "ai-icon-action-btn";
         retryBtn.title = retryLabel;
         retryBtn.setAttribute("aria-label", retryLabel);
         retryBtn.appendChild(createIcon("refresh", 15));
-        retryBtn.addEventListener("click", () => retryAssistantMessage(msg.id));
+        retryBtn.addEventListener("click", () => {
+          if (msg.status === "outcome_unknown" && !window.confirm("Предыдущий результат не подтверждён. Новый запрос может потребовать дополнительной оплаты. Запустить новую генерацию?")) return;
+          retryAssistantMessage(msg.id);
+        });
         actBar.appendChild(retryBtn);
 
         if (msg.mode !== "image") {
@@ -1830,12 +1848,13 @@
     autoResizeTextarea();
     validateComposerCapabilities();
 
-    // If an assistant message is still pending/streaming after page reload, re-attach
-    const activeAssistant = [...state.messages].reverse().find(
-      (m) => m.role === "assistant" && (m.status === "pending" || m.status === "streaming") && m.request_id
-    );
-    if (activeAssistant) {
-      await consumeRequestStream(activeAssistant.request_id, activeAssistant.id);
+    // Opening history is read-only. Pending requests have an explicit action;
+    // a streaming request can be checked without invoking the provider again.
+    for (const msg of state.messages) {
+      if (msg.role === "assistant" && ["pending", "streaming"].includes(msg.status) && msg.request_id) {
+        msg.streamInterrupted = true;
+        updateMessageInPlace(msg.id);
+      }
     }
   }
 
