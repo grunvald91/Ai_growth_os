@@ -296,35 +296,65 @@ test('receipt from an older topic releases marker without rendering its messages
 });
 
 
-test('starting a new topic requires read-only reconciliation of any pending command', async()=>{
+function recoveryHarness() {
   const calls=[],notices=[];
-  let pending={key:'paid-key',context:'A'}, accepted=false;
-  const journal={read:scope=>{assert.equal(scope,'send');return pending;}};
-  const h={notify:s=>notices.push(s),reconcileMessage:async(j,scope,topic)=>{
-    calls.push([j===journal,scope,topic]);
-    if(accepted) pending=null;
-    return accepted;
-  }};
+  let pending={key:'paid-key',context:'A'}, accepted=false, confirm=false;
+  const journal={read:scope=>{assert.equal(scope,'send');return pending;},
+    finish:async(scope,key)=>{assert.equal(scope,'send');assert.equal(key,pending.key);pending=null;}};
+  const h={state:{conversation_id:'A'},URLSearchParams,window:{confirm:()=>confirm},
+    notify:s=>notices.push(s),reconcileMessage:async(j,scope,topic)=>{
+      calls.push(['receipt',j===journal,scope,topic]);
+      if(accepted) pending=null;
+      return accepted;
+    },
+    post:async(path,body,timeout)=>{calls.push(['post',path,timeout]);return {released:true,conversation_id:'A'};}};
   vm.createContext(h);
   vm.runInContext(extract(dispatch,'canStartNewTopic',true),h);
+  return {h,journal,calls,notices,confirm:()=>{confirm=true;},accept:()=>{accepted=true;},marker:()=>pending};
+}
+test('starting a new topic requires reconciliation and explicit consent',async()=>{
+  const {h,journal,calls,accept,marker}=recoveryHarness();
   assert.equal(await h.canStartNewTopic(journal,'A'),false);
-  assert.equal(pending.key,'paid-key');
-  assert.equal(notices.length,1);
-  accepted=true;
+  assert.equal(marker().key,'paid-key');
+  assert.equal(calls.length,1);
+  accept();
   assert.equal(await h.canStartNewTopic(journal,'A'),false,'leave recovered response visible');
-  assert.equal(pending,null);
+  assert.equal(marker(),null);
   assert.equal(await h.canStartNewTopic(journal,'A'),true);
-  assert.deepEqual(calls,[[true,'send','A'],[true,'send','A']]);
+  assert.equal(calls.length,2);
 });
-
-test('failed receipt lookup cannot authorize a new topic or remove the marker',async()=>{
-  const marker={key:'paid-key',context:'old'};
-  const journal={read:()=>marker};
-  const h={notify(){},reconcileMessage:async()=>{throw Error('offline');}};
-  vm.createContext(h);
-  vm.runInContext(extract(dispatch,'canStartNewTopic',true),h);
-  await assert.rejects(h.canStartNewTopic(journal,'new'),/offline/);
-  assert.equal(journal.read().key,'paid-key');
+test('only a matching committed fence releases an unaccepted operation',async()=>{
+  const {h,journal,calls,confirm,marker}=recoveryHarness();
+  confirm();
+  assert.equal(await h.canStartNewTopic(journal,'A'),true);
+  assert.equal(marker(),null);
+  assert.match(calls[1][1],/^\/operation-release\?conversation_id=A&client_key=paid-key$/);
+  assert.equal(calls[1][2],55000);
+});
+test('an accepted or mismatched release reply cannot clear the marker',async()=>{
+  for(const reply of [{released:false,reason:'accepted'},{released:true,conversation_id:'B'},{}]){
+    const {h,journal,confirm,marker}=recoveryHarness();
+    confirm();h.post=async()=>reply;
+    assert.equal(await h.canStartNewTopic(journal,'A'),false);
+    assert.equal(marker().key,'paid-key');
+  }
+});
+test('lost release reply and failed receipt lookup preserve the original key',async()=>{
+  const {h,journal,confirm,marker}=recoveryHarness();
+  confirm();
+  h.post=async()=>{throw Error('offline');};
+  await assert.rejects(h.canStartNewTopic(journal,'A'),/offline/);
+  assert.equal(marker().key,'paid-key');
+  h.reconcileMessage=async()=>{throw Error('receipt unavailable');};
+  await assert.rejects(h.canStartNewTopic(journal,'A'),/receipt unavailable/);
+  assert.equal(marker().key,'paid-key');
+});
+test('changed active conversation prevents release after a delayed lookup',async()=>{
+  const {h,journal,confirm,marker}=recoveryHarness();
+  confirm();h.reconcileMessage=async()=>{h.state.conversation_id='B';return false;};
+  h.post=()=>{throw Error('unexpected write');};
+  assert.equal(await h.canStartNewTopic(journal,'A'),false);
+  assert.equal(marker().key,'paid-key');
 });
 
 test('new topic handler does not use a successful topic creation as a payment receipt',()=>{
