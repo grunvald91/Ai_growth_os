@@ -972,9 +972,21 @@ async def stream_request_events(
             yield _sse("error", {"status": "error", "error": msg, "outcome_unknown": False})
             return
 
-        # Claim queued request for execution.
-        req.status = "streaming"
-        req.started_at = _utcnow()
+        # Atomically claim the queued request. A second connection cannot
+        # start another provider call even if it read the same queued row.
+        claimed = db.execute(update(AiChatRequest).where(
+            AiChatRequest.id == request_id, AiChatRequest.status == "queued",
+        ).values(status="streaming", started_at=_utcnow())
+          .execution_options(synchronize_session=False))
+        if claimed.rowcount != 1:
+            db.rollback()
+            current = db.get(AiChatRequest, request_id)
+            message = db.get(AiChatMessage, current.assistant_message_id) if current else None
+            if message is not None:
+                yield _sse("done", {"status": message.status,
+                    "message": serialize_message(message, request_id=request_id).model_dump(mode="json")})
+            return
+        db.refresh(req)
         assistant_msg.status = "streaming"
 
         image_size = None
@@ -1023,9 +1035,8 @@ async def stream_request_events(
     cancel_event = asyncio.Event()
     _ACTIVE_CANCELS[request_id] = cancel_event
 
-    yield _sse("status", {"status": "streaming", "request_id": str(request_id)})
-
     try:
+        yield _sse("status", {"status": "streaming", "request_id": str(request_id)})
         if mode == "image":
             result = await client.generate_image(
                 model=model_id,
@@ -1165,6 +1176,21 @@ async def stream_request_events(
                         "message": serialize_message(msg, request_id=req.id).model_dump(mode="json"),
                     },
                 )
+    except (asyncio.CancelledError, GeneratorExit):
+        # The provider may already have accepted the call. Never mark it
+        # queued or automatically invoke it again after a lost connection.
+        with session_factory() as db:
+            req = db.get(AiChatRequest, request_id)
+            msg = db.get(AiChatMessage, assistant_msg_id)
+            if req and msg and req.status == "streaming":
+                req.status = "outcome_unknown"
+                req.error_code = "stream_disconnected"
+                req.error_detail = "stream_disconnected"
+                req.finished_at = _utcnow()
+                msg.status = "outcome_unknown"
+                msg.error_message = "Соединение прервано. Результат генерации не подтверждён."
+                db.commit()
+        raise
     except AiChatOutcomeUnknownError as exc:
         _logger.warning("ai_chat_outcome_unknown request_id=%s", request_id)
         with session_factory() as db:
