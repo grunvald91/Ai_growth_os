@@ -91,44 +91,78 @@ def check_create_permission_hint(browser, base):
     # Real dispatcher, deferred mock permission; no recording or paid calls.
     phone = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
     phone.clock.install()
-    phone.add_init_script("""() => {
-      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
-        configurable: true, value: () => new Promise((resolve, reject) => {
-          window.__permit = () => resolve({getTracks: () => [{stop: () => {}}]});
-          window.__deny = () => reject(new DOMException('Denied', 'NotAllowedError'));
-        })
+    phone.add_init_script("""(() => {
+      window.__permissionRequests = 0;
+      window.__permissionTrackStops = 0;
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true, value: {
+          getUserMedia: () => new Promise((resolve, reject) => {
+            window.__permissionRequests++;
+            window.__permit = () => resolve({getTracks: () => [{
+              stop: () => {window.__permissionTrackStops++;}
+            }]});
+            window.__deny = () => reject(new DOMException('Denied', 'NotAllowedError'));
+          })
+        }
       });
-    }""")
+      // Arm/close a context without using physical audio devices.
+      window.AudioContext = class {
+        constructor(){this.state='suspended';}
+        resume(){this.state='running';return Promise.resolve();}
+        close(){this.state='closed';return Promise.resolve();}
+      };
+    })();""")
     try:
         phone.goto(base + "/create?design=v4")
         phone.locator('[data-sg-format="whiteboard"]').click()
         note = phone.locator('#dp-voice-note')
         hitbox = phone.locator('#dp-voice-hitbox')
 
+        assert phone.evaluate("window.__permissionRequests") == 0
+        assert not phone.locator('#dp-form').evaluate(
+            "e=>e.classList.contains('voice-unavailable')")
         def release_pending_permission(pointer_id):
+            before = phone.evaluate("window.__permissionRequests")
             hitbox.dispatch_event('pointerdown', {
                 'bubbles': True, 'cancelable': True, 'pointerType': 'touch',
                 'pointerId': pointer_id, 'button': 0, 'clientX': 100, 'clientY': 220})
             phone.clock.run_for(150)
-            phone.wait_for_function("() => typeof window.__permit === 'function'")
+            phone.wait_for_function(
+                "before => window.__permissionRequests === before + 1", arg=before, timeout=3000)
             phone.evaluate("""id => document.dispatchEvent(new PointerEvent('pointerup', {
                 bubbles: true, pointerType: 'touch', pointerId: id, button: 0
             }))""", pointer_id)
             expect(note).to_contain_text('После разрешения микрофона')
 
         release_pending_permission(91)
+        # Permission remains pending longer than the initial transient note.
+        phone.clock.run_for(5200)
+        expect(note).to_be_hidden()
         phone.evaluate("window.__permit()")
+        expect(note).to_contain_text('Микрофон готов')
+        assert phone.evaluate("window.__permissionTrackStops") == 1
         phone.clock.run_for(4000)
         expect(note).to_be_visible()
         phone.clock.run_for(1200)
         expect(note).to_be_hidden()
-        phone.evaluate("window.__permit = null")
         release_pending_permission(92)
         phone.evaluate("window.__deny()")
         expect(note).to_contain_text('Нет доступа к микрофону')
         phone.clock.run_for(6000)
         expect(note).to_be_visible()
         expect(note).to_contain_text('Нет доступа к микрофону')
+        # A cancelled hold must neither record nor show a retry hint on grant.
+        hitbox.dispatch_event('pointerdown', {
+            'bubbles': True, 'cancelable': True, 'pointerType': 'touch',
+            'pointerId': 93, 'button': 0, 'clientX': 100, 'clientY': 220})
+        phone.clock.run_for(150)
+        phone.wait_for_function("() => window.__permissionRequests === 3", timeout=3000)
+        phone.evaluate("""() => document.dispatchEvent(new PointerEvent('pointercancel', {
+            bubbles: true, pointerType: 'touch', pointerId: 93, button: 0
+        }))""")
+        phone.evaluate("window.__permit()")
+        phone.wait_for_function("() => window.__permissionTrackStops === 2", timeout=3000)
+        expect(note).to_be_hidden()
     finally:
         phone.close()
 
