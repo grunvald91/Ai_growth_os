@@ -1073,6 +1073,13 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
                     outcome, confirmation, capability_id = await act(ctx, decision.capability, decision.params)
                 reply_text, spoken = outcome.text, outcome.spoken or outcome.text
                 blocks = outcome.blocks
+                if (ctx.admin_schedule is not None and decision.capability == "prepare_admin_booking_draft"
+                        and confirmation is None and not outcome.ok):
+                    # Failed read-only preparation must not erase the active
+                    # draft. The common clarification path retains it without
+                    # stale availability or an executable approval action.
+                    intent = "clarify"
+                    chips = []
                 if (ctx.admin_schedule is not None and capability_id == "create_booking"
                         and confirmation is None and not outcome.ok):
                     # Preview is read-only. Keep the last server-produced draft when
