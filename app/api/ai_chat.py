@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -39,6 +39,7 @@ from app.ai_chat.service import (
     get_conversation_detail,
     get_owned_attachment,
     list_conversations,
+    operation_receipt,
     resolve_authorized_product_id,
     retry_assistant_turn,
     serialize_attachment,
@@ -57,7 +58,7 @@ from app.api.studio_mobile_nav import STUDIO_MOBILE_GROUPS
 from app.voice.dictionary import SLUG as VOICE_PROJECT_SLUG
 
 ASSETS = Path(__file__).parent / "ai_chat_assets"
-ASSET_VERSION = "16"
+ASSET_VERSION = "17"
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
 
@@ -363,6 +364,22 @@ def get_conversation(
     except ChatError as exc:
         raise _handle_chat_error(exc) from None
     return ConversationDetailOut(conversation=serialize_conversation(conv), messages=messages)
+
+
+@router.get("/studio/api/ai-chat/conversations/{conversation_id}/operation-receipt")
+@router.get("/api/ai-chat/conversations/{conversation_id}/operation-receipt")
+def get_operation_receipt(
+    conversation_id: UUID,
+    request: Request,
+    client_key: str = Query(min_length=1, max_length=100),
+    message_id: UUID | None = None,
+    db: Session = Depends(get_db),
+):
+    try:
+        result = operation_receipt(db, _principal(request), conversation_id, client_key, message_id)
+    except ChatError as exc:
+        raise _handle_chat_error(exc) from None
+    return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
 
 
 @router.patch("/studio/api/ai-chat/conversations/{conversation_id}", response_model=ConversationSummaryOut)
