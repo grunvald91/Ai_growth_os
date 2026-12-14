@@ -1447,6 +1447,32 @@ async def edit_confirmation(db: Session, ctx: Context, edit, *, commit: bool = T
 
 
 
+def confirmation_receipt(db: Session, ctx: Context, confirmation_id: str) -> dict:
+    """Read a saved decision and its exact linked result, without running a confirmer."""
+    card = db.scalar(select(DispatcherMessage).join(
+        DispatcherConversation, DispatcherConversation.id == DispatcherMessage.conversation_id
+    ).where(
+        DispatcherConversation.product_id == ctx.product.id,
+        DispatcherConversation.account == ctx.account,
+        DispatcherMessage.product_id == ctx.product.id,
+        DispatcherMessage.confirmation_id == confirmation_id,
+        DispatcherMessage.role == "assistant"
+    ).execution_options(populate_existing=True))
+    if card is None:
+        raise LookupError("Карточка не найдена")
+    reply = db.scalar(select(DispatcherMessage).where(
+        DispatcherMessage.conversation_id == card.conversation_id,
+        DispatcherMessage.product_id == ctx.product.id,
+        DispatcherMessage.role == "assistant",
+        DispatcherMessage.input_mode == "confirm",
+        DispatcherMessage.params["_confirmation_reply_to"].as_string() == str(card.id)
+    ).order_by(DispatcherMessage.seq.desc()).limit(1))
+    return {"conversation_id": str(card.conversation_id), "confirmation_id": confirmation_id,
+            "decision": card.confirmation_state, "result_saved": reply is not None,
+            "messages": [to_dict(card), *([to_dict(reply)] if reply is not None else [])]}
+
+
+
 async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bool,
                   via: str = "button", revision: int | None = None, booking_display: dict | None = None) -> dict:
     """Answer a confirmation card. A card works once; a voice 'yes' only answers the latest open card."""
@@ -1573,7 +1599,8 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
                            spoken=outcome.spoken,
                            blocks=clean_blocks([{"type": "text", "text": outcome.text}, *outcome.blocks,
                                                 {"type": "chips", "items": FOLLOW_UP}]),
-                           intent="answer", capability=capability_id, task_id=outcome.task_id)
+                           intent="answer", capability=capability_id, task_id=outcome.task_id,
+                           params={"_confirmation_reply_to": str(card.id)})
     return {"messages": [to_dict(card), to_dict(reply)], "replayed": False,
             **({"booking_receipt": booking_receipt} if is_mcp_booking and accept else {})}
 
