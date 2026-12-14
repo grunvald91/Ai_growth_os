@@ -769,7 +769,7 @@ def render_v4(page, request, pid, switch):
         '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=37-create-final-polish">'
         '<link rel="stylesheet" href="/studio/assets/servgo-air-tokens.css?v=1">'
         '<style>html[data-theme]{background:var(--s-bg)}</style>'
-        '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=25-servgo-soft">'
+        '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=26-servgo-soft-review">'
         '</head>'
     ))
     template = template.replace('</body>', extras+'<script src="/studio/assets/growth-live.js?v=16-task-board-authority"></script></body>')
