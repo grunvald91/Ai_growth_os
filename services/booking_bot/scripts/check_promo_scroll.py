@@ -97,6 +97,15 @@ async def run():
                         assert values[-1] - values[0] > .8, (name, values)
                         assert phases[0] == "say" and phases[2] == "parse" and phases[-1] == "book", (name, phases)
                         if name == "mobile":
+                            field = page.locator('input[name="clients"]')
+                            await field.focus()
+                            await page.set_viewport_size({"width": 390, "height": 360})
+                            await page.wait_for_timeout(200)
+                            assert await act.get_attribute("data-story-mode") == "mobile-pin"
+                            await field.blur()
+                            await page.wait_for_function("document.querySelector('[data-story-voice-act]').dataset.storyMode === 'flow'")
+                            await page.set_viewport_size({"width": 390, "height": 844})
+                            await page.wait_for_function("document.querySelector('[data-story-voice-act]').dataset.storyMode === 'mobile-pin'")
                             await page.set_viewport_size({"width": 390, "height": 360})
                             await page.wait_for_function("document.querySelector('[data-story-voice-act]').dataset.storyMode === 'flow'")
                             await page.set_viewport_size({"width": 390, "height": 844})
