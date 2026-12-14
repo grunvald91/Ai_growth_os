@@ -552,6 +552,7 @@ def create_message_turn(
                 select(AiChatRequest).where(
                     AiChatRequest.conversation_id == conv.id,
                     AiChatRequest.user_message_id == existing_user.id,
+                    AiChatRequest.idempotency_key == body.client_key,
                 )
             )
             existing_assistant = (
@@ -563,6 +564,13 @@ def create_message_turn(
                 db.scalars(select(AiChatAttachment).where(AiChatAttachment.message_id == existing_user.id))
             )
             if existing_assistant is not None and existing_req is not None:
+                # A key acknowledges the original operation, not a modified draft.
+                if (existing_user.content != (body.content or "").strip()
+                        or existing_user.mode != body.mode or existing_user.model_id != body.model_id
+                        or existing_user.quote_message_id != body.quote_message_id
+                        or existing_user.quote_text != ((body.quote_text or "").strip() or None)
+                        or {att.id for att in atts} != set(body.attachment_ids)):
+                    raise ChatConflictError("Ключ запроса уже использован для другого сообщения.")
                 return (
                     conv,
                     serialize_message(existing_user, attachments=atts),
@@ -609,9 +617,10 @@ def create_message_turn(
         model_id=body.model_id,
         status="pending",
     )
+    user_msg.id = uuid4()
+    assistant_msg.id = uuid4()
     db.add(user_msg)
     db.add(assistant_msg)
-    db.flush()
 
     for att in attachments:
         att.conversation_id = conv.id
@@ -642,7 +651,12 @@ def create_message_turn(
     except IntegrityError:
         db.rollback()
         if body.client_key:
-            return create_message_turn(db, settings, principal, conversation_id, body)
+            existing = db.scalar(select(AiChatMessage).where(
+                AiChatMessage.conversation_id == conversation_id,
+                AiChatMessage.client_key == body.client_key,
+            ))
+            if existing is not None:
+                return create_message_turn(db, settings, principal, conversation_id, body)
         raise
     db.refresh(conv)
     db.refresh(user_msg)
@@ -1199,7 +1213,7 @@ async def stream_request_events(
             req = db.get(AiChatRequest, request_id)
             msg = db.get(AiChatMessage, assistant_msg_id)
             if req and msg:
-                msg.status = "error"
+                msg.status = "outcome_unknown"
                 msg.error_message = str(exc)
                 req.status = "outcome_unknown"
                 req.error_code = "outcome_unknown"
