@@ -180,6 +180,41 @@ def test_message_flow_over_http(env):
 
 
 
+def test_operation_receipt_and_topic_binding(env):
+    db, settings, servgo, other, provider = env
+    client = TestClient(app)
+    base = f"/studio/products/{servgo.id}/dispatch"
+    binding = client.get(base + "/operation-scope")
+    assert binding.status_code == 200
+    assert binding.headers["cache-control"] == "private, no-store"
+    conversation_id = binding.json()["conversation_id"]
+    body = {"mode": "text", "text": "напиши пост про неявки",
+            "client_key": "durable-dispatch-key", "conversation_id": conversation_id}
+    params = {"conversation_id": conversation_id, "client_key": body["client_key"]}
+    assert client.get(base + "/operation-receipt", params=params).json() == {"accepted": False, "messages": []}
+    first = client.post(base + "/messages", json=body)
+    assert first.status_code == 200
+    receipt = client.get(base + "/operation-receipt", params=params)
+    assert receipt.status_code == 200
+    assert receipt.headers["cache-control"] == "private, no-store"
+    assert receipt.json()["accepted"] is True
+    assert receipt.json()["messages"] == first.json()["messages"]
+    assert client.get(f"/studio/products/{other.id}/dispatch/operation-receipt",
+                      params=params).status_code == 409
+    repeat = client.post(base + "/messages", json=body)
+    assert repeat.status_code == 200 and repeat.json()["replayed"] is True
+    assert len(client.get(base + "/state").json()["messages"]) == 2
+    assert db.scalar(select(Task).where(Task.assigned_agent == "content_factory")) is None
+
+    fresh = client.post(base + "/new")
+    assert fresh.status_code == 200
+    assert fresh.json()["conversation_id"] != conversation_id
+    assert client.post(base + "/messages", json=body).status_code == 409
+    assert client.get(base + "/operation-receipt", params=params).status_code == 409
+    assert client.get(base + "/state").json()["messages"] == []
+    assert db.scalar(select(Task).where(Task.assigned_agent == "content_factory")) is None
+
+
 def test_inline_edit_endpoint_changes_same_card_without_starting_work(env):
     db, settings, servgo, other, _ = env
     client = TestClient(app)
