@@ -252,3 +252,23 @@ test('dispatcher recovery reads only and keeps marker until a linked response is
   assert.equal(applied.length,1);
   assert.ok(calls.every(path=>path.startsWith('/operation-receipt?')&&path.includes('conversation_id=A')));
 });
+
+test('receipt recovery does not erase identical text with a changed model or mode',async()=>{
+  const finished=[];
+  const h={URLSearchParams,journal:{read:()=>({key:'stable'})},
+    state:{activeConversationId:'A',composerEpoch:1,messages:[],pendingAttachments:[],quote:null},
+    el:{chatTitle:{textContent:''},composerInput:{value:'same text'}},
+    apiFetch:async(path)=>path.includes('operation-receipt') ?
+      {accepted:true,request_id:'r',assistant_message_id:'m',user_message_id:'u'} :
+      {conversation:{title:'A'},messages:[{id:'u',role:'user',content:'same text'},
+        {id:'m',role:'assistant',request_id:'r',status:'completed'}]},
+    renderMessages(){},showToast(){},
+    localStorage:{removeItem(){throw Error('draft must survive');}},
+    finishWrite:async(...args)=>finished.push(args),autoResizeTextarea(){throw Error('draft changed');}
+  };
+  vm.createContext(h);
+  vm.runInContext(extract(chat,'resolvePendingWrite',true),h);
+  await h.resolvePendingWrite('send:A','A');
+  assert.equal(h.el.composerInput.value,'same text');
+  assert.deepEqual(finished,[['send:A','stable']]);
+});
