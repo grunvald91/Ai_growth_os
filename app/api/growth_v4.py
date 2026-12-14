@@ -727,7 +727,7 @@ def render_v4(page, request, pid, switch):
         # can differ. Set a paint gate in the head, before that form is parsed.
         # Preload the initializer and run it ahead of unrelated footer scripts.
         # Only the Create workspace is gated; the shell remains visible.
-        create_asset = '/studio/assets/create-studio.js?v=create-first-paint-20261214-r1'
+        create_asset = '/studio/assets/create-studio.js?v=create-network-20261214-r2'
         template = template.replace('</head>', (
             f'<link rel="preload" as="script" href="{create_asset}">'
             '<style>html[data-sg-create-boot="pending"] .sg-create-screen'
@@ -788,7 +788,7 @@ def render_v4(page, request, pid, switch):
         )
         template = template.replace('</body>', drawer+'</body>', 1)
     extras += '<script src="/studio/assets/servgo-organisations.js?v=3"></script>'
-    extras += '<script src="/studio/assets/growth-daily.js?v=4"></script>'
+    extras += '<script src="/studio/assets/growth-daily.js?v=5"></script>'
     template = template.replace('</head>', (
         '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=37-create-final-polish">'
         '<link rel="stylesheet" href="/studio/assets/servgo-air-tokens.css?v=1">'
@@ -796,5 +796,8 @@ def render_v4(page, request, pid, switch):
         '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=26-servgo-soft-review">'
         '</head>'
     ))
-    template = template.replace('</body>', create_init+extras+'<script src="/studio/assets/growth-live.js?v=16-task-board-authority"></script></body>')
+    # Inline the small shared read transport before consumers, with no extra
+    # parser-blocking network request on the first-paint path.
+    network_init = '<script>'+ (ASSETS/'studio-network.js').read_text(encoding='utf-8') +'</script>'
+    template = template.replace('</body>', network_init+create_init+extras+'<script src="/studio/assets/growth-live.js?v=16-task-board-authority"></script></body>')
     return template
