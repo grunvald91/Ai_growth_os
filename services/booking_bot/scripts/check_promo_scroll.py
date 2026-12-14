@@ -66,6 +66,10 @@ async def run():
                     }"""), (name, "platform visual must begin above the fixed dock")
                 assert await page.locator("#growth").count() == 1
                 assert await page.locator("#studio").count() == 1
+                team = page.locator("[data-growth-team-step]")
+                assert await team.count() == 4, name
+                assert await team.evaluate_all("els => els.map(el => el.dataset.growthTeamStep)") == ["research", "strategy", "content", "review"], name
+                assert await team.evaluate_all("els => els.every(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.left >= -1 && r.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1; })"), (name, "growth team cards clipped")
                 assert await page.locator("#growth").evaluate(
                     "el => !!(el.compareDocumentPosition(document.querySelector('#how')) & Node.DOCUMENT_POSITION_FOLLOWING)"
                 ), name
