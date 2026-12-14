@@ -49,8 +49,10 @@ function chatHarness(){
   const calls=[],renders=[],toasts=[];
   const state={activeConversationId:null,activeStreamController:null,isSending:false,
     activeRequestId:null,conversationController:null,conversationLoading:false,messages:[],
-    pendingAttachments:[],specialistId:null};
-  const h={AbortController,state,el:{chatTitle:{textContent:''},composerInput:{value:''}},
+    composerEpoch:0,uploadController:null,pendingAttachments:[],specialistId:null};
+  const h={AbortController,state,el:{chatTitle:{textContent:''},composerInput:{value:''},
+    uploadStatus:{hidden:true},fileInput:{value:''}},
+    hideSelectionMenu(){},
     localStorage:{removeItem(){},setItem(){},getItem(){return ''}},
     pendingSpecialistKey:()=>'',activeConvStorageKey:()=>'',draftKey:()=>'',renderConversations(){},
     setSendingUI(value,id){state.isSending=value;state.activeRequestId=id;},clearQuote(){},
@@ -62,7 +64,7 @@ function chatHarness(){
     consumeRequestStream(){throw Error('unexpected stream');}
   };
   vm.createContext(h);
-  vm.runInContext(extract(chat,'selectConversation',true)+'\n'+extract(chat,'startNewChat',true),h);
+  vm.runInContext(extract(chat,'invalidateComposerScope')+'\n'+extract(chat,'selectConversation',true)+'\n'+extract(chat,'startNewChat',true),h);
   return {h,calls,renders,toasts};
 }
 function detail(id){return {conversation:{title:id},messages:[{id,role:'user'}]};}
@@ -89,4 +91,22 @@ test('AI chat does not switch destination while submission awaits acknowledgemen
   h.state.activeConversationId='A';h.state.isSending=true;h.state.activeRequestId=null;
   await h.selectConversation('B');await h.startNewChat();
   assert.equal(h.state.activeConversationId,'A');assert.equal(calls.length,0);
+});
+
+test('changing conversation invalidates attachment upload and voice scope',async()=>{
+  const {h,calls}=chatHarness();
+  const upload=new AbortController();
+  h.state.uploadController=upload;
+  h.state.pendingAttachments=[{id:'old'}];
+  h.state.selectionDraftText='old quote';
+  h.state.selectionDraftMessageId='old-message';
+  const epoch=h.state.composerEpoch;
+  const next=h.selectConversation('B');
+  assert.equal(upload.signal.aborted,true);
+  assert.equal(h.state.uploadController,null);
+  assert.equal(h.state.composerEpoch,epoch+1);
+  assert.equal(h.state.pendingAttachments.length,0);
+  assert.equal(h.state.selectionDraftText,'');
+  assert.equal(h.el.uploadStatus.hidden,true);
+  calls[0].resolve(detail('B'));await next;
 });
