@@ -203,3 +203,76 @@ test('operation-key conflict is distinct from a stale conversation',async()=>{
   const read=harness(async()=>({ok:false,status:409,json:async()=>({detail:'Changed',code:'conversation_changed'})}));
   await assert.rejects(read.read('/operation-receipt'),{status:409,code:'conversation_changed'});
 });
+
+
+// Exercise the actual AI Chat clipboard helper with the same deterministic
+// deadline implementation used by its other network operations.
+const chatSource = fs.readFileSync(require('node:path').join(__dirname, '../app/api/ai_chat_assets/ai-chat.js'), 'utf8');
+function imageCopyHarness(fetch, write) {
+  const net = harness(fetch);
+  const notices=[], copied=[];
+  const h={URL,fetch,window:{location:{href:'https://servgo.test/studio',origin:'https://servgo.test'},
+    ServGoNetwork:{withDeadline:net.deadline}},
+    ClipboardItem:class {constructor(data){this.data=data;}},
+    navigator:{clipboard:{write:async items=>{if(write)await write(items);copied.push(items);}}},
+    showToast:message=>notices.push(message)};
+  const start=chatSource.indexOf('  async function copyImageFromUrl(url) {');
+  const end=chatSource.indexOf('  // ---------- UI Events & Init ----------',start);
+  assert.ok(start>=0&&end>start);
+  vm.createContext(h);
+  vm.runInContext(chatSource.slice(start,end),h);
+  return {...net,copy:h.copyImageFromUrl,copied,notices};
+}
+test('image copy acknowledges success only after validated same-origin image and clipboard write',async()=>{
+  let calls=0;
+  const image={size:12,type:'image/png'};
+  const h=imageCopyHarness(async(url,init)=>{
+    calls++;
+    assert.equal(url,'https://servgo.test/studio/image.png');
+    assert.equal(init.credentials,'same-origin');
+    assert.equal(init.cache,'no-store');
+    assert.equal(init.redirect,'error');
+    return {ok:true,blob:async()=>image};
+  });
+  assert.equal(await h.copy('/studio/image.png'),true);
+  assert.equal(calls,1);
+  assert.equal(h.copied[0][0].data['image/png'],image);
+  assert.match(h.notices[0],/скопировано/);
+});
+test('image copy refuses cross-origin, HTTP failures, non-image bodies and denied clipboard',async()=>{
+  let calls=0;
+  const foreign=imageCopyHarness(async()=>{calls++;});
+  assert.equal(await foreign.copy('https://other.test/x.png'),false);
+  assert.equal(calls,0);
+  for(const response of [{ok:false,blob:async()=>{throw Error('must not read error body');}},
+    {ok:true,blob:async()=>({size:12,type:'text/html'})},
+    {ok:true,blob:async()=>({size:0,type:'image/png'})}]){
+    const h=imageCopyHarness(async()=>response);
+    assert.equal(await h.copy('/studio/image.png'),false);
+    assert.equal(h.copied.length,0);
+    assert.match(h.notices[0],/Не удалось/);
+  }
+  const denied=imageCopyHarness(async()=>({ok:true,blob:async()=>({size:12,type:'image/png'})}),
+    async()=>{throw Error('permission denied');});
+  assert.equal(await denied.copy('/studio/image.png'),false);
+  assert.equal(denied.copied.length,0);
+});
+test('image copy times out during body read and ignores late success without another fetch',async()=>{
+  let signal,calls=0,resolveBody;
+  const h=imageCopyHarness(async(url,init)=>{
+    calls++;signal=init.signal;
+    return {ok:true,blob:()=>new Promise(resolve=>{resolveBody=resolve;})};
+  });
+  const result=h.copy('/studio/image.png');
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(h.timers.values().next().value.ms,30000);
+  h.expire();
+  assert.equal(await result,false);
+  assert.equal(signal.aborted,true);
+  resolveBody({size:12,type:'image/png'});
+  await Promise.resolve();
+  assert.equal(h.copied.length,0);
+  assert.equal(calls,1);
+  assert.equal(h.timers.size,0);
+});
