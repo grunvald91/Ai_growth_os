@@ -294,3 +294,170 @@ test('receipt from an older topic releases marker without rendering its messages
   assert.equal(applied.length,0);
   assert.deepEqual(finished,[['send','stable']]);
 });
+
+
+function recoveryHarness() {
+  const calls=[],notices=[];
+  let pending={key:'paid-key',context:'A'}, accepted=false, confirm=false;
+  const journal={read:scope=>{assert.equal(scope,'send');return pending;},
+    finish:async(scope,key)=>{assert.equal(scope,'send');assert.equal(key,pending.key);pending=null;}};
+  const h={state:{conversation_id:'A'},URLSearchParams,window:{confirm:()=>confirm},
+    notify:s=>notices.push(s),reconcileMessage:async(j,scope,topic)=>{
+      calls.push(['receipt',j===journal,scope,topic]);
+      if(accepted) pending=null;
+      return accepted;
+    },
+    post:async(path,body,timeout)=>{calls.push(['post',path,timeout]);return {released:true,conversation_id:'A'};}};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'canStartNewTopic',true),h);
+  return {h,journal,calls,notices,confirm:()=>{confirm=true;},accept:()=>{accepted=true;},marker:()=>pending};
+}
+test('starting a new topic requires reconciliation and explicit consent',async()=>{
+  const {h,journal,calls,accept,marker}=recoveryHarness();
+  assert.equal(await h.canStartNewTopic(journal,'A'),false);
+  assert.equal(marker().key,'paid-key');
+  assert.equal(calls.length,1);
+  accept();
+  assert.equal(await h.canStartNewTopic(journal,'A'),false,'leave recovered response visible');
+  assert.equal(marker(),null);
+  assert.equal(await h.canStartNewTopic(journal,'A'),true);
+  assert.equal(calls.length,2);
+});
+test('only a matching committed fence releases an unaccepted operation',async()=>{
+  const {h,journal,calls,confirm,marker}=recoveryHarness();
+  confirm();
+  assert.equal(await h.canStartNewTopic(journal,'A'),true);
+  assert.equal(marker(),null);
+  assert.match(calls[1][1],/^\/operation-release\?conversation_id=A&client_key=paid-key$/);
+  assert.equal(calls[1][2],55000);
+});
+test('an accepted or mismatched release reply cannot clear the marker',async()=>{
+  for(const reply of [{released:false,reason:'accepted'},{released:true,conversation_id:'B'},{}]){
+    const {h,journal,confirm,marker}=recoveryHarness();
+    confirm();h.post=async()=>reply;
+    assert.equal(await h.canStartNewTopic(journal,'A'),false);
+    assert.equal(marker().key,'paid-key');
+  }
+});
+test('lost release reply and failed receipt lookup preserve the original key',async()=>{
+  const {h,journal,confirm,marker}=recoveryHarness();
+  confirm();
+  h.post=async()=>{throw Error('offline');};
+  await assert.rejects(h.canStartNewTopic(journal,'A'),/offline/);
+  assert.equal(marker().key,'paid-key');
+  h.reconcileMessage=async()=>{throw Error('receipt unavailable');};
+  await assert.rejects(h.canStartNewTopic(journal,'A'),/receipt unavailable/);
+  assert.equal(marker().key,'paid-key');
+});
+test('changed active conversation prevents release after a delayed lookup',async()=>{
+  const {h,journal,confirm,marker}=recoveryHarness();
+  confirm();h.reconcileMessage=async()=>{h.state.conversation_id='B';return false;};
+  h.post=()=>{throw Error('unexpected write');};
+  assert.equal(await h.canStartNewTopic(journal,'A'),false);
+  assert.equal(marker().key,'paid-key');
+});
+
+test('new topic handler does not use a successful topic creation as a payment receipt',()=>{
+  const start=dispatch.indexOf("newButton.addEventListener('click'");
+  assert.notEqual(start,-1);
+  const end=dispatch.indexOf('  var voiceUrl',start);
+  assert.notEqual(end,-1);
+  const handler=dispatch.slice(start,end);
+  assert.ok(handler.indexOf('await canStartNewTopic')>=0);
+  assert.ok(handler.indexOf('await canStartNewTopic')<handler.indexOf("post('/new'"));
+  assert.doesNotMatch(handler,/journal\.finish\(/);
+});
+
+
+test('paid confirmation recovery reads only and distinguishes saved decision from result',async()=>{
+  const calls=[],applied=[],notices=[];
+  let receipt={confirmation_id:'card-1',conversation_id:'A',decision:'confirmed',
+    result_saved:false,messages:[{id:'card'}]};
+  const h={URLSearchParams,api:'/studio/products/p/dispatch',state:{conversation_id:'A'},
+    feed:{querySelectorAll:()=>[]},
+    read:async path=>{calls.push(path);return receipt;},
+    applyResult:data=>applied.push(data),notify:s=>notices.push(s)};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'recoverConfirmation',true),h);
+  assert.equal(await h.recoverConfirmation({confirmation_id:'card-1'},'A'),'confirmed');
+  assert.match(calls[0],/^\/confirmation-receipt\?confirmation_id=card-1$/);
+  assert.equal(applied.length,1);
+  assert.match(notices[0],/результат пока не сохранён/);
+  receipt={...receipt,result_saved:true,messages:[{id:'card'},{id:'exact-reply'}]};
+  await h.recoverConfirmation({confirmation_id:'card-1'},'A');
+  assert.equal(applied[1].messages[1].id,'exact-reply');
+  assert.equal(notices.length,1);
+});
+
+test('confirmation recovery never applies a receipt to another topic or card',async()=>{
+  const h={URLSearchParams,state:{conversation_id:'B'},
+    read:async()=>({confirmation_id:'card-1',conversation_id:'A',decision:'confirmed',
+      result_saved:true,messages:[{id:'old'}]}),
+    applyResult(){throw Error('unexpected render');},notify(){}};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'recoverConfirmation',true),h);
+  await assert.rejects(h.recoverConfirmation({confirmation_id:'card-1'},'A'),/текущей теме/);
+  h.state.conversation_id='A';
+  await assert.rejects(h.recoverConfirmation({confirmation_id:'card-2'},'A'),/текущей теме/);
+});
+
+
+test('confirmation recovery displays only a verified linked video task',async()=>{
+  const base='/studio/products/p', id='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const rendered=[],appended=[],notices=[];
+  const receipt={confirmation_id:'card-1',conversation_id:'A',decision:'confirmed',
+    result_saved:false,messages:[{id:'card'}],
+    task_receipt:{task_id:id,status:'running',href:base+'/whiteboard/'+id}};
+  const h={URLSearchParams,api:base+'/dispatch',state:{conversation_id:'A'},
+    read:async()=>receipt,applyResult(){},notify:s=>notices.push(s),
+    renderTask:task=>{
+      rendered.push(task);
+      const node={dataset:{},remove(){appended.splice(appended.indexOf(node),1);}};
+      return node;
+    },
+    feed:{appendChild:node=>appended.push(node),querySelectorAll:()=>[...appended]},
+    syncConversationLayout(){},toBottom(){}};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'recoverConfirmation',true),h);
+  await h.recoverConfirmation({confirmation_id:'card-1'},'A');
+  assert.equal(rendered[0].task_id,id);
+  assert.equal(rendered[0].status,'running');
+  assert.equal(appended.length,1);
+  await h.recoverConfirmation({confirmation_id:'card-1'},'A');
+  assert.equal(appended.length,1,'repeated checks replace rather than duplicate the card');
+  receipt.task_receipt.href='/studio/products/other/whiteboard/'+id;
+  await h.recoverConfirmation({confirmation_id:'card-1'},'A');
+  assert.equal(appended.length,0);
+  assert.match(notices.at(-1),/результат пока не сохранён/);
+});
+
+
+test('content cards use receipt recovery even when not labelled paid',()=>{
+  const h={};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'recoverableConfirmation'),h);
+  for(const format of ['post','package','story','static_image','short_video']){
+    assert.equal(h.recoverableConfirmation({paid:false,editable:{format}}),true);
+  }
+  assert.equal(h.recoverableConfirmation({paid:true}),true);
+  assert.equal(h.recoverableConfirmation({paid:false}),false);
+});
+
+test('confirmation recovery links the exact content task without another write',async()=>{
+  const base='/studio/products/p', id='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const rendered=[],appended=[];
+  const h={URLSearchParams,api:base+'/dispatch',state:{conversation_id:'A'},
+    read:async()=>({confirmation_id:'card-1',conversation_id:'A',decision:'confirmed',
+      result_saved:false,messages:[{id:'card'}],
+      task_receipt:{task_id:id,status:'completed',href:base+'/tasks/'+id}}),
+    post(){throw Error('unexpected write');},applyResult(){},notify(){},
+    renderTask:task=>{rendered.push(task);return {dataset:{}};},
+    feed:{appendChild:node=>appended.push(node),querySelectorAll:()=>[]},
+    syncConversationLayout(){},toBottom(){}};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'recoverConfirmation',true),h);
+  assert.equal(await h.recoverConfirmation({confirmation_id:'card-1'},'A'),'confirmed');
+  assert.equal(rendered[0].href,base+'/tasks/'+id);
+  assert.equal(rendered[0].status,'completed');
+  assert.equal(appended.length,1);
+});
