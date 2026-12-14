@@ -806,6 +806,14 @@ def main():
                       return more.left>=picks.right && Math.abs(more.top-picks.top)<=3 &&
                         [...model.options].every(o=>canvas.measureText(o.text).width<=available+1);
                     }"""), (width,height,'one-line format selector and full model labels')
+                    # ResizeObserver and requestAnimationFrame settle the measured
+                    # free space. Wait for the layout condition, not a fixed delay.
+                    page.wait_for_function("""() => {
+                      const action=document.querySelector('#dp-send').getBoundingClientRect();
+                      const viewport=document.querySelector('.sg-create-scroll').getBoundingClientRect();
+                      return action.top>=viewport.top-1 && action.bottom<=viewport.bottom+1 &&
+                        viewport.bottom-action.bottom<=32;
+                    }""", timeout=5000)
                     geometry = page.evaluate("""() => {
                       const action=document.querySelector('#dp-send').getBoundingClientRect();
                       const viewport=document.querySelector('.sg-create-scroll').getBoundingClientRect();
