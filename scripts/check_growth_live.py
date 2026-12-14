@@ -275,6 +275,16 @@ def main():
                                     documentWidth:document.documentElement.scrollWidth};
                                 }""")
                                 raise AssertionError((width,suffix,theme,'floating-header-geometry',diagnostic))
+                            palette = page.evaluate("""() => {
+                              const style=getComputedStyle(document.body);
+                              return {background:style.backgroundColor,chevron:style.getPropertyValue('--sg-chevron-size').trim(),opacity:style.getPropertyValue('--sg-chevron-opacity').trim()};
+                            }""")
+                            assert palette == {'background': 'rgb(242, 242, 247)' if theme == 'light' else 'rgb(16, 22, 32)', 'chevron': '14px', 'opacity': '.65'}, (width,suffix,theme,palette)
+                            if suffix == '/seo':
+                                disclosure = page.locator('.seo-process-overview>summary')
+                                expect(disclosure).to_be_visible()
+                                shape = disclosure.evaluate("""e=>{const s=getComputedStyle(e,'::after');return {width:s.width,height:s.height,opacity:s.opacity,mask:s.maskImage};}""")
+                                assert shape['width']=='14px' and shape['height']=='14px' and shape['opacity']=='0.65' and shape['mask']!='none', shape
                             if suffix == '/create':
                                 assert page.evaluate("""() => {
                                   const viewport=document.querySelector('.sg-create-scroll').getBoundingClientRect();
@@ -879,6 +889,18 @@ def main():
                         expect(page.locator('.sg-create-format-full')).to_be_hidden()
                     expect(page.locator('#sg-create-context')).to_be_hidden()
                     expect(page.locator('#sg-create-video-image option[value="gpt-image-2.6"]')).to_have_text('GPT Image 2.6')
+                    soft = page.evaluate("""() => {
+                      const more=document.querySelector('#sg-create-all-formats');
+                      const arrow=more.querySelector('svg');
+                      const a=arrow.getBoundingClientRect(), b=more.getBoundingClientRect();
+                      const select=getComputedStyle(document.querySelector('#sg-create-video-image'));
+                      const group=getComputedStyle(document.querySelector('#sg-create-video-settings'));
+                      return {arrowWidth:a.width,arrowHeight:a.height,opacity:getComputedStyle(arrow).opacity,
+                        x:Math.abs((a.left+a.right-b.left-b.right)/2),y:Math.abs((a.top+a.bottom-b.top-b.bottom)/2),
+                        selectAppearance:select.appearance,selectImage:select.backgroundImage,groupRadius:group.borderTopLeftRadius};
+                    }""")
+                    assert soft['arrowWidth']==14 and soft['arrowHeight']==14 and soft['opacity']=='0.65' and soft['x']<=1 and soft['y']<=1, (width,soft)
+                    assert soft['selectAppearance']=='none' and soft['selectImage']!='none' and soft['groupRadius']=='18px', soft
                     assert page.evaluate("""() => {
                       const picks=document.querySelector('#sg-create-format-picks').getBoundingClientRect();
                       const more=document.querySelector('#sg-create-all-formats').getBoundingClientRect();
@@ -913,6 +935,10 @@ def main():
                     expect(page.locator('#dp-input')).to_have_attribute('placeholder','О чём будет видео?')
                     page.locator('#sg-create-all-formats').click()
                     expect(page.locator('[data-sg-format="post"]')).to_be_visible()
+                    page.wait_for_function("""() => {
+                      const s=getComputedStyle(document.querySelector('#sg-create-all-formats svg'));
+                      return Math.abs(new DOMMatrix(s.transform).a+1)<.01;
+                    }""", timeout=3000)
                     if page.locator('[data-sg-format="motion_lite"]').count():
                         expect(page.locator('.sg-create-format-full')).to_be_visible()
                         expect(page.locator('.sg-create-format-short')).to_be_hidden()
