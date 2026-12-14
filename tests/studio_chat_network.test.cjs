@@ -1,0 +1,92 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const dispatch=fs.readFileSync('app/api/dispatcher_assets/dispatcher.js','utf8');
+const chat=fs.readFileSync('app/api/ai_chat_assets/ai-chat.js','utf8');
+function extract(source,name,async=false){
+  const prefix='  '+(async?'async ':'')+'function '+name+'(';
+  const start=source.indexOf(prefix);
+  assert.notEqual(start,-1,name);
+  const end=source.indexOf('\n  }',start);
+  assert.notEqual(end,-1,name);
+  return source.slice(start,end+4);
+}
+function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};}
+function dispatcher(){
+  const calls=[],applied=[],notices=[];
+  const h={AbortController,encodeURIComponent,Math,Number,
+    state:{conversation_id:'thread-A'},document:{hidden:false},busy:false,
+    root:{classList:{contains:()=>false},querySelectorAll:()=>[]},
+    updatesRequest:null,updatesEpoch:0,updatesBlocked:false,resultCursor:0,workflowPollOffset:0,
+    read(path,opts){const d=deferred();calls.push({path,signal:opts.signal,...d});return d.promise;},
+    applyResult(data){applied.push(data);},notify(message){notices.push(message);}
+  };
+  vm.createContext(h);
+  vm.runInContext(['cancelUpdates','advanceResultCursor','checkUpdates'].map(n=>extract(dispatch,n)).join('\n'),h);
+  return {h,calls,applied,notices};
+}
+test('dispatcher has one poll in flight and acknowledges only applied result',async()=>{
+  const {h,calls,applied}=dispatcher();
+  const first=h.checkUpdates();h.checkUpdates();
+  assert.equal(calls.length,1);assert.match(calls[0].path,/after_seq=0$/);
+  calls[0].resolve({messages:[{seq:7,task_result:{status:'completed'}}]});await first;
+  assert.equal(applied.length,1);
+  const next=h.checkUpdates();assert.match(calls[1].path,/after_seq=7$/);
+  calls[1].resolve({messages:[]});await next;
+});
+test('cancelled poll cannot overwrite new topic or advance cursor',async()=>{
+  const {h,calls,applied}=dispatcher();
+  const old=h.checkUpdates();h.cancelUpdates();h.state.conversation_id='thread-B';
+  const next=h.checkUpdates();
+  assert.equal(calls[0].signal.aborted,true);
+  calls[0].resolve({messages:[{seq:99,task_result:{status:'completed'}}]});await old;
+  assert.equal(applied.length,0);assert.equal(h.resultCursor,0);
+  assert.match(calls[1].path,/conversation_id=thread-B/);
+  calls[1].resolve({messages:[]});await next;
+});
+function chatHarness(){
+  const calls=[],renders=[],toasts=[];
+  const state={activeConversationId:null,activeStreamController:null,isSending:false,
+    activeRequestId:null,conversationController:null,conversationLoading:false,messages:[],
+    pendingAttachments:[],specialistId:null};
+  const h={AbortController,state,el:{chatTitle:{textContent:''},composerInput:{value:''}},
+    localStorage:{removeItem(){},setItem(){},getItem(){return ''}},
+    pendingSpecialistKey:()=>'',activeConvStorageKey:()=>'',draftKey:()=>'',renderConversations(){},
+    setSendingUI(value,id){state.isSending=value;state.activeRequestId=id;},clearQuote(){},
+    renderPendingAttachments(){},renderMessages(){renders.push(state.messages.map(x=>x.id));},
+    validateComposerCapabilities(){},getModel:()=>false,renderCatalog(){},scrollToBottom(){},
+    autoResizeTextarea(){},renderSpecialistPicker(){},closeMobileDrawer(){},
+    showToast(message){toasts.push(message);},
+    apiFetch(path,opts){const d=deferred();calls.push({path,signal:opts.signal,...d});return d.promise;},
+    consumeRequestStream(){throw Error('unexpected stream');}
+  };
+  vm.createContext(h);
+  vm.runInContext(extract(chat,'selectConversation',true)+'\n'+extract(chat,'startNewChat',true),h);
+  return {h,calls,renders,toasts};
+}
+function detail(id){return {conversation:{title:id},messages:[{id,role:'user'}]};}
+test('late AI chat detail cannot replace selected conversation',async()=>{
+  const {h,calls}=chatHarness();
+  const a=h.selectConversation('A');const b=h.selectConversation('B');
+  assert.equal(calls[0].signal.aborted,true);
+  assert.equal(h.state.conversationLoading,true);
+  calls[1].resolve(detail('B'));await b;calls[0].resolve(detail('A'));await a;
+  assert.equal(h.el.chatTitle.textContent,'B');assert.equal(h.state.messages[0].id,'B');
+  assert.equal(h.state.conversationLoading,false);
+});
+test('failed AI chat load stays blocked until explicit retry succeeds',async()=>{
+  const {h,calls,toasts}=chatHarness();
+  const pending=h.selectConversation('A');calls[0].reject(Error('offline'));await pending;
+  assert.equal(h.state.conversationLoading,true);
+  assert.equal(h.state.messages.length,0);assert.equal(toasts.length,1);
+  const retry=h.selectConversation('A');calls[1].resolve(detail('A'));await retry;
+  assert.equal(h.state.conversationLoading,false);
+  assert.equal(h.state.messages[0].id,'A');
+});
+test('AI chat does not switch destination while submission awaits acknowledgement',async()=>{
+  const {h,calls}=chatHarness();
+  h.state.activeConversationId='A';h.state.isSending=true;h.state.activeRequestId=null;
+  await h.selectConversation('B');await h.startNewChat();
+  assert.equal(h.state.activeConversationId,'A');assert.equal(calls.length,0);
+});
