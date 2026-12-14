@@ -12,6 +12,16 @@
   var state = JSON.parse(document.getElementById('dp-state').textContent);
   var busy = false;
   var hydrated = false;
+  var updatesRequest = null;
+  var updatesEpoch = 0;
+  function cancelUpdates() {
+    updatesEpoch++;
+    if (updatesRequest) updatesRequest.abort();
+    updatesRequest = null;
+  }
+  function read(path, options) {
+    return window.ServGoNetwork.readJson(api + path, options || {});
+  }
   // A result may arrive after the original task message, or before it during
   // a reordered update. Keep only confirmed completion/failure events.
   var taskResults = Object.create(null);
@@ -504,11 +514,7 @@
       panel.replaceChildren();
       dirty = false;
       note.textContent = 'Загрузка…';
-      fetch(api + '/mail-drafts' + query, {credentials:'same-origin', cache:'no-store',
-        headers:{Accept:'application/json'}}).then(function (res) {
-        if (!res.ok) throw new Error('Не удалось загрузить письма. Проверьте доступ и повторите.');
-        return res.json();
-      }).then(function (data) {
+      read('/mail-drafts' + query, {headers:{Accept:'application/json'}}).then(function (data) {
         var drafts = data.drafts || [];
         note.textContent = drafts.length ? 'Готовых писем: ' + drafts.length : 'Готовых писем пока нет.';
         if (!drafts.length) return;
@@ -742,8 +748,7 @@
     }
     statusOpen.addEventListener('click',refreshCampaignStatus);
     function readLaunch(path) {
-      return fetch(api + path, {credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}})
-        .then(function (res) { if (!res.ok) throw new Error('Не удалось подтвердить данные Mail.'); return res.json(); });
+      return read(path, {headers:{Accept:'application/json'}});
     }
     function launchNote(message) {
       launchPanel.replaceChildren();
@@ -1030,12 +1035,7 @@
       function reload(showError) {
         if (refreshing || acting) return Promise.resolve();
         refreshing = true;
-        return fetch(api + path, {credentials:'same-origin',
-          headers:{Accept:'application/json'},cache:'no-store'})
-          .then(function (res) {
-            if (!res.ok) throw new Error('Ошибка HTTP ' + res.status);
-            return res.json();
-          })
+        return read(path, {headers:{Accept:'application/json'}})
           .then(function (data) { if (!acting) replaceFromServer(data); })
           .catch(function () {
             // Hydration is silent; a user-initiated refresh must report failure.
@@ -1809,6 +1809,7 @@
   var pendingVideoRetry = null;
   function send(body, echo, voiceRequest, onSettled) {
     if (busy) return false;
+    cancelUpdates();
     // Never send a request into an invisible Create conversation panel.
     if (root.classList.contains('sg-create-dispatch')) {
       root.dispatchEvent(new CustomEvent('sg:dispatcher:outgoing'));
@@ -2057,15 +2058,14 @@
   });
   newButton.addEventListener('click', function () {
     if (busy || createVoicePending()) return;
+    cancelUpdates();
     // Start a new conversation without opening the Android keyboard.
     if (voiceHoldEnabled) input.blur();
     // A new conversation and a paid submit must not race each other.
     var createPage = root.classList.contains('sg-create-dispatch');
-    if (createPage) {
-      busy = true;
-      sendButton.disabled = true;
-      newButton.disabled = true;
-    }
+    busy = true;
+    sendButton.disabled = true;
+    newButton.disabled = true;
     post('/new', {}).then(function (data) {
       feed.textContent = ''; submittedForms = Object.create(null); pendingVideoRetry = null; syncConversationLayout();
       if (createPage) root.dispatchEvent(new CustomEvent('sg:create:new-topic'));
@@ -2078,11 +2078,9 @@
       if (voiceHoldEnabled) input.blur();
       else input.focus();
     }).catch(function (error) { notify(error.message); }).finally(function () {
-      if (createPage) {
-        busy = false;
-        sendButton.disabled = false;
-        newButton.disabled = false;
-      }
+      busy = false;
+      sendButton.disabled = false;
+      newButton.disabled = false;
     });
   });
 
@@ -2617,7 +2615,7 @@
   // Finished work comes back into the conversation by itself: ask now and then while the page is open.
   var workflowPollOffset = 0;
   function checkUpdates() {
-    if (document.hidden || busy || root.classList.contains('sg-create-dispatch')) return;
+    if (document.hidden || busy || updatesRequest || root.classList.contains('sg-create-dispatch')) return;
     // Independently refresh a bounded set of running workflows. Completion
     // need not create a new chat message, and GET never approves an action.
     var running = Array.from(root.querySelectorAll('[data-workflow-running="1"]'));
@@ -2628,14 +2626,19 @@
       }
       workflowPollOffset = (workflowPollOffset + 4) % running.length;
     }
-    fetch(api + '/updates', { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
-      .then(function (response) { return response.ok ? response.json() : null; })
-      .then(function (data) { if (data && data.messages && data.messages.length) applyResult(data); })
-      .catch(function () {});
+    var controller = new AbortController();
+    var epoch = updatesEpoch;
+    updatesRequest = controller;
+    return read('/updates', {headers:{Accept:'application/json'},signal:controller.signal})
+      .then(function (data) {
+        if (updatesRequest === controller && updatesEpoch === epoch && !busy && !controller.signal.aborted &&
+            data && data.messages && data.messages.length) applyResult(data);
+      }).catch(function () {})
+      .finally(function () { if (updatesRequest === controller) updatesRequest = null; });
   }
   if (!root.classList.contains('sg-create-dispatch')) {
     setInterval(checkUpdates, 8000);
-    document.addEventListener('visibilitychange', function () { if (!document.hidden) checkUpdates(); });
+    document.addEventListener('visibilitychange', function () { if (document.hidden) cancelUpdates(); else checkUpdates(); });
   }
 
   (state.messages || []).forEach(upsert);
