@@ -720,7 +720,7 @@ def render_v4(page, request, pid, switch):
     extras += original.outer(original.find(ident='authOverlay'))
     # Bust the voice controller cache only in v4; the classic Studio UX is unchanged.
     if home:
-        extras = re.sub(r'(/studio/assets/dispatcher\.js\?v=)[^"&]+', r'\g<1>motion-lite-20261210-r1', extras)
+        extras = re.sub(r'(/studio/assets/dispatcher\.js\?v=)[^"&]+', r'\g<1>motion-lite-20261214-r2', extras)
     create_init = ''
     if pid and current == base+'/create':
         # The server's post form is a usable default, but a remembered format
@@ -747,7 +747,7 @@ def render_v4(page, request, pid, switch):
             f'<script src="{create_asset}"></script>'
             '<script>delete document.documentElement.dataset.sgCreateBoot;</script>'
         )
-        extras += '<script src="/studio/assets/dispatcher.js?v=create-polish-20261214-r5"></script>'
+        extras += '<script src="/studio/assets/dispatcher.js?v=create-network-20261214-r6"></script>'
     if pid and (home or current == base+'/create'):
         if '/studio/assets/resource-widgets.js' not in extras:
             extras += '<script src="/studio/assets/resource-widgets.js?v=2"></script>'
