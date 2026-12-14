@@ -740,8 +740,15 @@ def operation_receipt(db: Session, ctx: Context, conversation_id: UUID, client_k
     original = db.scalar(select(DispatcherMessage).where(
         DispatcherMessage.conversation_id == conversation.id,
         DispatcherMessage.role == "user",
-        (DispatcherMessage.client_key == client_key) |
-        (DispatcherMessage.params["_operation_key"].as_string() == client_key)).limit(1))
+        DispatcherMessage.client_key == client_key))
+    if original is None:
+        # Preparation forms use the server's reserved form key, not the
+        # transport key. Only these server-created rows may expose an alias.
+        original = db.scalar(select(DispatcherMessage).where(
+            DispatcherMessage.conversation_id == conversation.id,
+            DispatcherMessage.role == "user",
+            DispatcherMessage.client_key.startswith("form:"),
+            DispatcherMessage.params["_operation_key"].as_string() == client_key).limit(1))
     if original is None:
         return {"accepted": False, "messages": []}
     reply = db.scalar(select(DispatcherMessage).where(
@@ -778,13 +785,22 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
             creation.model_dump(mode="json"), sort_keys=True, ensure_ascii=False,
             separators=(",", ":")).encode("utf-8")).hexdigest()
     turn_deadline = time.monotonic() + DECISION_TIMEOUT_SECONDS
-    conversation = open_conversation(db, ctx.product.id, ctx.account)
-    # One message at a time per conversation; a retry with the same key returns the first answer.
-    locked = db.scalar(select(DispatcherConversation).where(
-        DispatcherConversation.id == conversation.id).with_for_update().execution_options(populate_existing=True))
-    if expected_conversation_id is not None and (
-            locked is None or locked.id != expected_conversation_id or locked.status != "open"):
-        raise ConversationChangedError("Разговор изменился. Обновите страницу.")
+    # Resolve and lock the current topic before any command-side effects.
+    # A stale browser must not create a replacement thread as a side effect
+    # of retrying an operation from an old topic.
+    if expected_conversation_id is not None:
+        conversation = db.scalar(select(DispatcherConversation).where(
+            DispatcherConversation.product_id == ctx.product.id,
+            DispatcherConversation.account == ctx.account,
+            DispatcherConversation.status == "open"
+        ).order_by(DispatcherConversation.created_at.desc()).limit(1).with_for_update()
+          .execution_options(populate_existing=True))
+        if conversation is None or conversation.id != expected_conversation_id:
+            raise ConversationChangedError("Разговор изменился. Обновите страницу.")
+    else:
+        conversation = open_conversation(db, ctx.product.id, ctx.account)
+        db.scalar(select(DispatcherConversation).where(
+            DispatcherConversation.id == conversation.id).with_for_update())
     operation_key = client_key
     preparing = False
     if client_key and client_key.startswith("form:"):
