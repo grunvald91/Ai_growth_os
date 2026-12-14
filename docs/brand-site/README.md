@@ -11,11 +11,11 @@ python -m http.server 8765 --bind 127.0.0.1 --directory docs/brand-site
 # open http://127.0.0.1:8765/
 ```
 
-Open the file directly for an offline preview; the clipboard may require HTTPS, and there is a manual copy fallback.
+Open the file directly for an offline preview; the clipboard may require HTTPS, and there is a manual copy fallback. Run the browser smoke with Playwright 1.51.0 and Chromium installed: `python scripts/check_servgo_brandbook.py`. The test serves a loopback-only HTTP origin with the deployment CSP, compares all exported tokens and SVGs with their sources, and exercises both themes, keyboard, touch geometry, downloads and copy.
 
 The canonical platform standard is [../servgo-brandbook.md](../servgo-brandbook.md).
 The earlier Air brandbook is [services/booking_bot/docs/brand/servgo-air.md](../../services/booking_bot/docs/brand/servgo-air.md), with [its tokens](../../services/booking_bot/docs/brand/tokens.json).
-Soft source is app/api/assets/growth-servgo-air.css (PR #607). The mark is services/booking_bot/web/frontend/public/favicon.svg; the wordmark variants are SVG text based on the source Logo.tsx colors and geometry, not outlined master artwork. Onest is the intended typeface; the site deliberately uses installed Onest or system fallback without external font requests. Supply a verified, licensed self-hosted Onest font or official outlined wordmarks before declaring visual parity.
+Soft source is app/api/assets/growth-servgo-air.css (PR #607). All three downloadable logo SVGs are the original files from services/booking_bot/docs/brand/logos/; the wordmark variants contain text, not outlined artwork. The header favicon is from services/booking_bot/web/frontend/public/favicon.svg. Onest is the intended typeface; the site deliberately uses installed Onest or system fallback without external font requests. Supply a verified, licensed self-hosted Onest font or official outlined wordmarks before declaring visual parity.
 
 ## Deployment — brand.servgo.ru (not yet configured)
 
@@ -40,7 +40,7 @@ server {
     location / { return 404; }
 }
 ```
-For a public edge, adapt this to the existing HTTPS server block and redirect port 80 to HTTPS, preserving the certificate-renewal path. Do not install the HTTP-only example blindly. Inline scripts/styles are intentional for the self-contained file; a hash-based CSP can be used after building exact hashes.
+For a public edge, adapt this to the existing HTTPS server block and redirect port 80 to HTTPS, preserving the certificate-renewal path. Do not install the HTTP-only example blindly. Inline scripts/styles are intentional for the self-contained file. The script policy can be tightened by generating SHA-256 hashes of both inline scripts from the exact published bytes; use the tested policy until the hash variant has passed the same browser smoke.
 5. Run nginx -t, then reload only nginx if configuration is valid. Confirm HTTPS certificate, HTTP status, correct page/version, downloads and interactions. Verify existing servgo.ru, promo.servgo.ru and Growth endpoints are unaffected. Verify rollback by restoring the previous symlink/config if needed.
 6. For automated deployment, use the existing owner-authorized production mechanism with host-key verification, limited permissions, health check and rollback (AGENTS.md). Do not expose secrets or production logs.
 
