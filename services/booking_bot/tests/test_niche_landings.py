@@ -53,6 +53,30 @@ class NicheLandingsRenderTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('1 490', html)
             self.assertIn('2\u00a0990', html)
 
+    async def test_premium_home_preserves_functional_contracts(self):
+        async with TestClient(TestServer(create_webapp())) as client:
+            response = await client.get('/')
+            self.assertEqual(response.status, 200)
+            html = await response.text()
+            for marker in (
+                'class="promo-premium"', 'class="premium-hero"',
+                'class="premium-bento"', 'Иллюстрация интерфейса',
+                'data-open-connect-form', 'data-connect-intent="free_seat"',
+                'data-connect-form', 'data-base-calc-total',
+                'data-base-calc-formula', 'id="segments"', 'id="offer"',
+                'id="today"', 'href="/roadmap"',
+                'rel="canonical" href="https://promo.servgo.ru/"',
+            ):
+                self.assertIn(marker, html)
+            self.assertEqual(html.count('/static/promo/voice-booking.mp4'), 1)
+            css = await client.get('/static/css/promo-premium.css')
+            self.assertEqual(css.status, 200)
+            self.assertEqual(css.content_type, 'text/css')
+            self.assertIn('prefers-color-scheme:dark', await css.text())
+            for slug in list_niches():
+                niche_html = await (await client.get(f'/{slug}')).text()
+                self.assertNotIn('/static/css/promo-premium.css', niche_html, slug)
+
     async def test_voice_booking_promo_scope_and_playback(self):
         async with TestClient(TestServer(create_webapp())) as client:
             for path in ['/'] + [f'/{s}' for s in list_niches()]:
