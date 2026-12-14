@@ -173,3 +173,18 @@ test('journal storage failure does not issue a usable operation key',async()=>{
   await assert.rejects(journal.begin('send:A',{content:'private'},()=> 'not-sent'),{outcomeUnknown:true});
   assert.equal(storage.entries.size,0);
 });
+
+test('confirmed first rejection releases key but rejection after reload does not',async()=>{
+  const storage=sharedStorage();
+  const first=journalHarness(storage);
+  await first.begin('first',{text:'one'},()=> 'first-key');
+  await first.finish('first','first-key',{status:422});
+  assert.equal(first.read('first'),null);
+  await first.begin('repeated',{text:'two'},()=> 'repeat-key');
+  const reload=journalHarness(storage);
+  assert.equal(await reload.begin('repeated',{text:'two'},()=> 'unused'),'repeat-key');
+  await reload.finish('repeated','repeat-key',{status:401});
+  assert.equal(reload.read('repeated').key,'repeat-key');
+  await reload.finish('repeated','repeat-key');
+  assert.equal(reload.read('repeated'),null);
+});
