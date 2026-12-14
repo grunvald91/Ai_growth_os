@@ -48,6 +48,8 @@
     conversationController: null,
     listController: null,
     conversationLoading: false,
+    composerEpoch: 0,
+    uploadController: null,
     autoScrollPinned: true,
     isSending: false,
     searchQuery: "",
@@ -606,7 +608,7 @@
 
         opt.append(head, badges);
         opt.addEventListener("click", async () => {
-          if (!m.available || m.access_enabled !== true) return;
+          if (state.conversationLoading || state.isSending || !m.available || m.access_enabled !== true) return;
           state.selectedModelId = m.id;
           if (state.mode === "image" && !m.supports_image_generation && m.supports_text) {
             setMode("text");
@@ -652,7 +654,10 @@
   function validateComposerCapabilities() {
     const model = getModel(state.selectedModelId);
     const warnings = [];
-    let blocked = state.conversationLoading;
+    let blocked = state.conversationLoading || !!state.uploadController;
+    el.composerInput.disabled = state.conversationLoading;
+    el.attachBtn.disabled = state.conversationLoading || !!state.uploadController;
+    if (state.uploadController) warnings.push("Дождитесь загрузки файлов.");
     if (state.conversationLoading) warnings.push("Дождитесь загрузки диалога.");
 
     if (!model) {
@@ -868,6 +873,7 @@
       btn.textContent = chip.label;
       btn.title = chip.prompt;
       btn.addEventListener("click", () => {
+        if (state.conversationLoading) return;
         el.composerInput.value = chip.prompt;
         localStorage.setItem(draftKey(state.activeConversationId), el.composerInput.value);
         autoResizeTextarea();
@@ -919,7 +925,7 @@
       content.append(name, description);
       btn.append(glyph, content);
       btn.addEventListener("click", async () => {
-        if (state.isSending || item.id === state.specialistId) return;
+        if (state.conversationLoading || state.isSending || item.id === state.specialistId) return;
         // Changing a role starts a new conversation and never borrows its draft.
         if (!state.activeConversationId) {
           localStorage.setItem(draftKey(null), el.composerInput.value);
@@ -946,6 +952,7 @@
         btn.className = "ai-suggestion-chip";
         btn.textContent = prompt;
         btn.addEventListener("click", () => {
+          if (state.conversationLoading) return;
           el.composerInput.value = prompt;
           localStorage.setItem(draftKey(state.activeConversationId), prompt);
           autoResizeTextarea();
@@ -1032,8 +1039,10 @@
       if (state.listController !== controller || controller.signal.aborted || state.searchQuery !== search) return;
       state.conversations = Array.isArray(list) ? list : [];
       renderConversations();
+      return true;
     } catch (error) {
       if (state.listController === controller && !controller.signal.aborted) showToast("Не удалось обновить список диалогов.");
+      return false;
     } finally {
       if (state.listController === controller) state.listController = null;
     }
@@ -1390,7 +1399,19 @@
     });
   }
 
+  function invalidateComposerScope() {
+    state.composerEpoch++;
+    state.uploadController?.abort();
+    state.uploadController = null;
+    el.uploadStatus.hidden = true;
+    el.fileInput.value = "";
+    state.selectionDraftText = "";
+    state.selectionDraftMessageId = null;
+    hideSelectionMenu();
+  }
+
   async function uploadFiles(fileList) {
+    if (state.conversationLoading || state.uploadController || state.isSending) return;
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
 
@@ -1420,22 +1441,33 @@
       }
     }
 
+    const controller = new AbortController();
+    const epoch = state.composerEpoch;
+    state.uploadController = controller;
+    const current = () => state.uploadController === controller && state.composerEpoch === epoch && !controller.signal.aborted;
     el.uploadStatus.hidden = false;
+    validateComposerCapabilities();
     try {
       for (const file of files) {
+        if (!current()) return;
         const fd = new FormData();
         fd.append("file", file);
         if (PRODUCT_ID) fd.append("product_id", PRODUCT_ID);
-        const uploaded = await apiFetch("/files", { method: "POST", body: fd });
+        const uploaded = await apiFetch("/files", { method: "POST", body: fd, signal: controller.signal });
+        if (!current()) return;
         state.pendingAttachments.push(uploaded);
         renderPendingAttachments();
         validateComposerCapabilities();
       }
     } catch (err) {
-      showToast(err.message || "Ошибка загрузки файла");
+      if (current()) showToast(err.message || "Ошибка загрузки файла");
     } finally {
-      el.uploadStatus.hidden = true;
-      el.fileInput.value = "";
+      if (state.uploadController === controller) {
+        state.uploadController = null;
+        el.uploadStatus.hidden = true;
+        el.fileInput.value = "";
+        validateComposerCapabilities();
+      }
     }
   }
 
@@ -1680,6 +1712,7 @@
     const controller = new AbortController();
     state.conversationController = controller;
     state.conversationLoading = true;
+    invalidateComposerScope();
     if (state.activeStreamController) {
       state.activeStreamController.abort();
       state.activeStreamController = null;
@@ -1742,6 +1775,7 @@
     state.conversationController?.abort();
     state.conversationController = null;
     state.conversationLoading = false;
+    invalidateComposerScope();
     if (state.activeStreamController) {
       state.activeStreamController.abort();
       state.activeStreamController = null;
@@ -2272,9 +2306,11 @@
 
     const VOICE_HOLD_START_MS = 120;
 
+    let voiceEpoch = -1;
     function startRecording() {
-      if (voiceWorking || recorder || micOpening || state.isSending || !activeHold) return;
+      if (voiceWorking || recorder || micOpening || state.isSending || state.conversationLoading || !activeHold || activeHold.epoch !== state.composerEpoch) return;
       const intent = activeHold;
+      voiceEpoch = intent.epoch;
       discardRecording = false;
       showNote("");
       input.blur();
@@ -2289,7 +2325,7 @@
 
       microphoneRequest.then((stream) => {
         micOpening = false;
-        if (!intent || intent !== activeHold || intent.cancelled) {
+        if (!intent || intent !== activeHold || intent.cancelled || voiceEpoch !== state.composerEpoch) {
           stream.getTracks().forEach((track) => track.stop());
           hideLive();
           setVoiceState("idle");
@@ -2373,7 +2409,7 @@
       recorder = null;
       releaseStream();
 
-      if (discardRecording) {
+      if (discardRecording || voiceEpoch !== state.composerEpoch) {
         discardRecording = false;
         recordChunks = [];
         hideLive();
@@ -2393,6 +2429,7 @@
       fd.append("context", JSON.stringify(recentLines()));
       if (VOICE_PROJECT) fd.append("project", VOICE_PROJECT);
 
+      const epoch = voiceEpoch;
       let dispatchedVoice = false;
       fetch(VOICE_URL, {
         method: "POST",
@@ -2408,6 +2445,10 @@
         }))
         .then(async (data) => {
           hideLive();
+          if (epoch !== state.composerEpoch) {
+            showNote("Диалог изменился. Голосовая команда не отправлена.", true);
+            return;
+          }
           if (data.empty || !data.text) {
             showNote(emptyReasons[data.empty_reason] || emptyReasons.silence, true);
             return;
@@ -2432,6 +2473,7 @@
         .catch((err) => {
           const kept = lastLive;
           hideLive();
+          if (epoch !== state.composerEpoch) return;
           if (kept) insertText(kept);
           showNote((err && err.message ? err.message : "Ошибка распознавания") + (kept ? " Вставил распознанное без правки." : ""), true);
         })
@@ -2443,7 +2485,7 @@
     }
 
     function enterTypingMode() {
-      if (state.isSending || voiceWorking || recorder || micOpening) return;
+      if (state.isSending || state.conversationLoading || voiceWorking || recorder || micOpening) return;
       form.classList.add("voice-text-editing");
       if (el.modeMicBtn) el.modeMicBtn.hidden = false;
       input.placeholder = state.mode === "image"
@@ -2468,10 +2510,10 @@
     if (document.activeElement === input) enterTypingMode();
 
     function beginHold(ev, allowWhileEditing = false) {
-      if (ev.button !== 0 || activeHold || recorder || micOpening || voiceWorking || state.isSending) return;
+      if (ev.button !== 0 || activeHold || recorder || micOpening || voiceWorking || state.isSending || state.conversationLoading) return;
       if (!allowWhileEditing && form.classList.contains("voice-text-editing")) return;
       if (ev.pointerType === "touch") ev.preventDefault();
-      activeHold = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, pressedAt: performance.now(), cancelled: false, started: false };
+      activeHold = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, pressedAt: performance.now(), cancelled: false, started: false, epoch: state.composerEpoch };
       form.classList.add("voice-arming");
       // Schedule before AudioContext creation to avoid blocking the timer.
       holdTimer = setTimeout(() => {
@@ -2668,7 +2710,8 @@
     }
 
     try {
-      await loadConversations();
+      const loaded = await loadConversations();
+      if (!loaded || state.activeConversationId || state.conversationLoading || state.composerEpoch !== 0 || state.isSending) return;
       const lastId = localStorage.getItem(activeConvStorageKey());
       if (lastId && state.conversations.some((c) => c.id === lastId)) {
         await selectConversation(lastId);
