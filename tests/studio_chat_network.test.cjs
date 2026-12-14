@@ -198,3 +198,30 @@ test('opening history containing queued or active generation never executes a st
   assert.equal(h.state.messages[0].streamInterrupted,true);
   assert.equal(h.state.messages[1].streamInterrupted,true);
 });
+
+test('receipt reconciliation reads only and preserves a changed draft',async()=>{
+  const calls=[],finished=[],toasts=[];
+  const h={URLSearchParams,journal:{read:()=>({key:'stable'})},
+    state:{activeConversationId:'A',composerEpoch:1,messages:[],pendingAttachments:[],quote:null},
+    el:{chatTitle:{textContent:''},composerInput:{value:'new draft'}},
+    apiFetch:async(path)=>{
+      calls.push(path);
+      if(path.includes('operation-receipt'))return {accepted:true,request_id:'r',assistant_message_id:'m',user_message_id:'u'};
+      return {conversation:{title:'A'},messages:[{id:'u',role:'user',content:'old draft'},
+        {id:'m',role:'assistant',request_id:'r',status:'pending'}]};
+    },
+    renderMessages(){},showToast:s=>toasts.push(s),
+    localStorage:{removeItem(){throw Error('new draft must survive');}},
+    finishWrite:async(...args)=>finished.push(args),autoResizeTextarea(){throw Error('draft changed');}
+  };
+  vm.createContext(h);
+  vm.runInContext(extract(chat,'resolvePendingWrite',true),h);
+  await h.resolvePendingWrite('send:A','A');
+  assert.equal(calls.length,2);
+  assert.match(calls[0],/operation-receipt\?client_key=stable$/);
+  assert.equal(calls[1],'/conversations/A');
+  assert.equal(h.el.composerInput.value,'new draft');
+  assert.equal(h.state.messages[1].streamInterrupted,true);
+  assert.deepEqual(finished,[['send:A','stable']]);
+  assert.equal(toasts.length,1);
+});
