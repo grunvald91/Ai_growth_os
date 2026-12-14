@@ -14,6 +14,13 @@
   var hydrated = false;
   var updatesRequest = null;
   var updatesEpoch = 0;
+  var updatesBlocked = false;
+  var resultCursor = 0;
+  function advanceResultCursor(messages) {
+    (messages || []).forEach(function (message) {
+      if (message.task_result && Number.isInteger(message.seq)) resultCursor = Math.max(resultCursor, message.seq);
+    });
+  }
   function cancelUpdates() {
     updatesEpoch++;
     if (updatesRequest) updatesRequest.abort();
@@ -2068,6 +2075,8 @@
     newButton.disabled = true;
     post('/new', {}).then(function (data) {
       feed.textContent = ''; submittedForms = Object.create(null); pendingVideoRetry = null; syncConversationLayout();
+      state.conversation_id = data.conversation_id || null;
+      resultCursor = 0; updatesBlocked = false;
       if (createPage) root.dispatchEvent(new CustomEvent('sg:create:new-topic'));
       state.hints = data.hints || []; renderHints();
       if (voiceHoldEnabled || createPage) {
@@ -2615,7 +2624,7 @@
   // Finished work comes back into the conversation by itself: ask now and then while the page is open.
   var workflowPollOffset = 0;
   function checkUpdates() {
-    if (document.hidden || busy || updatesRequest || root.classList.contains('sg-create-dispatch')) return;
+    if (document.hidden || busy || updatesRequest || updatesBlocked || root.classList.contains('sg-create-dispatch')) return;
     // Independently refresh a bounded set of running workflows. Completion
     // need not create a new chat message, and GET never approves an action.
     var running = Array.from(root.querySelectorAll('[data-workflow-running="1"]'));
@@ -2629,11 +2638,21 @@
     var controller = new AbortController();
     var epoch = updatesEpoch;
     updatesRequest = controller;
-    return read('/updates', {headers:{Accept:'application/json'},signal:controller.signal})
+    var query = state.conversation_id
+      ? '?conversation_id=' + encodeURIComponent(state.conversation_id) + '&after_seq=' + resultCursor : '';
+    return read('/updates' + query, {headers:{Accept:'application/json'},signal:controller.signal})
       .then(function (data) {
         if (updatesRequest === controller && updatesEpoch === epoch && !busy && !controller.signal.aborted &&
-            data && data.messages && data.messages.length) applyResult(data);
-      }).catch(function () {})
+            data && data.messages && data.messages.length) {
+          applyResult(data);
+          advanceResultCursor(data.messages);
+        }
+      }).catch(function (error) {
+        if (updatesRequest === controller && error.status === 409) {
+          updatesBlocked = true;
+          notify('Разговор изменился в другой вкладке. Обновите страницу для получения результатов.');
+        }
+      })
       .finally(function () { if (updatesRequest === controller) updatesRequest = null; });
   }
   if (!root.classList.contains('sg-create-dispatch')) {
@@ -2642,6 +2661,7 @@
   }
 
   (state.messages || []).forEach(upsert);
+  advanceResultCursor(state.messages);
   // An interrupted request can persist a workflow before its chat reply.
   // Surface scoped unfinished workflows even when a new topic was started.
   var seenWorkflows = new Set();
