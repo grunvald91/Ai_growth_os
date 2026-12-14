@@ -793,6 +793,10 @@ def main():
                     expect(page.locator('[data-video-length="60"]')).to_be_visible()
                     expect(page.locator('#sg-create-video-image')).to_be_visible()
                     expect(script_trigger).to_be_visible()
+                    expect(page.locator('#sg-create-sheet-trigger')).to_have_text('Настройки')
+                    if page.locator('[data-sg-format="motion_lite"]').count():
+                        expect(page.locator('.sg-create-format-short')).to_be_visible()
+                        expect(page.locator('.sg-create-format-full')).to_be_hidden()
                     expect(page.locator('#sg-create-context')).to_be_hidden()
                     expect(page.locator('#sg-create-video-image option[value="gpt-image-2.6"]')).to_have_text('GPT Image 2.6')
                     assert page.evaluate("""() => {
@@ -829,9 +833,20 @@ def main():
                     expect(page.locator('#dp-input')).to_have_attribute('placeholder','О чём будет видео?')
                     page.locator('#sg-create-all-formats').click()
                     expect(page.locator('[data-sg-format="post"]')).to_be_visible()
+                    if page.locator('[data-sg-format="motion_lite"]').count():
+                        expect(page.locator('.sg-create-format-full')).to_be_visible()
+                        expect(page.locator('.sg-create-format-short')).to_be_hidden()
                     page.locator('#sg-create-all-formats').click()
                     expect(page.locator('[data-sg-format="post"]')).to_be_hidden()
                 page.set_viewport_size({'width':390,'height':844})
+                # Native select retains a keyboard focus cue without a thick ring.
+                page.locator('#sg-create-video-image').focus()
+                focus_style = page.locator('#sg-create-video-image').evaluate("""e => {
+                  const s=getComputedStyle(e);
+                  return {shadow:s.boxShadow,outline:parseFloat(s.outlineWidth),border:parseFloat(s.borderTopWidth)};
+                }""")
+                assert focus_style['shadow']=='none' and focus_style['outline']<=1 and focus_style['border']<=1, focus_style
+                page.locator('#sg-create-video-image').blur()
                 # Current confirmation stays inline and focuses without history.
                 page.evaluate("""() => {
                   const root=document.querySelector('.sg-create-dispatch');
