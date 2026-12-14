@@ -127,3 +127,49 @@ test('cancelled upload rejects and cannot publish late success',async()=>{
   await assert.rejects(result,{name:'AbortError'});
   assert.equal(calls,1);assert.equal(h.timers.size,0);
 });
+
+
+function journalHarness(storage, namespace='account-A:company-A'){
+  const window={location:{href:'https://servgo.test/studio',origin:'https://servgo.test'},
+    localStorage:storage,crypto:require('node:crypto').webcrypto};
+  vm.runInNewContext(source,{window,URL,AbortController,TextEncoder,Uint8Array,setTimeout,clearTimeout});
+  return window.ServGoNetwork.operationJournal(namespace);
+}
+function sharedStorage(){
+  const entries=new Map();
+  return {entries,getItem:k=>entries.get(k)??null,setItem:(k,v)=>entries.set(k,v),removeItem:k=>entries.delete(k)};
+}
+test('operation key survives reload without persisting payload and refuses changed request',async()=>{
+  const storage=sharedStorage();
+  const first=journalHarness(storage);
+  const scope='send:conversation';
+  const original={content:'private message example',attachment_ids:['private-attachment']};
+  assert.equal(await first.begin(scope,original,()=> 'opaque-first'),'opaque-first');
+  assert.equal(storage.entries.size,1);
+  assert.ok(!JSON.stringify([...storage.entries]).includes('private'));
+  await first.finish(scope,'opaque-first',{outcomeUnknown:true});
+  const afterReload=journalHarness(storage);
+  assert.equal(await afterReload.begin(scope,original,()=> 'must-not-use'),'opaque-first');
+  await assert.rejects(afterReload.begin(scope,{content:'different'},()=> 'new'),{pendingOperation:true});
+  await afterReload.finish(scope,'stale-other-key');
+  assert.equal(afterReload.read(scope).key,'opaque-first');
+  await afterReload.finish(scope,'opaque-first');
+  assert.equal(await afterReload.begin(scope,original,()=> 'opaque-second'),'opaque-second');
+});
+test('journal is separated by account and company',async()=>{
+  const storage=sharedStorage();
+  const a=journalHarness(storage,'account-A:company-A');
+  const b=journalHarness(storage,'account-B:company-A');
+  const c=journalHarness(storage,'account-A:company-B');
+  await a.begin('same',{text:'one'},()=> 'first');
+  assert.equal(b.read('same'),null);
+  assert.equal(c.read('same'),null);
+  assert.equal(await b.begin('same',{text:'one'},()=> 'second'),'second');
+});
+test('journal storage failure does not issue a usable operation key',async()=>{
+  const storage=sharedStorage();
+  storage.setItem=()=>{throw Error('quota');};
+  const journal=journalHarness(storage);
+  await assert.rejects(journal.begin('send:A',{content:'private'},()=> 'not-sent'),{outcomeUnknown:true});
+  assert.equal(storage.entries.size,0);
+});
