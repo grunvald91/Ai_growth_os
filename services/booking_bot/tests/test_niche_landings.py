@@ -63,7 +63,7 @@ class NicheLandingsRenderTest(unittest.IsolatedAsyncioTestCase):
                 'data-story-voice-act', 'class="story-voice-board"',
                 'id="growth"', 'class="growth-orbit"', 'AI-команда',
                 'Ваш бизнес. <em>На новый уровень.</em>',
-                'id="studio"', 'id="management"', 'Иллюстрация интерфейса',
+                'id="studio"', 'id="management"', 'Концептуальная схема платформы',
                 '/static/vendor/scrollcraft/scrollcraft.js',
                 '/static/js/promo-scroll-story.js',
                 'data-open-connect-form', 'data-connect-intent="free_seat"',
