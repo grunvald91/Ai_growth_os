@@ -1551,9 +1551,10 @@
           if (busy) return;
           check.disabled = true;
           var topic = state.conversation_id;
+          setBusy(true);
           try { await recoverConfirmation(block, topic); }
           catch (error) { notify(error.message); }
-          finally { check.disabled = false; }
+          finally { check.disabled = false; setBusy(false); }
         });
         card.appendChild(check);
       }
@@ -1587,7 +1588,15 @@
     post('/confirm', { confirmation_id: block.confirmation_id, accept: accept,
       via: 'button', revision: block.revision || 0 })
       .then(function (data) {
-        applyResult(data);
+        try {
+          if (block.paid && (!Array.isArray(data?.messages) || !data.messages.length)) {
+            throw new Error('Ответ подтверждения неполный');
+          }
+          applyResult(data);
+        } catch (error) {
+          error.outcomeUnknown = true;
+          throw error;
+        }
         if (root.classList.contains('sg-create-dispatch')) {
           root.dispatchEvent(new CustomEvent('sg:dispatcher:response',
             {detail:{source:'confirm',confirmed:accept}}));
@@ -1613,9 +1622,10 @@
               check.addEventListener('click', async function () {
                 if (busy) return;
                 check.disabled = true;
+                setBusy(true);
                 try { await recoverConfirmation(block, topic); }
                 catch (failure) { notify(failure.message); }
-                finally { check.disabled = false; }
+                finally { check.disabled = false; setBusy(false); }
               });
               actions.appendChild(check);
             }
