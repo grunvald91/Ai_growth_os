@@ -34,7 +34,7 @@
     <link rel="stylesheet" href="/static/css/home.css?v=2">
     <link rel="stylesheet" href="/static/css/voice-booking-promo.css?v=1">
     <link rel="stylesheet" href="/static/css/promo-premium.css?v=1">
-    <link rel="stylesheet" href="/static/css/promo-scroll-story.css?v=3">
+    <link rel="stylesheet" href="/static/css/promo-scroll-story.css?v=4">
     <script type="application/ld+json">
     {
         "@context": "https://schema.org",
@@ -114,7 +114,7 @@
                     </div>
                     <figure class="premium-visual growth-visual">
                         <div class="growth-orbit" data-sc-parallax="-0.018">
-                            <div class="growth-orbit-center"><img src="/static/brand/servgo-mark.svg" width="48" height="48" alt=""><strong>ServGo</strong><small>Платформа роста</small></div>
+                            <div class="growth-orbit-center"><picture><source media="(prefers-color-scheme: dark)" srcset="/static/brand/servgo-mark-on-dark.svg"><img src="/static/brand/servgo-mark.svg" width="48" height="48" alt=""></picture><strong>ServGo</strong><small>Платформа роста</small></div>
                             <div class="growth-node growth-node-data"><span>01</span><strong>CRM и записи</strong><small>Данные бизнеса</small></div>
                             <div class="growth-node growth-node-analysis"><span>02</span><strong>Аналитика</strong><small>Возможности роста</small></div>
                             <div class="growth-node growth-node-team"><span>03</span><strong>AI-команда</strong><small>Стратегия и контент</small></div>
@@ -140,7 +140,8 @@
                     <article><span class="growth-index">03</span><h3>Готовить продвижение</h3><p>Поручать AI-команде исследование рынка, контент-план и материалы для привлечения клиентов.</p></article>
                     <article><span class="growth-index">04</span><h3>Оценивать результат</h3><p>Сопоставлять новые записи, повторные визиты и загрузку с предпринятыми действиями.</p></article>
                 </div>
-                <p class="growth-disclaimer">Схема работы с данными и маркетингом. Регулярный автоматический разбор и возврат клиентов развиваются по <a href="/roadmap">дорожной карте</a>.</p>
+                <div class="growth-example"><p class="eyebrow">Пример задачи владельца</p><p><strong>«Как повысить загрузку в слабые дни?»</strong> Изучите записи и спрос, поручите команде подготовить предложение, пост и ролик, затем оцените новые обращения и выручку. Для оценки прибыльности отдельно учитывайте затраты.</p></div>
+                <p class="growth-disclaimer">Пример рабочего сценария. Регулярный автоматический разбор и возврат клиентов развиваются по <a href="/roadmap">дорожной карте</a>; результат зависит от действий бизнеса.</p>
             </div>
         </section>
 
@@ -151,6 +152,7 @@
                     <h2 id="story-studio-title">Ваша AI-команда маркетинга.</h2>
                     <p>Исследователи помогают изучить рынок и конкурентов. Специалисты по контенту готовят материалы, редакторы проверяют результат.</p>
                     <p>Контент-планы, посты, статьи, изображения и короткие видео — в одном рабочем пространстве. Вы выбираете задачу и утверждаете материалы.</p>
+                    <p>Подготовленные материалы можно использовать в подключённых каналах. Для поискового продвижения развивается SEO-завод, для почтовых кампаний предусмотрен ServGo Mail.</p>
                 </div>
                 <figure class="story-studio-visual">
                     <div class="story-studio-source"><small>Задача для команды</small><strong>Подготовьте продвижение новой услуги</strong></div>
@@ -227,7 +229,7 @@
                 <div class="section-head">
                     <p class="eyebrow">Посчитайте сами</p>
                     <h2>Сколько стоит ваша база клиентов</h2>
-                    <p>Подставьте свои цифры. Это иллюстрация на ваших допущениях, а не прогноз и не обещание.</p>
+                    <p>Подставьте свои цифры и оцените потенциальную выручку от повторных визитов. Расчёт не учитывает затраты и не показывает чистую прибыль.</p>
                 </div>
                 <form class="calc" data-base-calc novalidate>
                     <div class="calc-fields">
@@ -237,7 +239,7 @@
                         <p class="calc-hint">Цифры в полях — пример, замените их своими. Результат считается только из ваших данных.</p>
                     </div>
                     <div class="calc-result" aria-live="polite">
-                        <span class="label">Ваша база может принести</span>
+                        <span class="label">Потенциальная выручка от повторных визитов</span>
                         <strong data-base-calc-total>150 000 ₽</strong>
                         <small data-base-calc-formula>500 клиентов × 10% × 3 000 ₽, если каждый вернувшийся придёт один раз</small>
                         <div class="hero-cta" style="padding-top:12px"><button class="btn" type="button" data-open-connect-form>Хочу собрать свою базу</button></div>
@@ -295,8 +297,8 @@
             <div class="wrap">
                 <div class="section-head">
                     <p class="eyebrow">Условия старта</p>
-                    <h2>Первые три бизнеса в каждой нише — бесплатно</h2>
-                    <p>Мы сами вносим ваш бизнес на страницу онлайн-записи. Онлайн-запись, админ-панель с разбором бизнеса и «Смена» для учёта работы команды бесплатны. Когда бесплатные места в нише закончатся, внесение бизнеса стоит {{ offer.entry_price_text }} один раз.</p>
+                    <h2>Бесплатное внесение для первых трёх бизнесов в каждой нише</h2>
+                    <p>Мы сами вносим ваш бизнес на страницу онлайн-записи. Онлайн-запись, админ-панель с разбором бизнеса и «Смена» для учёта работы команды бесплатны. Студия маркетинга подключается на отдельных условиях. Когда бесплатные места в нише закончатся, внесение бизнеса стоит {{ offer.entry_price_text }} один раз.</p>
                 </div>
                 <div class="offer">
                     <div>
@@ -388,7 +390,7 @@
                 <a href="mailto:grunvaldlab@gmail.com">grunvaldlab@gmail.com</a>
                 <a href="tel:+79023911399">8 902 391-13-99</a>
             </div>
-            <p class="note">ServGo · онлайн-запись и бронирование для сервисного бизнеса</p>
+            <p class="note">ServGo · платформа роста сервисного бизнеса</p>
         </div>
     </footer>
 
@@ -445,6 +447,6 @@
 
     <script src="/static/js/landing.js?v=10"></script>
     <script defer src="/static/vendor/scrollcraft/scrollcraft.js?v=75d81f7"></script>
-    <script defer src="/static/js/promo-scroll-story.js?v=2"></script>
+    <script defer src="/static/js/promo-scroll-story.js?v=3"></script>
 </body>
 </html>
