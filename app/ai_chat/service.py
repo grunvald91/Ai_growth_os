@@ -698,6 +698,7 @@ def operation_receipt(db: Session, principal: ChatPrincipal, conversation_id: UU
     if req is None:
         return {"accepted": False}
     return {"accepted": True, "request_id": str(req.id),
+            "user_message_id": str(req.user_message_id),
             "assistant_message_id": str(req.assistant_message_id),
             "status": req.status}
 
