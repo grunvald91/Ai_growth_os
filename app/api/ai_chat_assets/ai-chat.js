@@ -1055,8 +1055,8 @@
       case "streaming": return "Генерация";
       case "completed":
       case "done": return "Готово";
-      case "error":
-      case "outcome_unknown": return "Ошибка";
+      case "error": return "Ошибка";
+      case "outcome_unknown": return "Результат не подтверждён";
       case "stopped": return "Остановлено";
       default: return status;
     }
@@ -1232,8 +1232,20 @@
         card.appendChild(errBox);
       }
 
+      if (msg.streamInterrupted && msg.request_id) {
+        const check = document.createElement("button");
+        check.type = "button";
+        check.className = "ai-icon-action-btn";
+        check.textContent = "Проверить состояние";
+        check.addEventListener("click", async () => {
+          check.disabled = true;
+          try { await refreshStreamSnapshot(msg.id, msg.request_id, msg.conversation_id); }
+          finally { check.disabled = false; }
+        });
+        card.appendChild(check);
+      }
       // Action bar on completed/error/stopped assistant messages
-      if (msg.status !== "pending" && msg.status !== "streaming") {
+      if (!["pending","streaming","outcome_unknown"].includes(msg.status)) {
         const actBar = document.createElement("div");
         actBar.className = "ai-msg-actions";
 
@@ -1480,54 +1492,86 @@
     validateComposerCapabilities();
   }
 
-  async function consumeRequestStream(requestId, assistantMessageId) {
-    if (state.activeStreamController) {
-      state.activeStreamController.abort();
-    }
-    const controller = new AbortController();
-    state.activeStreamController = controller;
-    setSendingUI(true, requestId);
-
+  // Reconciliation reads only saved messages. It never reconnects to /events,
+  // because opening that endpoint can execute a queued paid request.
+  async function refreshStreamSnapshot(assistantMessageId, requestId, convId, signal) {
+    const epoch = state.composerEpoch;
+    const current = () => state.activeConversationId === convId && state.composerEpoch === epoch && !signal?.aborted;
     try {
-      const resp = await fetch(`${API_BASE}/requests/${requestId}/events`, {
-        credentials: "same-origin",
-        headers: { Accept: "text/event-stream" },
-        signal: controller.signal,
-      });
-      if (!resp.ok || !resp.body) {
-        throw new Error(`Ошибка подключения к потоку (${resp.status})`);
-      }
+      const detail = await apiFetch(`/conversations/${convId}`, {signal});
+      if (!current()) return;
+      const snapshot = detail.messages.find(msg => msg.id === assistantMessageId && msg.request_id === requestId);
+      const msg = state.messages.find(msg => msg.id === assistantMessageId);
+      if (!snapshot || !msg) return;
+      const uncertain = ["pending", "streaming"].includes(snapshot.status);
+      Object.assign(msg, snapshot);
+      msg.streamInterrupted = uncertain;
+      if (uncertain) msg.error_message = "Связь прервана. Состояние генерации ещё не подтверждено.";
+      updateMessageInPlace(assistantMessageId);
+    } catch (error) {
+      if (!current()) return;
+      const msg = state.messages.find(msg => msg.id === assistantMessageId);
+      if (!msg || !["pending", "streaming"].includes(msg.status)) return;
+      msg.streamInterrupted = true;
+      msg.error_message = "Не удалось проверить результат. Проверьте подключение и состояние запроса.";
+      updateMessageInPlace(assistantMessageId);
+    }
+  }
 
+  async function consumeRequestStream(requestId, assistantMessageId) {
+    if (state.activeStreamController) state.activeStreamController.abort();
+    const controller = new AbortController();
+    const wire = new AbortController();
+    const abortWire = () => wire.abort(controller.signal.reason);
+    controller.signal.addEventListener("abort", abortWire, {once:true});
+    state.activeStreamController = controller;
+    const convId = state.activeConversationId;
+    setSendingUI(true, requestId);
+    const current = () => state.activeStreamController === controller && !controller.signal.aborted;
+    const transport = window.ServGoNetwork;
+    try {
+      // Only bound the initial headers and idle time between chunks, not
+      // the entire duration of an active long-running generation.
+      const resp = await transport.withDeadline(() => fetch(`${API_BASE}/requests/${requestId}/events`, {
+        credentials: "same-origin", cache: "no-store",
+        headers: { Accept: "text/event-stream" },
+        signal: wire.signal,
+      }), {signal:controller.signal, timeoutMs:30000});
+      if (!resp.ok || !resp.body) throw new Error(`Ошибка подключения к потоку (${resp.status})`);
       const reader = resp.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (state.activeStreamController !== controller || controller.signal.aborted || done) break;
-        buffer += decoder.decode(value, { stream: true });
+      while (current()) {
+        const {value, done} = await transport.withDeadline(() => reader.read(), {signal:controller.signal, timeoutMs:120000});
+        if (!current() || done) break;
+        buffer += decoder.decode(value, {stream:true});
         let sepIdx;
-        while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
+        while (current() && (sepIdx = buffer.indexOf("\n\n")) !== -1) {
           const rawBlock = buffer.slice(0, sepIdx);
           buffer = buffer.slice(sepIdx + 2);
           handleSseBlock(rawBlock, assistantMessageId);
         }
       }
     } catch (err) {
-      if (state.activeStreamController === controller && !controller.signal.aborted && err.name !== "AbortError") {
-        const msg = state.messages.find((m) => m.id === assistantMessageId);
-        if (msg && (msg.status === "pending" || msg.status === "streaming")) {
-          msg.status = "error";
-          msg.error_message = err.message || "Соединение прервано";
+      // A transport failure is not a confirmed provider failure.
+      if (current()) wire.abort();
+    } finally {
+      wire.abort();
+      controller.signal.removeEventListener("abort", abortWire);
+      if (current()) {
+        const msg = state.messages.find(m => m.id === assistantMessageId);
+        if (msg && ["pending", "streaming"].includes(msg.status)) {
+          msg.streamInterrupted = true;
+          msg.error_message = "Соединение прервано. Проверяю сохранённый результат.";
           updateMessageInPlace(assistantMessageId);
+          await refreshStreamSnapshot(assistantMessageId, requestId, convId, controller.signal);
+        }
+        if (current()) {
+          state.activeStreamController = null;
+          setSendingUI(false, null);
+          void loadConversations();
         }
       }
-    } finally {
-      if (state.activeStreamController === controller) {
-        state.activeStreamController = null;
-        setSendingUI(false, null);
-      }
-      loadConversations().catch(() => {});
     }
   }
 
@@ -1579,13 +1623,12 @@
         }
       }
       updateMessageInPlace(assistantMessageId);
-      setSendingUI(false, null);
+      // The stream owner releases the sending lock after processing the final chunk.
       renderContextChips();
     } else if (eventName === "error") {
-      msg.status = payload.status || "error";
+      msg.status = payload.outcome_unknown ? "outcome_unknown" : (payload.status || "error");
       msg.error_message = payload.error || payload.message || "Не удалось получить ответ";
       updateMessageInPlace(assistantMessageId);
-      setSendingUI(false, null);
     }
   }
 
