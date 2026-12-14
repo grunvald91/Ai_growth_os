@@ -12,7 +12,7 @@ from pathlib import Path
 import time
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -665,12 +665,31 @@ def retry_assistant_turn(
     message_id: UUID,
     *,
     model_id: str | None = None,
+    client_key: str | None = None,
 ) -> tuple[AiChatConversation, MessageOut, AiChatRequest]:
     """Explicit conscious retry requested by the user for an assistant response."""
     conv = get_owned_conversation(db, principal, conversation_id)
     target = db.get(AiChatMessage, message_id)
     if target is None or target.conversation_id != conv.id or target.role != "assistant":
         raise ChatNotFoundError("Сообщение для повтора не найдено.")
+
+    # Retry keys are scoped to this conversation and the exact source reply.
+    # The existing unique request constraint prevents duplicate queued work.
+    retry_key = f"retry:{message_id}:{client_key}" if client_key else f"retry:{uuid4()}"
+    if len(retry_key) > 120:
+        import hashlib
+        retry_key = "retry:" + hashlib.sha256(retry_key.encode()).hexdigest()
+    if client_key:
+        previous = db.scalar(select(AiChatRequest).where(
+            AiChatRequest.conversation_id == conv.id,
+            AiChatRequest.idempotency_key == retry_key,
+        ))
+        if previous is not None:
+            if model_id and previous.model_id != model_id:
+                raise ChatConflictError("Ключ повтора уже использован для другой модели.")
+            previous_msg = db.get(AiChatMessage, previous.assistant_message_id)
+            if previous_msg is not None:
+                return conv, serialize_message(previous_msg, request_id=previous.id), previous
 
     active_req = db.scalar(
         select(AiChatRequest).where(
@@ -740,12 +759,24 @@ def retry_assistant_turn(
         model_id=chosen_model,
         provider="claudehub",
         status="queued",
-        idempotency_key=f"retry:{uuid4()}",
+        idempotency_key=retry_key,
     )
     db.add(req)
     conv.selected_model = chosen_model
     conv.last_message_at = _utcnow()
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if client_key:
+            existing = db.scalar(select(AiChatRequest).where(
+                AiChatRequest.conversation_id == conversation_id,
+                AiChatRequest.idempotency_key == retry_key,
+            ))
+            if existing is not None:
+                return retry_assistant_turn(db, settings, principal, conversation_id, message_id,
+                                            model_id=model_id, client_key=client_key)
+        raise
     db.refresh(conv)
     db.refresh(assistant_msg)
     db.refresh(req)
