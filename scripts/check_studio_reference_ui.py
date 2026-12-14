@@ -140,9 +140,9 @@ def main():
                         assert bar.evaluate('(el)=>getComputedStyle(el).borderTopWidth') == '1px'
                         assert bar.evaluate('(el)=>getComputedStyle(el).boxShadow') != 'none'
                         assert bar.evaluate('(el)=>getComputedStyle(el).backgroundColor') == page.locator('body').evaluate('(el)=>getComputedStyle(el).backgroundColor')
-                        expect(page.locator('body')).to_have_css('background-color', 'rgb(17, 26, 41)' if mode == 'dark' else 'rgb(255, 255, 255)')
+                        expect(page.locator('body')).to_have_css('background-color', 'rgb(16, 22, 32)' if mode == 'dark' else 'rgb(242, 242, 247)')
                         if width <= 780:
-                            expect(page.locator('#mobileNav')).to_have_css('background-color', 'rgb(17, 26, 41)' if mode == 'dark' else 'rgb(255, 255, 255)')
+                            expect(page.locator('#mobileNav')).to_have_css('background-color', 'rgb(16, 22, 32)' if mode == 'dark' else 'rgb(242, 242, 247)')
                         assert bar.evaluate('(el)=>getComputedStyle(el).backgroundColor') != 'rgba(0, 0, 0, 0)'
                         if width <= 780:
                             expect(page.locator('.topbar .mobile-brand')).to_be_visible()
