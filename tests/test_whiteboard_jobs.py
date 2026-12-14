@@ -1011,3 +1011,53 @@ async def test_servgo_video_finishes_after_image_gateway_recovers_without_topup(
         assert started_attempts(value) == budgeted_attempts(value) + 3 > payload.max_api_calls
         assert not value.get('extra_calls')
     assert (job_directory(settings.products_root, product_id, task_id) / 'output/video.mp4').is_file()
+
+
+def test_confirmation_receipt_recovers_only_exact_approved_video_task(environment, monkeypatch):
+    from app.dispatcher import service
+    from app.dispatcher.models import DispatcherMessage
+    from app.dispatcher.outcome import Context
+
+    factory, settings, product_id, other_id = environment
+    task_id = new_job(environment)
+    with factory() as db:
+        ctx = Context(db=db, product=db.get(Product, product_id), settings=settings, account="owner")
+        conversation = service.open_conversation(db, product_id, "owner")
+        source, _, _, _ = records(db, owner_task(db, product_id, task_id))
+        fingerprint = digest(source.content)
+        card = DispatcherMessage(
+            conversation_id=conversation.id, product_id=product_id, seq=1,
+            role="assistant", text="Подтверждение", capability="whiteboard_video",
+            confirmation_id="video-recovery-card", confirmation_state="confirmed",
+            params={"task_id": str(task_id), "request_digest": fingerprint})
+        db.add(card)
+        db.commit()
+
+    browser = client()
+    url = f"/studio/products/{product_id}/dispatch/confirmation-receipt"
+    params = {"confirmation_id": "video-recovery-card"}
+    assert "task_receipt" not in browser.get(url, params=params).json()
+    approve(environment, task_id)
+    async def forbidden(*args, **kwargs):
+        raise AssertionError("Recovery must never call a provider or approve")
+    monkeypatch.setattr(api, "_approve", forbidden)
+    response = browser.get(url, params=params)
+    assert response.status_code == 200
+    receipt = response.json()
+    assert receipt["decision"] == "confirmed"
+    assert receipt["result_saved"] is False
+    assert receipt["task_receipt"] == {"task_id": str(task_id), "status": "queued",
+        "href": f"/studio/products/{product_id}/whiteboard/{task_id}"}
+    assert browser.get(url, params=params).json() == receipt
+    assert browser.get(f"/studio/products/{other_id}/dispatch/confirmation-receipt",
+                       params=params).status_code == 404
+
+    with factory() as db:
+        card = db.scalar(select(DispatcherMessage).where(
+            DispatcherMessage.confirmation_id == params["confirmation_id"]))
+        card.params = {**card.params, "request_digest": "0" * 64}
+        db.commit()
+    assert "task_receipt" not in browser.get(url, params=params).json()
+    with factory() as db:
+        assert len(list(db.scalars(select(Task)))) == 1
+        assert list(db.scalars(select(AgentRun))) == []

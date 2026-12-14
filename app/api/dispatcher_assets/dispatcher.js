@@ -1571,11 +1571,29 @@
         !Array.isArray(receipt.messages) || !receipt.messages.length) {
       throw new Error('Не удалось подтвердить карточку в текущей теме. Обновите страницу.');
     }
+    feed.querySelectorAll('[data-confirmation-receipt]').forEach(function (old) {
+      if (old.dataset.confirmationReceipt === block.confirmation_id) old.remove();
+    });
     applyResult(receipt);
     if (receipt.decision === 'pending') {
       notify('Подтверждение пока не зарегистрировано. Проверьте карточку перед повторным подтверждением.');
     } else if (!receipt.result_saved) {
-      notify('Решение зарегистрировано, но результат пока не сохранён. Проверьте поручения. Не запускайте задание повторно.');
+      var task = receipt.task_receipt;
+      var base = api.replace(/\/dispatch\/?$/, '');
+      if (receipt.decision === 'confirmed' && task &&
+          /^[0-9a-f-]{36}$/i.test(task.task_id || '') &&
+          task.href === base + '/whiteboard/' + task.task_id &&
+          ['queued','running','completed','failed','cancelled'].includes(task.status)) {
+        notify('Найдено связанное задание. Проверьте его текущий статус; повторный запуск не выполнен.');
+        var recovered = renderTask({task_id:task.task_id, title:'Видео — сохранённое задание',
+          status:task.status, href:task.href});
+        recovered.dataset.confirmationReceipt = block.confirmation_id;
+        feed.appendChild(recovered);
+        syncConversationLayout();
+        toBottom();
+      } else {
+        notify('Решение зарегистрировано, но результат пока не сохранён. Проверьте поручения. Не запускайте задание повторно.');
+      }
     }
     return receipt.decision;
   }

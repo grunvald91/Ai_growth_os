@@ -373,7 +373,8 @@ test('paid confirmation recovery reads only and distinguishes saved decision fro
   const calls=[],applied=[],notices=[];
   let receipt={confirmation_id:'card-1',conversation_id:'A',decision:'confirmed',
     result_saved:false,messages:[{id:'card'}]};
-  const h={URLSearchParams,state:{conversation_id:'A'},
+  const h={URLSearchParams,api:'/studio/products/p/dispatch',state:{conversation_id:'A'},
+    feed:{querySelectorAll:()=>[]},
     read:async path=>{calls.push(path);return receipt;},
     applyResult:data=>applied.push(data),notify:s=>notices.push(s)};
   vm.createContext(h);
@@ -398,4 +399,34 @@ test('confirmation recovery never applies a receipt to another topic or card',as
   await assert.rejects(h.recoverConfirmation({confirmation_id:'card-1'},'A'),/текущей теме/);
   h.state.conversation_id='A';
   await assert.rejects(h.recoverConfirmation({confirmation_id:'card-2'},'A'),/текущей теме/);
+});
+
+
+test('confirmation recovery displays only a verified linked video task',async()=>{
+  const base='/studio/products/p', id='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const rendered=[],appended=[],notices=[];
+  const receipt={confirmation_id:'card-1',conversation_id:'A',decision:'confirmed',
+    result_saved:false,messages:[{id:'card'}],
+    task_receipt:{task_id:id,status:'running',href:base+'/whiteboard/'+id}};
+  const h={URLSearchParams,api:base+'/dispatch',state:{conversation_id:'A'},
+    read:async()=>receipt,applyResult(){},notify:s=>notices.push(s),
+    renderTask:task=>{
+      rendered.push(task);
+      const node={dataset:{},remove(){appended.splice(appended.indexOf(node),1);}};
+      return node;
+    },
+    feed:{appendChild:node=>appended.push(node),querySelectorAll:()=>[...appended]},
+    syncConversationLayout(){},toBottom(){}};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'recoverConfirmation',true),h);
+  await h.recoverConfirmation({confirmation_id:'card-1'},'A');
+  assert.equal(rendered[0].task_id,id);
+  assert.equal(rendered[0].status,'running');
+  assert.equal(appended.length,1);
+  await h.recoverConfirmation({confirmation_id:'card-1'},'A');
+  assert.equal(appended.length,1,'repeated checks replace rather than duplicate the card');
+  receipt.task_receipt.href='/studio/products/other/whiteboard/'+id;
+  await h.recoverConfirmation({confirmation_id:'card-1'},'A');
+  assert.equal(appended.length,0);
+  assert.match(notices.at(-1),/результат пока не сохранён/);
 });

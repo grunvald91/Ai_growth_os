@@ -1447,6 +1447,38 @@ async def edit_confirmation(db: Session, ctx: Context, edit, *, commit: bool = T
 
 
 
+def _confirmation_video_task_receipt(db: Session, ctx: Context, card: DispatcherMessage) -> dict | None:
+    """Inspect only the immutable video request already referenced by this card."""
+    from app.content.whiteboard.jobs import digest, owner_task, records
+    from app.content.whiteboard.runtime import ReadinessError
+    from app.models.domain import ArtifactStatus, TaskStatus
+
+    stored = card.params or {}
+    if stored.get("_capability", card.capability) not in {"whiteboard_video", "repair_video_images"}:
+        return None
+    if card.confirmation_state != "confirmed":
+        return None
+    try:
+        task_id = UUID(str(stored["task_id"]))
+        expected = stored["request_digest"]
+        task = owner_task(db, ctx.product.id, task_id)
+        source, _, approval, _ = records(db, task)
+        if expected != digest(source.content):
+            return None
+    except (KeyError, ValueError, LookupError, ReadinessError):
+        return None
+    # A recorded decision alone does not establish that the job was queued.
+    # Require the immutable request and its actual approval ledger. This is
+    # the current state of the linked job, not proof of which UI launched it.
+    if approval.status != "approved" or source.status != ArtifactStatus.APPROVED:
+        return None
+    if task.status not in {TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.COMPLETED,
+                           TaskStatus.FAILED, TaskStatus.CANCELLED}:
+        return None
+    return {"task_id": str(task.id), "status": task.status.value,
+            "href": f"/studio/products/{ctx.product.id}/whiteboard/{task.id}"}
+
+
 def confirmation_receipt(db: Session, ctx: Context, confirmation_id: str) -> dict:
     """Read a saved decision and its exact linked result, without running a confirmer."""
     card = db.scalar(select(DispatcherMessage).join(
@@ -1467,9 +1499,14 @@ def confirmation_receipt(db: Session, ctx: Context, confirmation_id: str) -> dic
         DispatcherMessage.input_mode == "confirm",
         DispatcherMessage.params["_confirmation_reply_to"].as_string() == str(card.id)
     ).order_by(DispatcherMessage.seq.desc()).limit(1))
-    return {"conversation_id": str(card.conversation_id), "confirmation_id": confirmation_id,
-            "decision": card.confirmation_state, "result_saved": reply is not None,
-            "messages": [to_dict(card), *([to_dict(reply)] if reply is not None else [])]}
+    result = {"conversation_id": str(card.conversation_id), "confirmation_id": confirmation_id,
+              "decision": card.confirmation_state, "result_saved": reply is not None,
+              "messages": [to_dict(card), *([to_dict(reply)] if reply is not None else [])]}
+    if reply is None:
+        task_receipt = _confirmation_video_task_receipt(db, ctx, card)
+        if task_receipt is not None:
+            result["task_receipt"] = task_receipt
+    return result
 
 
 
