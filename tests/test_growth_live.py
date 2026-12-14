@@ -258,7 +258,7 @@ def test_create_has_bottom_dispatcher_and_real_voice_controls(live):
     assert 'id="sg-create-audience"' in page.text
     assert 'id="sg-create-brief"' in page.text
     assert 'id="sg-create-form"' not in page.text
-    assert '/studio/assets/create-studio.js?v=create-polish-20261214-r4' in page.text
+    assert '/studio/assets/create-studio.js?v=create-polish-20261214-r5' in page.text
     assert '/studio/assets/dispatcher-review.css?v=2' in page.text
     assert page.text.count('/studio/assets/dispatcher.js?v=') == 1
     assert page.text.count('href="/studio/assets/resource-widgets.css') == 1
@@ -359,7 +359,7 @@ def test_create_v4_layout_follows_visible_task_flow(live):
     assert 'id="sg-create-vk-image-slot"' in html
     assert 'id="sg-create-format-help"' in html
     assert 'data-sg-description="' in html
-    assert 'dispatcher.js?v=create-polish-20261214-r4' in html
+    assert 'dispatcher.js?v=create-polish-20261214-r5' in html
     assert 'growth-live.css?v=37-create-final-polish' in html
     assert "vkImageSlot.appendChild(vkReviewTip)" not in js
     assert html.index('id="dp-input"') < html.index('id="sg-create-vk-image-slot"') < html.index('id="sg-create-vk-review-tip"') < html.index('id="dp-send"')
