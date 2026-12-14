@@ -258,7 +258,15 @@ def test_create_has_bottom_dispatcher_and_real_voice_controls(live):
     assert 'id="sg-create-audience"' in page.text
     assert 'id="sg-create-brief"' in page.text
     assert 'id="sg-create-form"' not in page.text
-    assert '/studio/assets/create-studio.js?v=create-polish-20261214-r5' in page.text
+    create_asset = '/studio/assets/create-studio.js?v=create-first-paint-20261214-r1'
+    assert f'<link rel="preload" as="script" href="{create_asset}">' in page.text
+    assert 'html[data-sg-create-boot="pending"] .sg-create-screen' in page.text
+    assert page.text.index('dataset.sgCreateBoot="pending"') < page.text.index('<section class="sg-create-screen">')
+    init = f'<script src="{create_asset}"></script>'
+    release = '<script>delete document.documentElement.dataset.sgCreateBoot;</script>'
+    assert page.text.count(init) == 1
+    assert init + release in page.text
+    assert page.text.index(init) < page.text.index('/studio/assets/dispatcher.js?v=create-polish-20261214-r5')
     assert '/studio/assets/dispatcher-review.css?v=2' in page.text
     assert page.text.count('/studio/assets/dispatcher.js?v=') == 1
     assert page.text.count('href="/studio/assets/resource-widgets.css') == 1
