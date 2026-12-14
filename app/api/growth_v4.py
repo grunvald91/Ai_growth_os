@@ -721,8 +721,32 @@ def render_v4(page, request, pid, switch):
     # Bust the voice controller cache only in v4; the classic Studio UX is unchanged.
     if home:
         extras = re.sub(r'(/studio/assets/dispatcher\.js\?v=)[^"&]+', r'\g<1>motion-lite-20261210-r1', extras)
+    create_init = ''
     if pid and current == base+'/create':
-        extras += '<script src="/studio/assets/create-studio.js?v=create-polish-20261214-r5"></script>'
+        # The server's post form is a usable default, but a remembered format
+        # can differ. Set a paint gate in the head, before that form is parsed.
+        # Preload the initializer and run it ahead of unrelated footer scripts.
+        # Only the Create workspace is gated; the shell remains visible.
+        create_asset = '/studio/assets/create-studio.js?v=create-first-paint-20261214-r1'
+        template = template.replace('</head>', (
+            f'<link rel="preload" as="script" href="{create_asset}">'
+            '<style>html[data-sg-create-boot="pending"] .sg-create-screen'
+            '{visibility:hidden!important;opacity:0!important;pointer-events:none!important}</style>'
+            '<script>(function(){try{'
+            'var key="sg-create-preferences-v1:"+location.pathname.replace(/\\/create$/, "");'
+            'var saved=JSON.parse(localStorage.getItem(key)||"null");'
+            'if(saved&&typeof saved.lastFormat==="string"&&saved.lastFormat!=="post"'
+            '&&saved.video&&typeof saved.video==="object"){'
+            'document.documentElement.dataset.sgCreateBoot="pending";}'
+            '}catch(_){}})();</script></head>'
+        ), 1)
+        # Parser-blocking initialization is synchronous. The adjacent script
+        # releases the gate even if the asset fails to load or throws, rather
+        # than leaving the owner on a permanently hidden page.
+        create_init = (
+            f'<script src="{create_asset}"></script>'
+            '<script>delete document.documentElement.dataset.sgCreateBoot;</script>'
+        )
         extras += '<script src="/studio/assets/dispatcher.js?v=create-polish-20261214-r5"></script>'
     if pid and (home or current == base+'/create'):
         if '/studio/assets/resource-widgets.js' not in extras:
@@ -772,5 +796,5 @@ def render_v4(page, request, pid, switch):
         '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=26-servgo-soft-review">'
         '</head>'
     ))
-    template = template.replace('</body>', extras+'<script src="/studio/assets/growth-live.js?v=16-task-board-authority"></script></body>')
+    template = template.replace('</body>', create_init+extras+'<script src="/studio/assets/growth-live.js?v=16-task-board-authority"></script></body>')
     return template

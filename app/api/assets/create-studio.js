@@ -636,6 +636,9 @@
   window.addEventListener('resize',scheduleSubmitFit);
   window.visualViewport?.addEventListener('resize',scheduleSubmitFit);
   document.fonts?.ready.then(scheduleSubmitFit);
+  // Measure the restored compact layout synchronously, before the HTML
+  // bootstrap releases its paint gate. Continue observing later resizes.
+  fitSubmit();
   scheduleSubmitFit();
   // Only the lower dispatcher composer can submit a request.
   // Settings are read at send time, including immediately after voice transcription.
