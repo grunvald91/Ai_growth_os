@@ -148,8 +148,11 @@ async def test_admin_semantic_draft_keeps_fields_and_requires_contact_choice(db,
         account="admin-schedule:7:17:test", studio_role="administrator",
         servgo_user_id=7, admin_schedule={})
     day = (datetime.now(ZoneInfo("Europe/Moscow")).date() + timedelta(days=1)).isoformat()
+    fail_contacts = False
     def contacts(settings, user, business, query):
         assert (user, business) == (7, 17)
+        if fail_contacts:
+            return 503, None
         assert query in ({"q":"0001"}, {"contact_key":"m:3"})
         return 200, ContactPage.model_validate({"business_id":17,"page":1,"has_more":False,
             "contacts":[{"key":"m:3","name":"Марина","phone_hint":"•••• 0001","has_phone":True,"stage":"new"}]})
@@ -243,6 +246,17 @@ async def test_admin_semantic_draft_keeps_fields_and_requires_contact_choice(db,
     assert retained["params"] == prior["params"]
     assert retained["availability"] == "unknown"
     assert all(b["type"] not in ("confirm","chips") for b in remaining)
+    # A CRM read error during clarification must also retain the previous draft.
+    fail_contacts = True
+    failed_edit = await service.handle_message(db, ctx, None, text="", client_key="crm-read-failure",
+        chip={"label":"Уточнить телефон", "capability":"prepare_admin_booking_draft",
+              "params":{**{k:v for k,v in prior["params"].items() if k != "contact_key"}, "phone_hint":"5678"}})
+    retained = next(b for b in failed_edit["messages"][-1]["blocks"] if b["type"]=="admin_booking_draft")
+    assert retained["params"] == prior["params"]
+    assert retained["availability"] == "unknown"
+    assert failed_edit["messages"][-1]["intent"] == "clarify"
+    assert all(b["type"] not in ("confirm","chips") for b in failed_edit["messages"][-1]["blocks"])
+    fail_contacts = False
     fail_availability = True
     failed = await draft.prepare_admin_booking_draft(ctx, AdminBookingDraftParams.model_validate(
         {**base,"contact_key":"m:3","service_id":11}))
@@ -280,7 +294,7 @@ def test_schedule_draft_patch_keeps_unchanged_fields():
     assert new_service.params["time"] == prior["time"]
     repeated_name = edit(client_name="Марина")
     assert repeated_name.params == prior
-    assert edit(client_name="марина").params["phone_hint"] == prior["phone_hint"]
+    assert edit(client_name="марина").params == prior
     new_client = edit(client_name="Ирина")
     assert "contact_key" not in new_client.params
     assert "phone_hint" not in new_client.params
