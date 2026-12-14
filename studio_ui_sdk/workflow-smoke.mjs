@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import { chromium } from "playwright";
 
 const [dispatcher, widgets, sdk, css, widgetCss] = await Promise.all([
-  readFile(resolve("../app/api/dispatcher_assets/dispatcher.js")),
+  Promise.all([readFile(resolve("../app/api/assets/studio-network.js")), readFile(resolve("../app/api/dispatcher_assets/dispatcher.js"))]).then(([network, source]) => Buffer.concat([network, Buffer.from("\n"), source])),
   readFile(resolve("../app/api/dispatcher_assets/resource-widgets.js")),
   readFile(resolve("../app/api/dispatcher_assets/ui-sdk-pilot.bundle.js")),
   readFile(resolve("../app/api/dispatcher_assets/dispatcher.css")),
