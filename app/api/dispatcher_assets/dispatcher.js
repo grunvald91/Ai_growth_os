@@ -1796,6 +1796,7 @@
   // ---- sending ----------------------------------------------------------------------------
 
   var pendingVideoRetry = null;
+  var pendingMessageKeys = new Map();
   function send(body, echo, voiceRequest, onSettled) {
     if (busy) return false;
     if (updatesBlocked) {
@@ -1809,9 +1810,11 @@
     }
     // Preserve the same idempotency key when retrying an ambiguous network failure.
     var videoSignature = body.creation?.direct_video_launch ? JSON.stringify(body.creation) : null;
-    var key = body.client_key || (videoSignature && pendingVideoRetry?.signature === videoSignature
-      ? pendingVideoRetry.key : newKey());
+    var signature = JSON.stringify(Object.assign({}, body, {client_key:undefined}));
+    var key = body.client_key || pendingMessageKeys.get(signature) ||
+      (videoSignature && pendingVideoRetry?.signature === videoSignature ? pendingVideoRetry.key : newKey());
     body.client_key = key;
+    pendingMessageKeys.set(signature, key);
     if (videoSignature) pendingVideoRetry = {signature:videoSignature,key:key};
     var echoNode = null;
     // Detach rather than destroy the current form. A failed request must
@@ -1832,9 +1835,12 @@
     setBusy(true);
     post('/messages', body, 55000).then(function (data) {
       if (echoNode) echoNode.remove();
-      if ((previousCreateNodes || body.form_submission) && !(data.messages || []).some(function (message) { return message.role === 'assistant'; })) {
-        throw new Error('Ответ ещё не получен. Повторите запрос с теми же параметрами.');
+      if (!(data?.messages || []).some(function (message) { return message.role === 'assistant'; })) {
+        var unknown = new Error('Ответ ещё не получен. Повторите запрос с теми же параметрами.');
+        unknown.outcomeUnknown = true;
+        throw unknown;
       }
+      pendingMessageKeys.delete(signature);
       applyResult(data);
       if (videoSignature) {
         pendingVideoRetry = null;
@@ -1850,6 +1856,7 @@
       if (onSettled) onSettled(true);
       if (voiceRequest) showNote('');
     }).catch(function (error) {
+      if (!error.outcomeUnknown) pendingMessageKeys.delete(signature);
       if (echoNode) echoNode.remove();
       restoreCreateDraft();
       if (onSettled) onSettled(false);
@@ -2060,7 +2067,7 @@
     sendButton.disabled = true;
     newButton.disabled = true;
     post('/new', {}).then(function (data) {
-      feed.textContent = ''; submittedForms = Object.create(null); pendingVideoRetry = null; syncConversationLayout();
+      feed.textContent = ''; submittedForms = Object.create(null); pendingVideoRetry = null; pendingMessageKeys.clear(); syncConversationLayout();
       state.conversation_id = data.conversation_id || null;
       resultCursor = 0; updatesBlocked = false;
       if (createPage) root.dispatchEvent(new CustomEvent('sg:create:new-topic'));
