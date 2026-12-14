@@ -30,7 +30,7 @@ function materialMessage(id, seq, materialId, body, revisionOf = null) {
 }
 const original = materialMessage("message-original", 1, postId, oldBody);
 function pageHtml() {
-  const state = JSON.stringify({messages:[original], hints:[]});
+  const state = JSON.stringify({conversation_id:'fixture-inline-thread',messages:[original], hints:[]});
   return `<!doctype html><html lang="ru"><head><meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <link rel="stylesheet" href="/dispatcher.css"></head>
@@ -53,7 +53,7 @@ const server = createServer(async (req, res) => {
   if (req.url.startsWith("/dispatcher.js")) return send(200, "application/javascript", javascript);
   if (req.url.startsWith("/studio/assets/ui-sdk-pilot.bundle.js"))
     return send(200, "application/javascript", sdk);
-  if (req.url.endsWith("/updates")) {
+  if (new URL(req.url,"http://localhost").pathname.endsWith("/updates")) {
     const messages = revisionStarted && !updateSent ?
       [materialMessage("message-revised", 6, revisedId, newBody, postId)] : [];
     if (messages.length) updateSent = true;
