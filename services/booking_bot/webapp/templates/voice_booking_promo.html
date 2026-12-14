@@ -1,7 +1,7 @@
 <div class="voice-booking-promo">
     <div class="voice-booking-copy">
         <p class="eyebrow">Голосовое управление</p>
-        <h3>А что, если записывать клиентов голосом?</h3>
+        <h3>{% if voice_promo_followup|default(false) %}Посмотрите, как это работает{% else %}А что, если записывать клиентов голосом?{% endif %}</h3>
         <p>Просто назовите клиента, услугу, мастера и время. ServGo подготовит запись — без заполнения полей вручную.</p>
     </div>
     <div class="voice-booking-media">
