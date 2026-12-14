@@ -146,20 +146,17 @@ test('failed history list refresh is not a successful empty history',async()=>{
   assert.equal(toasts.length,1);
 });
 
-test('unacknowledged message and retry reuse exact operation key',()=>{
-  let next=0;
-  const h={pendingWrites:new Map(),genClientKey:()=>String(++next)};
+test('AI chat delegates key retention and acknowledgement to the scoped journal',async()=>{
+  const calls=[];
+  const h={journal:{begin:async(scope,payload,newKey)=>{calls.push(['begin',scope,payload.content]);return newKey();},
+    finish:async(scope,key,error)=>calls.push(['finish',scope,key,error?.outcomeUnknown])},genClientKey:()=> 'stable-key'};
   vm.createContext(h);
-  vm.runInContext(extract(chat,'writeKey')+'\n'+extract(chat,'finishWrite'),h);
+  vm.runInContext(extract(chat,'writeKey',true)+'\n'+extract(chat,'finishWrite',true),h);
   const scope='send:conversation';
-  const first=h.writeKey(scope,{content:'test'});
-  h.finishWrite(scope,{outcomeUnknown:true});
-  assert.equal(h.writeKey(scope,{content:'test'}),first);
-  assert.throws(()=>h.writeKey(scope,{content:'different'}),{outcomeUnknown:true});
-  h.finishWrite(scope,{outcomeUnknown:true});
-  assert.equal(h.writeKey(scope,{content:'test'}),first);
-  h.finishWrite(scope);
-  assert.notEqual(h.writeKey(scope,{content:'test'}),first);
+  const key=await h.writeKey(scope,{content:'test'});
+  await h.finishWrite(scope,key,{outcomeUnknown:true});
+  assert.equal(key,'stable-key');
+  assert.deepEqual(calls,[['begin',scope,'test'],['finish',scope,'stable-key',true]]);
 });
 test('stream recovery uses only saved conversation data and replaces partial text',async()=>{
   const calls=[],updates=[];
