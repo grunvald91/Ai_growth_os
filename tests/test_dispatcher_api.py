@@ -609,6 +609,11 @@ def test_saved_form_submission_http_scope_and_payload(env):
     result = client.post(f"/studio/products/{servgo.id}/dispatch/messages", json=body)
     assert result.status_code == 200
     assert any(b["type"] == "confirm" for b in result.json()["messages"][-1]["blocks"])
+    receipt = client.get(f"/studio/products/{servgo.id}/dispatch/operation-receipt", params={
+        "conversation_id": str(conversation.id), "client_key": "http-form",
+    })
+    assert receipt.status_code == 200 and receipt.json()["accepted"] is True
+    assert receipt.json()["messages"][-1]["id"] == result.json()["messages"][-1]["id"]
     assert not list(db.scalars(select(Task)))
 
 
