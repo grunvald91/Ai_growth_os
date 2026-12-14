@@ -746,8 +746,10 @@ def retry_assistant_turn(
         model_id=chosen_model,
         status="pending",
     )
+    # Assign the UUID before flushing so both inserts participate in the
+    # same protected transaction and concurrent unique-key conflicts recover.
+    assistant_msg.id = uuid4()
     db.add(assistant_msg)
-    db.flush()
 
     req = AiChatRequest(
         owner_account=principal.owner_account,
