@@ -95,5 +95,73 @@
       throw unknown;
     }
   }
-  root.ServGoNetwork = Object.freeze({readJson, writeJson, withDeadline});
+  // A journal contains opaque operation keys and salted fingerprints only.
+  // Never persist request bodies, attachments, transcripts or responses here.
+  function operationJournal(namespace) {
+    if (!namespace || namespace.includes('unscoped-disabled')) throw new TypeError('Missing operation scope');
+    const prefix = 'servgo:operation:v1:' + namespace + ':';
+    const name = scope => prefix + encodeURIComponent(scope);
+    const unavailable = () => {
+      const error = new Error('Не удалось сохранить идентификатор операции. Отправка не начата. Проверьте настройки хранения браузера.');
+      error.outcomeUnknown = true;
+      return error;
+    };
+    function read(scope) {
+      let raw;
+      try { raw = root.localStorage.getItem(name(scope)); } catch (_) { throw unavailable(); }
+      if (raw === null) return null;
+      try {
+        const record = JSON.parse(raw);
+        if (!record || typeof record.key !== 'string' || record.key.length > 100 ||
+            !record.key || !/^[0-9a-f]{64}$/.test(record.fingerprint)) throw Error('Invalid record');
+        return record;
+      } catch (_) { throw unavailable(); }
+    }
+    function locked(scope, work) {
+      const locks = root.navigator?.locks;
+      return locks ? locks.request(name(scope), work) : work();
+    }
+    async function fingerprint(key, payload) {
+      if (!root.crypto?.subtle) throw unavailable();
+      const bytes = new TextEncoder().encode(key + '\\n' + JSON.stringify(payload));
+      const digest = await root.crypto.subtle.digest('SHA-256', bytes);
+      return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+    }
+    async function begin(scope, payload, newKey) {
+      return locked(scope, async () => {
+        let previous = read(scope);
+        let key = previous?.key || newKey();
+        let hash = await fingerprint(key, payload);
+        // Re-read after the asynchronous digest. With Web Locks the entire
+        // read/compare/write transaction is serialized across tabs.
+        const latest = read(scope);
+        if (latest && latest.key !== key) {
+          previous = latest;
+          key = latest.key;
+          hash = await fingerprint(key, payload);
+        }
+        if (previous && previous.fingerprint !== hash) {
+          const error = new Error('Есть неподтверждённая операция. Сначала проверьте её состояние.');
+          error.outcomeUnknown = true;
+          error.pendingOperation = true;
+          throw error;
+        }
+        try {
+          root.localStorage.setItem(name(scope), JSON.stringify({key, fingerprint:hash}));
+        } catch (_) { throw unavailable(); }
+        return key;
+      });
+    }
+    async function finish(scope, key, error) {
+      if (!key || error?.outcomeUnknown) return;
+      return locked(scope, () => {
+        // An older request may not erase another tab's newer operation.
+        try {
+          if (read(scope)?.key === key) root.localStorage.removeItem(name(scope));
+        } catch (_) { /* Keep the key if storage is unavailable. */ }
+      });
+    }
+    return Object.freeze({begin, finish, read});
+  }
+  root.ServGoNetwork = Object.freeze({readJson, writeJson, withDeadline, operationJournal});
 })(window);
