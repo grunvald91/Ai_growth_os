@@ -16,7 +16,7 @@ const card=(revision,state="pending")=>({id:"booking",seq:2,role:"assistant",tex
     confirm_label:"Записать клиента",cancel_label:"Отмена",paid:false}]});
 const html=()=>`<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/dispatcher.css"><link rel="stylesheet" href="/resource-widgets.css"></head><body>
 <section class="dp-home" data-api="/fake" data-voice-url=""><div id="dp-feed" class="dp-feed"></div><div id="dp-chips"></div><form id="dp-form"><textarea id="dp-input"></textarea><button id="dp-send" type="submit">Отправить</button></form><button id="dp-new">Новая тема</button><button id="dp-mic" hidden>Голос</button><div id="dp-live" hidden><span id="dp-live-label"></span><p id="dp-live-text"></p></div><p id="dp-voice-note" hidden></p></section>
-<script type="application/json" id="dp-state">${JSON.stringify({messages:[form],hints:[],workflows:[],booking_ready:true})}</script><script src="/dispatcher.js"></script><script src="/resource-widgets.js"></script></body></html>`;
+<script type="application/json" id="dp-state">${JSON.stringify({conversation_id:'fixture-booking-thread',messages:[form],hints:[],workflows:[],booking_ready:true})}</script><script src="/dispatcher.js"></script><script src="/resource-widgets.js"></script></body></html>`;
 const server=createServer((req,res)=>{
   const p=new URL(req.url,"http://localhost").pathname, file=p.split("/").pop();
   if(assets[file]){res.writeHead(200,{"content-type":file.endsWith(".css")?"text/css":"application/javascript"});res.end(assets[file]);}
