@@ -29,6 +29,11 @@ jobs:
           python-version: '3.12'
       - name: Install test dependencies
         run: python -m pip install --disable-pip-version-check -r requirements.txt -r web/api/requirements.txt pytest aiosqlite jinja2 pyyaml playwright
+      - name: Install browser and media verification tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m playwright install --with-deps chrome
       - name: Check niche routes and actual media responses
         run: python -m pytest -q tests/test_niche_landings.py
       - name: Check video audio stream
