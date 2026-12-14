@@ -1891,12 +1891,12 @@
       if (echoNode) echoNode.remove();
       restoreCreateDraft();
       if (onSettled) onSettled(false);
-      if (error.status === 409) updatesBlocked = true;
+      if (error.code === 'conversation_changed') updatesBlocked = true;
       var reconciled = false;
-      if (error.pendingOperation && journal && scope) {
+      if ((error.pendingOperation || error.code === 'operation_key_conflict') && journal && scope) {
         try { reconciled = await reconcileMessage(journal, scope, conversationId); }
         catch (receiptError) {
-          if (receiptError.status === 409) updatesBlocked = true;
+          if (receiptError.code === 'conversation_changed') updatesBlocked = true;
           notify('Не удалось проверить прошлую команду. Ключ сохранён.');
         }
       }
@@ -1915,7 +1915,7 @@
         showNote(reconciled ? 'Предыдущая команда найдена. Новая ещё не отправлена.' : 'Голосовая команда сохранена, отправка не удалась.', true, retry);
       } else if (body.mode === 'text') {
         var restored = createPage && echo ? echo : body.text;
-        if (input.value.trim() !== restored) input.value = restored + (input.value.trim() ? '\\n' + input.value : '');
+        if (input.value.trim() !== restored) input.value = restored + (input.value.trim() ? '\n' + input.value : '');
         grow();
       }
     }).finally(function () { setBusy(false); });
@@ -2105,6 +2105,15 @@
     if (voiceHoldEnabled) input.blur();
     // A new conversation and a paid submit must not race each other.
     var createPage = root.classList.contains('sg-create-dispatch');
+    // Do not silently abandon a lost acknowledgement by starting a new
+    // topic. Starting over never retries the previous command.
+    try {
+      if (state.conversation_id && dispatcherJournal().read('send:' + state.conversation_id) &&
+          !window.confirm('Предыдущая команда ещё не подтверждена. Она могла быть выполнена. Начать новую тему без повторной отправки?')) return;
+    } catch (error) {
+      notify(error.message);
+      return;
+    }
     busy = true;
     sendButton.disabled = true;
     newButton.disabled = true;
