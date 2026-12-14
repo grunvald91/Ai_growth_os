@@ -32,6 +32,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Onest:wght@300;400;500;600;800&amp;display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/css/home.css?v=2">
     <link rel="stylesheet" href="/static/css/voice-booking-promo.css?v=1">
+    <link rel="stylesheet" href="/static/css/promo-premium.css?v=1">
     <script type="application/ld+json">
     {
         "@context": "https://schema.org",
@@ -71,7 +72,7 @@
     </script>
     {% endif %}
 </head>
-<body id="top">
+<body id="top" class="promo-premium">
     <header class="topbar">
         <div class="wrap">
             <a class="brand" href="/" aria-label="ServGo — на главную">
@@ -95,57 +96,75 @@
     <main>
         <section class="hero" aria-labelledby="hero-title">
             <div class="wrap">
-                <div class="hero-main">
-                    <p class="eyebrow">Система роста для сервисного бизнеса</p>
-                    <h1 id="hero-title">Ваша клиентская база стоит <em>больше<span class="flow"></span></em>, чем вы думаете</h1>
-                    <p class="lead">ServGo собирает всех ваших клиентов в одном месте и показывает, где бизнес теряет деньги: ушедших клиентов, пустые окна, проседающие смены.</p>
-                    <div class="hero-cta">
-                        <a class="btn" href="#calculator">Узнать, сколько стоит моя база
-                            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><path d="m13 6 6 6-6 6"></path></svg>
-                        </a>
-                        <p class="hero-note">Первые три бизнеса в каждой нише подключаем бесплатно.</p>
+                <div class="premium-hero">
+                    <div class="hero-main">
+                        <p class="eyebrow">Платформа для сервисного бизнеса</p>
+                        <h1 id="hero-title">Ваш бизнес. <em>Под контролем.</em></h1>
+                        <p class="lead">Маркетинг, запись клиентов и управление командой в одной системе. Собирайте клиентскую базу и управляйте бизнесом на основе данных.</p>
+                        <div class="hero-cta">
+                            <div class="hero-actions">
+                                <button class="btn" type="button" data-open-connect-form>Подключить ServGo <span aria-hidden="true">↗</span></button>
+                                <a class="btn btn-soft" href="#how">Смотреть возможности <span aria-hidden="true">↓</span></a>
+                            </div>
+                            <a class="hero-note" href="#calculator">Ваша клиентская база стоит больше, чем вы думаете. Рассчитать →</a>
+                            <p class="hero-note">Первые три бизнеса в каждой нише — бесплатное внесение.</p>
+                        </div>
                     </div>
+                    <figure class="premium-visual">
+                        <div class="premium-app">
+                            <div class="premium-appbar"><strong>Serv<span>Go</span></strong><span>Расписание · сегодня</span></div>
+                            <div class="premium-appbody">
+                                <div class="premium-sidebar"><span>Записи</span><span>Клиенты</span><span>Команда</span><span>Маркетинг</span></div>
+                                <div class="premium-schedule">
+                                    <h2>Записи на сегодня</h2>
+                                    <div class="premium-slot"><span>10:00</span><div><b>Анна</b><small>Стрижка · Илья</small></div></div>
+                                    <div class="premium-slot"><span>11:30</span><div><b>Елена</b><small>Уход · Мария</small></div></div>
+                                    <div class="premium-slot"><span>14:00</span><div><b>Сергей</b><small>Стрижка · Илья</small></div></div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="premium-voice-preview">
+                            <span class="premium-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></svg></span>
+                            <div><b>Голосовая запись</b><p>«Запиши Анну к Илье завтра в 10 на стрижку»</p></div>
+                        </div>
+                        <figcaption>Иллюстрация интерфейса · пример данных</figcaption>
+                    </figure>
                 </div>
-
-                <aside class="sample" aria-label="Пример разбора роста">
-                    <div class="sample-head"><b>Разбор роста</b><span>пример</span></div>
-                    <div class="sample-sum">
-                        <small>Можно вернуть в этом месяце</small>
-                        <strong><span class="blur" aria-hidden="true">000 000</span> ₽</strong>
-                    </div>
-                    <div class="sample-rows">
-                        <div><span>Ушли и не вернулись</span><span class="blur" aria-hidden="true">000 клиентов</span></div>
-                        <div><span>Пустые окна за месяц</span><span class="blur" aria-hidden="true">000 часов</span></div>
-                        <div><span>Первый шаг</span><span class="blur" aria-hidden="true">Вернуть спящих</span></div>
-                    </div>
-                    <div class="sample-lock">
-                        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="3"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg>
-                        Ваши цифры откроются после разбора
-                    </div>
-                </aside>
             </div>
         </section>
 
         <section class="section" id="how" aria-label="Что делает ServGo">
             <div class="wrap">
-                <div class="cols">
-                    <div class="col">
-                        <span class="num">01</span>
-                        <h3>Находит клиентов</h3>
-                        <p>Студия маркетинга готовит контент для новых клиентов. Возврат ушедших мы готовим, он в <a href="/roadmap">дорожной карте</a>.</p>
-                    </div>
-                    <div class="col">
-                        <span class="num">02</span>
-                        <h3>Записывает без звонков</h3>
-                        <p>Онлайн-запись в пару касаний, в Telegram и на странице. Каждая запись остаётся в вашей базе.</p>
-                    </div>
-                    <div class="col">
-                        <span class="num">03</span>
-                        <h3>Держит под контролем</h3>
-                        <p>Расписание, предоплата, напоминания и «Смена» для команды: всё в одном месте.</p>
-                    </div>
+                <div class="section-head">
+                    <p class="eyebrow">Возможности платформы</p>
+                    <h2>Всё, что нужно сервисному бизнесу.</h2>
+                    <p>От продвижения до записи, клиентской базы и управления командой.</p>
                 </div>
-                {% include "voice_booking_promo.html" %}
+                <div class="premium-bento">
+                    {% include "voice_booking_promo.html" %}
+                    <article class="premium-tile marketing">
+                        <span class="premium-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5Z"/></svg></span>
+                        <h3>AI-маркетинг</h3>
+                        <p>Готовьте идеи, тексты и материалы для продвижения с помощью студии ServGo.</p>
+                        <div class="premium-mini-content"><div>Пост<small>Текст и изображение</small></div><div>Видео<small>Сценарий и материалы</small></div></div>
+                    </article>
+                    <article class="premium-tile analytics">
+                        <span class="premium-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 3v18h18M7 16v-4m5 4V8m5 8V5"/></svg></span>
+                        <h3>Аналитика бизнеса</h3>
+                        <p>Следите за записями, загрузкой и работой команды.</p>
+                        <div class="premium-bars" aria-hidden="true"><i style="height:45%"></i><i style="height:65%"></i><i style="height:43%"></i><i style="height:80%"></i><i style="height:60%"></i><i style="height:93%"></i><i style="height:73%"></i></div>
+                    </article>
+                    <article class="premium-tile base">
+                        <span class="premium-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="3"/><circle cx="12" cy="9" r="3"/><path d="M7 17a5 5 0 0 1 10 0"/></svg></span>
+                        <h3>Клиентская база</h3>
+                        <p>Контакты и история визитов в одном месте.</p>
+                    </article>
+                    <article class="premium-tile team">
+                        <span class="premium-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="7" r="3"/><path d="M2 21v-3a7 7 0 0 1 14 0v3M17 4a3 3 0 0 1 0 6m5 11v-3a6 6 0 0 0-4-6"/></svg></span>
+                        <h3>Команда и расписание</h3>
+                        <p>Запись 24/7, смены сотрудников и напоминания. Предоплата с подтверждением владельцем.</p>
+                    </article>
+                </div>
             </div>
         </section>
 
