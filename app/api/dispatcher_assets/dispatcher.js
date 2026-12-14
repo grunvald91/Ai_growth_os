@@ -1795,31 +1795,43 @@
 
   // ---- sending ----------------------------------------------------------------------------
 
-  // Home and Create share one journal per company endpoint and one slot
-  // per server-authorized conversation. No private command is persisted.
+  // Home and Create share one account/company journal. The unresolved
+  // marker retains the original topic even if another tab starts a new one.
   function dispatcherJournal() {
-    return window.ServGoNetwork.operationJournal('dispatcher:' + api);
+    if (!state.storage_scope) throw new Error('Не удалось определить аккаунт. Обновите страницу.');
+    return window.ServGoNetwork.operationJournal('dispatcher:' + state.storage_scope + ':' + api);
   }
   async function messageScope() {
-    if (!state.conversation_id) {
+    if (!state.conversation_id || !state.storage_scope) {
       // Create intentionally does not hydrate the conversation feed at boot.
       // Obtain only the authorized topic ID before the first write.
       var binding = await read('/operation-scope', {});
-      if (!binding?.conversation_id) throw new Error('Не удалось определить текущую тему. Отправка не начата.');
+      if (!binding?.conversation_id || !binding.storage_scope) throw new Error('Не удалось определить текущую тему. Отправка не начата.');
+      if ((state.storage_scope && state.storage_scope !== binding.storage_scope) ||
+          (state.conversation_id && state.conversation_id !== binding.conversation_id)) {
+        var changed = new Error('Аккаунт или разговор изменился. Обновите страницу.');
+        changed.code = 'conversation_changed';
+        throw changed;
+      }
       state.conversation_id = binding.conversation_id;
+      state.storage_scope = binding.storage_scope;
     }
-    return 'send:' + state.conversation_id;
+    return 'send';
   }
   async function reconcileMessage(journal, scope, conversationId) {
     var pending = journal.read(scope);
     if (!pending) return false;
-    var params = new URLSearchParams({conversation_id:conversationId, client_key:pending.key});
+    var previousTopic = pending.context || conversationId;
+    var params = new URLSearchParams({conversation_id:previousTopic, client_key:pending.key});
     var receipt = await read('/operation-receipt?' + params, {});
     if (state.conversation_id !== conversationId) return false;
     if (!receipt.accepted || !(receipt.messages || []).some(function (message) { return message.role === 'assistant'; })) return false;
-    applyResult(receipt);
+    // Never insert a response from a closed topic into a new topic.
+    if (previousTopic === conversationId) applyResult(receipt);
     await journal.finish(scope, pending.key);
-    notify('Предыдущая команда найдена. Новый запрос не отправлен.');
+    notify(previousTopic === conversationId ?
+      'Предыдущая команда найдена. Новый запрос не отправлен.' :
+      'Предыдущая команда найдена в другой теме. Новый запрос не отправлен.');
     return true;
   }
   function send(body, echo, voiceRequest, onSettled) {
@@ -1841,13 +1853,13 @@
       syncConversationLayout();
     }
     (async function () {
-      journal = dispatcherJournal();
       scope = await messageScope();
+      journal = dispatcherJournal();
       conversationId = state.conversation_id;
       var payload = Object.assign({}, body);
       delete payload.client_key;
-      delete payload.conversation_id;
-      key = await journal.begin(scope, payload, function () { return body.client_key || newKey(); });
+      payload.conversation_id = conversationId;
+      key = await journal.begin(scope, payload, function () { return body.client_key || newKey(); }, conversationId);
       if (updatesBlocked || state.conversation_id !== conversationId) {
         var changed = new Error('Разговор изменился. Обновите страницу.');
         changed.outcomeUnknown = true;
@@ -2105,19 +2117,18 @@
     if (voiceHoldEnabled) input.blur();
     // A new conversation and a paid submit must not race each other.
     var createPage = root.classList.contains('sg-create-dispatch');
-    // Do not silently abandon a lost acknowledgement by starting a new
-    // topic. Starting over never retries the previous command.
-    try {
-      if (state.conversation_id && dispatcherJournal().read('send:' + state.conversation_id) &&
-          !window.confirm('Предыдущая команда ещё не подтверждена. Она могла быть выполнена. Начать новую тему без повторной отправки?')) return;
-    } catch (error) {
-      notify(error.message);
-      return;
-    }
     busy = true;
     sendButton.disabled = true;
     newButton.disabled = true;
-    post('/new', {}).then(function (data) {
+    var journal, pending;
+    (async function () {
+      // Do not silently abandon a lost acknowledgement by starting a new
+      // topic, including after reload on Create. Starting over never retries it.
+      await messageScope();
+      journal = dispatcherJournal();
+      pending = journal.read('send');
+      if (pending && !window.confirm('Предыдущая команда ещё не подтверждена. Она могла быть выполнена. Начать новую тему без повторной отправки?')) return;
+      var data = await post('/new', {});
       if (!data?.conversation_id) {
         var unknown = new Error('Создание темы не подтверждено. Обновите страницу.');
         unknown.outcomeUnknown = true;
@@ -2125,6 +2136,7 @@
       }
       feed.textContent = ''; submittedForms = Object.create(null); syncConversationLayout();
       state.conversation_id = data.conversation_id || null;
+      if (pending) await journal.finish('send', pending.key);
       resultCursor = 0; updatesBlocked = false;
       if (createPage) root.dispatchEvent(new CustomEvent('sg:create:new-topic'));
       state.hints = data.hints || []; renderHints();
@@ -2135,7 +2147,7 @@
       }
       if (voiceHoldEnabled) input.blur();
       else input.focus();
-    }).catch(function (error) {
+    })().catch(function (error) {
       if (error.outcomeUnknown) {
         updatesBlocked = true;
         notify('Создание темы не подтверждено. Обновите страницу, чтобы восстановить актуальный разговор.');
