@@ -188,3 +188,18 @@ test('confirmed first rejection releases key but rejection after reload does not
   await reload.finish('repeated','repeat-key');
   assert.equal(reload.read('repeated'),null);
 });
+
+test('journal fingerprint ignores object property order but not array order',async()=>{
+  const storage=sharedStorage();
+  const first=journalHarness(storage);
+  await first.begin('form',{params:{b:'2',a:'1'},files:['a','b']},()=> 'key-one');
+  const reload=journalHarness(storage);
+  assert.equal(await reload.begin('form',{files:['a','b'],params:{a:'1',b:'2'}},()=> 'unused'),'key-one');
+  await assert.rejects(reload.begin('form',{params:{a:'1',b:'2'},files:['b','a']},()=> 'unused'),{pendingOperation:true});
+});
+test('operation-key conflict is distinct from a stale conversation',async()=>{
+  const h=harness(async()=>({ok:false,status:409,json:async()=>({detail:'Conflict',code:'operation_key_conflict'})}));
+  await assert.rejects(h.write('/messages',{method:'POST'}),{status:409,code:'operation_key_conflict',outcomeUnknown:true});
+  const read=harness(async()=>({ok:false,status:409,json:async()=>({detail:'Changed',code:'conversation_changed'})}));
+  await assert.rejects(read.read('/operation-receipt'),{status:409,code:'conversation_changed'});
+});
