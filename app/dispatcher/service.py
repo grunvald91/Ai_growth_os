@@ -38,7 +38,7 @@ from app.llm.costing import usage_cost_details
 from app.llm.lenient import relax
 from app.llm.schemas import LLMMessage, LLMRequest
 from app.llm.service import LLMService
-from app.models.domain import CostRecord, Product, ToolCall
+from app.models.domain import CostRecord, Product, Task, ToolCall
 from app.tools import ToolOperation
 
 _logger = logging.getLogger(__name__)
