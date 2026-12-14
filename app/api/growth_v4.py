@@ -296,7 +296,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
             <div class="sg-create-format-selector">
             <div class="sg-create-picks" id="sg-create-format-picks" role="group" aria-label="Формат материала">{cards}</div>
             <div class="sg-create-format-actions">
-              <button type="button" class="sg-create-all-formats" id="sg-create-all-formats" aria-expanded="false" aria-controls="sg-create-format-picks" hidden aria-label="Все форматы" title="Все форматы"><span class="sg-create-all-formats-label">Все форматы</span><svg class="sg-create-quick-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+              <button type="button" class="sg-create-all-formats" id="sg-create-all-formats" aria-expanded="false" aria-controls="sg-create-format-picks" hidden aria-label="Все форматы" title="Все форматы"><span class="sg-create-all-formats-label">Все форматы</span><svg class="sg-create-quick-icon" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5L7 9L11 5"/></svg></button>
               <details class="sg-create-format-more">
                 <summary>Что входит?</summary>
                 <p class="sg-create-format-help" id="sg-create-format-help">{html.escape(formats[0][2])}</p>
@@ -769,7 +769,7 @@ def render_v4(page, request, pid, switch):
         '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=37-create-final-polish">'
         '<link rel="stylesheet" href="/studio/assets/servgo-air-tokens.css?v=1">'
         '<style>html[data-theme]{background:var(--s-bg)}</style>'
-        '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=24-create-shell-isolation">'
+        '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=25-servgo-soft">'
         '</head>'
     ))
     template = template.replace('</body>', extras+'<script src="/studio/assets/growth-live.js?v=16-task-board-authority"></script></body>')
