@@ -1,0 +1,38 @@
+/* Voice-booking promo: part of the existing landing section. */
+.voice-booking-promo {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+    align-items: center;
+    margin-top: 20px;
+    padding: clamp(16px, 3vw, 32px);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    background: var(--soft);
+}
+.voice-booking-copy { min-width: 0; }
+.voice-booking-copy h3 {
+    color: var(--ink);
+    font-size: clamp(23px, 3vw, 34px);
+    line-height: 1.15;
+    margin: 8px 0 12px;
+}
+.voice-booking-copy > p:last-child { color: var(--text-2); }
+.voice-booking-media { justify-self: center; width: min(100%, 200px); }
+.voice-booking-media video {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 9 / 16;
+    border-radius: 14px;
+    background: #0d1b2a;
+}
+.voice-booking-caption {
+    margin-top: 6px;
+    font-size: 13px;
+    text-align: center;
+    color: var(--muted);
+}
+@media (min-width: 650px) {
+    .voice-booking-promo { grid-template-columns: minmax(0, 1fr) 200px; gap: 32px; }
+}
