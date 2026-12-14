@@ -6,9 +6,10 @@
   var companyButton = document.getElementById('bizBtn');
   var companyMenu = document.getElementById('sgOrgMenu');
   var companyWrapper = document.getElementById('sgOrgWrapper');
-  var loadedCompanies = false;
+  var loadedCompanies = false, companyRequest = null;
   function closeCompany() {
     if (!companyMenu || companyMenu.hidden) return;
+    if (companyRequest) { companyRequest.abort(); companyRequest = null; }
     companyMenu.hidden = true;
     companyButton.setAttribute('aria-expanded', 'false');
   }
@@ -48,12 +49,18 @@
       companyButton.setAttribute('aria-expanded', 'true');
       if (!loadedCompanies) {
         companyMenu.replaceChildren(create('div', 'sg-org-menu-heading', 'Загрузка организаций…'));
-        fetch(base + '/organizations.json', {credentials:'same-origin', headers:{'Accept':'application/json'}})
-          .then(function (response) { if (!response.ok) throw Error('request failed'); return response.json(); })
-          .then(function (data) { loadedCompanies = true; renderCompanies(data); })
-          .catch(function () {
-            companyMenu.replaceChildren(create('div', 'sg-org-menu-heading', 'Не удалось загрузить организации. Нажмите ещё раз.'));
-          });
+        var controller = new AbortController();
+        companyRequest = controller;
+        Promise.resolve().then(function () {
+          return window.ServGoNetwork.readJson(base + '/organizations.json', {
+            headers:{'Accept':'application/json'}, signal:controller.signal});
+        }).then(function (data) {
+          if (companyRequest !== controller || controller.signal.aborted) return;
+          renderCompanies(data); loadedCompanies = true;
+        }).catch(function () {
+          if (companyRequest !== controller || controller.signal.aborted) return;
+          companyMenu.replaceChildren(create('div', 'sg-org-menu-heading', 'Не удалось загрузить организации. Нажмите ещё раз.'));
+        }).finally(function () { if (companyRequest === controller) companyRequest = null; });
       }
     });
     document.addEventListener('pointerdown', function (event) {
@@ -80,12 +87,13 @@
   var content = document.getElementById('sgDailyContent');
   var title = document.getElementById('sgDailyCompany');
   if (!drawer || !backdrop || !handle || !closeButton || !content) return;
-  var previousFocus = null, isOpen = false;
+  var previousFocus = null, isOpen = false, summaryRequest = null;
   var shell = document.querySelector('.shell'), shellWasInert = false;
   var gesture = null, suppressHandleClick = false;
   function closeDrawer() {
     if (!isOpen) return;
     isOpen = false;
+    if (summaryRequest) { summaryRequest.abort(); summaryRequest = null; }
     document.body.classList.remove('sg-daily-open');
     drawer.setAttribute('aria-hidden', 'true');
     drawer.inert = true;
@@ -168,15 +176,26 @@
     }
   }
   function refresh() {
+    if (summaryRequest) summaryRequest.abort();
+    var controller = new AbortController();
+    summaryRequest = controller;
+    var current = function () { return summaryRequest === controller && !controller.signal.aborted && isOpen; };
     showStatus('Получаю актуальное состояние компании…');
-    return fetch(base + '/home-summary.json',{credentials:'same-origin',cache:'no-store',
-      headers:{'Accept':'application/json'}})
-      .then(function (response) { if (!response.ok) throw Error('request failed'); return response.json(); })
-      .then(function (data) { renderSummary(data); return true; })
-      .catch(function () {
-        showStatus('Не удалось загрузить сводку. Закройте панель и откройте ещё раз.');
-        return false;
-      });
+    return Promise.resolve().then(function () {
+      return window.ServGoNetwork.readJson(base + '/home-summary.json', {
+        headers:{'Accept':'application/json'}, signal:controller.signal});
+    }).then(function (data) {
+      if (!current()) return false;
+      renderSummary(data); return true;
+    }).catch(function () {
+      if (!current()) return false;
+      showStatus('Не удалось загрузить сводку.');
+      var retry = create('button','sg-daily-empty','Повторить');
+      retry.type = 'button';
+      retry.addEventListener('click', refresh);
+      content.appendChild(retry);
+      return false;
+    }).finally(function () { if (summaryRequest === controller) summaryRequest = null; });
   }
   function localDate() {
     var now = new Date();

@@ -53,11 +53,9 @@
         ? 'Публикация не подключена · черновик доступен.'
         : 'Статус публикации неизвестен · черновик доступен.';
   }
-  fetch(base+'/create/platforms.json',{credentials:'same-origin',
-    headers:{Accept:'application/json'}}).then(response=>{
-    if(!response.ok)throw new Error('not available');
-    return response.json();
-  }).then(data=>{savedConnections=data;refreshPlatformStatus();})
+  Promise.resolve().then(()=>window.ServGoNetwork.readJson(base+'/create/platforms.json',{
+    headers:{Accept:'application/json'}}))
+    .then(data=>{savedConnections=data;refreshPlatformStatus();})
     .catch(()=>refreshPlatformStatus());
 
   let infoTrigger=null;
@@ -249,10 +247,8 @@
     topics.hidden=false;topics.replaceChildren();
     const status=document.createElement('p');status.textContent='Подбираем темы из профиля компании…';topics.append(status);
     try{
-      const response=await fetch(base+'/create/topics.json?format='+encodeURIComponent(requestedFormat),
-        {credentials:'same-origin',headers:{Accept:'application/json'},signal:controller.signal});
-      if(!response.ok)throw new Error('Не удалось получить темы');
-      const data=await response.json();
+      const data=await window.ServGoNetwork.readJson(base+'/create/topics.json?format='+encodeURIComponent(requestedFormat),
+        {headers:{Accept:'application/json'},signal:controller.signal});
       // An older response must never overwrite a newer request or another format.
       if(controller.signal.aborted || topicRequest!==controller ||
         root.getAttribute('data-create-format')!==requestedFormat)return;
@@ -319,24 +315,34 @@
   function syncLogo(){
     document.getElementById('sg-create-logo-status').textContent=({off:'Выкл.',start:'Начало',end:'Конец',throughout:'Весь ролик',end_card:'Заставка'})[logoPosition.value];
   }
+  let logoRequest=null;
+  function cancelLogoRequest(){
+    if(logoRequest)logoRequest.abort();
+    logoRequest=null;
+    logoPreview.onload=null;
+    logoPreview.onerror=null;
+  }
   async function loadLogo(){
+    cancelLogoRequest();
+    const controller=new AbortController();
+    logoRequest=controller;
+    const current=()=>logoRequest===controller && !controller.signal.aborted;
     logoPreview.hidden=true;
     logoPreview.removeAttribute('src');
     logoAvailability.textContent='Проверяю фирменный стиль…';
     try{
-      const response=await fetch(base+'/brand-kit/state',{credentials:'same-origin',cache:'no-store'});
-      if(!response.ok)throw Error('brand state');
-      const data=await response.json();
+      const data=await window.ServGoNetwork.readJson(base+'/brand-kit/state',{signal:controller.signal});
+      if(!current())return;
       const active=data.versions.find(version=>version.id===data.active_version_id&&version.status==='approved');
       const id=active?.config?.logos?.original;
       if(typeof id!=='string'||!/^[0-9a-f-]{36}$/i.test(id)){
         logoAvailability.textContent='Нет утверждённого логотипа';
         return;
       }
-      logoPreview.onload=()=>{logoPreview.hidden=false;logoAvailability.textContent='Логотип компании';};
-      logoPreview.onerror=()=>{logoPreview.hidden=true;logoAvailability.textContent='Логотип недоступен';};
+      logoPreview.onload=()=>{if(current()){logoPreview.hidden=false;logoAvailability.textContent='Логотип компании';}};
+      logoPreview.onerror=()=>{if(current()){logoPreview.hidden=true;logoAvailability.textContent='Логотип недоступен';}};
       logoPreview.src=base+'/brand-kit/assets/'+encodeURIComponent(id);
-    }catch(_){logoAvailability.textContent='Не удалось загрузить фирменный стиль';}
+    }catch(_){if(current())logoAvailability.textContent='Не удалось загрузить фирменный стиль';}
   }
   const ctaTrigger=document.getElementById('sg-create-cta-trigger');
   const ctaEditor=document.getElementById('sg-create-cta-editor');
@@ -474,6 +480,7 @@
     sheetClose.focus({preventScroll:true});
   }
   function finishSheetClose(){
+    cancelLogoRequest();
     stopClosing();
     gesture=null;
     sheet.classList.remove('is-dragging');
@@ -513,6 +520,7 @@
   sheet.addEventListener('cancel',event=>{event.preventDefault();closeVideoSheet();});
   sheet.addEventListener('close',()=>{
     if(sheet.open)return;
+    cancelLogoRequest();
     sheetTrigger.setAttribute('aria-expanded','false');
     scriptTrigger.setAttribute('aria-expanded','false');
     ctaTrigger.setAttribute('aria-expanded','false');

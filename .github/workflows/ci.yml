@@ -49,6 +49,13 @@ jobs:
         run: |
           node --check app/api/dispatcher_assets/dispatcher.js
           node --test tests/create_dispatcher_intent.test.cjs
+      - name: Check Studio network and UI JavaScript
+        if: steps.scope.outputs.growth_changed == 'true'
+        run: |
+          node --check app/api/assets/studio-network.js
+          node --check app/api/assets/create-studio.js
+          node --check app/api/assets/growth-daily.js
+          node --test tests/studio_network.test.cjs
       - name: Whitespace check
         run: |
           if git rev-parse HEAD^ >/dev/null 2>&1; then
