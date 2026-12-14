@@ -66,6 +66,17 @@ async def run():
                     }"""), (name, "platform visual must begin above the fixed dock")
                 assert await page.locator("#growth").count() == 1
                 assert await page.locator("#studio").count() == 1
+                assert await page.locator("#studio .section-head > p:not(.eyebrow)").count() == 1, name
+                assert await page.locator(".growth-team-board").evaluate(
+                    "el => !!(el.compareDocumentPosition(document.querySelector('.growth-team-channels')) & Node.DOCUMENT_POSITION_FOLLOWING)"
+                ), name
+                if width <= 900:
+                    distance = await page.evaluate("""() => {
+                        const title = document.querySelector('#story-studio-title').getBoundingClientRect();
+                        const board = document.querySelector('.growth-team-board').getBoundingClientRect();
+                        return board.top - title.bottom;
+                    }""")
+                    assert 0 <= distance <= 200, (name, "marketing demonstration starts too far below title", distance)
                 team = page.locator("[data-growth-team-step]")
                 assert await team.count() == 4, name
                 assert await team.evaluate_all("els => els.map(el => el.dataset.growthTeamStep)") == ["research", "strategy", "content", "review"], name
