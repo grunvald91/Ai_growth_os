@@ -279,3 +279,24 @@ html.sc-ready .story-voice-act[data-story-phase="book"] .story-book {
     .story-voice-heading h2 { font-size:20px; }
     .story-voice-act .story-voice-track { inset-block-start:120px; }
 }
+
+/* Narrow phones: preserve the complete pinned sequence without shrinking
+   the command, appointment or parsed data text. Flow remains the fallback
+   for genuinely short viewports and enlarged text. */
+@media (max-width:350px) {
+    .promo-premium .story-voice-stage .wrap { width:calc(100% - 16px); }
+    .story-voice-board { padding:12px 12px 12px 28px; }
+    .story-voice-heading { gap:3px; margin-bottom:8px; }
+    .story-voice-steps { gap:6px; }
+    .story-step { padding:8px 10px; }
+    .story-step-label { margin-bottom:5px; }
+    .story-say { display:grid; grid-template-columns:minmax(0,1fr) 92px; align-items:center; gap:4px 8px; }
+    .story-say .story-step-label { margin:0; }
+    .story-say .story-wave { width:100%; height:24px; margin:0; }
+    .story-say p { grid-column:1/-1; }
+    .story-step dl { gap:4px 8px; }
+    .story-appointment { padding:7px 8px; }
+    .story-step .story-confirm { margin-top:5px; }
+    .story-board-note { margin-top:8px; }
+    .story-voice-act .story-voice-track { inset:108px auto 42px 12px; }
+}
