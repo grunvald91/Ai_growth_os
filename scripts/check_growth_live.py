@@ -889,13 +889,20 @@ def main():
                         expect(page.locator('.sg-create-format-full')).to_be_hidden()
                     expect(page.locator('#sg-create-context')).to_be_hidden()
                     expect(page.locator('#sg-create-video-image option[value="gpt-image-2.6"]')).to_have_text('GPT Image 2.6')
+                    # A rotating 14px square temporarily has a larger axis-aligned
+                    # bounding box. Wait for the closed state before measuring it.
+                    page.wait_for_function("""() => {
+                      const arrow=document.querySelector('#sg-create-all-formats svg');
+                      const m=new DOMMatrix(getComputedStyle(arrow).transform);
+                      return Math.abs(m.a-1)<.001 && Math.abs(m.b)<.001;
+                    }""", timeout=3000)
                     soft = page.evaluate("""() => {
                       const more=document.querySelector('#sg-create-all-formats');
                       const arrow=more.querySelector('svg');
                       const a=arrow.getBoundingClientRect(), b=more.getBoundingClientRect();
                       const select=getComputedStyle(document.querySelector('#sg-create-video-image'));
                       const group=getComputedStyle(document.querySelector('#sg-create-video-settings'));
-                      return {arrowWidth:a.width,arrowHeight:a.height,opacity:getComputedStyle(arrow).opacity,
+                      return {arrowWidth:parseFloat(getComputedStyle(arrow).width),arrowHeight:parseFloat(getComputedStyle(arrow).height),opacity:getComputedStyle(arrow).opacity,
                         x:Math.abs((a.left+a.right-b.left-b.right)/2),y:Math.abs((a.top+a.bottom-b.top-b.bottom)/2),
                         selectAppearance:select.appearance,selectImage:select.backgroundImage,groupRadius:group.borderTopLeftRadius};
                     }""")
