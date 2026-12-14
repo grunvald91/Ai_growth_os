@@ -805,6 +805,69 @@ def main():
                 expect(page.locator('[data-video-length="60"]')).to_have_attribute('aria-pressed', 'true')
                 expect(page.locator('#sg-create-video-image')).to_have_value('gpt-image-2.5-sunburst')
                 expect(page.locator('#sg-create-video-profile')).to_have_value('configured')
+                # Sample the actual renderable state on animation frames while
+                # the Create initializer is deliberately delayed. A remembered
+                # video must never expose the default post or default 30s/model.
+                page.add_init_script("""(() => {
+                  if (!sessionStorage.getItem('sg-test-first-paint')) return;
+                  window.__createVisibleFrames = [];
+                  function sample() {
+                    const screen=document.querySelector('.sg-create-screen');
+                    const root=screen?.querySelector('.sg-create-dispatch');
+                    const submit=document.querySelector('#dp-send');
+                    if(screen && root && submit) {
+                      const style=getComputedStyle(screen);
+                      if(style.visibility==='visible' && Number(style.opacity)>0 && screen.getClientRects().length) {
+                        window.__createVisibleFrames.push({
+                          format:root.dataset.createFormat,
+                          selected:screen.querySelector('[data-sg-format][aria-pressed="true"]')?.dataset.sgFormat,
+                          compact:screen.dataset.formatsExpanded==='false',
+                          postHidden:screen.querySelector('[data-sg-format="post"]').hidden,
+                          length:document.querySelector('#sg-create-video-length').value,
+                          model:document.querySelector('#sg-create-video-image').value,
+                          action:submit.getAttribute('aria-label')
+                        });
+                      }
+                    }
+                    if(window.__createVisibleFrames.length<8)requestAnimationFrame(sample);
+                  }
+                  requestAnimationFrame(sample);
+                })()""")
+                page.evaluate("sessionStorage.setItem('sg-test-first-paint','1')")
+                slow_asset = "**/studio/assets/create-studio.js?*"
+                delayed = []
+                def delay_create_initializer(route):
+                    delayed.append(route.request.url)
+                    time.sleep(.5)
+                    route.continue_()
+                page.route(slow_asset, delay_create_initializer)
+                try:
+                    page.reload()
+                    page.wait_for_function("() => window.__createVisibleFrames?.length>=3")
+                    frames = page.evaluate("window.__createVisibleFrames")
+                    assert delayed, 'Create initializer was not intercepted'
+                    expected_frame = {'format':'whiteboard','selected':'whiteboard',
+                                      'compact':True,'postHidden':True,'length':'60',
+                                      'model':'gpt-image-2.5-sunburst','action':'Создать видео'}
+                    assert all(frame==expected_frame for frame in frames), frames
+                    assert page.locator('html').get_attribute('data-sg-create-boot') is None
+                finally:
+                    page.unroute(slow_asset, delay_create_initializer)
+                    page.evaluate("sessionStorage.removeItem('sg-test-first-paint')")
+                # A failed asset must release the gate and show the original
+                # server form, without deleting the user's saved video profile.
+                page.route(slow_asset, lambda route: route.abort())
+                try:
+                    page.reload()
+                    expect(page.locator('.sg-create-screen')).to_be_visible()
+                    expect(page.locator('[data-sg-format="post"]')).to_have_attribute('aria-pressed','true')
+                    assert page.locator('html').get_attribute('data-sg-create-boot') is None
+                finally:
+                    page.unroute(slow_asset)
+                page.reload()
+                expect(page.locator('[data-sg-format="whiteboard"]')).to_have_attribute('aria-pressed','true')
+                expect(page.locator('#sg-create-video-length')).to_have_value('60')
+                expect(page.locator('#sg-create-video-image')).to_have_value('gpt-image-2.5-sunburst')
                 if page.locator('[data-sg-format="motion_lite"]').count():
                     choose_create_format('motion_lite')
                     expect(page.locator('#sg-create-video-length')).to_have_value('30')
