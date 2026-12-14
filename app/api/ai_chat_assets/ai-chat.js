@@ -45,6 +45,9 @@
     quote: null, // { messageId, text }
     activeRequestId: null,
     activeStreamController: null,
+    conversationController: null,
+    listController: null,
+    conversationLoading: false,
     autoScrollPinned: true,
     isSending: false,
     searchQuery: "",
@@ -172,6 +175,11 @@
   }
 
   async function apiFetch(path, options = {}) {
+    if ((options.method || "GET").toUpperCase() === "GET") {
+      return window.ServGoNetwork.readJson(API_BASE + path, {
+        ...options, timeoutMs: path === "/models" ? 30000 : 15000,
+      });
+    }
     const resp = await fetch(`${API_BASE}${path}`, {
       credentials: "same-origin",
       ...options,
@@ -644,7 +652,8 @@
   function validateComposerCapabilities() {
     const model = getModel(state.selectedModelId);
     const warnings = [];
-    let blocked = false;
+    let blocked = state.conversationLoading;
+    if (state.conversationLoading) warnings.push("Дождитесь загрузки диалога.");
 
     if (!model) {
       warnings.push("Модель не выбрана.");
@@ -1011,12 +1020,23 @@
   }
 
   async function loadConversations() {
+    state.listController?.abort();
+    const controller = new AbortController();
+    state.listController = controller;
+    const search = state.searchQuery;
     const qs = new URLSearchParams();
     if (state.searchQuery.trim()) qs.set("q", state.searchQuery.trim());
     if (PRODUCT_ID) qs.set("product_id", PRODUCT_ID);
-    const list = await apiFetch(`/conversations?${qs.toString()}`);
-    state.conversations = Array.isArray(list) ? list : [];
-    renderConversations();
+    try {
+      const list = await apiFetch(`/conversations?${qs.toString()}`, {signal: controller.signal});
+      if (state.listController !== controller || controller.signal.aborted || state.searchQuery !== search) return;
+      state.conversations = Array.isArray(list) ? list : [];
+      renderConversations();
+    } catch (error) {
+      if (state.listController === controller && !controller.signal.aborted) showToast("Не удалось обновить список диалогов.");
+    } finally {
+      if (state.listController === controller) state.listController = null;
+    }
   }
 
   // ---------- Messages Rendering ----------
@@ -1623,6 +1643,7 @@
   async function retryAssistantMessage(messageId) {
     if (!state.activeConversationId || state.isSending) return;
     if (!validateComposerCapabilities()) return;
+    setSendingUI(true, null);
     try {
       const resp = await apiFetch(`/conversations/${state.activeConversationId}/messages/${messageId}/retry`, {
         method: "POST",
@@ -1636,6 +1657,7 @@
       await consumeRequestStream(resp.request.id, resp.assistant_message.id);
     } catch (err) {
       showToast(err.message || "Не удалось повторить запрос");
+      setSendingUI(false, null);
     }
   }
 
@@ -1652,6 +1674,12 @@
 
   // ---------- Conversation Actions ----------
   async function selectConversation(convId) {
+    // Do not change the destination while a message POST is awaiting acknowledgement.
+    if (state.isSending && !state.activeRequestId) return;
+    state.conversationController?.abort();
+    const controller = new AbortController();
+    state.conversationController = controller;
+    state.conversationLoading = true;
     if (state.activeStreamController) {
       state.activeStreamController.abort();
       state.activeStreamController = null;
@@ -1661,8 +1689,28 @@
     localStorage.removeItem(pendingSpecialistKey());
     localStorage.setItem(activeConvStorageKey(), convId);
     renderConversations();
+    state.messages = [];
+    state.pendingAttachments = [];
+    clearQuote();
+    renderPendingAttachments();
+    el.chatTitle.textContent = "Загрузка диалога…";
+    el.composerInput.value = "";
+    renderMessages();
+    validateComposerCapabilities();
 
-    const detail = await apiFetch(`/conversations/${convId}`);
+    let detail;
+    try {
+      detail = await apiFetch(`/conversations/${convId}`, {signal: controller.signal});
+      if (state.conversationController !== controller || controller.signal.aborted || state.activeConversationId !== convId) return;
+    } catch (error) {
+      if (state.conversationController !== controller || controller.signal.aborted) return;
+      // Keep sending disabled until this exact conversation is loaded.
+      el.chatTitle.textContent = "Не удалось загрузить диалог";
+      showToast("Выберите этот диалог ещё раз для повторной загрузки.");
+      return;
+    }
+    state.conversationController = null;
+    state.conversationLoading = false;
     el.chatTitle.textContent = detail.conversation.title;
     state.messages = detail.messages || [];
     state.specialistId = detail.conversation.specialist_id || null;
@@ -1678,6 +1726,7 @@
     const savedDraft = localStorage.getItem(draftKey(convId)) || "";
     el.composerInput.value = savedDraft;
     autoResizeTextarea();
+    validateComposerCapabilities();
 
     // If an assistant message is still pending/streaming after page reload, re-attach
     const activeAssistant = [...state.messages].reverse().find(
@@ -1689,6 +1738,10 @@
   }
 
   async function startNewChat() {
+    if (state.isSending && !state.activeRequestId) return;
+    state.conversationController?.abort();
+    state.conversationController = null;
+    state.conversationLoading = false;
     if (state.activeStreamController) {
       state.activeStreamController.abort();
       state.activeStreamController = null;
