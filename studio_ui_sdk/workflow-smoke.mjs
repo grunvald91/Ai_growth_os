@@ -233,6 +233,10 @@ try{
     await create.locator(".dp-error").waitFor();
     await create.waitForFunction(()=>!document.querySelector(".dp-home").classList.contains("busy"));
     assert.equal(await draft.getByLabel("Количество дней").inputValue(),"30");
+    // Simulate closing/reopening the PWA after losing the HTTP response.
+    // The form is rendered again, with no request body kept in the journal.
+    await create.reload({waitUntil:"networkidle"});
+    await draft.getByLabel("Количество дней").fill("30");
     await draft.getByRole("button",{name:"Показать результат"}).click();
     await create.locator('[data-id="result"]').waitFor();
     assert.equal(retries.length,2);
