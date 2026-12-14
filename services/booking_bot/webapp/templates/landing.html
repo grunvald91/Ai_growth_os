@@ -34,7 +34,7 @@
     <link rel="stylesheet" href="/static/css/home.css?v=2">
     <link rel="stylesheet" href="/static/css/voice-booking-promo.css?v=1">
     <link rel="stylesheet" href="/static/css/promo-premium.css?v=1">
-    <link rel="stylesheet" href="/static/css/promo-scroll-story.css?v=4">
+    <link rel="stylesheet" href="/static/css/promo-scroll-story.css?v=5">
     <script type="application/ld+json">
     {
         "@context": "https://schema.org",
@@ -102,14 +102,12 @@
                     <div class="hero-main">
                         <p class="eyebrow">AI-платформа роста сервисного бизнеса</p>
                         <h1 id="hero-title">Ваш бизнес. <em>На новый уровень.</em></h1>
-                        <p class="lead">Данные клиентов, аналитика и команда AI-помощников для роста вашего бизнеса. Находите возможности для привлечения клиентов, готовьте продвижение и управляйте результатами в одной платформе.</p>
+                        <p class="lead">CRM, аналитика и AI-команда маркетинга. Используйте данные бизнеса, чтобы привлекать клиентов и повышать прибыльность.</p>
                         <div class="hero-cta">
                             <div class="hero-actions">
                                 <button class="btn" type="button" data-open-connect-form>Подключить ServGo <span aria-hidden="true">↗</span></button>
                                 <a class="btn btn-soft" href="#growth">Смотреть возможности <span aria-hidden="true">↓</span></a>
                             </div>
-                            <a class="hero-note" href="#calculator">Ваша клиентская база стоит больше, чем вы думаете. Рассчитать →</a>
-                            <p class="hero-note">Первые три бизнеса в каждой нише — бесплатное внесение.</p>
                         </div>
                     </div>
                     <figure class="premium-visual growth-visual">
@@ -123,6 +121,7 @@
                         <div class="growth-visual-note" data-sc-parallax="0.025"><span aria-hidden="true">↗</span><div><b>Данные превращаются в действия</b><p>Цель: больше клиентов и выше прибыльность.</p></div></div>
                         <figcaption>Концептуальная схема платформы, не показатели реального бизнеса.</figcaption>
                     </figure>
+                    <div class="growth-hero-notes"><a class="hero-note" href="#calculator">Ваша клиентская база стоит больше, чем вы думаете. Рассчитать →</a><p class="hero-note">Первые три бизнеса в каждой нише — бесплатное внесение.</p></div>
                 </div>
             </div>
         </section>
@@ -155,12 +154,12 @@
                     <p>Подготовленные материалы можно использовать в подключённых каналах. Для поискового продвижения развивается SEO-завод, для почтовых кампаний предусмотрен ServGo Mail.</p>
                 </div>
                 <figure class="story-studio-visual">
-                    <div class="story-studio-source"><small>Задача для команды</small><strong>Подготовьте продвижение новой услуги</strong></div>
+                    <div class="story-studio-source"><small>Задача для команды</small><strong>Помогите заполнить свободные окна в будни</strong></div>
                     <div class="growth-specialists"><span>Стратегия</span><span>Исследование</span><span>Контент</span><span>Редактура</span></div>
                     <div class="story-studio-output">
-                        <div><small>Текст</small><strong>Публикация</strong><span class="story-text-lines" aria-hidden="true"></span></div>
+                        <div><small>Пост · пример</small><strong>Время для себя среди недели</strong><p class="studio-output-copy">Выберите удобное время для визита.</p><span class="story-text-lines" aria-hidden="true"></span></div>
                         <div><small>Изображение</small><svg viewBox="0 0 180 110" data-story-reveal aria-hidden="true"><rect width="180" height="110" rx="8" fill="#dbe9fc"/><circle cx="125" cy="31" r="13" fill="#85b1ef"/><path d="M0 94 48 43 90 83 126 55 180 105V110H0Z" fill="#4a80ce"/></svg></div>
-                        <div><small>Видео</small><strong>Короткий ролик</strong><span class="story-film" aria-hidden="true"><i></i><i></i><i></i></span></div>
+                        <div><small>Видео · пример</small><strong>Приглашение на услугу</strong><span class="story-film" aria-hidden="true"><i></i><i></i><i></i></span></div>
                     </div>
                     <figcaption>Схема создания материалов, не скриншот студии.</figcaption>
                 </figure>
@@ -168,20 +167,14 @@
         </section>
 
         <section class="section story-voice" id="how" aria-labelledby="story-voice-title">
-            <div class="wrap">
-                <div class="section-head">
-                    <p class="eyebrow">Голосовое управление</p>
-                    <h2 id="story-voice-title">А что, если записывать клиентов голосом?</h2>
-                    <p>Одна команда вместо заполнения полей вручную.</p>
-                </div>
-            </div>
             <div class="story-voice-act" data-story-voice-act data-sc-act="flow">
                 <div class="story-voice-stage" data-story-stage>
                     <div class="wrap">
                         <div class="story-voice-board">
                             <div class="story-voice-heading">
-                                <p class="eyebrow">Просто скажи.</p>
-                                <p>Демонстрация сценария · пример данных</p>
+                                <p class="eyebrow">Голосовое управление</p>
+                                <h2 id="story-voice-title">А что, если записывать клиентов голосом?</h2>
+                                <p>Пример данных · одна команда вместо ручного ввода</p>
                             </div>
                             <div class="story-voice-track" aria-hidden="true"><span></span><b class="story-token">Анна · 10:00</b></div>
                             <div class="story-voice-steps">
@@ -206,7 +199,7 @@
                 </div>
             </div>
             <div class="wrap story-video">
-                {% include "voice_booking_promo.html" %}
+                {% with voice_promo_followup=true %}{% include "voice_booking_promo.html" %}{% endwith %}
             </div>
         </section>
 
