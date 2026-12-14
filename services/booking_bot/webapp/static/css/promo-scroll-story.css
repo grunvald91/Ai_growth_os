@@ -106,3 +106,63 @@ html.sc-ready .story-voice-act[data-story-animated] .story-token {
     color:#102138; background:var(--board-accent); text-align:center; font-size:12px; font-weight:600;
     box-shadow:0 4px 16px rgba(0,0,0,.2); white-space:nowrap;
 }
+
+/* Mobile art direction: a compact vertical booking trace, not a shrunken desktop.
+   A single dynamic viewport ruler keeps the stage and its scroll track aligned. */
+.promo-premium .story-voice-act[data-story-animated][data-sc-act="pin"] {
+    height:calc(var(--story-span,1.65) * 100vh)!important;
+    height:calc(var(--story-span,1.65) * 100dvh)!important;
+}
+.promo-premium .story-voice-stage.sc-stage {
+    height:100vh; height:100dvh;
+    padding-bottom:var(--story-dock,0px);
+    box-sizing:border-box;
+}
+.story-step { transition:background-color .18s ease,border-color .18s ease,box-shadow .18s ease; }
+html.sc-ready .story-voice-act[data-story-phase="say"] .story-say,
+html.sc-ready .story-voice-act[data-story-phase="parse"] .story-parse,
+html.sc-ready .story-voice-act[data-story-phase="book"] .story-book {
+    border-color:var(--board-accent);
+    background:#244369;
+    box-shadow:0 0 0 1px var(--board-accent);
+}
+@media (max-width:900px) {
+    .story-voice-board { position:relative; padding:16px; }
+    .story-voice-heading { gap:3px; flex-direction:column; align-items:flex-start; margin-bottom:14px; }
+    .story-voice-heading .eyebrow { font-size:12px; }
+    .story-voice-heading > p:last-child { font-size:11px; }
+    .story-voice-steps { gap:9px; }
+    .story-step { padding:11px 12px; border-radius:13px; }
+    .story-step-label { margin-bottom:7px; font-size:12px; }
+    .story-step p { font-size:14px; line-height:1.35; }
+    .story-wave { max-width:142px; height:27px; margin:4px 0 7px; }
+    .story-step dl { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px 10px; }
+    .story-step dl div { display:grid; gap:1px; border-bottom:0; padding:0; }
+    .story-step dt { font-size:11px; }
+    .story-step dd { font-size:13px; overflow-wrap:anywhere; }
+    .story-appointment { padding:8px 10px; gap:9px; }
+    .story-step .story-confirm { font-size:12px; margin-top:7px; }
+    .story-board-note { margin-top:12px; font-size:11px; line-height:1.4; }
+    html.sc-ready .story-voice-act[data-story-animated] .story-voice-board { padding-left:34px; }
+    html.sc-ready .story-voice-act[data-story-animated] .story-voice-track {
+        position:absolute; inset:76px auto 50px 16px;
+        width:2px; height:auto; margin:0;
+    }
+    html.sc-ready .story-voice-act[data-story-animated] .story-voice-track span {
+        width:2px; height:100%; transform-origin:top; transform:scaleY(var(--sc-p,0));
+    }
+    html.sc-ready .story-voice-act[data-story-animated] .story-token {
+        top:calc(var(--sc-p,0) * (100% - 12px)); left:50%;
+        width:12px; height:12px; padding:0; transform:translateX(-50%);
+        font-size:0; box-shadow:0 0 0 4px #203b5d;
+    }
+    html.sc-ready .story-voice-act[data-story-animated] .story-parse,
+    html.sc-ready .story-voice-act[data-story-animated] .story-book .story-appointment {
+        transform:none;
+    }
+    .story-video .voice-booking-media { width:min(100%,280px); justify-self:center; }
+    .story-hero .premium-voice-preview { margin-top:-12px; }
+}
+@media (prefers-reduced-motion:reduce) {
+    .story-step { transition:none; }
+}
