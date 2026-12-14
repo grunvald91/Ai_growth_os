@@ -186,6 +186,18 @@ async def test_admin_semantic_draft_keeps_fields_and_requires_contact_choice(db,
     assert selected.confirmation is None
     assert selected.blocks[0]["availability"] == "available"
     assert selected.blocks[0]["suggested_times"][0] == "12:00"
+    # No time specified: prefer ordinary business-hour suggestions, but an
+    # explicitly requested off-grid time remains available.
+    free_times.extend(["00:00", "11:15"])
+    untimed = await draft.prepare_admin_booking_draft(ctx, AdminBookingDraftParams.model_validate(
+        {**{k:v for k,v in base.items() if k != "time"}, "contact_key":"m:3","service_id":11}))
+    assert untimed.blocks[0]["suggested_times"] == ["11:30","12:00","12:30","13:00","00:00","11:15"]
+    exact = await draft.prepare_admin_booking_draft(ctx, AdminBookingDraftParams.model_validate(
+        {**base,"contact_key":"m:3","service_id":11,"time":"11:15"}))
+    assert exact.blocks[0]["availability"] == "available"
+    assert exact.blocks[1]["items"][0]["params"]["time"] == "11:15"
+    free_times.remove("00:00")
+    free_times.remove("11:15")
     # A stale ID must not override an explicit changed name.
     conflict = await draft.prepare_admin_booking_draft(ctx, AdminBookingDraftParams.model_validate(
         {**base,"contact_key":"m:3","service_id":11,"resource_id":21,"resource_query":"Дмитрий"}))
