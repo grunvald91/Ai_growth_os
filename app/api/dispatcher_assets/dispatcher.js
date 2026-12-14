@@ -59,6 +59,9 @@
   // Bound only dispatcher messages: other confirmation requests have different budgets.
   // Keep the idempotency key in the caller so a mobile retry cannot duplicate an action.
   function post(path, body, timeoutMs) {
+    if (updatesBlocked && path !== '/new') {
+      return Promise.reject(new Error('Разговор изменился в другой вкладке. Обновите страницу или начните новую тему.'));
+    }
     var controller = timeoutMs && window.AbortController ? new AbortController() : null;
     var timer = controller ? setTimeout(function () { controller.abort(); }, timeoutMs) : null;
     var request = fetch(api + path, {
@@ -1816,6 +1819,10 @@
   var pendingVideoRetry = null;
   function send(body, echo, voiceRequest, onSettled) {
     if (busy) return false;
+    if (updatesBlocked) {
+      notify('Разговор изменился в другой вкладке. Обновите страницу или начните новую тему.');
+      return false;
+    }
     cancelUpdates();
     // Never send a request into an invisible Create conversation panel.
     if (root.classList.contains('sg-create-dispatch')) {
