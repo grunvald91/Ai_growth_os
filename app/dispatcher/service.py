@@ -1643,9 +1643,13 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
         recovery = recovery_chip(stored.get("job_id"), stored.get("request_id"))
         if recovery is not None:
             card.blocks = clean_blocks([*card.blocks, recovery])
-    # Consume the user decision durably before any handler that may commit or roll back.
-    # A failed or interrupted operation needs a fresh card, never a replay of this approval.
-    db.commit()
+    # Local content queues do not call providers. Hold the card lock and
+    # commit the approval, task and receipt together. A rollback leaves the
+    # original card pending, so a deliberate retry cannot duplicate a task.
+    # All other handlers keep the existing consume-before-side-effect rule.
+    local_content = accept and capability_id in _CONTENT_CONFIRMATION_AGENTS
+    if not local_content:
+        db.commit()
     booking_receipt = None
     if accept:
         if is_mcp_booking:
@@ -1655,27 +1659,29 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
         else:
             agent = _CONTENT_CONFIRMATION_AGENTS.get(capability_id)
             if agent:
-                # The decision is already consumed. For these DB-only queues,
-                # commit the task, request artifact and exact card association
-                # together. A lost reply must never leave a committed orphan.
-                scoped = replace(ctx, defer_content_queue_commit=True)
-                outcome = await executors.CONFIRMERS[capability_id](scoped, stored, via)
-                if outcome.ok:
+                try:
+                    scoped = replace(ctx, defer_content_queue_commit=True)
+                    outcome = await executors.CONFIRMERS[capability_id](scoped, stored, via)
+                    if not outcome.ok:
+                        raise PermissionError(outcome.text)
                     task = db.scalar(select(Task).where(
                         Task.id == outcome.task_id, Task.product_id == ctx.product.id,
                         Task.assigned_agent == agent))
                     if task is None:
-                        db.rollback()
                         raise RuntimeError("Content confirmation returned no scoped task")
                     card.params = {**(card.params or {}), "_confirmation_task_id": str(task.id)}
-                else:
+                    _record_tool_call(db, ctx, capability_id, stored, outcome)
+                    db.commit()
+                except BaseException:
                     db.rollback()
+                    raise
             else:
                 outcome = await executors.CONFIRMERS[capability_id](ctx, stored, via)
-            _record_tool_call(db, ctx, capability_id, stored, outcome)
+                _record_tool_call(db, ctx, capability_id, stored, outcome)
     else:
         outcome = await _decline(ctx, capability_id, stored)
-    db.commit()  # The card's answer is final before the reply is numbered.
+    if not local_content:
+        db.commit()  # The card's answer is final before the reply is numbered.
     reply = _add_committed(db, conversation, role="assistant", input_mode="confirm", text=outcome.text,
                            spoken=outcome.spoken,
                            blocks=clean_blocks([{"type": "text", "text": outcome.text}, *outcome.blocks,
