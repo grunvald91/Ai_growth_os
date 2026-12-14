@@ -583,7 +583,7 @@ def run_fixture(db_path):
                     'placeholder_integrated':True})
                 page.route('**/studio/products/*/dispatch/new',
                            lambda route:route.fulfill(status=200,content_type='application/json',
-                               body=json.dumps({'hints':[]})))
+                               body=json.dumps({'hints':[], 'conversation_id':'new-topic-fixture'})))
                 page.locator('#dp-new').click()
                 page.wait_for_function("() => document.body.classList.contains('home-empty') && !document.querySelector('.dp-home').classList.contains('has-feed')")
                 assert page.locator('#dp-new').is_hidden()
