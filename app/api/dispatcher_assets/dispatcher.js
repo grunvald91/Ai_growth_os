@@ -2140,13 +2140,27 @@
     return 'webm';
   }
 
-  function showNote(text, bad, undo) {
+  var voiceNoteTimer = null;
+  function showNote(text, bad, undo, lifetime) {
+    if (voiceNoteTimer !== null) { clearTimeout(voiceNoteTimer); voiceNoteTimer = null; }
     voiceNote.textContent = '';
     voiceNote.classList.toggle('bad', !!bad);
     if (!text) { voiceNote.hidden = true; return; }
     voiceNote.appendChild(el('span', '', text));
     if (undo) voiceNote.appendChild(undo);
     voiceNote.hidden = false;
+    // Never auto-dismiss a real error or an actionable retry/undo control.
+    if (lifetime && !bad && !undo) {
+      voiceNoteTimer = setTimeout(function () { voiceNoteTimer = null; showNote(''); }, lifetime);
+    }
+  }
+
+  function showPermissionRetryHint(granted) {
+    var create = root.classList.contains('sg-create-dispatch');
+    showNote(create
+      ? (granted ? 'Микрофон готов. Удерживайте поле ещё раз.' : 'После разрешения микрофона удерживайте поле ещё раз.')
+      : 'После разрешения микрофона удерживайте строку ещё раз.',
+      false, null, create ? 5000 : 0);
   }
 
   function clock(seconds) {
@@ -2285,6 +2299,11 @@
         stream.getTracks().forEach(function (track) { track.stop(); });
         hideLive();
         setVoiceState('idle');
+        // A slow system permission dialog may outlast the first hint.
+        // Re-show it only after an intentional release, never after cancellation.
+        if (intent && intent.retryPermission && root.classList.contains('sg-create-dispatch')) {
+          showPermissionRetryHint(true);
+        }
         return;
       }
       recordStream = stream;
@@ -2565,7 +2584,10 @@
         // Releasing during the first permissions prompt must not silently discard intent.
         hideLive();
         setVoiceState('idle');
-        if (!cancelled) showNote('После разрешения микрофона удерживайте строку ещё раз.', false);
+        if (!cancelled) {
+          intent.retryPermission = true;
+          showPermissionRetryHint(false);
+        }
       } else if (!intent.started && !cancelled) {
         if (window.VoiceGlow) window.VoiceGlow.hide(); // Close context armed by a short tap.
         input.focus();
