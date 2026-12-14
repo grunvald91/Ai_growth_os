@@ -1584,6 +1584,10 @@
         notify('Найдено связанное задание. Проверьте его текущий статус; повторный запуск не выполнен.');
         var recovered = renderTask({task_id:task.task_id, title:'Видео — сохранённое задание',
           status:task.status, href:task.href});
+        recovered.dataset.confirmationReceipt = block.confirmation_id;
+        feed.querySelectorAll('[data-confirmation-receipt]').forEach(function (old) {
+          if (old.dataset.confirmationReceipt === block.confirmation_id) old.remove();
+        });
         feed.appendChild(recovered);
         syncConversationLayout();
         toBottom();
