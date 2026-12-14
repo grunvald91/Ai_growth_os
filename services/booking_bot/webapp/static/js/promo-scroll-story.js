@@ -24,6 +24,7 @@
         act.style.removeProperty('--sc-p');
         act.style.removeProperty('--story-span');
         act.style.removeProperty('--story-dock');
+        act.style.removeProperty('--story-vh');
         stage.removeAttribute('data-sc-stage');
         stage.classList.remove('sc-stage');
         root.querySelectorAll('[data-sc-parallax]').forEach(el => el.style.removeProperty('transform'));
@@ -39,12 +40,21 @@
         const mobile = innerWidth <= 900;
         const dockHeight = dock && getComputedStyle(dock).display !== 'none'
             ? Math.ceil(dock.getBoundingClientRect().height) : 0;
-        act.style.setProperty('--story-dock', dockHeight + 'px');
-        // Pin only when the entire scene fits above the actual fixed dock.
-        // On very short/zoomed screens keep the same progression in normal flow.
-        const available = Math.min(innerHeight, window.visualViewport?.height || innerHeight) - dockHeight - 24;
+        const viewport = innerHeight;
+        const visible = Math.min(viewport, window.visualViewport?.height || viewport);
+        // Keep the stage on the layout viewport used by Scroll Craft, but
+        // center the board inside the actually visible area above the dock.
+        const lowerInset = dockHeight + Math.max(0, viewport - visible);
+        const available = visible - dockHeight - 24;
         const fits = board.getBoundingClientRect().height <= available;
-        return { mode: fits ? (mobile ? 'mobile-pin' : 'desktop-pin') : 'flow', mobile, dockHeight };
+        return { mode: fits ? (mobile ? 'mobile-pin' : 'desktop-pin') : 'flow', mobile, viewport, lowerInset };
+    }
+
+    function applyGeometry(measured) {
+        // Freeze the CSS ruler while the user is editing. A raw dvh unit can
+        // change even when setup deliberately ignores a keyboard resize.
+        act.style.setProperty('--story-vh', measured.viewport + 'px');
+        act.style.setProperty('--story-dock', measured.lowerInset + 'px');
     }
 
     function updatePhase() {
@@ -65,6 +75,7 @@
         if (instance && (editing || document.body.classList.contains('modal-open'))) return;
         const measured = measure();
         if (instance && measured.mode === mode) {
+            applyGeometry(measured);
             // The upstream resize handler skips height-only changes on phones.
             // Recompute act geometry when the browser toolbar or viewport moves.
             instance.layout();
@@ -72,7 +83,7 @@
             return;
         }
         clear();
-        act.style.setProperty('--story-dock', measured.dockHeight + 'px');
+        applyGeometry(measured);
         mode = measured.mode;
         act.setAttribute('data-story-mode', mode);
         act.setAttribute('data-story-animated','');
@@ -113,6 +124,10 @@
     window.visualViewport?.addEventListener('resize',scheduleLayout,{passive:true});
     window.addEventListener('scroll',schedulePhase,{passive:true});
     document.addEventListener('focusout',scheduleLayout);
+    if (window.MutationObserver) {
+        const modalObserver = new MutationObserver(scheduleLayout);
+        modalObserver.observe(document.body,{attributes:true,attributeFilter:['class']});
+    }
     if (window.ResizeObserver) {
         const observer = new ResizeObserver(scheduleLayout);
         observer.observe(board);
