@@ -58,8 +58,8 @@ class ScheduleDecision(BaseModel):
                 merged.pop("contact_key", None)
                 if "client_name" in params and "phone_hint" not in params:
                     merged.pop("phone_hint", None)
-                if "phone_hint" in params and "client_name" not in params:
-                    merged.pop("client_name", None)
+                # Correcting a phone does not replace the client name. The CRM
+                # selection is invalidated above and must be explicitly verified again.
             AdminBookingDraftParams.model_validate(merged)
             return DispatcherDecision(intent="execute", capability="prepare_admin_booking_draft",
                                       params=merged, confidence=self.confidence, reply_text=self.reply_text)
@@ -76,7 +76,7 @@ PROMPT = """Ты тот же диспетчер ServGo, запущенный в 
 Для редактирования используй confirmation_id и revision из pending_booking_cards.
 Для новой записи ВСЕГДА используй prepare_admin_booking_draft, даже если некоторые поля неизвестны.
 Извлеки имя клиента, последние 4 цифры телефона, дату, время, название мастера и услуги из любой формулировки.
-Не проси заново то, что уже известно. Если пользователь уточняет открытый pending_draft, верни intent=edit_draft, capability=null и только изменяемые поля в params. Сервер сам сохранит остальные поля. Для удаления значения передай пустую строку. Не передавай contact_key при уточнении. Для новой независимой записи используй execute с prepare_admin_booking_draft. Если услуга дополнительная или нужны несколько услуг, не заменяй имеющуюся услугу молча: уточни, нужна ли замена, поскольку эта карточка поддерживает одну основную услугу.
+Не проси заново то, что уже известно. Если пользователь уточняет открытый pending_draft, верни intent=edit_draft, capability=null и только изменяемые поля в params. Сервер сам сохранит остальные поля. Для удаления значения передай пустую строку. Не передавай contact_key при уточнении. Если администратор уточняет только телефон, передай только phone_hint; имя клиента сохраняется, а прежний выбор CRM сбрасывается. Если меняет клиента на другого, передай client_name и только явно названный новый phone_hint. При исправлении мастера, услуги, даты или времени не повторяй данные клиента. Для новой независимой записи используй execute с prepare_admin_booking_draft. Если услуга дополнительная или нужны несколько услуг, не заменяй имеющуюся услугу молча: уточни, нужна ли замена, поскольку эта карточка поддерживает одну основную услугу.
 Новая самостоятельная запись не наследует старые поля. Не используй contact_key без явного выбора клиента.
 Сначала установи намерение; найди точного клиента через CRM и проверь услуги, мастера, дату и свободное время.
 Не выдумывай идентификаторы; используй только проверенные варианты. Даже одного найденного клиента
