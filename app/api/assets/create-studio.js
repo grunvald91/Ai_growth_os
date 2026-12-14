@@ -158,7 +158,10 @@
     screen.dataset.formatsExpanded=String(video&&expanded);
     allFormats.hidden=!video;
     allFormats.setAttribute('aria-expanded',String(video&&expanded));
-    allFormats.firstChild.textContent=video&&expanded?'Свернуть форматы ':'Все форматы ';
+    const formatsLabel=video&&expanded?'Свернуть форматы':'Все форматы';
+    allFormats.querySelector('.sg-create-all-formats-label').textContent=formatsLabel;
+    allFormats.setAttribute('aria-label',formatsLabel);
+    allFormats.title=formatsLabel;
     formatButtons.forEach(button=>{
       const format=button.dataset.sgFormat;
       button.hidden=video&&!expanded&&format!=='whiteboard'&&format!=='motion_lite';
@@ -214,11 +217,7 @@
     const context=document.getElementById('sg-create-context');
     const formatHelp=document.getElementById('sg-create-format-help');
     if(formatHelp)formatHelp.textContent=selected.dataset.sgDescription || '';
-    // The chosen format already appears above the editor;
-    // repeat only special information that changes the decision to proceed.
-    context.textContent=(key==='whiteboard'||key==='motion_lite')
-      ? 'Платная генерация.'
-      : '';
+    context.textContent='';
     const action=document.getElementById('dp-send');
     const actionLabel=key==='whiteboard'||key==='motion_lite'?'Создать видео':'Проверить задание';
     action.firstChild.textContent=actionLabel+' ';
@@ -232,8 +231,9 @@
     if(key!=='whiteboard'&&key!=='motion_lite')closeVideoSheet(false);
     const examples={post:'Например: зачем бизнесу CRM?',story:'Например: 5 советов для клиентов',
       static_image:'Например: баннер о новой услуге',short_video:'Например: знакомство с продуктом',
-      whiteboard:'Например: как работает онлайн-запись',motion_lite:'Например: как работает шумоподавление',package:'Например: запуск новой услуги'};
-    composer.placeholder=examples[key] || examples.post;
+      whiteboard:'О чём будет видео?',motion_lite:'О чём будет видео?',package:'Например: запуск новой услуги'};
+    composer.dataset.createTopicPlaceholder=examples[key] || examples.post;
+    composer.placeholder=composer.dataset.createTopicPlaceholder;
 
   }
   screen.querySelectorAll('[data-sg-format]').forEach(button=>{
@@ -595,6 +595,48 @@
       if(target.querySelector('.dp-confirm-actions'))target.focus({preventScroll:true});
     });
   });
+  // Fit the action into the actual unused part of the scrollport. A single
+  // margin in normal flow is enough; nested percentage/flex heights can grow
+  // the composer past the viewport. Keep small/keyboard views scrollable.
+  const scrollport=screen.querySelector('.sg-create-scroll');
+  const submit=document.getElementById('dp-send');
+  const compactMobile=window.matchMedia('(max-width:780px)');
+  let submitGap=0, layoutFrame=0;
+  function fitSubmit(){
+    layoutFrame=0;
+    const compact=compactMobile.matches && screen.dataset.videoMode==='true' &&
+      screen.dataset.formatsExpanded==='false' && !root.classList.contains('has-feed');
+    let next=0;
+    if(compact && submit.getClientRects().length){
+      const bounds=scrollport.getBoundingClientRect();
+      const visualBottom=window.visualViewport
+        ? window.visualViewport.offsetTop+window.visualViewport.height : window.innerHeight;
+      const bottom=Math.min(bounds.bottom,visualBottom);
+      const currentMargin=parseFloat(getComputedStyle(submit).marginTop)||0;
+      const naturalBottom=submit.getBoundingClientRect().bottom+scrollport.scrollTop-currentMargin;
+      next=Math.max(0,Math.floor(bottom-naturalBottom-16));
+    }
+    if(next!==submitGap){
+      submitGap=next;
+      screen.style.setProperty('--sg-create-submit-gap',next+'px');
+    }
+  }
+  function scheduleSubmitFit(){
+    if(!layoutFrame)layoutFrame=requestAnimationFrame(fitSubmit);
+  }
+  if(typeof ResizeObserver==='function'){
+    const observer=new ResizeObserver(scheduleSubmitFit);
+    observer.observe(scrollport);
+    observer.observe(document.getElementById('dp-form'));
+    observer.observe(screen.querySelector('.sg-create-format-selector'));
+  }
+  const layoutObserver=new MutationObserver(scheduleSubmitFit);
+  layoutObserver.observe(screen,{attributes:true,attributeFilter:['data-video-mode','data-formats-expanded']});
+  layoutObserver.observe(root,{attributes:true,attributeFilter:['class']});
+  window.addEventListener('resize',scheduleSubmitFit);
+  window.visualViewport?.addEventListener('resize',scheduleSubmitFit);
+  document.fonts?.ready.then(scheduleSubmitFit);
+  scheduleSubmitFit();
   // Only the lower dispatcher composer can submit a request.
   // Settings are read at send time, including immediately after voice transcription.
 })();

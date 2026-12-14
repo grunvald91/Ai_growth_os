@@ -785,7 +785,7 @@ def main():
                 expect(sheet).to_be_hidden()
                 # Video-first format picker: no secondary cards in the compact
                 # state, yet every original format remains reachable.
-                for width,height in ((360,800),(390,844)):
+                for width,height in ((320,740),(360,800),(390,844),(412,915)):
                     page.set_viewport_size({'width':width,'height':height})
                     page.locator('.sg-create-scroll').evaluate("e=>e.scrollTop=0")
                     expect(page.locator('[data-sg-format="post"]')).to_be_hidden()
@@ -793,11 +793,40 @@ def main():
                     expect(page.locator('[data-video-length="60"]')).to_be_visible()
                     expect(page.locator('#sg-create-video-image')).to_be_visible()
                     expect(script_trigger).to_be_visible()
+                    expect(page.locator('#sg-create-context')).to_be_hidden()
+                    expect(page.locator('#sg-create-video-image option[value="gpt-image-2.6"]')).to_have_text('GPT Image 2.6')
                     assert page.evaluate("""() => {
+                      const picks=document.querySelector('#sg-create-format-picks').getBoundingClientRect();
+                      const more=document.querySelector('#sg-create-all-formats').getBoundingClientRect();
+                      const model=document.querySelector('#sg-create-video-image');
+                      const canvas=document.createElement('canvas').getContext('2d');
+                      const style=getComputedStyle(model);
+                      canvas.font=style.font;
+                      const available=model.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+                      return more.left>=picks.right && Math.abs(more.top-picks.top)<=3 &&
+                        [...model.options].every(o=>canvas.measureText(o.text).width<=available+1);
+                    }"""), (width,height,'one-line format selector and full model labels')
+                    # ResizeObserver and requestAnimationFrame settle the measured
+                    # free space. Wait for the layout condition, not a fixed delay.
+                    page.wait_for_function("""() => {
                       const action=document.querySelector('#dp-send').getBoundingClientRect();
                       const viewport=document.querySelector('.sg-create-scroll').getBoundingClientRect();
-                      return action.top>=viewport.top-1 && action.bottom<=viewport.bottom+1;
-                    }"""), (width,height,'compact video submit visible without scrolling')
+                      return action.top>=viewport.top-1 && action.bottom<=viewport.bottom+1 &&
+                        viewport.bottom-action.bottom<=32;
+                    }""", timeout=5000)
+                    geometry = page.evaluate("""() => {
+                      const action=document.querySelector('#dp-send').getBoundingClientRect();
+                      const viewport=document.querySelector('.sg-create-scroll').getBoundingClientRect();
+                      return {top:action.top,bottom:action.bottom,viewportTop:viewport.top,viewportBottom:viewport.bottom,
+                        layoutHeight:document.querySelector('.sg-create-layout').getBoundingClientRect().height,
+                        formHeight:document.querySelector('#dp-form').getBoundingClientRect().height};
+                    }""")
+                    page.screenshot(path=f'/tmp/v4-video-polish-{width}.png')
+                    assert geometry['top'] >= geometry['viewportTop']-1 and geometry['bottom'] <= geometry['viewportBottom']+1 and geometry['viewportBottom']-geometry['bottom'] <= 32, (width,height,geometry)
+                    page.locator('#dp-input').focus()
+                    expect(page.locator('#dp-input')).to_have_attribute('placeholder','О чём будет видео?')
+                    page.locator('#dp-input').blur()
+                    expect(page.locator('#dp-input')).to_have_attribute('placeholder','О чём будет видео?')
                     page.locator('#sg-create-all-formats').click()
                     expect(page.locator('[data-sg-format="post"]')).to_be_visible()
                     page.locator('#sg-create-all-formats').click()
