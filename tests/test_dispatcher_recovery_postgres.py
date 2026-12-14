@@ -83,3 +83,51 @@ def test_released_topic_rejects_late_bound_message_in_another_connection(pg):
         assert sender.scalar(select(DispatcherMessage).where(
             DispatcherMessage.conversation_id == cid)) is None
         assert sender.scalar(select(Task).where(Task.product_id == pid)) is None
+
+
+def test_content_confirmation_keeps_card_lock_until_task_and_receipt_commit(pg, monkeypatch):
+    from app.dispatcher import executors
+    from app.models.domain import Artifact
+
+    engine, settings, pid, cid = pg
+    with Session(engine) as sender, Session(engine) as competing:
+        context = ctx(sender, settings, pid)
+        prepared = asyncio.run(service.handle_message(
+            sender, context, None, text="", client_key="content-confirmation",
+            expected_conversation_id=cid, mode="chip",
+            chip={"label": "Пост", "capability": "create_post",
+                  "params": {"topic": "Тест очереди", "channel": "telegram"}}))
+        card = next(block for block in prepared["messages"][-1]["blocks"] if block["type"] == "confirm")
+        key = card["confirmation_id"]
+        original = executors.CONFIRMERS["create_post"]
+
+        async def queue_and_check(ctx_, stored, via):
+            outcome = await original(ctx_, stored, via)
+            assert outcome.ok and outcome.task_id
+            other = ctx(competing, settings, pid)
+            receipt = service.confirmation_receipt(competing, other, key)
+            assert receipt["decision"] == "pending"
+            assert "task_receipt" not in receipt
+            assert competing.scalar(select(Task).where(Task.product_id == pid)) is None
+            competing.execute(text("SET LOCAL lock_timeout = '300ms'"))
+            with pytest.raises(OperationalError) as caught:
+                await service.confirm(competing, other, key, accept=True)
+            assert caught.value.orig.sqlstate == "55P03"
+            competing.rollback()
+            return outcome
+
+        with monkeypatch.context() as patch:
+            patch.setitem(executors.CONFIRMERS, "create_post", queue_and_check)
+            first = asyncio.run(service.confirm(sender, context, key, accept=True))
+        assert not first["replayed"]
+        other = ctx(competing, settings, pid)
+        second = asyncio.run(service.confirm(competing, other, key, accept=True))
+        assert second["replayed"]
+        tasks = list(competing.scalars(select(Task).where(Task.product_id == pid)))
+        assert len(tasks) == 1
+        assert len(list(competing.scalars(select(Artifact).where(
+            Artifact.product_id == pid, Artifact.kind == "content_request")))) == 1
+        stored_card = competing.scalar(select(DispatcherMessage).where(
+            DispatcherMessage.confirmation_id == key))
+        assert stored_card.confirmation_state == "confirmed"
+        assert stored_card.params["_confirmation_task_id"] == str(tasks[0].id)
