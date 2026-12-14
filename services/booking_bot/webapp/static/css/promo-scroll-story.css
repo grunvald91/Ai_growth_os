@@ -1,0 +1,93 @@
+/* ServGo product story. Brand-specific composition, not modifications to Scroll Craft. */
+.promo-premium {
+    --sc-canvas:var(--bg); --sc-surface:var(--surface); --sc-ink:var(--ink);
+    --sc-ink-soft:var(--text-2); --sc-accent:var(--accent); --sc-accent-ink:var(--bg);
+    --sc-font-display:Onest,system-ui,sans-serif; --sc-font-text:Onest,system-ui,sans-serif;
+}
+.promo-premium .premium-hero { position:relative; isolation:isolate; overflow:clip; }
+.story-hero-plane { position:absolute; inset:0; z-index:-1; pointer-events:none; background:radial-gradient(ellipse at 82% 25%,var(--promo-tint),transparent 62%); }
+.story-hero .premium-visual { isolation:isolate; }
+.story-hero .premium-voice-preview { margin-top:-18px; z-index:1; }
+.story-voice .section-head { max-width:860px; }
+.story-voice .section-head h2 { font-size:clamp(34px,5vw,64px); letter-spacing:-.05em; }
+.story-voice-act { --sc-p:1; }
+.story-voice-stage { display:grid; align-items:center; }
+.story-voice-board {
+    --board-ink:#f2f6ff; --board-muted:#c0d0e6; --board-line:#3c5270;
+    --board-accent:#9cc8ff;
+    border-radius:32px; padding:clamp(20px,4vw,48px);
+    color:var(--board-ink); background:radial-gradient(ellipse at 85% 0%,#263f63,#102138 65%);
+    box-shadow:0 24px 64px rgba(13,37,68,.18);
+}
+.story-voice-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
+.story-voice-heading .eyebrow { color:var(--board-accent); font-size:13px; }
+.story-voice-heading > p:last-child,.story-board-note { font-size:12px; color:var(--board-muted); }
+.story-voice-track { margin:22px 0; height:2px; background:var(--board-line); }
+.story-voice-track span { display:block; height:100%; background:var(--board-accent); transform-origin:left; transform:scaleX(var(--sc-p,1)); }
+.story-voice-steps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:clamp(14px,2.4vw,30px); align-items:stretch; }
+.story-step { min-width:0; padding:clamp(16px,2vw,24px); border:1px solid var(--board-line); border-radius:18px; background:#1b304c; }
+.story-step-label { display:block; color:var(--board-accent); font-size:13px; font-weight:600; margin-bottom:18px; }
+.story-step p { font-size:clamp(15px,1.5vw,19px); line-height:1.45; color:var(--board-ink); }
+.story-wave { width:100%; height:auto; fill:var(--board-accent); margin:16px 0; transform-origin:left center; }
+.story-step dl { margin:0; display:grid; gap:9px; }
+.story-step dl div { display:flex; flex-wrap:wrap; justify-content:space-between; gap:5px 12px; border-bottom:1px solid var(--board-line); padding-bottom:7px; }
+.story-step dt { font-size:13px; color:var(--board-muted); }
+.story-step dd { margin:0; font-size:14px; font-weight:600; color:var(--board-ink); }
+.story-appointment { display:flex; align-items:center; gap:12px; background:#284b76; border-left:3px solid var(--board-accent); padding:14px 12px; border-radius:9px; }
+.story-appointment > b { font-size:15px; }
+.story-appointment strong,.story-appointment small { display:block; }
+.story-appointment small { color:var(--board-muted); font-size:12px; }
+.story-step .story-confirm { margin-top:14px; font-size:14px; color:var(--board-muted); }
+.story-board-note { margin-top:22px; }
+.story-video { margin-top:24px; }
+.story-video .voice-booking-promo { margin:0; background:var(--surface); border-radius:24px; grid-template-columns:minmax(0,1fr) minmax(130px,200px); gap:clamp(16px,4vw,48px); padding:clamp(20px,4vw,44px); }
+.story-video .voice-booking-copy h3 { font-weight:600; font-size:clamp(24px,3vw,38px); }
+.story-video .voice-booking-media { width:100%; }
+.story-video .voice-booking-media video { object-fit:contain; }
+.story-studio { background:var(--surface); }
+.story-studio-layout { display:grid; grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr); gap:clamp(24px,5vw,64px); align-items:center; }
+.story-studio-layout .section-head { margin:0; }
+.story-studio-visual { margin:0; min-width:0; background:var(--soft); border:1px solid var(--line); padding:clamp(16px,3vw,32px); border-radius:24px; }
+.story-studio-source { padding:16px; background:var(--surface); border-radius:12px; border:1px solid var(--line); }
+.story-studio-visual small { display:block; font-size:12px; color:var(--muted); margin-bottom:5px; }
+.story-studio-source strong,.story-studio-output strong { display:block; color:var(--ink); font-size:16px; font-weight:600; }
+.story-studio-output { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:20px; }
+.story-studio-output > div { background:var(--surface); border:1px solid var(--line); padding:12px; border-radius:12px; min-width:0; overflow-wrap:anywhere; }
+.story-studio-output svg { width:100%; height:auto; margin-top:12px; }
+.story-text-lines { display:block; height:35px; margin-top:12px; background:repeating-linear-gradient(to bottom,var(--line) 0 3px,transparent 3px 11px); }
+.story-film { display:flex; gap:3px; margin-top:12px; }
+.story-film i { flex:1; aspect-ratio:3/4; background:var(--promo-tint); border:1px solid var(--line); border-radius:4px; }
+.story-studio-visual figcaption { margin-top:14px; font-size:12px; color:var(--muted); }
+.story-management-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:clamp(20px,4vw,50px); }
+.story-management-grid article { border-top:1px solid var(--line); padding-top:20px; }
+.story-management-grid h3 { color:var(--ink); font-size:clamp(20px,2vw,26px); font-weight:600; margin-bottom:8px; }
+.story-management-grid p { color:var(--text-2); font-size:16px; }
+.story-calculator .calc-result strong { font-weight:600; }
+.promo-premium #offer .offer { box-shadow:var(--promo-shadow); }
+.promo-premium .story-voice-stage .wrap { width:100%; }
+/* Only the decorative treatments change with progress. Content and controls
+   are always readable. The optional pin is enabled only on roomy viewports. */
+html.sc-ready .story-voice-act[data-story-animated] .story-say .story-wave { transform:scaleX(clamp(.7,calc(.7 + var(--sc-p)*.6),1)); }
+html.sc-ready .story-voice-act[data-story-animated] .story-parse { border-color:color-mix(in srgb,var(--board-accent) calc(clamp(0,calc((var(--sc-p) - .18)*2.5),1)*100%),var(--board-line)); transform:translateY(calc((1 - clamp(0,calc((var(--sc-p) - .18)*2.5),1))*10px)); }
+html.sc-ready .story-voice-act[data-story-animated] .story-book .story-appointment { transform:translateY(calc((1 - clamp(0,calc((var(--sc-p) - .48)*2.5),1))*12px)); }
+html.sc-ready .story-voice-act[data-story-animated] .story-book { border-color:color-mix(in srgb,var(--board-accent) calc(clamp(0,calc((var(--sc-p) - .48)*2.5),1)*100%),var(--board-line)); }
+@media (max-width:900px) {
+    .story-studio-layout { grid-template-columns:minmax(0,1fr); }
+    .story-voice-steps,.story-management-grid { grid-template-columns:minmax(0,1fr); }
+    .story-wave { max-width:220px; }
+    .story-voice-board { border-radius:24px; }
+    .story-step-label { margin-bottom:10px; }
+    .story-voice-track { margin:16px 0; }
+}
+@media (max-width:500px) {
+    .story-video .voice-booking-promo { grid-template-columns:minmax(0,1fr); }
+    .story-video .voice-booking-media { width:min(100%,210px); }
+    .story-studio-output { grid-template-columns:minmax(0,1fr); }
+    .story-studio-output svg { max-width:180px; }
+    .story-film { max-width:180px; }
+    .story-voice-board { padding:16px; }
+}
+@media (prefers-reduced-motion:reduce) {
+    .story-voice-track span { transform:none; }
+    .story-hero-plane,.story-hero .premium-app,.story-hero .premium-voice-preview { transform:none!important; }
+}
