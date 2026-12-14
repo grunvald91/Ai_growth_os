@@ -108,13 +108,12 @@ html.sc-ready .story-voice-act[data-story-animated] .story-token {
 }
 
 /* Mobile art direction: a compact vertical booking trace, not a shrunken desktop.
-   A single dynamic viewport ruler keeps the stage and its scroll track aligned. */
+   A measured viewport ruler keeps the stage and scroll track aligned, even during input. */
 .promo-premium .story-voice-act[data-story-animated][data-sc-act="pin"] {
-    height:calc(var(--story-span,1.65) * 100vh)!important;
-    height:calc(var(--story-span,1.65) * 100dvh)!important;
+    height:calc(var(--story-span,1.65) * var(--story-vh,100vh))!important;
 }
 .promo-premium .story-voice-stage.sc-stage {
-    height:100vh; height:100dvh;
+    height:var(--story-vh,100vh);
     padding-bottom:var(--story-dock,0px);
     box-sizing:border-box;
 }
@@ -127,7 +126,7 @@ html.sc-ready .story-voice-act[data-story-phase="book"] .story-book {
     box-shadow:0 0 0 1px var(--board-accent);
 }
 @media (max-width:900px) {
-    .story-voice-board { position:relative; padding:16px; }
+    .story-voice-board { position:relative; padding:16px 16px 16px 34px; }
     .story-voice-heading { gap:3px; flex-direction:column; align-items:flex-start; margin-bottom:14px; }
     .story-voice-heading .eyebrow { font-size:12px; }
     .story-voice-heading > p:last-child { font-size:11px; }
@@ -143,13 +142,13 @@ html.sc-ready .story-voice-act[data-story-phase="book"] .story-book {
     .story-appointment { padding:8px 10px; gap:9px; }
     .story-step .story-confirm { font-size:12px; margin-top:7px; }
     .story-board-note { margin-top:12px; font-size:11px; line-height:1.4; }
-    html.sc-ready .story-voice-act[data-story-animated] .story-voice-board { padding-left:34px; }
-    html.sc-ready .story-voice-act[data-story-animated] .story-voice-track {
+    /* Same board width before and after mount: prevents fit-mode oscillation. */
+    .story-voice-act .story-voice-track {
         position:absolute; inset:76px auto 50px 16px;
         width:2px; height:auto; margin:0;
     }
-    html.sc-ready .story-voice-act[data-story-animated] .story-voice-track span {
-        width:2px; height:100%; transform-origin:top; transform:scaleY(var(--sc-p,0));
+    .story-voice-act .story-voice-track span {
+        width:2px; height:100%; transform-origin:top; transform:scaleY(var(--sc-p,1));
     }
     html.sc-ready .story-voice-act[data-story-animated] .story-token {
         top:calc(var(--sc-p,0) * (100% - 12px)); left:50%;
@@ -215,3 +214,8 @@ html.sc-ready .story-voice-act[data-story-phase="book"] .story-book {
 @media (prefers-reduced-motion:reduce) {
     .growth-orbit,.growth-visual-note { transform:none!important; }
 }
+
+.growth-example { margin-top:28px; padding:clamp(16px,3vw,26px); background:var(--promo-tint); border:1px solid var(--line); border-radius:18px; max-width:860px; }
+.growth-example .eyebrow { margin-bottom:8px; }
+.growth-example p:last-child { color:var(--text-2); font-size:clamp(15px,1.5vw,17px); }
+.growth-example strong { color:var(--ink); }
