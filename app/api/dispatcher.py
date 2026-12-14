@@ -5,6 +5,7 @@ work by itself; confirmations are separate, explicit requests.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from uuid import UUID
@@ -52,6 +53,10 @@ def get_dispatcher_llm(settings: Settings = Depends(get_settings)) -> LLMService
 
 def _account(request: Request) -> str:
     return getattr(request.state, "studio_login", None) or "local-owner"
+
+
+def dispatcher_storage_scope(request: Request) -> str:
+    return hashlib.sha256(_account(request).encode("utf-8")).hexdigest()[:20]
 
 
 def _context(db: Session, product: Product, settings: Settings, request: Request) -> Context:
@@ -145,6 +150,7 @@ def _state(db: Session, product: Product, settings: Settings, request: Request) 
     from app.dispatcher.booking_confirm import _scope
     return {"booking_ready": bool(len(settings.servgo_internal_key or "")>=32 and _scope(ctx)),
             "conversation_id": str(conversation.id),
+            "storage_scope": dispatcher_storage_scope(request),
             "messages": [service.to_dict(m) for m in service.messages(db, conversation)],
             "hints": _hints(db, product, settings, request),
             "workflows": workflows.recent(ctx)}
@@ -333,7 +339,8 @@ def dispatch_state(product_id: UUID, request: Request, db: Session = Depends(get
 def dispatch_operation_scope(product_id: UUID, request: Request, db: Session = Depends(get_db)):
     product = _owner_product(db, product_id)
     conversation = service.open_conversation(db, product.id, _account(request))
-    return JSONResponse({"conversation_id": str(conversation.id)},
+    return JSONResponse({"conversation_id": str(conversation.id),
+                         "storage_scope": dispatcher_storage_scope(request)},
                         headers={"Cache-Control": "private, no-store"})
 
 
