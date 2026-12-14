@@ -1687,23 +1687,15 @@ body[data-growth-design="v4"] .sg-create-screen .sg-create-video-quick-actions :
 }
 body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-create-dispatch .command-bar #dp-input{resize:none}
 @media(max-width:780px){
-  /* Stretch the empty compact workspace, not a result or expanded format list.
-     The normal scroll path remains available on short displays/with keyboard. */
-  body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"][data-formats-expanded="false"]:not(:has(.sg-create-dispatch.has-feed)) .sg-create-scroll{
-    display:flex;flex-direction:column;
-  }
-  body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"][data-formats-expanded="false"]:not(:has(.sg-create-dispatch.has-feed)) .sg-create-layout{
-    flex:1 0 auto;min-height:0;align-items:stretch;
-  }
-  body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"][data-formats-expanded="false"]:not(:has(.sg-create-dispatch.has-feed)) .sg-create-main{
-    display:flex;flex-direction:column;min-height:0;
-  }
-  body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"][data-formats-expanded="false"]:not(:has(.sg-create-dispatch.has-feed)) :is(.sg-create-dispatch,.command-dock,.command-bar){
-    display:flex;flex-direction:column;flex:1 0 auto;min-height:0;height:auto;
-  }
+  /* Keep the established normal document flow: stretch only the free space
+     above the submit, never the nested voice composer or its content. */
   body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"][data-formats-expanded="false"]:not(:has(.sg-create-dispatch.has-feed)) .sg-create-dispatch .command-bar .command-go{
-    margin-top:auto!important;flex:0 0 auto;
+    margin-top:var(--sg-create-submit-gap,0px)!important;
   }
+  body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"][data-formats-expanded="false"]:not(:has(.sg-create-dispatch.has-feed)) .sg-create-format-selector{margin-bottom:8px}
+  body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"][data-formats-expanded="false"]:not(:has(.sg-create-dispatch.has-feed)) .sg-create-video-quick-actions{margin-top:4px}
+  body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"][data-formats-expanded="false"]:not(:has(.sg-create-dispatch.has-feed)) .sg-create-video-quick-actions .sg-create-sheet-trigger{min-height:66px}
+  body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"][data-formats-expanded="false"]:not(:has(.sg-create-dispatch.has-feed)) .sg-create-duration-row{padding:0 0 3px}
   body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-create-video-fields{gap:2px}
   body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-create-dispatch .command-bar #dp-input{
     min-height:82px!important;height:82px;padding-bottom:24px!important;
