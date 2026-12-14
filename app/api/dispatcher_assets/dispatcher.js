@@ -1466,6 +1466,10 @@
     });
   }
 
+  function recoverableConfirmation(block) {
+    return Boolean(block.paid || ['post','package','story','static_image','short_video'].includes(block.editable?.format));
+  }
+
   function renderConfirm(block) {
     var bookingAction = ['Записать клиента','Перенести запись','Отменить запись','Изменить услугу'].includes(block.confirm_label);
     var card = el('div', 'dp-confirm' + (block.paid ? ' paid' : '') + (bookingAction ? ' dp-booking-confirm' : ''));
@@ -1544,7 +1548,7 @@
       card.appendChild(actions);
     } else {
       card.appendChild(el('span','dp-confirm-state',block.state === 'confirmed' ? 'Подтверждено' : 'Отменено'));
-      if (block.paid && block.state === 'confirmed') {
+      if (recoverableConfirmation(block) && block.state === 'confirmed') {
         var check = el('button', 'dp-btn ghost', 'Проверить результат');
         check.type = 'button';
         check.addEventListener('click', async function () {
@@ -1582,10 +1586,10 @@
       var base = api.replace(/\/dispatch\/?$/, '');
       if (receipt.decision === 'confirmed' && task &&
           /^[0-9a-f-]{36}$/i.test(task.task_id || '') &&
-          task.href === base + '/whiteboard/' + task.task_id &&
+          [base + '/whiteboard/' + task.task_id, base + '/tasks/' + task.task_id].includes(task.href) &&
           ['queued','running','completed','failed','cancelled'].includes(task.status)) {
         notify('Найдено связанное задание. Проверьте его текущий статус; повторный запуск не выполнен.');
-        var recovered = renderTask({task_id:task.task_id, title:'Видео — сохранённое задание',
+        var recovered = renderTask({task_id:task.task_id, title:'Сохранённое задание',
           status:task.status, href:task.href});
         recovered.dataset.confirmationReceipt = block.confirmation_id;
         feed.appendChild(recovered);
@@ -1599,15 +1603,16 @@
   }
 
   function answer(block, accept, no, yes) {
-    if (block.paid && busy) return;
+    var recoverable = recoverableConfirmation(block);
+    if (recoverable && busy) return;
     var topic = state.conversation_id;
-    if (block.paid) setBusy(true);
+    if (recoverable) setBusy(true);
     no.disabled = yes.disabled = true;
     post('/confirm', { confirmation_id: block.confirmation_id, accept: accept,
       via: 'button', revision: block.revision || 0 })
       .then(function (data) {
         try {
-          if (block.paid && (!Array.isArray(data?.messages) || !data.messages.length)) {
+          if (recoverable && (!Array.isArray(data?.messages) || !data.messages.length)) {
             throw new Error('Ответ подтверждения неполный');
           }
           applyResult(data);
@@ -1627,7 +1632,7 @@
         }
       })
       .catch(async function (error) {
-        if (block.paid && error.outcomeUnknown) {
+        if (recoverable && error.outcomeUnknown) {
           try {
             await recoverConfirmation(block, topic);
             return;
@@ -1652,7 +1657,7 @@
         }
         no.disabled = yes.disabled = false;
         notify(error.message);
-      }).finally(function () { if (block.paid) setBusy(false); });
+      }).finally(function () { if (recoverable) setBusy(false); });
   }
 
   function renderMessage(message) {
