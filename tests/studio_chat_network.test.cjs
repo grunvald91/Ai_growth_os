@@ -23,7 +23,7 @@ function dispatcher(){
     applyResult(data){applied.push(data);},notify(message){notices.push(message);}
   };
   vm.createContext(h);
-  vm.runInContext(['cancelUpdates','advanceResultCursor','checkUpdates'].map(n=>extract(dispatch,n)).join('\n'),h);
+  vm.runInContext(['cancelUpdates','advanceResultCursor','checkUpdates','post'].map(n=>extract(dispatch,n)).join('\n'),h);
   return {h,calls,applied,notices};
 }
 test('dispatcher has one poll in flight and acknowledges only applied result',async()=>{
@@ -49,8 +49,11 @@ function chatHarness(){
   const calls=[],renders=[],toasts=[];
   const state={activeConversationId:null,activeStreamController:null,isSending:false,
     activeRequestId:null,conversationController:null,conversationLoading:false,messages:[],
-    composerEpoch:0,uploadController:null,pendingAttachments:[],specialistId:null};
-  const h={AbortController,state,el:{chatTitle:{textContent:''},composerInput:{value:''},
+    composerEpoch:0,uploadController:null,pendingAttachments:[],specialistId:null,
+    listController:null,conversations:[],searchQuery:''};
+  const h={AbortController,URLSearchParams,FormData,state,PRODUCT_ID:null,
+    MAX_FILES_PER_MESSAGE:5,MAX_TOTAL_BYTES:20*1024*1024,ALLOWED_EXTENSIONS:new Set(['.txt']),IMAGE_EXTENSIONS:new Set(),
+    el:{chatTitle:{textContent:''},composerInput:{value:''},
     uploadStatus:{hidden:true},fileInput:{value:''}},
     hideSelectionMenu(){},
     localStorage:{removeItem(){},setItem(){},getItem(){return ''}},
@@ -64,7 +67,7 @@ function chatHarness(){
     consumeRequestStream(){throw Error('unexpected stream');}
   };
   vm.createContext(h);
-  vm.runInContext(extract(chat,'invalidateComposerScope')+'\n'+extract(chat,'selectConversation',true)+'\n'+extract(chat,'startNewChat',true),h);
+  vm.runInContext(extract(chat,'invalidateComposerScope')+'\n'+extract(chat,'selectConversation',true)+'\n'+extract(chat,'startNewChat',true)+'\n'+extract(chat,'uploadFiles',true)+'\n'+extract(chat,'loadConversations',true),h);
   return {h,calls,renders,toasts};
 }
 function detail(id){return {conversation:{title:id},messages:[{id,role:'user'}]};}
@@ -109,4 +112,36 @@ test('changing conversation invalidates attachment upload and voice scope',async
   assert.equal(h.state.selectionDraftText,'');
   assert.equal(h.el.uploadStatus.hidden,true);
   calls[0].resolve(detail('B'));await next;
+});
+
+test('confirmed dispatcher scope conflict stops polling and stale writes',async()=>{
+  const {h,calls,notices}=dispatcher();
+  const pending=h.checkUpdates();
+  calls[0].reject({status:409});await pending;
+  assert.equal(h.updatesBlocked,true);
+  assert.equal(notices.length,1);
+  h.checkUpdates();assert.equal(calls.length,1);
+  await assert.rejects(h.post('/messages',{}),/Разговор изменился/);
+  await assert.rejects(h.post('/confirm',{}),/Разговор изменился/);
+});
+test('late upload response cannot attach a file in a different dialogue',async()=>{
+  const {h,calls}=chatHarness();
+  const file=new Blob(['fixture'],{type:'text/plain'});
+  Object.defineProperty(file,'name',{value:'test.txt'});
+  const pending=h.uploadFiles([file]);
+  assert.equal(calls[0].path,'/files');
+  const next=h.selectConversation('B');
+  calls[0].resolve({id:'stale-file'});await pending;
+  assert.equal(h.state.pendingAttachments.length,0);
+  calls[1].resolve(detail('B'));await next;
+  assert.equal(h.state.pendingAttachments.length,0);
+});
+test('failed history list refresh is not a successful empty history',async()=>{
+  const {h,calls,toasts}=chatHarness();
+  h.state.conversations=[{id:'existing'}];
+  const pending=h.loadConversations();
+  calls[0].reject(Error('offline'));
+  assert.equal(await pending,false);
+  assert.equal(h.state.conversations[0].id,'existing');
+  assert.equal(toasts.length,1);
 });
