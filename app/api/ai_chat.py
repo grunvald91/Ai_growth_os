@@ -57,7 +57,7 @@ from app.api.studio_mobile_nav import STUDIO_MOBILE_GROUPS
 from app.voice.dictionary import SLUG as VOICE_PROJECT_SLUG
 
 ASSETS = Path(__file__).parent / "ai_chat_assets"
-ASSET_VERSION = "15"
+ASSET_VERSION = "16"
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
 
@@ -65,6 +65,7 @@ router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_s
 class RetryIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model_id: str | None = Field(default=None, max_length=150)
+    client_key: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 def get_ai_chat_client(settings: Settings = Depends(get_settings)) -> AiChatClient:
@@ -445,6 +446,7 @@ def post_retry_message(
             conversation_id,
             message_id,
             model_id=body.model_id if body else None,
+            client_key=body.client_key if body else None,
         )
     except ChatError as exc:
         raise _handle_chat_error(exc) from None
