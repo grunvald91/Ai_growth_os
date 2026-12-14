@@ -2035,7 +2035,7 @@ html[data-theme]:has(body[data-growth-design="v4"]) {
   --s-accent-ink: #ffffff;
   --s-accent-soft: #e4edfc;
   --sg-soft-primary: #1764d5;
-  --s-accent-grad: var(--sg-soft-primary);
+  --s-accent-grad: linear-gradient(0deg,var(--sg-soft-primary),var(--sg-soft-primary));
   --sg-soft-segment-selected: #ffffff;
   --sg-soft-segment-shadow: 0 1px 3px rgba(20,25,40,.12);
   --sg-chevron-ink: #343a45;
@@ -2043,6 +2043,7 @@ html[data-theme]:has(body[data-growth-design="v4"]) {
   --sg-chevron-opacity: .65;
   --sg-chevron-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 5L7 9L11 5' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --sg-chevron-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 5L7 9L11 5' fill='none' stroke='%23343a45' stroke-opacity='.65' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --sg-chevron-open-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 9L7 5L11 9' fill='none' stroke='%23343a45' stroke-opacity='.65' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --r-xs: 8px; --r-sm: 10px; --r-md: 12px; --r-lg: 14px; --r-xl: 18px;
   --sh-2: 0 2px 8px rgba(20,25,40,.035);
   --sh-pop: 0 12px 32px rgba(20,25,40,.14);
@@ -2063,11 +2064,12 @@ html[data-theme="dark"]:has(body[data-growth-design="v4"]) {
   --s-accent-ink: #101620;
   --s-accent-soft: #344a68;
   --sg-soft-primary: #448bf5;
-  --s-accent-grad: var(--sg-soft-primary);
+  --s-accent-grad: linear-gradient(0deg,var(--sg-soft-primary),var(--sg-soft-primary));
   --sg-soft-segment-selected: #46546c;
   --sg-soft-segment-shadow: 0 1px 3px rgba(0,0,0,.18);
   --sg-chevron-ink: #c6d0e0;
   --sg-chevron-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 5L7 9L11 5' fill='none' stroke='%23c6d0e0' stroke-opacity='.65' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --sg-chevron-open-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 9L7 5L11 9' fill='none' stroke='%23c6d0e0' stroke-opacity='.65' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --sh-2: 0 2px 8px rgba(0,0,0,.08);
   --sh-pop: 0 12px 32px rgba(0,0,0,.3);
 }
@@ -2155,6 +2157,14 @@ body[data-growth-design="v4"] .sg-create-screen .sg-create-video-sheet {
 @media(max-width:380px) {
   body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] #sg-create-video-settings {padding-inline: 4px}
 }
+@media(min-width:781px) {
+  body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] :is(#sg-create-video-settings,.sg-create-video-quick-actions) {
+    background: var(--s-surface-2);
+  }
+  body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-create-duration-switch {
+    background: var(--s-surface-3);
+  }
+}
 
 /* One 14px rounded chevron for all reviewed disclosure controls. The glyph
  * has a 1.5px stroke, not a font-dependent triangle; its slot stays centred.
@@ -2171,7 +2181,7 @@ body[data-growth-design="v4"] .sg-create-screen .sg-create-model-line #sg-create
   background-position: right 5px center!important;
   padding-inline-end: 24px!important;
 }
-body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details)>summary,
+body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details,.gv-result,.wb-details,.wb-result-technical,.seo-board-more,details.sg-surface,details:not([class]))>summary,
 body[data-growth-design="v4"] :is(.sg-resource-trigger,.sg-calendar-sdk-trigger,.dp-ui-sdk-trigger>button,.dp-post-review-section ui-collapsible-trigger>button) {
   display: flex;
   align-items: center;
@@ -2180,9 +2190,9 @@ body[data-growth-design="v4"] :is(.sg-resource-trigger,.sg-calendar-sdk-trigger,
   list-style: none;
   text-align: start;
 }
-body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details)>summary::marker {content: ""}
-body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details)>summary::-webkit-details-marker {display: none}
-body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details)>summary::after,
+body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details,.gv-result,.wb-details,.wb-result-technical,.seo-board-more,details.sg-surface,details:not([class]))>summary::marker {content: ""}
+body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details,.gv-result,.wb-details,.wb-result-technical,.seo-board-more,details.sg-surface,details:not([class]))>summary::-webkit-details-marker {display: none}
+body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details,.gv-result,.wb-details,.wb-result-technical,.seo-board-more,details.sg-surface,details:not([class]))>summary::after,
 body[data-growth-design="v4"] :is(.sg-resource-trigger,.sg-calendar-sdk-trigger,.dp-ui-sdk-trigger>button,.dp-post-review-section ui-collapsible-trigger>button)::after {
   content: "";
   display: block;
@@ -2201,7 +2211,7 @@ body[data-growth-design="v4"] :is(.sg-resource-trigger,.sg-calendar-sdk-trigger,
   transform: rotate(0deg);
   transition: transform 200ms ease;
 }
-body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details)[open]>summary::after,
+body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details,.gv-result,.wb-details,.wb-result-technical,.seo-board-more,details.sg-surface,details:not([class]))[open]>summary::after,
 body[data-growth-design="v4"] :is(.sg-resource-sdk,.sg-calendar-sdk-move,.dp-ui-sdk-collapsible,.dp-post-review-section)[data-open] :is(.sg-resource-trigger,.sg-calendar-sdk-trigger,.dp-ui-sdk-trigger>button,.dp-post-review-section ui-collapsible-trigger>button)::after {
   content: "";
   transform: rotate(180deg);
@@ -2242,12 +2252,22 @@ body[data-growth-design="v4"] .sg-create-screen .sg-create-all-formats[aria-expa
 body[data-growth-design="v4"] .topbar .top-actions .biz-switch[aria-expanded="true"]>svg {
   transform: rotate(180deg);
 }
+@supports selector(select:open) {
+  body[data-growth-design="v4"] :is(.route-content,.sg-create-screen,.dp-home) select:not([multiple]):not([size]):open {
+    background-image: var(--sg-chevron-open-image)!important;
+  }
+}
 @media (forced-colors:active) {
   body[data-growth-design="v4"] :is(.route-content,.sg-create-screen,.dp-home) select:not([multiple]):not([size]) {
     appearance: auto;
     background-image: none!important;
   }
-  body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details)>summary::after,
+  @supports selector(select:open) {
+    body[data-growth-design="v4"] :is(.route-content,.sg-create-screen,.dp-home) select:not([multiple]):not([size]):open {
+      background-image: none!important;
+    }
+  }
+  body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details,.gv-result,.wb-details,.wb-result-technical,.seo-board-more,details.sg-surface,details:not([class]))>summary::after,
   body[data-growth-design="v4"] :is(.sg-resource-trigger,.sg-calendar-sdk-trigger,.dp-ui-sdk-trigger>button,.dp-post-review-section ui-collapsible-trigger>button)::after {
     forced-color-adjust: none;
     background: CanvasText;
