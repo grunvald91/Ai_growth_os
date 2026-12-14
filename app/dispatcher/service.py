@@ -737,8 +737,7 @@ def operation_receipt(db: Session, ctx: Context, conversation_id: UUID, client_k
     conversation = db.scalar(select(DispatcherConversation).where(
         DispatcherConversation.id == conversation_id,
         DispatcherConversation.product_id == ctx.product.id,
-        DispatcherConversation.account == ctx.account,
-        DispatcherConversation.status == "open"))
+        DispatcherConversation.account == ctx.account))
     if conversation is None:
         raise ConversationChangedError("Разговор изменился. Обновите страницу.")
     original = db.scalar(select(DispatcherMessage).where(
