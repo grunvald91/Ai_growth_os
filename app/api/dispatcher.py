@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import Session
@@ -31,7 +31,7 @@ from app.voice.dictionary import SLUG
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
 ASSETS = Path(__file__).parent / "dispatcher_assets"
-ASSET_VERSION = "40"
+ASSET_VERSION = "41"
 MAX_BODY_BYTES = 1_000_000  # same guard as the Studio forms
 
 
@@ -82,6 +82,7 @@ class MessageIn(BaseModel):
     text: str = ""
     chip: ChipIn | None = None
     client_key: str | None = Field(default=None, max_length=100)
+    conversation_id: UUID | None = None
     mode: str = Field(default="text", pattern="^(text|chip|voice)$")
     creation: CreateHints | None = None
     form_submission: FormSubmissionIn | None = None
@@ -328,6 +329,27 @@ def dispatch_state(product_id: UUID, request: Request, db: Session = Depends(get
     return JSONResponse(_state(db, product, settings, request), headers={"Cache-Control": "no-store"})
 
 
+@router.get("/studio/products/{product_id}/dispatch/operation-scope")
+def dispatch_operation_scope(product_id: UUID, request: Request, db: Session = Depends(get_db)):
+    product = _owner_product(db, product_id)
+    conversation = service.open_conversation(db, product.id, _account(request))
+    return JSONResponse({"conversation_id": str(conversation.id)},
+                        headers={"Cache-Control": "private, no-store"})
+
+
+@router.get("/studio/products/{product_id}/dispatch/operation-receipt")
+def dispatch_operation_receipt(product_id: UUID, conversation_id: UUID, request: Request,
+                               client_key: str = Query(min_length=1, max_length=100),
+                               db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    product = _owner_product(db, product_id)
+    try:
+        result = service.operation_receipt(db, _context(db, product, settings, request),
+                                           conversation_id, client_key)
+    except service.ConversationChangedError as exc:
+        raise HTTPException(409, str(exc)) from None
+    return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
+
+
 @router.get("/studio/products/{product_id}/dispatch/mail-drafts")
 async def dispatch_mail_drafts(product_id: UUID, campaign_id: str, request_id: str, request: Request,
                                db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
@@ -445,7 +467,10 @@ async def dispatch_message(product_id: UUID, request: Request, db: Session = Dep
         result = await service.handle_message(
             db, _context(db, product, settings, request), llm, text=text, client_key=body.client_key,
             mode="chip" if body.chip else body.mode, chip=body.chip.model_dump() if body.chip else None,
-            creation=body.creation, form_submission=body.form_submission)
+            creation=body.creation, form_submission=body.form_submission,
+            expected_conversation_id=body.conversation_id)
+    except service.ConversationChangedError as exc:
+        raise HTTPException(409, str(exc)) from None
     except LookupError:
         if body.form_submission is None:
             raise
