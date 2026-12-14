@@ -32,7 +32,7 @@ from app.voice.dictionary import SLUG
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
 ASSETS = Path(__file__).parent / "dispatcher_assets"
-ASSET_VERSION = "43"
+ASSET_VERSION = "44"
 MAX_BODY_BYTES = 1_000_000  # same guard as the Studio forms
 
 
@@ -526,6 +526,18 @@ async def dispatch_edit(product_id: UUID, request: Request, db: Session = Depend
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/studio/products/{product_id}/dispatch/confirmation-receipt")
+def dispatch_confirmation_receipt(product_id: UUID, request: Request,
+                                  confirmation_id: str = Query(min_length=1, max_length=64),
+                                  db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    product = _owner_product(db, product_id)
+    try:
+        result = service.confirmation_receipt(db, _context(db, product, settings, request), confirmation_id)
+    except LookupError:
+        raise HTTPException(404, "Карточка не найдена") from None
+    return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
 
 
 @router.post("/studio/products/{product_id}/dispatch/confirm")

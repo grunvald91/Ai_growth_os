@@ -1544,16 +1544,59 @@
       card.appendChild(actions);
     } else {
       card.appendChild(el('span','dp-confirm-state',block.state === 'confirmed' ? 'Подтверждено' : 'Отменено'));
+      if (block.paid && block.state === 'confirmed') {
+        var check = el('button', 'dp-btn ghost', 'Проверить результат');
+        check.type = 'button';
+        check.addEventListener('click', async function () {
+          if (busy) return;
+          check.disabled = true;
+          var topic = state.conversation_id;
+          setBusy(true);
+          try { await recoverConfirmation(block, topic); }
+          catch (error) { notify(error.message); }
+          finally { check.disabled = false; setBusy(false); }
+        });
+        card.appendChild(check);
+      }
     }
     return card;
   }
 
+  async function recoverConfirmation(block, topic) {
+    var params = new URLSearchParams({confirmation_id:block.confirmation_id});
+    var receipt = await read('/confirmation-receipt?' + params, {});
+    if (!topic || state.conversation_id !== topic || receipt.conversation_id !== topic ||
+        receipt.confirmation_id !== block.confirmation_id ||
+        !['pending','confirmed','declined'].includes(receipt.decision) ||
+        !Array.isArray(receipt.messages) || !receipt.messages.length) {
+      throw new Error('Не удалось подтвердить карточку в текущей теме. Обновите страницу.');
+    }
+    applyResult(receipt);
+    if (receipt.decision === 'pending') {
+      notify('Подтверждение пока не зарегистрировано. Проверьте карточку перед повторным подтверждением.');
+    } else if (!receipt.result_saved) {
+      notify('Решение зарегистрировано, но результат пока не сохранён. Проверьте поручения. Не запускайте задание повторно.');
+    }
+    return receipt.decision;
+  }
+
   function answer(block, accept, no, yes) {
+    if (block.paid && busy) return;
+    var topic = state.conversation_id;
+    if (block.paid) setBusy(true);
     no.disabled = yes.disabled = true;
     post('/confirm', { confirmation_id: block.confirmation_id, accept: accept,
       via: 'button', revision: block.revision || 0 })
       .then(function (data) {
-        applyResult(data);
+        try {
+          if (block.paid && (!Array.isArray(data?.messages) || !data.messages.length)) {
+            throw new Error('Ответ подтверждения неполный');
+          }
+          applyResult(data);
+        } catch (error) {
+          error.outcomeUnknown = true;
+          throw error;
+        }
         if (root.classList.contains('sg-create-dispatch')) {
           root.dispatchEvent(new CustomEvent('sg:dispatcher:response',
             {detail:{source:'confirm',confirmed:accept}}));
@@ -1565,7 +1608,33 @@
           grow();
         }
       })
-      .catch(function (error) { no.disabled = yes.disabled = false; notify(error.message); });
+      .catch(async function (error) {
+        if (block.paid && error.outcomeUnknown) {
+          try {
+            await recoverConfirmation(block, topic);
+            return;
+          } catch (receiptError) {
+            notify('Результат не подтверждён. Проверьте его перед повторной отправкой.');
+            var actions = no.parentNode;
+            if (actions && !actions.querySelector('.dp-confirm-receipt')) {
+              var check = el('button', 'dp-btn ghost dp-confirm-receipt', 'Проверить результат');
+              check.type = 'button';
+              check.addEventListener('click', async function () {
+                if (busy) return;
+                check.disabled = true;
+                setBusy(true);
+                try { await recoverConfirmation(block, topic); }
+                catch (failure) { notify(failure.message); }
+                finally { check.disabled = false; setBusy(false); }
+              });
+              actions.appendChild(check);
+            }
+            return;
+          }
+        }
+        no.disabled = yes.disabled = false;
+        notify(error.message);
+      }).finally(function () { if (block.paid) setBusy(false); });
   }
 
   function renderMessage(message) {
