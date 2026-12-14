@@ -23,6 +23,24 @@
   ]);
   const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
 
+  // Only keep unacknowledged operation keys in memory; no extra private draft storage.
+  const pendingWrites = new Map();
+  function writeKey(scope, payload) {
+    const signature = JSON.stringify(payload);
+    const previous = pendingWrites.get(scope);
+    if (previous && previous.signature === signature) return previous.key;
+    if (previous) {
+      const error = new Error("Предыдущий запрос не подтверждён. Повторите его с прежними параметрами или проверьте историю.");
+      error.outcomeUnknown = true;
+      throw error;
+    }
+    const key = genClientKey();
+    pendingWrites.set(scope, {signature, key});
+    return key;
+  }
+  function finishWrite(scope, error) {
+    if (!error || !error.outcomeUnknown) pendingWrites.delete(scope);
+  }
   const state = {
     catalog: {
       models: [],
@@ -182,27 +200,9 @@
         ...options, timeoutMs: path === "/models" ? 30000 : 15000,
       });
     }
-    const resp = await fetch(`${API_BASE}${path}`, {
-      credentials: "same-origin",
-      ...options,
+    return window.ServGoNetwork.writeJson(API_BASE + path, {
+      ...options, timeoutMs: path === "/files" ? 120000 : 60000,
     });
-    if (resp.status === 204) return null;
-    const text = await resp.text();
-    let data = null;
-    if (text) {
-      try {
-        data = JSON.parse(text);
-      } catch {
-        data = { detail: text };
-      }
-    }
-    if (!resp.ok) {
-      const msg = (data && (data.detail || data.message)) || `Ошибка запроса (${resp.status})`;
-      const err = new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
-      err.status = resp.status;
-      throw err;
-    }
-    return data;
   }
 
   async function copyText(text) {
@@ -1629,23 +1629,32 @@
     if (!validateComposerCapabilities()) return;
 
     const currentDraftConv = state.activeConversationId;
+    let writeScope = null;
     setSendingUI(true, null);
 
     try {
       const convId = await ensureConversation();
+      const payload = {
+        content,
+        mode: state.mode,
+        model_id: state.selectedModelId,
+        attachment_ids: state.pendingAttachments.map((a) => a.id),
+        quote_message_id: state.quote ? state.quote.messageId : null,
+        quote_text: state.quote ? state.quote.text : null,
+      };
+      writeScope = "send:" + convId;
+      const clientKey = writeKey(writeScope, payload);
       const resp = await apiFetch(`/conversations/${convId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          content,
-          mode: state.mode,
-          model_id: state.selectedModelId,
-          attachment_ids: state.pendingAttachments.map((a) => a.id),
-          quote_message_id: state.quote ? state.quote.messageId : null,
-          quote_text: state.quote ? state.quote.text : null,
-          client_key: genClientKey(),
-        }),
+        body: JSON.stringify({...payload, client_key: clientKey}),
       });
+      if (!resp?.request?.id || !resp.user_message?.id || !resp.assistant_message?.id) {
+        const err = new Error("Ответ не подтверждён. Повторите исходную отправку с теми же параметрами.");
+        err.outcomeUnknown = true;
+        throw err;
+      }
+      finishWrite(writeScope);
 
       if (!isExplicitVoiceText) {
         // Clear typed draft only when the typed message itself was sent.
@@ -1658,7 +1667,11 @@
       renderPendingAttachments();
       clearQuote();
 
-      state.messages.push(resp.user_message, resp.assistant_message);
+      for (const msg of [resp.user_message, resp.assistant_message]) {
+        const index = state.messages.findIndex(existing => existing.id === msg.id);
+        if (index < 0) state.messages.push(msg);
+        else state.messages[index] = msg;
+      }
       el.chatTitle.textContent = resp.conversation.title;
       state.autoScrollPinned = true;
       renderMessages();
@@ -1667,6 +1680,7 @@
       void loadConversations();
       await consumeRequestStream(resp.request.id, resp.assistant_message.id);
     } catch (err) {
+      if (writeScope) finishWrite(writeScope, err);
       showToast(err.message || "Ошибка отправки сообщения");
       setSendingUI(false, null);
     }
@@ -1676,18 +1690,30 @@
     if (!state.activeConversationId || state.isSending) return;
     if (!validateComposerCapabilities()) return;
     setSendingUI(true, null);
+    const writeScope = "retry:" + state.activeConversationId + ":" + messageId;
     try {
+      const payload = {model_id: state.selectedModelId};
+      const clientKey = writeKey(writeScope, payload);
       const resp = await apiFetch(`/conversations/${state.activeConversationId}/messages/${messageId}/retry`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model_id: state.selectedModelId }),
+        body: JSON.stringify({...payload, client_key: clientKey}),
       });
-      state.messages.push(resp.assistant_message);
+      if (!resp?.request?.id || !resp.assistant_message?.id) {
+        const err = new Error("Ответ не подтверждён. Проверьте историю.");
+        err.outcomeUnknown = true;
+        throw err;
+      }
+      finishWrite(writeScope);
+      const index = state.messages.findIndex(msg => msg.id === resp.assistant_message.id);
+      if (index < 0) state.messages.push(resp.assistant_message);
+      else state.messages[index] = resp.assistant_message;
       state.autoScrollPinned = true;
       renderMessages();
       scrollToBottom(true);
       await consumeRequestStream(resp.request.id, resp.assistant_message.id);
     } catch (err) {
+      finishWrite(writeScope, err);
       showToast(err.message || "Не удалось повторить запрос");
       setSendingUI(false, null);
     }
@@ -2241,17 +2267,10 @@
       if (VOICE_PROJECT) fd.append("project", VOICE_PROJECT);
       const controller = new AbortController();
       previewAbort = controller;
-      fetch(VOICE_PREVIEW_URL, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { Accept: "application/json" },
-        body: fd,
-        signal: controller.signal,
+      window.ServGoNetwork.writeJson(VOICE_PREVIEW_URL, {
+        method: "POST", headers: { Accept: "application/json" },
+        body: fd, signal: controller.signal, timeoutMs: 15000,
       })
-        .then((resp) => {
-          if (resp.status === 503) previewOff = true;
-          return resp.ok ? resp.json() : null;
-        })
         .then((data) => {
           if (id !== recordingId || !recorder) return;
           if (data && data.text) {
@@ -2259,7 +2278,7 @@
             showLive("Слушаю…", data.text, false);
           }
         })
-        .catch(() => {})
+        .catch(error => { if (error.status === 503) previewOff = true; })
         .finally(() => {
           if (previewAbort === controller) previewAbort = null;
           if (id === recordingId && recorder && recorder.state !== "inactive") {
@@ -2431,18 +2450,10 @@
 
       const epoch = voiceEpoch;
       let dispatchedVoice = false;
-      fetch(VOICE_URL, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { Accept: "application/json" },
-        body: fd,
+      window.ServGoNetwork.writeJson(VOICE_URL, {
+        method: "POST", headers: { Accept: "application/json" },
+        body: fd, timeoutMs: 120000,
       })
-        .then((resp) => resp.json().catch(() => ({})).then((data) => {
-          if (!resp.ok) {
-            throw new Error((data && data.detail) || "Не получилось распознать. Попробуйте ещё раз.");
-          }
-          return data;
-        }))
         .then(async (data) => {
           hideLive();
           if (epoch !== state.composerEpoch) {
