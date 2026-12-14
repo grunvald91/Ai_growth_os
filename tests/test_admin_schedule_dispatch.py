@@ -278,6 +278,9 @@ def test_schedule_draft_patch_keeps_unchanged_fields():
     assert new_service.params["phone_hint"] == prior["phone_hint"]
     assert new_service.params["resource_id"] == prior["resource_id"]
     assert new_service.params["time"] == prior["time"]
+    repeated_name = edit(client_name="Марина")
+    assert repeated_name.params == prior
+    assert edit(client_name="марина").params["phone_hint"] == prior["phone_hint"]
     new_client = edit(client_name="Ирина")
     assert "contact_key" not in new_client.params
     assert "phone_hint" not in new_client.params
