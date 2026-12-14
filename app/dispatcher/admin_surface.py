@@ -54,12 +54,16 @@ class ScheduleDecision(BaseModel):
                     merged.pop(kind + "_id", None)
                 if kind + "_id" in params and kind + "_query" not in params:
                     merged.pop(kind + "_query", None)
-            if any(k in params for k in ("client_name", "phone_hint")):
+            name_changed = ("client_name" in params and
+                            str(pending_draft.get("client_name", "")).strip().casefold() !=
+                            params["client_name"].strip().casefold())
+            # A repeated name does not replace the contact. A phone correction
+            # always invalidates the CRM choice, even with an identical suffix:
+            # the full private number may have changed.
+            if name_changed or "phone_hint" in params:
                 merged.pop("contact_key", None)
-                if "client_name" in params and "phone_hint" not in params:
-                    merged.pop("phone_hint", None)
-                # Correcting a phone does not replace the client name. The CRM
-                # selection is invalidated above and must be explicitly verified again.
+            if name_changed and "phone_hint" not in params:
+                merged.pop("phone_hint", None)
             AdminBookingDraftParams.model_validate(merged)
             return DispatcherDecision(intent="execute", capability="prepare_admin_booking_draft",
                                       params=merged, confidence=self.confidence, reply_text=self.reply_text)
