@@ -33,20 +33,34 @@
   async function resolvePendingWrite(scope, convId, messageId) {
     const record = journal.read(scope);
     if (!record) return;
+    const epoch = state.composerEpoch;
+    const current = () => state.activeConversationId === convId && state.composerEpoch === epoch;
     const params = new URLSearchParams({client_key:record.key});
     if (messageId) params.set("message_id", messageId);
     const receipt = await apiFetch(`/conversations/${convId}/operation-receipt?${params}`);
-    if (state.activeConversationId !== convId) return;
+    if (!current()) return;
     if (!receipt.accepted) {
       showToast("Сервер пока не подтвердил прошлую операцию. Повторите исходный запрос без изменений.");
       return;
     }
-    // Refresh saved history before releasing the marker. Never execute a
-    // provider call as part of reconciliation, or submit the new draft.
-    setSendingUI(false, null);
-    await selectConversation(convId);
-    if (state.activeConversationId !== convId || state.conversationLoading ||
-        !state.messages.some(msg => msg.id === receipt.assistant_message_id && msg.request_id === receipt.request_id)) return;
+    // Read history without resetting the composer or executing a stream.
+    const detail = await apiFetch(`/conversations/${convId}`);
+    if (!current() || !detail.messages.some(msg => msg.id === receipt.assistant_message_id && msg.request_id === receipt.request_id)) return;
+    state.messages = detail.messages;
+    for (const msg of state.messages) {
+      if (msg.role === "assistant" && ["pending","streaming"].includes(msg.status) && msg.request_id) msg.streamInterrupted = true;
+    }
+    el.chatTitle.textContent = detail.conversation.title;
+    renderMessages();
+    // Clear only the old acknowledged text, not a new draft or new attachments.
+    if (!messageId && !state.pendingAttachments.length && !state.quote) {
+      const sent = detail.messages.find(msg => msg.id === receipt.user_message_id);
+      if (sent && el.composerInput.value.trim() === sent.content.trim()) {
+        localStorage.removeItem(draftKey(convId));
+        el.composerInput.value = "";
+        autoResizeTextarea();
+      }
+    }
     await finishWrite(scope, record.key);
     showToast("Предыдущий запрос найден в истории. Новый запрос не отправлен.");
   }
