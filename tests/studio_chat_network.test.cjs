@@ -225,3 +225,30 @@ test('receipt reconciliation reads only and preserves a changed draft',async()=>
   assert.deepEqual(finished,[['send:A','stable']]);
   assert.equal(toasts.length,1);
 });
+
+test('Create obtains its authorized conversation before assigning an operation scope',async()=>{
+  const calls=[];
+  const h={state:{},read:async path=>{calls.push(path);return {conversation_id:'thread-A'};}};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'messageScope',true),h);
+  assert.equal(await h.messageScope(),'send:thread-A');
+  assert.equal(await h.messageScope(),'send:thread-A');
+  assert.deepEqual(calls,['/operation-scope']);
+});
+test('dispatcher recovery reads only and keeps marker until a linked response is available',async()=>{
+  const calls=[],finished=[],applied=[];
+  let receipt={accepted:true,messages:[{role:'user',id:'u'}]};
+  const h={URLSearchParams,state:{conversation_id:'A'},
+    read:async path=>{calls.push(path);return receipt;},
+    applyResult:data=>applied.push(data),notify(){}};
+  const journal={read:()=>({key:'stable'}),finish:async(...args)=>finished.push(args)};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'reconcileMessage',true),h);
+  assert.equal(await h.reconcileMessage(journal,'send:A','A'),false);
+  assert.equal(finished.length,0);
+  receipt={accepted:true,messages:[{role:'user',id:'u'},{role:'assistant',id:'r'}]};
+  assert.equal(await h.reconcileMessage(journal,'send:A','A'),true);
+  assert.deepEqual(finished,[['send:A','stable']]);
+  assert.equal(applied.length,1);
+  assert.ok(calls.every(path=>path.startsWith('/operation-receipt?')&&path.includes('conversation_id=A')));
+});
