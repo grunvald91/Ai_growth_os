@@ -143,6 +143,7 @@ def _state(db: Session, product: Product, settings: Settings, request: Request) 
     ctx = _context(db, product, settings, request)
     from app.dispatcher.booking_confirm import _scope
     return {"booking_ready": bool(len(settings.servgo_internal_key or "")>=32 and _scope(ctx)),
+            "conversation_id": str(conversation.id),
             "messages": [service.to_dict(m) for m in service.messages(db, conversation)],
             "hints": _hints(db, product, settings, request),
             "workflows": workflows.recent(ctx)}
@@ -493,13 +494,28 @@ async def dispatch_confirm(product_id: UUID, request: Request, db: Session = Dep
 
 @router.get("/studio/products/{product_id}/dispatch/updates")
 def dispatch_updates(product_id: UUID, request: Request, db: Session = Depends(get_db),
-                     settings: Settings = Depends(get_settings)):
+                     settings: Settings = Depends(get_settings), after_seq: int | None = None,
+                     conversation_id: UUID | None = None):
     """Results of tasks started from this conversation that have finished since the page was last updated."""
     from app.dispatcher.updates import collect_updates
     product = _owner_product(db, product_id)
     ctx = _context(db, product, settings, request)
     conversation = service.open_conversation(db, product.id, ctx.account)
+    if conversation_id is not None and conversation.id != conversation_id:
+        raise HTTPException(409, "Разговор изменился. Обновите страницу.")
     added = collect_updates(db, ctx, conversation)
+    # The browser advances its task-result cursor only after applying a reply.
+    # Replay committed results after a dropped HTTP response, without creating
+    # another completion message or performing the original task again.
+    if after_seq is not None:
+        from sqlalchemy import select
+        from app.dispatcher.models import DispatcherMessage
+        from app.dispatcher.updates import RESULT_CAPABILITY
+        added = list(db.scalars(select(DispatcherMessage).where(
+            DispatcherMessage.conversation_id == conversation.id,
+            DispatcherMessage.capability == RESULT_CAPABILITY,
+            DispatcherMessage.seq > max(0, after_seq),
+        ).order_by(DispatcherMessage.seq)))
     body: dict = {"messages": [service.to_dict(m) for m in added]}
     if added:
         body["hints"] = _hints(db, product, settings, request)
@@ -592,8 +608,9 @@ async def dispatch_workflow_retry_read(product_id: UUID, workflow_id: UUID, requ
 def dispatch_new(product_id: UUID, request: Request, db: Session = Depends(get_db),
                  settings: Settings = Depends(get_settings)):
     product = _owner_product(db, product_id)
-    service.open_conversation(db, product.id, _account(request), fresh=True)
-    return JSONResponse({"messages": [], "hints": _hints(db, product, settings, request)}, headers={"Cache-Control": "no-store"})
+    conversation = service.open_conversation(db, product.id, _account(request), fresh=True)
+    return JSONResponse({"messages": [], "conversation_id": str(conversation.id),
+                         "hints": _hints(db, product, settings, request)}, headers={"Cache-Control": "no-store"})
 
 
 class NewBookingContactIn(BaseModel):
