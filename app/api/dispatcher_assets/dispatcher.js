@@ -12,6 +12,23 @@
   var state = JSON.parse(document.getElementById('dp-state').textContent);
   var busy = false;
   var hydrated = false;
+  var updatesRequest = null;
+  var updatesEpoch = 0;
+  var updatesBlocked = false;
+  var resultCursor = 0;
+  function advanceResultCursor(messages) {
+    (messages || []).forEach(function (message) {
+      if (message.task_result && Number.isInteger(message.seq)) resultCursor = Math.max(resultCursor, message.seq);
+    });
+  }
+  function cancelUpdates() {
+    updatesEpoch++;
+    if (updatesRequest) updatesRequest.abort();
+    updatesRequest = null;
+  }
+  function read(path, options) {
+    return window.ServGoNetwork.readJson(api + path, options || {});
+  }
   // A result may arrive after the original task message, or before it during
   // a reordered update. Keep only confirmed completion/failure events.
   var taskResults = Object.create(null);
@@ -42,6 +59,9 @@
   // Bound only dispatcher messages: other confirmation requests have different budgets.
   // Keep the idempotency key in the caller so a mobile retry cannot duplicate an action.
   function post(path, body, timeoutMs) {
+    if (updatesBlocked && path !== '/new') {
+      return Promise.reject(new Error('Разговор изменился в другой вкладке. Обновите страницу или начните новую тему.'));
+    }
     var controller = timeoutMs && window.AbortController ? new AbortController() : null;
     var timer = controller ? setTimeout(function () { controller.abort(); }, timeoutMs) : null;
     var request = fetch(api + path, {
@@ -504,11 +524,7 @@
       panel.replaceChildren();
       dirty = false;
       note.textContent = 'Загрузка…';
-      fetch(api + '/mail-drafts' + query, {credentials:'same-origin', cache:'no-store',
-        headers:{Accept:'application/json'}}).then(function (res) {
-        if (!res.ok) throw new Error('Не удалось загрузить письма. Проверьте доступ и повторите.');
-        return res.json();
-      }).then(function (data) {
+      read('/mail-drafts' + query, {headers:{Accept:'application/json'}}).then(function (data) {
         var drafts = data.drafts || [];
         note.textContent = drafts.length ? 'Готовых писем: ' + drafts.length : 'Готовых писем пока нет.';
         if (!drafts.length) return;
@@ -742,8 +758,7 @@
     }
     statusOpen.addEventListener('click',refreshCampaignStatus);
     function readLaunch(path) {
-      return fetch(api + path, {credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}})
-        .then(function (res) { if (!res.ok) throw new Error('Не удалось подтвердить данные Mail.'); return res.json(); });
+      return read(path, {headers:{Accept:'application/json'}});
     }
     function launchNote(message) {
       launchPanel.replaceChildren();
@@ -1030,12 +1045,7 @@
       function reload(showError) {
         if (refreshing || acting) return Promise.resolve();
         refreshing = true;
-        return fetch(api + path, {credentials:'same-origin',
-          headers:{Accept:'application/json'},cache:'no-store'})
-          .then(function (res) {
-            if (!res.ok) throw new Error('Ошибка HTTP ' + res.status);
-            return res.json();
-          })
+        return read(path, {headers:{Accept:'application/json'}})
           .then(function (data) { if (!acting) replaceFromServer(data); })
           .catch(function () {
             // Hydration is silent; a user-initiated refresh must report failure.
@@ -1809,6 +1819,11 @@
   var pendingVideoRetry = null;
   function send(body, echo, voiceRequest, onSettled) {
     if (busy) return false;
+    if (updatesBlocked) {
+      notify('Разговор изменился в другой вкладке. Обновите страницу или начните новую тему.');
+      return false;
+    }
+    cancelUpdates();
     // Never send a request into an invisible Create conversation panel.
     if (root.classList.contains('sg-create-dispatch')) {
       root.dispatchEvent(new CustomEvent('sg:dispatcher:outgoing'));
@@ -2057,17 +2072,18 @@
   });
   newButton.addEventListener('click', function () {
     if (busy || createVoicePending()) return;
+    cancelUpdates();
     // Start a new conversation without opening the Android keyboard.
     if (voiceHoldEnabled) input.blur();
     // A new conversation and a paid submit must not race each other.
     var createPage = root.classList.contains('sg-create-dispatch');
-    if (createPage) {
-      busy = true;
-      sendButton.disabled = true;
-      newButton.disabled = true;
-    }
+    busy = true;
+    sendButton.disabled = true;
+    newButton.disabled = true;
     post('/new', {}).then(function (data) {
       feed.textContent = ''; submittedForms = Object.create(null); pendingVideoRetry = null; syncConversationLayout();
+      state.conversation_id = data.conversation_id || null;
+      resultCursor = 0; updatesBlocked = false;
       if (createPage) root.dispatchEvent(new CustomEvent('sg:create:new-topic'));
       state.hints = data.hints || []; renderHints();
       if (voiceHoldEnabled || createPage) {
@@ -2078,11 +2094,9 @@
       if (voiceHoldEnabled) input.blur();
       else input.focus();
     }).catch(function (error) { notify(error.message); }).finally(function () {
-      if (createPage) {
-        busy = false;
-        sendButton.disabled = false;
-        newButton.disabled = false;
-      }
+      busy = false;
+      sendButton.disabled = false;
+      newButton.disabled = false;
     });
   });
 
@@ -2617,7 +2631,7 @@
   // Finished work comes back into the conversation by itself: ask now and then while the page is open.
   var workflowPollOffset = 0;
   function checkUpdates() {
-    if (document.hidden || busy || root.classList.contains('sg-create-dispatch')) return;
+    if (document.hidden || busy || updatesRequest || updatesBlocked || root.classList.contains('sg-create-dispatch')) return;
     // Independently refresh a bounded set of running workflows. Completion
     // need not create a new chat message, and GET never approves an action.
     var running = Array.from(root.querySelectorAll('[data-workflow-running="1"]'));
@@ -2628,17 +2642,33 @@
       }
       workflowPollOffset = (workflowPollOffset + 4) % running.length;
     }
-    fetch(api + '/updates', { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
-      .then(function (response) { return response.ok ? response.json() : null; })
-      .then(function (data) { if (data && data.messages && data.messages.length) applyResult(data); })
-      .catch(function () {});
+    var controller = new AbortController();
+    var epoch = updatesEpoch;
+    updatesRequest = controller;
+    var query = state.conversation_id
+      ? '?conversation_id=' + encodeURIComponent(state.conversation_id) + '&after_seq=' + resultCursor : '';
+    return read('/updates' + query, {headers:{Accept:'application/json'},signal:controller.signal})
+      .then(function (data) {
+        if (updatesRequest === controller && updatesEpoch === epoch && !busy && !controller.signal.aborted &&
+            data && data.messages && data.messages.length) {
+          applyResult(data);
+          advanceResultCursor(data.messages);
+        }
+      }).catch(function (error) {
+        if (updatesRequest === controller && error.status === 409) {
+          updatesBlocked = true;
+          notify('Разговор изменился в другой вкладке. Обновите страницу для получения результатов.');
+        }
+      })
+      .finally(function () { if (updatesRequest === controller) updatesRequest = null; });
   }
   if (!root.classList.contains('sg-create-dispatch')) {
     setInterval(checkUpdates, 8000);
-    document.addEventListener('visibilitychange', function () { if (!document.hidden) checkUpdates(); });
+    document.addEventListener('visibilitychange', function () { if (document.hidden) cancelUpdates(); else checkUpdates(); });
   }
 
   (state.messages || []).forEach(upsert);
+  advanceResultCursor(state.messages);
   // An interrupted request can persist a workflow before its chat reply.
   // Surface scoped unfinished workflows even when a new topic was started.
   var seenWorkflows = new Set();

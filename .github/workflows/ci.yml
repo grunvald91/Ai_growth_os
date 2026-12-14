@@ -55,7 +55,7 @@ jobs:
           node --check app/api/assets/studio-network.js
           node --check app/api/assets/create-studio.js
           node --check app/api/assets/growth-daily.js
-          node --test tests/studio_network.test.cjs
+          node --test tests/studio_network.test.cjs tests/studio_chat_network.test.cjs
       - name: Whitespace check
         run: |
           if git rev-parse HEAD^ >/dev/null 2>&1; then

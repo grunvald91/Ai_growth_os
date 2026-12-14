@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 
-const javascript = await readFile(resolve("../app/api/dispatcher_assets/dispatcher.js"));
+const javascript = Buffer.concat([await readFile(resolve("../app/api/assets/studio-network.js")), Buffer.from("\n"), await readFile(resolve("../app/api/dispatcher_assets/dispatcher.js"))]);
 const styles = await readFile(resolve("../app/api/dispatcher_assets/dispatcher.css"));
 const sdk = await readFile(resolve("../app/api/dispatcher_assets/ui-sdk-pilot.bundle.js"));
 const postId = "11111111-1111-4111-8111-111111111111";

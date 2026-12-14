@@ -6,7 +6,7 @@ import {readFile} from "node:fs/promises";
 import {resolve} from "node:path";
 import {chromium} from "playwright";
 
-const dispatcher = await readFile(resolve("../app/api/dispatcher_assets/dispatcher.js"));
+const dispatcher = await Promise.all([readFile(resolve("../app/api/assets/studio-network.js")), readFile(resolve("../app/api/dispatcher_assets/dispatcher.js"))]).then(([network, source]) => Buffer.concat([network, Buffer.from("\n"), source]));
 const sdk = await readFile(resolve("../app/api/dispatcher_assets/ui-sdk-pilot.bundle.js"));
 const css = await readFile(resolve("../app/api/dispatcher_assets/dispatcher.css"));
 const calls = [];

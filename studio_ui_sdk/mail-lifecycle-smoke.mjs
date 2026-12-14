@@ -11,6 +11,7 @@ const assets = {};
 for (const file of ["dispatcher.js","dispatcher.css","resource-widgets.js","resource-widgets.css","ui-sdk-pilot.bundle.js"]) {
   assets[file] = await readFile(resolve("../app/api/dispatcher_assets",file));
 }
+assets["dispatcher.js"] = Buffer.concat([await readFile(resolve("../app/api/assets/studio-network.js")), Buffer.from("\n"), assets["dispatcher.js"]]);
 const cid="a".repeat(32), rid="b".repeat(32), jid="c".repeat(32);
 const hostile="<img src=x onerror=alert(1)>";
 const body="A sufficiently long private fixture letter for this organization.";

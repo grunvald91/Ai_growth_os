@@ -515,8 +515,23 @@ def test_finished_work_comes_back_over_http_once(env):
     first = client.get(f"/studio/products/{servgo.id}/dispatch/updates").json()
     assert len(first["messages"]) == 1 and first["messages"][0]["text"].startswith("Не получилось")
     assert client.get(f"/studio/products/{servgo.id}/dispatch/updates").json()["messages"] == []
+    # Simulate the HTTP response being lost after the result was committed.
+    from app.dispatcher.models import DispatcherConversation
+    conversation = db.scalar(select(DispatcherConversation).where(
+        DispatcherConversation.product_id == servgo.id,
+        DispatcherConversation.status == "open"))
+    url = f"/studio/products/{servgo.id}/dispatch/updates"
+    replay = client.get(url, params={"conversation_id": str(conversation.id), "after_seq": 0})
+    assert replay.status_code == 200 and replay.json()["messages"] == first["messages"]
+    ack = client.get(url, params={"conversation_id": str(conversation.id), "after_seq": first["messages"][0]["seq"]})
+    assert ack.json()["messages"] == []
     # another company's page never shows it
     assert client.get(f"/studio/products/{other.id}/dispatch/updates").json()["messages"] == []
+    denied = client.get(f"/studio/products/{other.id}/dispatch/updates", params={"conversation_id": str(conversation.id), "after_seq": 0})
+    assert denied.status_code == 409
+    fresh = client.post(f"/studio/products/{servgo.id}/dispatch/new", json={})
+    assert fresh.status_code == 200 and fresh.json()["conversation_id"] != str(conversation.id)
+    assert client.get(url, params={"conversation_id": str(conversation.id), "after_seq": 0}).status_code == 409
 
 
 def test_dispatcher_can_be_enabled_for_every_company_or_a_list():
