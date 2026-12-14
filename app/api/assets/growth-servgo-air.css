@@ -2012,3 +2012,247 @@ body[data-growth-design="v4"] .sg-review-page .sg-review-footer > .btn.secondary
 .sg-seo-review-dates > div { min-width: 0; max-width: 100%; }
 .sg-seo-review-dates dt { font-size: 11px; color: var(--s-muted, #56697e); }
 .sg-seo-review-dates dd { margin: 2px 0 0; font-size: 13px; color: var(--s-text, #21354a); overflow-wrap: anywhere; }
+
+
+/* ServGo Soft — the approved Apple-inspired Studio presentation.
+ * Scoped to live V4, leaving canonical BookingBot tokens and legacy routes
+ * untouched. The only reduced-opacity elements are disclosure chevrons.
+ * Keep actual form geometry, keyboard focus, touch targets and workflow
+ * semantics; neutral grouped surfaces replace heavy outlines. */
+html[data-theme]:has(body[data-growth-design="v4"]) {
+  --s-bg: #f2f2f7;
+  --s-surface: #ffffff;
+  --s-surface-2: #e9e9ef;
+  --s-surface-3: #e0e2e9;
+  --s-text: #191b22;
+  --s-text-2: #424854;
+  --s-muted: #565d6b;
+  --s-muted-2: #626975;
+  --s-line: #e5e5ec;
+  --s-line-2: #d7d9e2;
+  --s-accent: #1764d5;
+  --s-accent-press: #1255bb;
+  --s-accent-ink: #ffffff;
+  --s-accent-soft: #e4edfc;
+  --sg-soft-primary: #1764d5;
+  --s-accent-grad: var(--sg-soft-primary);
+  --sg-soft-segment-selected: #ffffff;
+  --sg-soft-segment-shadow: 0 1px 3px rgba(20,25,40,.12);
+  --sg-chevron-ink: #343a45;
+  --sg-chevron-size: 14px;
+  --sg-chevron-opacity: .65;
+  --sg-chevron-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 5L7 9L11 5' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --sg-chevron-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 5L7 9L11 5' fill='none' stroke='%23343a45' stroke-opacity='.65' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --r-xs: 8px; --r-sm: 10px; --r-md: 12px; --r-lg: 14px; --r-xl: 18px;
+  --sh-2: 0 2px 8px rgba(20,25,40,.035);
+  --sh-pop: 0 12px 32px rgba(20,25,40,.14);
+}
+html[data-theme="dark"]:has(body[data-growth-design="v4"]) {
+  --s-bg: #101620;
+  --s-surface: #222b39;
+  --s-surface-2: #293342;
+  --s-surface-3: #364253;
+  --s-text: #f7f7fa;
+  --s-text-2: #d3dce9;
+  --s-muted: #aeb9ca;
+  --s-muted-2: #9aa8bd;
+  --s-line: #303b4b;
+  --s-line-2: #3c485b;
+  --s-accent: #8ab8ff;
+  --s-accent-press: #a2c6ff;
+  --s-accent-ink: #101620;
+  --s-accent-soft: #344a68;
+  --sg-soft-primary: #448bf5;
+  --s-accent-grad: var(--sg-soft-primary);
+  --sg-soft-segment-selected: #46546c;
+  --sg-soft-segment-shadow: 0 1px 3px rgba(0,0,0,.18);
+  --sg-chevron-ink: #c6d0e0;
+  --sg-chevron-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 5L7 9L11 5' fill='none' stroke='%23c6d0e0' stroke-opacity='.65' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --sh-2: 0 2px 8px rgba(0,0,0,.08);
+  --sh-pop: 0 12px 32px rgba(0,0,0,.3);
+}
+
+/* Shared surface and action geometry; preserve status colors and disabled
+ * treatment. No blanket opacity, backdrop filters, or layout rewrites. */
+body[data-growth-design="v4"] :is(.surface,.panel,.sg-surface,.material-card,.dp-resource,.sg-create-main,.sg-create-aside) {
+  border-radius: var(--r-xl);
+}
+body[data-growth-design="v4"] :is(.route-content,.sg-create-screen) :is(.btn,.sg-choice) {
+  border-radius: var(--r-md);
+}
+body[data-growth-design="v4"] :is(.route-content,.sg-create-screen) .btn.primary:not(.danger):not(.destructive),
+body[data-growth-design="v4"] .btn.blue,
+body[data-growth-design="v4"] .route-content .wb-create-actions>.btn.primary,
+body[data-growth-design="v4"] .route-content .wb-downloads>.btn.primary,
+body[data-growth-design="v4"] .sg-create-screen .sg-create-dispatch .command-bar .command-go {
+  background: var(--sg-soft-primary);
+  color: var(--s-accent-ink);
+  border-radius: var(--r-lg);
+  box-shadow: none;
+}
+html[data-theme="dark"] body[data-growth-design="v4"] .route-content .wb-create-actions>.btn.primary,
+html[data-theme="dark"] body[data-growth-design="v4"] .route-content .wb-downloads>.btn.primary {
+  background: var(--sg-soft-primary);
+  color: var(--s-accent-ink);
+}
+body[data-growth-design="v4"] .route-content :is(input:not([type]),input[type="text"],input[type="email"],input[type="url"],input[type="search"],input[type="number"],input[type="password"],textarea,select) {
+  border-radius: var(--r-md);
+}
+body[data-growth-design="v4"] .mobile-nav,
+body[data-growth-design="v4"] .sidebar {
+  border-color: var(--s-line);
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-dispatch .command-bar #dp-input {
+  border-radius: var(--r-lg)!important;
+  border-color: var(--s-line)!important;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-dispatch .command-bar #dp-input:focus-visible {
+  border-color: var(--s-accent)!important;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-format {
+  border-radius: var(--r-lg);
+  background: var(--s-surface-2);
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-format[aria-pressed="true"] {
+  background: var(--s-accent-soft);
+  border-color: var(--s-accent);
+}
+body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"][data-formats-expanded="false"] .sg-create-format-selector {
+  background: var(--s-surface-2);
+  border-radius: var(--r-lg);
+}
+body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"][data-formats-expanded="false"] .sg-create-format {
+  background: transparent;
+  border-radius: var(--r-sm);
+}
+body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"][data-formats-expanded="false"] .sg-create-format[aria-pressed="true"],
+body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-create-duration-switch button[aria-pressed="true"] {
+  background: var(--sg-soft-segment-selected);
+  box-shadow: var(--sg-soft-segment-shadow);
+}
+body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] #sg-create-video-settings {
+  background: var(--s-surface);
+  border-radius: var(--r-xl);
+  padding-inline: 8px;
+}
+body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-create-duration-row {
+  border-bottom-color: var(--s-line);
+}
+body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-create-video-fields .sg-create-model-line:not([hidden]) {
+  border-bottom: 0;
+}
+body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-create-video-quick-actions {
+  background: var(--s-surface);
+  border-radius: var(--r-xl);
+}
+body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-create-video-quick-actions .sg-create-sheet-trigger {
+  border-radius: var(--r-md);
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-video-sheet {
+  background: var(--s-surface);
+  border-radius: var(--r-xl) var(--r-xl) 0 0;
+}
+@media(max-width:380px) {
+  body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] #sg-create-video-settings {padding-inline: 4px}
+}
+
+/* One 14px rounded chevron for all reviewed disclosure controls. The glyph
+ * has a 1.5px stroke, not a font-dependent triangle; its slot stays centred.
+ * Native selects retain their real browser picker and keyboard semantics. */
+body[data-growth-design="v4"] :is(.route-content,.sg-create-screen,.dp-home) select:not([multiple]):not([size]) {
+  appearance: none;
+  background-image: var(--sg-chevron-image)!important;
+  background-repeat: no-repeat!important;
+  background-size: var(--sg-chevron-size) var(--sg-chevron-size)!important;
+  background-position: right 8px center!important;
+  padding-inline-end: 30px!important;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-model-line #sg-create-video-image {
+  background-position: right 5px center!important;
+  padding-inline-end: 24px!important;
+}
+body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details)>summary,
+body[data-growth-design="v4"] :is(.sg-resource-trigger,.sg-calendar-sdk-trigger,.dp-ui-sdk-trigger>button,.dp-post-review-section ui-collapsible-trigger>button) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  list-style: none;
+  text-align: start;
+}
+body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details)>summary::marker {content: ""}
+body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details)>summary::-webkit-details-marker {display: none}
+body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details)>summary::after,
+body[data-growth-design="v4"] :is(.sg-resource-trigger,.sg-calendar-sdk-trigger,.dp-ui-sdk-trigger>button,.dp-post-review-section ui-collapsible-trigger>button)::after {
+  content: "";
+  display: block;
+  float: none;
+  flex: 0 0 var(--sg-chevron-size);
+  width: var(--sg-chevron-size);
+  height: var(--sg-chevron-size);
+  margin: 0 0 0 auto;
+  border: 0;
+  align-self: center;
+  color: var(--sg-chevron-ink);
+  background: currentColor;
+  opacity: var(--sg-chevron-opacity);
+  -webkit-mask: var(--sg-chevron-mask) center / contain no-repeat;
+  mask: var(--sg-chevron-mask) center / contain no-repeat;
+  transform: rotate(0deg);
+  transition: transform 200ms ease;
+}
+body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details)[open]>summary::after,
+body[data-growth-design="v4"] :is(.sg-resource-sdk,.sg-calendar-sdk-move,.dp-ui-sdk-collapsible,.dp-post-review-section)[data-open] :is(.sg-resource-trigger,.sg-calendar-sdk-trigger,.dp-ui-sdk-trigger>button,.dp-post-review-section ui-collapsible-trigger>button)::after {
+  content: "";
+  transform: rotate(180deg);
+}
+body[data-growth-design="v4"] .route-content :is(.seo-process-overview,.seo-search,.seo-saved)>summary span {
+  margin-inline-start: auto;
+  text-align: end;
+}
+body[data-growth-design="v4"] .route-content :is(.seo-process-overview,.seo-search,.seo-saved)>summary::after {
+  margin-inline-start: 0;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-all-formats:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-all-formats .sg-create-all-formats-label {
+  transform: none;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-all-formats>svg,
+body[data-growth-design="v4"] .topbar .top-actions .biz-switch>svg {
+  width: var(--sg-chevron-size);
+  height: var(--sg-chevron-size);
+  flex: none;
+  align-self: center;
+  margin: 0;
+  color: var(--sg-chevron-ink);
+  opacity: var(--sg-chevron-opacity);
+  transition: transform 200ms ease;
+}
+body[data-growth-design="v4"] .topbar .top-actions .biz-switch>svg {
+  stroke-width: 2.57;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-all-formats[aria-expanded="true"]>svg,
+body[data-growth-design="v4"] .topbar .top-actions .biz-switch[aria-expanded="true"]>svg {
+  transform: rotate(180deg);
+}
+@media (forced-colors:active) {
+  body[data-growth-design="v4"] :is(.route-content,.sg-create-screen,.dp-home) select:not([multiple]):not([size]) {
+    appearance: auto;
+    background-image: none!important;
+  }
+  body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details)>summary::after,
+  body[data-growth-design="v4"] :is(.sg-resource-trigger,.sg-calendar-sdk-trigger,.dp-ui-sdk-trigger>button,.dp-post-review-section ui-collapsible-trigger>button)::after {
+    forced-color-adjust: none;
+    background: CanvasText;
+    opacity: 1;
+  }
+  body[data-growth-design="v4"] .sg-create-screen .sg-create-all-formats>svg,
+  body[data-growth-design="v4"] .topbar .top-actions .biz-switch>svg {opacity:1;color:CanvasText}
+}
