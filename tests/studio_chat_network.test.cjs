@@ -374,6 +374,7 @@ test('paid confirmation recovery reads only and distinguishes saved decision fro
   let receipt={confirmation_id:'card-1',conversation_id:'A',decision:'confirmed',
     result_saved:false,messages:[{id:'card'}]};
   const h={URLSearchParams,api:'/studio/products/p/dispatch',state:{conversation_id:'A'},
+    feed:{querySelectorAll:()=>[]},
     read:async path=>{calls.push(path);return receipt;},
     applyResult:data=>applied.push(data),notify:s=>notices.push(s)};
   vm.createContext(h);
@@ -426,6 +427,6 @@ test('confirmation recovery displays only a verified linked video task',async()=
   assert.equal(appended.length,1,'repeated checks replace rather than duplicate the card');
   receipt.task_receipt.href='/studio/products/other/whiteboard/'+id;
   await h.recoverConfirmation({confirmation_id:'card-1'},'A');
-  assert.equal(appended.length,1);
+  assert.equal(appended.length,0);
   assert.match(notices.at(-1),/результат пока не сохранён/);
 });
