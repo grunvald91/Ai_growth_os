@@ -53,6 +53,31 @@ class NicheLandingsRenderTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('1 490', html)
             self.assertIn('2\u00a0990', html)
 
+    async def test_voice_booking_promo_scope_and_playback(self):
+        async with TestClient(TestServer(create_webapp())) as client:
+            for path in ['/'] + [f'/{s}' for s in list_niches()]:
+                res = await client.get(path)
+                self.assertEqual(res.status, 200, path)
+                html = await res.text()
+                enabled = path in ('/', '/beauty')
+                self.assertEqual('/static/promo/voice-booking.mp4' in html, enabled, path)
+                self.assertEqual('/static/css/voice-booking-promo.css' in html, enabled, path)
+                if enabled:
+                    self.assertIn('controls playsinline preload="none"', html)
+                    self.assertIn('poster="/static/promo/voice-booking.webp"', html)
+                    self.assertEqual(html.count('/static/promo/voice-booking.mp4'), 1)
+
+    async def test_voice_booking_media_is_available(self):
+        async with TestClient(TestServer(create_webapp())) as client:
+            for path, mime in [
+                ('/static/promo/voice-booking.mp4', 'video/mp4'),
+                ('/static/promo/voice-booking.webp', 'image/webp'),
+            ]:
+                res = await client.get(path)
+                self.assertEqual(res.status, 200, path)
+                self.assertEqual(res.content_type, mime, path)
+                self.assertGreater(len(await res.read()), 0, path)
+
     async def test_roadmap_page_renders_with_counts(self):
         async with TestClient(TestServer(create_webapp())) as client:
             res = await client.get('/roadmap')
