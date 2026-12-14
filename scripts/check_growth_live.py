@@ -901,6 +901,13 @@ def main():
                     }""")
                     assert soft['arrowWidth']==14 and soft['arrowHeight']==14 and soft['opacity']=='0.65' and soft['x']<=1 and soft['y']<=1, (width,soft)
                     assert soft['selectAppearance']=='none' and soft['selectImage']!='none' and soft['groupRadius']=='18px', soft
+                    for theme in ('light', 'dark'):
+                        page.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)',theme)
+                        picker_style = page.locator('#sg-create-video-image').evaluate("""e=>{
+                          const s=getComputedStyle(e);
+                          return {image:s.backgroundImage,size:s.backgroundSize,repeat:s.backgroundRepeat};
+                        }""")
+                        assert picker_style['image']!='none' and picker_style['size']=='14px 14px' and picker_style['repeat']=='no-repeat', (width,theme,picker_style)
                     assert page.evaluate("""() => {
                       const picks=document.querySelector('#sg-create-format-picks').getBoundingClientRect();
                       const more=document.querySelector('#sg-create-all-formats').getBoundingClientRect();
@@ -929,6 +936,9 @@ def main():
                     }""")
                     page.screenshot(path=f'/tmp/v4-video-polish-{width}.png')
                     assert geometry['top'] >= geometry['viewportTop']-1 and geometry['bottom'] <= geometry['viewportBottom']+1 and geometry['viewportBottom']-geometry['bottom'] <= 32, (width,height,geometry)
+                    page.locator('#sg-create-video-image').focus()
+                    assert page.locator('#sg-create-video-image').evaluate("e=>getComputedStyle(e).backgroundImage")!='none'
+                    page.locator('#sg-create-video-image').blur()
                     page.locator('#dp-input').focus()
                     expect(page.locator('#dp-input')).to_have_attribute('placeholder','О чём будет видео?')
                     page.locator('#dp-input').blur()
