@@ -87,6 +87,52 @@ def check_studio_polling_keeps_mobile_menus(browser, origin, db, root):
         phone.close()
 
 
+def check_create_permission_hint(browser, base):
+    # Real dispatcher, deferred mock permission; no recording or paid calls.
+    phone = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    phone.clock.install()
+    phone.add_init_script("""() => {
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        configurable: true, value: () => new Promise((resolve, reject) => {
+          window.__permit = () => resolve({getTracks: () => [{stop: () => {}}]});
+          window.__deny = () => reject(new DOMException('Denied', 'NotAllowedError'));
+        })
+      });
+    }""")
+    try:
+        phone.goto(base + "/create?design=v4")
+        phone.locator('[data-sg-format="whiteboard"]').click()
+        note = phone.locator('#dp-voice-note')
+        hitbox = phone.locator('#dp-voice-hitbox')
+
+        def release_pending_permission(pointer_id):
+            hitbox.dispatch_event('pointerdown', {
+                'bubbles': True, 'cancelable': True, 'pointerType': 'touch',
+                'pointerId': pointer_id, 'button': 0, 'clientX': 100, 'clientY': 220})
+            phone.clock.run_for(150)
+            phone.wait_for_function("() => typeof window.__permit === 'function'")
+            phone.evaluate("""id => document.dispatchEvent(new PointerEvent('pointerup', {
+                bubbles: true, pointerType: 'touch', pointerId: id, button: 0
+            }))""", pointer_id)
+            expect(note).to_contain_text('После разрешения микрофона')
+
+        release_pending_permission(91)
+        phone.evaluate("window.__permit()")
+        phone.clock.run_for(4000)
+        expect(note).to_be_visible()
+        phone.clock.run_for(1200)
+        expect(note).to_be_hidden()
+        phone.evaluate("window.__permit = null")
+        release_pending_permission(92)
+        phone.evaluate("window.__deny()")
+        expect(note).to_contain_text('Нет доступа к микрофону')
+        phone.clock.run_for(6000)
+        expect(note).to_be_visible()
+        expect(note).to_contain_text('Нет доступа к микрофону')
+    finally:
+        phone.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--browser')
@@ -1150,6 +1196,7 @@ def main():
                     assert page.locator('#dp-feed').evaluate('e=>e.scrollTop')==0
                     expect(page.locator('#dp-input')).to_have_value('Черновик сохраняется при изменении окна')
                 assert not errors, errors
+                check_create_permission_hint(browser, base)
                 check_studio_polling_keeps_mobile_menus(browser, origin, db, Path(database_dir.name))
                 browser.close()
                 print('PASS: 32 live page layouts + 3 global pages, queue creation, real dispatcher, theme persistence, legacy entry and new UI without migration/search controls, 30-message history at 5 viewport sizes; no JS errors')
