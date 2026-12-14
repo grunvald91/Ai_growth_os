@@ -22,6 +22,8 @@ class Context:
     admin_schedule: dict | None = None
     # Verified by the private schedule entrypoint, never a model/UI parameter.
     admin_business_id: int | None = None
+    # Only the local content confirmation transaction owns this switch.
+    defer_content_queue_commit: bool = False
 
 
 @dataclass
