@@ -197,21 +197,30 @@ async def test_read_failure_yields_only_partial_conclusion(db, product):
 async def test_recovery_cannot_extend_original_deadline(db, product, monkeypatch):
     ctx = Context(db=db, product=product, settings=Settings(_env_file=None), account="owner")
     calls = []
+    budgets = []
+    # Control only the service's clock and wait_for, not the event loop or
+    # SQLite performance. The first attempt consumes 80% of the turn budget.
+    clock = [100.0]
 
     async def initial(*args, recovery=False):
         calls.append(recovery)
         if recovery:
-            await asyncio.sleep(2)
-            raise AssertionError("Recovery must be cancelled")
+            raise asyncio.TimeoutError
+        clock[0] += 8
         return None, None
 
+    async def bounded(awaitable, timeout):
+        budgets.append(timeout)
+        return await awaitable
+
+    monkeypatch.setattr(service, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(service, "asyncio", SimpleNamespace(wait_for=bounded, TimeoutError=asyncio.TimeoutError))
     monkeypatch.setattr(service, "ask_model", initial)
-    monkeypatch.setattr(service, "DECISION_TIMEOUT_SECONDS", 0.1)
-    start = time.monotonic()
+    monkeypatch.setattr(service, "DECISION_TIMEOUT_SECONDS", 10)
     result = await service.handle_message(db, ctx, object(), text="Как лучше начать?",
                                           client_key="deadline-recovery")
     assert calls == [False, True]
-    assert time.monotonic() - start < 0.5
+    assert budgets == [10, 2]
     assert result["messages"][-1]["intent"] == "failed"
 
 
