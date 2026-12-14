@@ -62,34 +62,13 @@
     if (updatesBlocked && path !== '/new') {
       return Promise.reject(new Error('Разговор изменился в другой вкладке. Обновите страницу или начните новую тему.'));
     }
-    var controller = timeoutMs && window.AbortController ? new AbortController() : null;
-    var timer = controller ? setTimeout(function () { controller.abort(); }, timeoutMs) : null;
-    var request = fetch(api + path, {
-      method: 'POST', credentials: 'same-origin',
+    // Never automatically replay writes. The caller retains the key/receipt
+    // and decides whether a retry is safe for its operation.
+    return window.ServGoNetwork.writeJson(api + path, {
+      method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
       body: JSON.stringify(body || {}),
-      signal: controller ? controller.signal : undefined
-    }).then(function (response) {
-      return response.json().catch(function () { return {}; }).then(function (data) {
-        if (!response.ok) {
-          var error = new Error((data && data.detail) || 'Не получилось. Попробуйте ещё раз.');
-          error.httpStatus = response.status;
-          throw error;
-        }
-        return data;
-      });
-    }).catch(function (error) {
-      if (error && error.name === 'AbortError') {
-        throw new Error('Диспетчер отвечает слишком долго. Попробуйте ещё раз — команда не будет выполнена повторно.');
-      }
-      throw error;
-    });
-    return request.then(function (value) {
-      if (timer) clearTimeout(timer);
-      return value;
-    }, function (error) {
-      if (timer) clearTimeout(timer);
-      throw error;
+      timeoutMs: timeoutMs || 120000
     });
   }
 
@@ -2272,17 +2251,13 @@
     if (voiceProject) form.append('project', voiceProject);
     var controller = new AbortController();
     previewAbort = controller;
-    fetch(previewUrl, { method: 'POST', credentials: 'same-origin', headers: { 'Accept': 'application/json' },
-                        body: form, signal: controller.signal })
-      .then(function (response) {
-        if (response.status === 503) previewOff = true;
-        return response.ok ? response.json() : null;
-      })
+    window.ServGoNetwork.writeJson(previewUrl, { method: 'POST', headers: { 'Accept': 'application/json' },
+                        body: form, signal: controller.signal, timeoutMs: 15000 })
       .then(function (data) {
         if (id !== recordingId || !recorder) return;
         if (data && data.text) { lastLive = data.text; showLive('Слушаю…', data.text, false); }
       })
-      .catch(function () {})
+      .catch(function (error) { if (error.status === 503) previewOff = true; })
       .then(function () {
         if (previewAbort === controller) previewAbort = null;
         if (id === recordingId && recorder && recorder.state !== 'inactive') schedulePreview(1500, id);
@@ -2392,13 +2367,8 @@
     form.append('duration_ms', String(millis));
     form.append('context', JSON.stringify(recentLines()));
     if (voiceProject) form.append('project', voiceProject);
-    fetch(voiceUrl, { method: 'POST', credentials: 'same-origin', headers: { 'Accept': 'application/json' }, body: form })
-      .then(function (response) {
-        return response.json().catch(function () { return {}; }).then(function (data) {
-          if (!response.ok) throw new Error((data && data.detail) || 'Не получилось распознать. Попробуйте ещё раз.');
-          return data;
-        });
-      })
+    window.ServGoNetwork.writeJson(voiceUrl, { method: 'POST', headers: { 'Accept': 'application/json' },
+      body: form, timeoutMs: 120000 })
       .then(function (data) {
         hideLive();
         if (voiceHoldEnabled) {
