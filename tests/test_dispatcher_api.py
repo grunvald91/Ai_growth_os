@@ -220,6 +220,178 @@ def test_operation_receipt_and_topic_binding(env):
     assert db.scalar(select(Task).where(Task.assigned_agent == "content_factory")) is None
 
 
+def test_release_missing_operation_fences_delayed_post_and_is_repeatable(env):
+    db, _, servgo, other, _ = env
+    client = TestClient(app)
+    base = f"/studio/products/{servgo.id}/dispatch"
+    old = client.get(base + "/operation-scope").json()["conversation_id"]
+    params = {"conversation_id": old, "client_key": "missing-key"}
+    assert client.post(f"/studio/products/{other.id}/dispatch/operation-release",
+                       params=params).status_code == 409
+    released = client.post(base + "/operation-release", params=params)
+    assert released.status_code == 200
+    assert released.headers["cache-control"] == "private, no-store"
+    assert released.json() == {"released": True, "conversation_id": old}
+    late = client.post(base + "/messages", json={**chip_body("missing-key"), "conversation_id": old})
+    assert late.status_code == 409 and late.json()["code"] == "conversation_changed"
+    new = client.get(base + "/operation-scope").json()["conversation_id"]
+    assert new != old
+    # A lost release acknowledgement can be checked again without closing the new topic.
+    assert client.post(base + "/operation-release", params=params).json() == released.json()
+    assert client.get(base + "/operation-scope").json()["conversation_id"] == new
+    assert db.scalar(select(DispatcherMessage)) is None
+    assert db.scalar(select(Task)) is None
+
+
+def test_release_refuses_accepted_command_without_linked_reply(env):
+    from uuid import UUID
+    db, _, servgo, _, _ = env
+    client = TestClient(app)
+    base = f"/studio/products/{servgo.id}/dispatch"
+    conversation = client.get(base + "/operation-scope").json()["conversation_id"]
+    db.add(DispatcherMessage(conversation_id=UUID(conversation), product_id=servgo.id,
+                             seq=1, role="user", text="Команда", client_key="in-flight",
+                             params={"_linked_reply": True}))
+    db.commit()
+    params = {"conversation_id": conversation, "client_key": "in-flight"}
+    receipt = client.get(base + "/operation-receipt", params=params).json()
+    assert receipt["accepted"] is True
+    assert [message["role"] for message in receipt["messages"]] == ["user"]
+    released = client.post(base + "/operation-release", params=params)
+    assert released.json() == {"released": False, "reason": "accepted"}
+    assert client.get(base + "/operation-scope").json()["conversation_id"] == conversation
+    assert client.get(base + "/operation-receipt", params=params).json() == receipt
+    assert db.scalar(select(Task)) is None
+
+
+
+def test_confirmation_receipt_is_scoped_and_links_exact_saved_result(env):
+    db, _, servgo, other, _ = env
+    client = TestClient(app)
+    base = f"/studio/products/{servgo.id}/dispatch"
+    first = client.post(base + "/messages", json={
+        "mode": "text", "text": "напиши пост про неявки", "client_key": "receipt-confirm"
+    }).json()
+    card = next(b for b in first["messages"][-1]["blocks"] if b["type"] == "confirm")
+    params = {"confirmation_id": card["confirmation_id"]}
+    pending = client.get(base + "/confirmation-receipt", params=params)
+    assert pending.status_code == 200
+    assert pending.headers["cache-control"] == "private, no-store"
+    assert pending.json()["decision"] == "pending"
+    assert not pending.json()["result_saved"]
+    assert client.get(f"/studio/products/{other.id}/dispatch/confirmation-receipt",
+                      params=params).status_code == 404
+    assert db.scalar(select(Task)) is None
+    confirmed = client.post(base + "/confirm", json={**params, "accept": True}).json()
+    receipt = client.get(base + "/confirmation-receipt", params=params).json()
+    assert receipt["decision"] == "confirmed"
+    assert receipt["result_saved"] is True
+    assert receipt["messages"] == confirmed["messages"]
+    assert client.get(base + "/confirmation-receipt", params=params).json() == receipt
+    assert len(list(db.scalars(select(Task)))) == 1
+    assert client.post(base + "/new").status_code == 200
+    assert client.get(base + "/confirmation-receipt", params=params).json() == receipt
+    assert len(list(db.scalars(select(Task)))) == 1
+
+
+def test_confirmation_receipt_distinguishes_decision_from_missing_result(env):
+    db, _, servgo, _, _ = env
+    client = TestClient(app)
+    base = f"/studio/products/{servgo.id}/dispatch"
+    first = client.post(base + "/messages", json={
+        "mode": "text", "text": "напиши пост про неявки", "client_key": "missing-reply"
+    }).json()
+    card = next(b for b in first["messages"][-1]["blocks"] if b["type"] == "confirm")
+    row = db.scalar(select(DispatcherMessage).where(
+        DispatcherMessage.confirmation_id == card["confirmation_id"]))
+    row.confirmation_state = "confirmed"
+    db.commit()
+    receipt = client.get(base + "/confirmation-receipt",
+                         params={"confirmation_id": card["confirmation_id"]}).json()
+    assert receipt["decision"] == "confirmed"
+    assert receipt["result_saved"] is False
+    assert len(receipt["messages"]) == 1
+    assert db.scalar(select(Task)) is None
+
+
+
+@pytest.mark.parametrize("capability, params, agent", [
+    ("create_post", {"topic": "Как уменьшить неявки", "channel": "telegram"}, "content_factory"),
+    ("create_package", {"topic": "План продвижения"}, "content_factory"),
+    ("create_creative", {"topic": "Советы по уходу", "format": "story", "frame_count": "4"}, "content_creative"),
+    ("create_creative", {"topic": "Советы по уходу", "format": "static_image"}, "content_creative"),
+    ("create_creative", {"topic": "Советы по уходу", "format": "short_video"}, "content_creative"),
+])
+def test_content_confirmation_recovers_exact_task_without_saved_reply(env, capability, params, agent):
+    from app.dispatcher import service
+    db, _, servgo, _, _ = env
+    client = TestClient(app)
+    base = f"/studio/products/{servgo.id}/dispatch"
+    created = client.post(base + "/messages", json={
+        "mode": "chip", "client_key": "content-task-receipt",
+        "chip": {"label": "Создать материал", "capability": capability, "params": params}
+    })
+    assert created.status_code == 200
+    card = next(b for b in created.json()["messages"][-1]["blocks"] if b["type"] == "confirm")
+    key = {"confirmation_id": card["confirmation_id"]}
+    assert client.post(base + "/confirm", json={**key, "accept": True}).status_code == 200
+    task = db.scalar(select(Task).where(Task.assigned_agent == agent))
+    assert task is not None
+    row = db.scalar(select(DispatcherMessage).where(
+        DispatcherMessage.confirmation_id == key["confirmation_id"]))
+    assert row.params["_confirmation_task_id"] == str(task.id)
+    # Model the process stopping after the queue transaction, before the
+    # confirmation reply is saved. The exact association must survive.
+    reply = db.scalar(select(DispatcherMessage).where(
+        DispatcherMessage.params["_confirmation_reply_to"].as_string() == str(row.id)))
+    assert reply is not None
+    db.delete(reply)
+    db.commit()
+    receipt = client.get(base + "/confirmation-receipt", params=key).json()
+    assert receipt["result_saved"] is False
+    assert receipt["task_receipt"] == {"task_id": str(task.id), "status": "queued",
+        "href": f"/studio/products/{servgo.id}/tasks/{task.id}"}
+    assert client.get(base + "/confirmation-receipt", params=key).json() == receipt
+    assert client.post(base + "/confirm", json={**key, "accept": True}).json()["replayed"]
+    assert len(list(db.scalars(select(Task)))) == 1
+
+
+def test_content_queue_and_exact_receipt_roll_back_together_on_precommit_failure(env, monkeypatch):
+    from app.dispatcher import service
+    db, _, servgo, _, _ = env
+    client = TestClient(app, raise_server_exceptions=False)
+    base = f"/studio/products/{servgo.id}/dispatch"
+    created = client.post(base + "/messages", json={
+        "mode": "chip", "client_key": "queue-transaction-failure",
+        "chip": {"label": "Пост", "capability": "create_post",
+                 "params": {"topic": "Проверка очереди", "channel": "telegram"}}
+    })
+    card = next(b for b in created.json()["messages"][-1]["blocks"] if b["type"] == "confirm")
+    key = {"confirmation_id": card["confirmation_id"]}
+
+    def fail_before_commit(*args, **kwargs):
+        raise RuntimeError("Injected failure after local enqueue")
+
+    with monkeypatch.context() as failure:
+        failure.setattr(service, "_record_tool_call", fail_before_commit)
+        assert client.post(base + "/confirm", json={**key, "accept": True}).status_code == 500
+    assert db.scalar(select(Task)) is None
+    assert db.scalar(select(Artifact).where(Artifact.kind == "content_request")) is None
+    receipt = client.get(base + "/confirmation-receipt", params=key).json()
+    assert receipt["decision"] == "pending"
+    assert "task_receipt" not in receipt
+    assert receipt["result_saved"] is False
+    # A user can now deliberately confirm the same card after recovery.
+    retry = client.post(base + "/confirm", json={**key, "accept": True})
+    assert retry.status_code == 200 and not retry.json()["replayed"]
+    receipt = client.get(base + "/confirmation-receipt", params=key).json()
+    assert receipt["decision"] == "confirmed" and receipt["result_saved"]
+    assert client.post(base + "/confirm", json={**key, "accept": True}).json()["replayed"]
+    assert len(list(db.scalars(select(Task)))) == 1
+    assert len(list(db.scalars(select(Artifact).where(Artifact.kind == "content_request")))) == 1
+
+
+
 def test_inline_edit_endpoint_changes_same_card_without_starting_work(env):
     db, settings, servgo, other, _ = env
     client = TestClient(app)
