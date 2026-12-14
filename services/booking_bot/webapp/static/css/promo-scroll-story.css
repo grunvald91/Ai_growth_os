@@ -326,3 +326,14 @@ html.sc-ready .story-voice-act[data-story-phase="book"] .story-book {
     .growth-team-flow li > div { padding:10px; }
     .growth-team-board .story-studio-output svg { max-width:160px; }
 }
+
+/* Put the concrete AI-team example immediately after the short introduction. */
+.story-studio-layout { align-items:start; row-gap:18px; }
+.growth-team-channels { grid-column:1/-1; border-top:1px solid var(--line); padding-top:14px; }
+.growth-team-channels p { color:var(--text-2); font-size:14px; line-height:1.55; max-width:860px; }
+.growth-team-channels strong { color:var(--ink); font-weight:600; }
+@media (max-width:900px) {
+    .story-studio-layout { row-gap:14px; }
+    .story-studio-layout .section-head h2 { margin-bottom:8px; }
+    .story-studio-layout .section-head > p:last-child { margin-bottom:0; }
+}
