@@ -430,3 +430,34 @@ test('confirmation recovery displays only a verified linked video task',async()=
   assert.equal(appended.length,0);
   assert.match(notices.at(-1),/результат пока не сохранён/);
 });
+
+
+test('content cards use receipt recovery even when not labelled paid',()=>{
+  const h={};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'recoverableConfirmation'),h);
+  for(const format of ['post','package','story','static_image','short_video']){
+    assert.equal(h.recoverableConfirmation({paid:false,editable:{format}}),true);
+  }
+  assert.equal(h.recoverableConfirmation({paid:true}),true);
+  assert.equal(h.recoverableConfirmation({paid:false}),false);
+});
+
+test('confirmation recovery links the exact content task without another write',async()=>{
+  const base='/studio/products/p', id='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const rendered=[],appended=[];
+  const h={URLSearchParams,api:base+'/dispatch',state:{conversation_id:'A'},
+    read:async()=>({confirmation_id:'card-1',conversation_id:'A',decision:'confirmed',
+      result_saved:false,messages:[{id:'card'}],
+      task_receipt:{task_id:id,status:'completed',href:base+'/tasks/'+id}}),
+    post(){throw Error('unexpected write');},applyResult(){},notify(){},
+    renderTask:task=>{rendered.push(task);return {dataset:{}};},
+    feed:{appendChild:node=>appended.push(node),querySelectorAll:()=>[]},
+    syncConversationLayout(){},toBottom(){}};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'recoverConfirmation',true),h);
+  assert.equal(await h.recoverConfirmation({confirmation_id:'card-1'},'A'),'confirmed');
+  assert.equal(rendered[0].href,base+'/tasks/'+id);
+  assert.equal(rendered[0].status,'completed');
+  assert.equal(appended.length,1);
+});
