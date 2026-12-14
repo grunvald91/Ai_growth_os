@@ -60,7 +60,10 @@ class NicheLandingsRenderTest(unittest.IsolatedAsyncioTestCase):
             html = await response.text()
             for marker in (
                 'class="promo-premium"', 'class="premium-hero"',
-                'class="premium-bento"', 'Иллюстрация интерфейса',
+                'data-story-voice-act', 'class="story-voice-board"',
+                'id="studio"', 'id="management"', 'Иллюстрация интерфейса',
+                '/static/vendor/scrollcraft/scrollcraft.js',
+                '/static/js/promo-scroll-story.js',
                 'data-open-connect-form', 'data-connect-intent="free_seat"',
                 'data-connect-form', 'data-base-calc-total',
                 'data-base-calc-formula', 'id="segments"', 'id="offer"',
