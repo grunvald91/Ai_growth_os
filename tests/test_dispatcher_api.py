@@ -315,6 +315,76 @@ def test_confirmation_receipt_distinguishes_decision_from_missing_result(env):
 
 
 
+@pytest.mark.parametrize("capability, params, agent", [
+    ("create_post", {"topic": "Как уменьшить неявки", "channel": "telegram"}, "content_factory"),
+    ("create_package", {"topic": "План продвижения"}, "content_factory"),
+    ("create_creative", {"topic": "Советы по уходу", "format": "story", "frame_count": "4"}, "content_creative"),
+    ("create_creative", {"topic": "Советы по уходу", "format": "static_image"}, "content_creative"),
+    ("create_creative", {"topic": "Советы по уходу", "format": "short_video"}, "content_creative"),
+])
+def test_content_confirmation_recovers_exact_task_without_saved_reply(env, capability, params, agent):
+    from app.dispatcher import service
+    db, _, servgo, _, _ = env
+    client = TestClient(app)
+    base = f"/studio/products/{servgo.id}/dispatch"
+    created = client.post(base + "/messages", json={
+        "mode": "chip", "client_key": "content-task-receipt",
+        "chip": {"label": "Создать материал", "capability": capability, "params": params}
+    })
+    assert created.status_code == 200
+    card = next(b for b in created.json()["messages"][-1]["blocks"] if b["type"] == "confirm")
+    key = {"confirmation_id": card["confirmation_id"]}
+    assert client.post(base + "/confirm", json={**key, "accept": True}).status_code == 200
+    task = db.scalar(select(Task).where(Task.assigned_agent == agent))
+    assert task is not None
+    row = db.scalar(select(DispatcherMessage).where(
+        DispatcherMessage.confirmation_id == key["confirmation_id"]))
+    assert row.params["_confirmation_task_id"] == str(task.id)
+    # Model the process stopping after the queue transaction, before the
+    # confirmation reply is saved. The exact association must survive.
+    reply = db.scalar(select(DispatcherMessage).where(
+        DispatcherMessage.params["_confirmation_reply_to"].as_string() == str(row.id)))
+    assert reply is not None
+    db.delete(reply)
+    db.commit()
+    receipt = client.get(base + "/confirmation-receipt", params=key).json()
+    assert receipt["result_saved"] is False
+    assert receipt["task_receipt"] == {"task_id": str(task.id), "status": "queued",
+        "href": f"/studio/products/{servgo.id}/tasks/{task.id}"}
+    assert client.get(base + "/confirmation-receipt", params=key).json() == receipt
+    assert client.post(base + "/confirm", json={**key, "accept": True}).json()["replayed"]
+    assert len(list(db.scalars(select(Task)))) == 1
+
+
+def test_content_queue_and_exact_receipt_roll_back_together_on_precommit_failure(env, monkeypatch):
+    from app.dispatcher import service
+    db, _, servgo, _, _ = env
+    client = TestClient(app, raise_server_exceptions=False)
+    base = f"/studio/products/{servgo.id}/dispatch"
+    created = client.post(base + "/messages", json={
+        "mode": "chip", "client_key": "queue-transaction-failure",
+        "chip": {"label": "Пост", "capability": "create_post",
+                 "params": {"topic": "Проверка очереди", "channel": "telegram"}}
+    })
+    card = next(b for b in created.json()["messages"][-1]["blocks"] if b["type"] == "confirm")
+    key = {"confirmation_id": card["confirmation_id"]}
+
+    def fail_before_commit(*args, **kwargs):
+        raise RuntimeError("Injected failure after local enqueue")
+
+    monkeypatch.setattr(service, "_record_tool_call", fail_before_commit)
+    assert client.post(base + "/confirm", json={**key, "accept": True}).status_code == 500
+    # The fixture shares one session rather than the production request scope.
+    db.rollback()
+    assert db.scalar(select(Task)) is None
+    assert db.scalar(select(Artifact).where(Artifact.kind == "content_request")) is None
+    receipt = client.get(base + "/confirmation-receipt", params=key).json()
+    assert receipt["decision"] == "confirmed"
+    assert "task_receipt" not in receipt
+    assert receipt["result_saved"] is False
+
+
+
 def test_inline_edit_endpoint_changes_same_card_without_starting_work(env):
     db, settings, servgo, other, _ = env
     client = TestClient(app)
