@@ -91,3 +91,7 @@ html.sc-ready .story-voice-act[data-story-animated] .story-book { border-color:c
     .story-voice-track span { transform:none; }
     .story-hero-plane,.story-hero .premium-app,.story-hero .premium-voice-preview { transform:none!important; }
 }
+
+/* Browser-level accents follow ServGo rather than the vendor defaults. */
+html.promo-scroll-root { --sc-accent:#2a66be; --sc-accent-ink:#fff; --sc-canvas:#f6f9fd; --sc-ink:#101e32; }
+@media (prefers-color-scheme:dark) { html.promo-scroll-root:not([data-theme="light"]) { --sc-accent:#9ac1ff; --sc-accent-ink:#111a29; --sc-canvas:#111a29; --sc-ink:#f0f5fc; } }
