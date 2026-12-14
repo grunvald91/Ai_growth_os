@@ -4,6 +4,9 @@ on:
     paths:
       - 'docs/brand-site/**'
       - 'docs/servgo-brandbook.md'
+      - 'app/api/assets/growth-servgo-air.css'
+      - 'services/booking_bot/web/frontend/src/styles/design-system.css'
+      - 'services/booking_bot/docs/brand/logos/**'
       - 'scripts/check_servgo_brandbook.py'
       - '.github/workflows/brandbook-smoke.yml'
   workflow_dispatch:
