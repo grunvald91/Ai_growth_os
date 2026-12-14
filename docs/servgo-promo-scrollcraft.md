@@ -15,7 +15,7 @@ The user approved using Scroll Craft for a premium ServGo promo presentation, wi
 
 ## Page grammar
 
-Guided product demonstration: a normal navigable marketing page with separately composed scenes. The product is explained through semantic HTML, a genuine video and a working calculator, not a fabricated live product. Unlike the upstream live-surface grammar, marketing navigation and a real connection form stay. No forced scroll hijacking, full-page video scrubbing, or hidden actionable content. The only pin is a short, noninteractive voice scene on roomy desktop viewports.
+Guided product demonstration: a normal navigable marketing page with separately composed scenes. The product is explained through semantic HTML, a genuine video and a working calculator, not a fabricated live product. Unlike the upstream live-surface grammar, marketing navigation and a real connection form stay. No forced scroll hijacking, full-page video scrubbing, or hidden actionable content. The only pin is the noninteractive voice scene, art-directed for mobile first and also adapted for desktop. A measured fit check accounts for the real fixed bottom dock. If the scene cannot fit a short or zoomed viewport, preserve scroll-driven progression in normal flow.
 
 | Beat | Intended feeling | Device |
 |---|---|---|
@@ -32,8 +32,12 @@ Fingerprint: guided product demonstration / existing anchor navigation / layered
 
 Vendored upstream JS and CSS unchanged from commit 75d81f74e83692add18cd7a8a8e078b8a887a579; MIT license alongside. Source: https://github.com/nateherkai/scroll-craft/tree/75d81f74e83692add18cd7a8a8e078b8a887a579/plugins/nateherk-design/skills/scroll-craft
 
-Brand CSS and lifecycle adapter are separate. Mount only for the main promo page and roomy, motion-enabled viewports. The native video is never a scrub clip; no muted autoplay. Use normal document flow for mobile, reduced motion and disabled JS. The source of prices, application form, calculator and attribution code remains unchanged.
+Brand CSS and lifecycle adapter are separate. Mount on the main promo page on mobile and desktop with motion enabled. Keep the engine unchanged; use a vertical rail and phase highlights on mobile, horizontal trace on desktop. The native video is never a scrub clip; no muted autoplay. Use normal document flow for reduced motion and disabled JS, and animated normal flow for a short viewport that cannot contain the board. The source of prices, application form, calculator and attribution code remains unchanged.
 
 ## Acceptance and limitations
 
-Run the existing PR checks and the dedicated promo browser workflow; use the uploaded scroll-frame screenshots for manual visual review. Test actual page markup from the isolated aiohttp server, Chrome, light/dark, 390/320 px, reduced motion, disabled JS, playback, calculator and form opening without submitting a lead. Browser checks block external network requests and thus use fallback fonts if Onest is not locally available. Confirm production fonts and video separately. The complete upstream doctor/shoot toolchain and upstream contrast/dead-scroll report have not been run; this project uses a dedicated regression harness, not a claim of full upstream certification. Do not merge before visual review and green CI.
+Run the existing PR checks and the dedicated promo browser workflow; use the uploaded scroll-frame screenshots for manual visual review. Test actual page markup from the isolated aiohttp server, Chrome, light/dark, touch emulation at 390/320 px, sticky state and phase changes at five scroll positions, bounds above the fixed dock, dynamic viewport resizing, short-screen fallback, reduced motion, disabled JS, playback, calculator and form opening without submitting a lead. Browser checks block external network requests and thus use fallback fonts if Onest is not locally available. Confirm production fonts and video separately. The complete upstream doctor/shoot toolchain and upstream contrast/dead-scroll report have not been run; this project uses a dedicated regression harness, not a claim of full upstream certification. Do not merge before visual review and green CI.
+
+## Mobile-first decision
+
+The owner explicitly prioritized smartphones as the primary content-consumption surface. Pinning is now expected at 390 × 844 and 320 × 720, with a vertical scene and a smaller independent hero motion composition. The browser test requires these modes; no claim of actual iOS/Android device verification until tested on hardware. The poster has an explicit image/webp FileResponse because the first real route regression exposed an incorrect MIME type on the CI runner.
