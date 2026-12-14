@@ -265,6 +265,56 @@ def test_release_refuses_accepted_command_without_linked_reply(env):
 
 
 
+def test_confirmation_receipt_is_scoped_and_links_exact_saved_result(env):
+    db, _, servgo, other, _ = env
+    client = TestClient(app)
+    base = f"/studio/products/{servgo.id}/dispatch"
+    first = client.post(base + "/messages", json={
+        "mode": "text", "text": "напиши пост про неявки", "client_key": "receipt-confirm"
+    }).json()
+    card = next(b for b in first["messages"][-1]["blocks"] if b["type"] == "confirm")
+    params = {"confirmation_id": card["confirmation_id"]}
+    pending = client.get(base + "/confirmation-receipt", params=params)
+    assert pending.status_code == 200
+    assert pending.headers["cache-control"] == "private, no-store"
+    assert pending.json()["decision"] == "pending"
+    assert not pending.json()["result_saved"]
+    assert client.get(f"/studio/products/{other.id}/dispatch/confirmation-receipt",
+                      params=params).status_code == 404
+    assert db.scalar(select(Task)) is None
+    confirmed = client.post(base + "/confirm", json={**params, "accept": True}).json()
+    receipt = client.get(base + "/confirmation-receipt", params=params).json()
+    assert receipt["decision"] == "confirmed"
+    assert receipt["result_saved"] is True
+    assert receipt["messages"] == confirmed["messages"]
+    assert client.get(base + "/confirmation-receipt", params=params).json() == receipt
+    assert len(list(db.scalars(select(Task)))) == 1
+    assert client.post(base + "/new").status_code == 200
+    assert client.get(base + "/confirmation-receipt", params=params).json() == receipt
+    assert len(list(db.scalars(select(Task)))) == 1
+
+
+def test_confirmation_receipt_distinguishes_decision_from_missing_result(env):
+    db, _, servgo, _, _ = env
+    client = TestClient(app)
+    base = f"/studio/products/{servgo.id}/dispatch"
+    first = client.post(base + "/messages", json={
+        "mode": "text", "text": "напиши пост про неявки", "client_key": "missing-reply"
+    }).json()
+    card = next(b for b in first["messages"][-1]["blocks"] if b["type"] == "confirm")
+    row = db.scalar(select(DispatcherMessage).where(
+        DispatcherMessage.confirmation_id == card["confirmation_id"]))
+    row.confirmation_state = "confirmed"
+    db.commit()
+    receipt = client.get(base + "/confirmation-receipt",
+                         params={"confirmation_id": card["confirmation_id"]}).json()
+    assert receipt["decision"] == "confirmed"
+    assert receipt["result_saved"] is False
+    assert len(receipt["messages"]) == 1
+    assert db.scalar(select(Task)) is None
+
+
+
 def test_inline_edit_endpoint_changes_same_card_without_starting_work(env):
     db, settings, servgo, other, _ = env
     client = TestClient(app)
