@@ -671,6 +671,37 @@ def create_message_turn(
     )
 
 
+def _retry_operation_key(message_id: UUID, client_key: str) -> str:
+    key = f"retry:{message_id}:{client_key}"
+    if len(key) > 120:
+        import hashlib
+        key = "retry:" + hashlib.sha256(key.encode()).hexdigest()
+    return key
+
+
+def operation_receipt(db: Session, principal: ChatPrincipal, conversation_id: UUID,
+                      client_key: str, message_id: UUID | None = None) -> dict:
+    """Read an existing operation only; absence is not proof of non-execution."""
+    conv = get_owned_conversation(db, principal, conversation_id)
+    key = _retry_operation_key(message_id, client_key) if message_id else client_key
+    query = select(AiChatRequest).where(
+        AiChatRequest.conversation_id == conv.id,
+        AiChatRequest.owner_account == principal.owner_account,
+        AiChatRequest.idempotency_key == key,
+    )
+    if message_id is None:
+        query = query.join(AiChatMessage, AiChatMessage.id == AiChatRequest.user_message_id).where(
+            AiChatMessage.client_key == client_key,
+            AiChatMessage.conversation_id == conv.id,
+        )
+    req = db.scalar(query)
+    if req is None:
+        return {"accepted": False}
+    return {"accepted": True, "request_id": str(req.id),
+            "assistant_message_id": str(req.assistant_message_id),
+            "status": req.status}
+
+
 def retry_assistant_turn(
     db: Session,
     settings: Settings,
@@ -689,10 +720,7 @@ def retry_assistant_turn(
 
     # Retry keys are scoped to this conversation and the exact source reply.
     # The existing unique request constraint prevents duplicate queued work.
-    retry_key = f"retry:{message_id}:{client_key}" if client_key else f"retry:{uuid4()}"
-    if len(retry_key) > 120:
-        import hashlib
-        retry_key = "retry:" + hashlib.sha256(retry_key.encode()).hexdigest()
+    retry_key = _retry_operation_key(message_id, client_key) if client_key else f"retry:{uuid4()}"
     if client_key:
         previous = db.scalar(select(AiChatRequest).where(
             AiChatRequest.conversation_id == conv.id,
