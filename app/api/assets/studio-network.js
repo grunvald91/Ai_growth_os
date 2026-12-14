@@ -44,7 +44,13 @@
       });
       signal.throwIfAborted();
       if (!response.ok) {
-        const data = await response.json().catch(() => null);
+        // Authorization failures must be reported immediately, without
+        // depending on a body that could be malformed or never arrive.
+        let data = null;
+        if (response.status === 409) {
+          try { data = await response.json(); } catch (_) { /* Preserve HTTP status. */ }
+          signal.throwIfAborted();
+        }
         const error = new Error(typeof data?.detail === 'string' ? data.detail : 'Не удалось загрузить данные');
         error.status = response.status;
         if (typeof data?.code === 'string') error.code = data.code;
