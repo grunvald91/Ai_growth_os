@@ -294,3 +294,46 @@ test('receipt from an older topic releases marker without rendering its messages
   assert.equal(applied.length,0);
   assert.deepEqual(finished,[['send','stable']]);
 });
+
+
+test('starting a new topic requires read-only reconciliation of any pending command', async()=>{
+  const calls=[],notices=[];
+  let pending={key:'paid-key',context:'A'}, accepted=false;
+  const journal={read:scope=>{assert.equal(scope,'send');return pending;}};
+  const h={notify:s=>notices.push(s),reconcileMessage:async(j,scope,topic)=>{
+    calls.push([j===journal,scope,topic]);
+    if(accepted) pending=null;
+    return accepted;
+  }};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'canStartNewTopic',true),h);
+  assert.equal(await h.canStartNewTopic(journal,'A'),false);
+  assert.equal(pending.key,'paid-key');
+  assert.equal(notices.length,1);
+  accepted=true;
+  assert.equal(await h.canStartNewTopic(journal,'A'),false,'leave recovered response visible');
+  assert.equal(pending,null);
+  assert.equal(await h.canStartNewTopic(journal,'A'),true);
+  assert.deepEqual(calls,[[true,'send','A'],[true,'send','A']]);
+});
+
+test('failed receipt lookup cannot authorize a new topic or remove the marker',async()=>{
+  const marker={key:'paid-key',context:'old'};
+  const journal={read:()=>marker};
+  const h={notify(){},reconcileMessage:async()=>{throw Error('offline');}};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'canStartNewTopic',true),h);
+  await assert.rejects(h.canStartNewTopic(journal,'new'),/offline/);
+  assert.equal(journal.read().key,'paid-key');
+});
+
+test('new topic handler does not use a successful topic creation as a payment receipt',()=>{
+  const start=dispatch.indexOf("newButton.addEventListener('click'");
+  assert.notEqual(start,-1);
+  const end=dispatch.indexOf('  var voiceUrl',start);
+  assert.notEqual(end,-1);
+  const handler=dispatch.slice(start,end);
+  assert.ok(handler.indexOf('await canStartNewTopic')>=0);
+  assert.ok(handler.indexOf('await canStartNewTopic')<handler.indexOf("post('/new'"));
+  assert.doesNotMatch(handler,/journal\.finish\(/);
+});
