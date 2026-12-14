@@ -767,6 +767,32 @@ def operation_receipt(db: Session, ctx: Context, conversation_id: UUID, client_k
              *([to_dict(edited)] if edited else []), *([to_dict(reply)] if reply else [])]}
 
 
+def release_unaccepted_operation(db: Session, ctx: Context, conversation_id: UUID, client_key: str) -> dict:
+    """Fence a missing bound command before the browser may abandon its key.
+
+    A read-only missing receipt alone is not proof: the message POST could
+    still be waiting for this same conversation row lock. Close only the
+    original topic, not a newer topic opened elsewhere. Keep every accepted
+    command (including a preparation form alias) for reconciliation.
+    """
+    conversation = db.scalar(select(DispatcherConversation).where(
+        DispatcherConversation.id == conversation_id,
+        DispatcherConversation.product_id == ctx.product.id,
+        DispatcherConversation.account == ctx.account
+    ).with_for_update().execution_options(populate_existing=True))
+    if conversation is None:
+        raise ConversationChangedError("Разговор изменился. Обновите страницу.")
+    receipt = operation_receipt(db, ctx, conversation_id, client_key)
+    if receipt["accepted"]:
+        db.rollback()
+        return {"released": False, "reason": "accepted"}
+    # A bound POST waiting for the lock cannot execute after this commit:
+    # handle_message requires the exact currently open conversation.
+    conversation.status = "closed"
+    db.commit()
+    return {"released": True, "conversation_id": str(conversation_id)}
+
+
 async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, text: str, client_key: str | None,
                          mode: str = "text", chip: dict | None = None, creation=None, form_submission=None,
                          expected_conversation_id: UUID | None = None) -> dict:
