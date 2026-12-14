@@ -66,7 +66,7 @@ def icon(name):
 
 
 
-def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion_lite=False):
+def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion_lite=False, storage_scope=""):
     """Compact creation UI with the same dispatcher voice gesture as the owner home."""
     base = f"/studio/products/{pid}"
     formats = [
@@ -417,7 +417,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
         </div>
       </div>
     </section>
-    <script type="application/json" id="dp-state">{{"messages":[],"hints":[]}}</script>
+    <script type="application/json" id="dp-state">{{"messages":[],"hints":[],"storage_scope":"{html.escape(storage_scope, quote=True)}"}}</script>
     '''
 
 def render_v4(page, request, pid, switch):
@@ -552,11 +552,13 @@ def render_v4(page, request, pid, switch):
             config = original.find(cls='sg-create-voice-config')
             config_attrs = config[1] if config else {}
             from app.core.config import get_settings
+            from app.api.dispatcher import dispatcher_storage_scope
             content = create_workspace_v4(
                 pid, warning,
                 voice_project=config_attrs.get('data-voice-project') or '',
                 voice_max=int(config_attrs.get('data-voice-max') or 300),
                 motion_lite=get_settings().motion_lite_enabled,
+                storage_scope=dispatcher_storage_scope(request),
             )
     if pid and current == base+'/seo':
         steps = [
