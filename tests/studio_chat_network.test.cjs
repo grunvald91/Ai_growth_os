@@ -145,3 +145,45 @@ test('failed history list refresh is not a successful empty history',async()=>{
   assert.equal(h.state.conversations[0].id,'existing');
   assert.equal(toasts.length,1);
 });
+
+test('unacknowledged message and retry reuse exact operation key',()=>{
+  let next=0;
+  const h={pendingWrites:new Map(),genClientKey:()=>String(++next)};
+  vm.createContext(h);
+  vm.runInContext(extract(chat,'writeKey')+'\n'+extract(chat,'finishWrite'),h);
+  const scope='send:conversation';
+  const first=h.writeKey(scope,{content:'test'});
+  h.finishWrite(scope,{outcomeUnknown:true});
+  assert.equal(h.writeKey(scope,{content:'test'}),first);
+  assert.throws(()=>h.writeKey(scope,{content:'different'}),{outcomeUnknown:true});
+  h.finishWrite(scope,{outcomeUnknown:true});
+  assert.equal(h.writeKey(scope,{content:'test'}),first);
+  h.finishWrite(scope);
+  assert.notEqual(h.writeKey(scope,{content:'test'}),first);
+});
+test('stream recovery uses only saved conversation data and replaces partial text',async()=>{
+  const calls=[],updates=[];
+  const h={state:{activeConversationId:'A',composerEpoch:1,messages:[{id:'m',status:'streaming',content:'partial'}]},
+    apiFetch:async(path,options)=>{calls.push({path,options});return {messages:[{id:'m',request_id:'r',status:'completed',content:'complete'}]};},
+    updateMessageInPlace:id=>updates.push(id)};
+  vm.createContext(h);
+  vm.runInContext(extract(chat,'refreshStreamSnapshot',true),h);
+  await h.refreshStreamSnapshot('m','r','A');
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].path,'/conversations/A');
+  assert.equal(h.state.messages[0].content,'complete');
+  assert.equal(h.state.messages[0].streamInterrupted,false);
+  assert.equal(updates.length,1);
+});
+test('late stream snapshot cannot affect a different conversation',async()=>{
+  const pending=deferred();
+  const h={state:{activeConversationId:'A',composerEpoch:1,messages:[{id:'m',status:'streaming',content:'partial'}]},
+    apiFetch:()=>pending.promise,updateMessageInPlace(){throw Error('stale update');}};
+  vm.createContext(h);
+  vm.runInContext(extract(chat,'refreshStreamSnapshot',true),h);
+  const read=h.refreshStreamSnapshot('m','r','A');
+  h.state.activeConversationId='B';h.state.composerEpoch++;
+  pending.resolve({messages:[{id:'m',request_id:'r',status:'completed',content:'stale'}]});
+  await read;
+  assert.equal(h.state.messages[0].content,'partial');
+});
