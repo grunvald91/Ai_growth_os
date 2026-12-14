@@ -23,8 +23,10 @@
   ]);
   const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
 
-  const journal = window.ServGoNetwork.operationJournal("ai-chat:" + STORAGE_SCOPE + ":" + (PRODUCT_ID || "global"));
+  const journal = STORAGE_SCOPE === "unscoped-disabled" ? null :
+    window.ServGoNetwork.operationJournal("ai-chat:" + STORAGE_SCOPE + ":" + (PRODUCT_ID || "global"));
   async function writeKey(scope, payload) {
+    if (!journal) throw new Error("Не удалось определить область аккаунта. Обновите страницу.");
     return journal.begin(scope, payload, genClientKey);
   }
   async function finishWrite(scope, key, error) {
