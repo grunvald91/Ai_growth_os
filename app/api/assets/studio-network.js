@@ -113,7 +113,8 @@
       try {
         const record = JSON.parse(raw);
         if (!record || typeof record.key !== 'string' || record.key.length > 100 ||
-            !record.key || !/^[0-9a-f]{64}$/.test(record.fingerprint)) throw Error('Invalid record');
+            !record.key || !/^[0-9a-f]{64}$/.test(record.fingerprint) ||
+            !Number.isSafeInteger(record.attempts) || record.attempts < 1) throw Error('Invalid record');
         return record;
       } catch (_) { throw unavailable(); }
     }
@@ -135,10 +136,16 @@
         // Re-read after the asynchronous digest. With Web Locks the entire
         // read/compare/write transaction is serialized across tabs.
         const latest = read(scope);
+        previous = latest;
         if (latest && latest.key !== key) {
-          previous = latest;
           key = latest.key;
           hash = await fingerprint(key, payload);
+          const checked = read(scope);
+          if (!checked || checked.key !== latest.key || checked.attempts !== latest.attempts) {
+            const error = new Error('Операция изменилась в другой вкладке. Повторите проверку.');
+            error.outcomeUnknown = true;
+            throw error;
+          }
         }
         if (previous && previous.fingerprint !== hash) {
           const error = new Error('Есть неподтверждённая операция. Сначала проверьте её состояние.');
@@ -147,7 +154,9 @@
           throw error;
         }
         try {
-          root.localStorage.setItem(name(scope), JSON.stringify({key, fingerprint:hash}));
+          root.localStorage.setItem(name(scope), JSON.stringify({
+            key, fingerprint:hash, attempts: (previous?.attempts || 0) + 1
+          }));
         } catch (_) { throw unavailable(); }
         return key;
       });
@@ -157,7 +166,12 @@
       return locked(scope, () => {
         // An older request may not erase another tab's newer operation.
         try {
-          if (read(scope)?.key === key) root.localStorage.removeItem(name(scope));
+          const record = read(scope);
+          if (record?.key !== key) return;
+          // A rejection on a later attempt does not establish that the earlier
+          // attempt failed. Only a confirmed receipt can release that marker.
+          if (error && (record.attempts !== 1 || !(error.status >= 400 && error.status < 500))) return;
+          root.localStorage.removeItem(name(scope));
         } catch (_) { /* Keep the key if storage is unavailable. */ }
       });
     }
