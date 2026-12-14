@@ -1232,8 +1232,13 @@
             cpBtn.setAttribute("aria-label", "Копировать изображение");
             cpBtn.appendChild(createIcon("copy", 15));
             cpBtn.addEventListener("click", async () => {
-              await copyImageFromUrl(imgAtt.url);
-              flashButtonCopied(cpBtn, "copy", 15);
+              if (cpBtn.disabled) return;
+              cpBtn.disabled = true;
+              try {
+                if (await copyImageFromUrl(imgAtt.url)) flashButtonCopied(cpBtn, "copy", 15);
+              } finally {
+                cpBtn.disabled = false;
+              }
             });
             bar.appendChild(cpBtn);
           }
@@ -1975,18 +1980,34 @@
     el.lightboxDownload.href = `${att.url}?download=1`;
     el.lightboxDownload.download = att.filename;
     el.lightboxCopy.hidden = !(navigator.clipboard && window.ClipboardItem);
-    el.lightboxCopy.onclick = () => copyImageFromUrl(att.url);
+    el.lightboxCopy.onclick = async () => {
+      if (el.lightboxCopy.disabled) return;
+      el.lightboxCopy.disabled = true;
+      try { await copyImageFromUrl(att.url); }
+      finally { el.lightboxCopy.disabled = false; }
+    };
     el.lightboxModal.hidden = false;
   }
 
   async function copyImageFromUrl(url) {
     try {
-      const resp = await fetch(url, { credentials: "same-origin" });
-      const blob = await resp.blob();
-      await navigator.clipboard.write([new ClipboardItem({ [blob.type || "image/png"]: blob })]);
+      const target = new URL(url, window.location.href);
+      if (target.origin !== window.location.origin) throw new Error("Недопустимый адрес изображения");
+      const blob = await window.ServGoNetwork.withDeadline(async (signal) => {
+        const resp = await fetch(target.href, {
+          credentials: "same-origin", cache: "no-store", redirect: "error", signal
+        });
+        if (!resp.ok) throw new Error("Не удалось загрузить изображение");
+        const image = await resp.blob();
+        if (!image.size || !image.type.startsWith("image/")) throw new Error("Не удалось получить изображение");
+        return image;
+      }, {timeoutMs: 30000});
+      await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
       showToast("Изображение скопировано в буфер обмена");
+      return true;
     } catch {
-      showToast("Браузер не позволяет скопировать это изображение — используйте «Скачать»");
+      showToast("Не удалось скопировать изображение — попробуйте ещё раз или используйте «Скачать»");
+      return false;
     }
   }
 
