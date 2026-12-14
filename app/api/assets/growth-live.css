@@ -1716,3 +1716,32 @@ body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-crea
 @media (forced-colors:active){
   body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] :is(.sg-create-format,.sg-create-duration-switch button)[aria-pressed="true"]{outline:2px solid Highlight;outline-offset:-2px}
 }
+
+/* Final screenshot-led polish: compact labels, aligned quick actions and
+   a restrained but visible keyboard focus indicator. */
+body[data-growth-design="v4"] .sg-create-screen .sg-create-format-short{display:none!important}
+body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"][data-formats-expanded="false"] .sg-create-format-full{display:none}
+body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"][data-formats-expanded="false"] .sg-create-format-short{display:block!important}
+body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-create-video-quick-actions .sg-create-sheet-trigger{
+  display:grid;grid-template-rows:22px auto 1em;justify-items:center;align-content:center;align-items:center;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-video-quick-actions .sg-create-quick-label{white-space:nowrap}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-model-line #sg-create-video-image{
+  background-color:transparent!important;border:1px solid transparent!important;box-shadow:none!important;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-model-line #sg-create-video-image:focus{
+  outline:none;border-color:var(--s-accent)!important;box-shadow:none!important;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-model-line #sg-create-video-image:focus-visible{
+  outline:1px solid var(--s-accent);outline-offset:1px;
+}
+body[data-growth-design="v4"] .sg-create-screen .sg-create-model-line #sg-create-video-image:not(:focus){
+  border-color:transparent!important;
+}
+@media(max-width:780px){
+  body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-create-dispatch .command-bar{gap:6px}
+  body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-create-video-fields{gap:4px}
+}
+@media(forced-colors:active){
+  body[data-growth-design="v4"] .sg-create-screen .sg-create-model-line #sg-create-video-image:focus-visible{outline:2px solid Highlight}
+}
