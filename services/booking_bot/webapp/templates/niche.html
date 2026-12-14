@@ -25,6 +25,9 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Onest:wght@300;400;500;600;800&amp;display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/css/home.css?v=2">
+    {% if niche.slug == "beauty" %}
+    <link rel="stylesheet" href="/static/css/voice-booking-promo.css?v=1">
+    {% endif %}
     <script type="application/ld+json">
     {
       "@context":"https://schema.org",
@@ -102,6 +105,9 @@
             <div class="col"><span class="num">{{ card.icon }}</span><h3>{{ card.title }}</h3><p>{{ card.text }}</p></div>
         {% endfor %}
         </div>
+        {% if niche.slug == "beauty" %}
+        {% include "voice_booking_promo.html" %}
+        {% endif %}
     </div>
 </section>
 
