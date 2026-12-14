@@ -1447,6 +1447,31 @@ async def edit_confirmation(db: Session, ctx: Context, edit, *, commit: bool = T
 
 
 
+_CONTENT_CONFIRMATION_AGENTS = {
+    "create_post": "content_factory",
+    "create_package": "content_factory",
+    "create_creative": "content_creative",
+}
+
+
+def _content_confirmation_task_receipt(db: Session, ctx: Context, card: DispatcherMessage) -> dict | None:
+    stored = card.params or {}
+    agent = _CONTENT_CONFIRMATION_AGENTS.get(stored.get("_capability", card.capability))
+    if not agent or card.confirmation_state != "confirmed":
+        return None
+    try:
+        task_id = UUID(str(stored["_confirmation_task_id"]))
+    except (KeyError, ValueError, TypeError):
+        return None
+    task = db.scalar(select(Task).where(
+        Task.id == task_id, Task.product_id == ctx.product.id,
+        Task.assigned_agent == agent).execution_options(populate_existing=True))
+    if task is None:
+        return None
+    return {"task_id": str(task.id), "status": task.status.value,
+            "href": f"/studio/products/{ctx.product.id}/tasks/{task.id}"}
+
+
 def _confirmation_video_task_receipt(db: Session, ctx: Context, card: DispatcherMessage) -> dict | None:
     """Inspect only the immutable video request already referenced by this card."""
     from app.content.whiteboard.jobs import digest, owner_task, records
@@ -1503,7 +1528,8 @@ def confirmation_receipt(db: Session, ctx: Context, confirmation_id: str) -> dic
               "decision": card.confirmation_state, "result_saved": reply is not None,
               "messages": [to_dict(card), *([to_dict(reply)] if reply is not None else [])]}
     if reply is None:
-        task_receipt = _confirmation_video_task_receipt(db, ctx, card)
+        task_receipt = (_content_confirmation_task_receipt(db, ctx, card)
+                        or _confirmation_video_task_receipt(db, ctx, card))
         if task_receipt is not None:
             result["task_receipt"] = task_receipt
     return result
@@ -1627,7 +1653,25 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
             # Keep the original only in the conversation; do not copy private preview data into tool audit logs.
             _record_tool_call(db, ctx, capability_id, {"confirmation_id": confirmation_id, "transport": "mcp"}, outcome)
         else:
-            outcome = await executors.CONFIRMERS[capability_id](ctx, stored, via)
+            agent = _CONTENT_CONFIRMATION_AGENTS.get(capability_id)
+            if agent:
+                # The decision is already consumed. For these DB-only queues,
+                # commit the task, request artifact and exact card association
+                # together. A lost reply must never leave a committed orphan.
+                scoped = replace(ctx, defer_content_queue_commit=True)
+                outcome = await executors.CONFIRMERS[capability_id](scoped, stored, via)
+                if outcome.ok:
+                    task = db.scalar(select(Task).where(
+                        Task.id == outcome.task_id, Task.product_id == ctx.product.id,
+                        Task.assigned_agent == agent))
+                    if task is None:
+                        db.rollback()
+                        raise RuntimeError("Content confirmation returned no scoped task")
+                    card.params = {**(card.params or {}), "_confirmation_task_id": str(task.id)}
+                else:
+                    db.rollback()
+            else:
+                outcome = await executors.CONFIRMERS[capability_id](ctx, stored, via)
             _record_tool_call(db, ctx, capability_id, stored, outcome)
     else:
         outcome = await _decline(ctx, capability_id, stored)
