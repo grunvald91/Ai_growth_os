@@ -13,7 +13,7 @@ const [dispatcher, widgets, sdk, css, widgetCss] = await Promise.all([
   readFile(resolve("../app/api/dispatcher_assets/dispatcher.css")),
   readFile(resolve("../app/api/dispatcher_assets/resource-widgets.css")),
 ]);
-const state = {hints:[], messages:[{
+const state = {conversation_id:'fixture-workflow-thread',hints:[], messages:[{
   id:"workflow-message", seq:1, role:"assistant",
   text:"Проверено 2 из 3 разделов. Остальные остановлены из-за ошибки.",
   blocks:[{type:"workflow",title:"Результаты поручения",steps:[
