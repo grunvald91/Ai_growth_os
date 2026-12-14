@@ -177,7 +177,13 @@ try {
     assert.equal(await oldApprove.isDisabled(), true,
       "approval chip for old draft must be disabled as soon as the new version appears");
     const approveButtons = page.getByRole("button", {name:"Утвердить", exact:true});
+    // Journal fingerprinting is asynchronous; wait for the real request
+    // instead of assuming click() already reached the mock server.
+    const approvalResponse = page.waitForResponse(response =>
+      response.url().endsWith("/messages") && response.request().method() === "POST" &&
+      response.request().postDataJSON().chip?.capability === "approve_material");
     await approveButtons.last().click();
+    await approvalResponse;
     const approval = calls.filter(c=>c.body.chip?.capability==="approve_material").at(-1);
     assert.equal(approval.body.chip.params.material_id, revisedId);
     assert.equal(calls.filter(c=>c.path.endsWith("/confirm") &&
