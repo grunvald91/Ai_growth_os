@@ -3736,6 +3736,15 @@ def create_webapp() -> web.Application:
     app.router.add_post('/api/client/subscription/{client_sub_id}/upload-receipt', api_client_subscription_upload_receipt)
 
     # Статические файлы
+    # WebP MIME registration differs between OS/Python/aiohttp builds.
+    # An explicit FileResponse preserves range/cache handling and the correct type.
+    async def voice_booking_poster(_request):
+        return web.FileResponse(
+            os.path.join(static_path, 'promo', 'voice-booking.webp'),
+            headers={'Content-Type': 'image/webp'},
+        )
+
+    app.router.add_get('/static/promo/voice-booking.webp', voice_booking_poster)
     app.router.add_static('/static', static_path)
 
     # Публичный SEO-блог: доступен без аккаунта и JavaScript.
