@@ -41,7 +41,7 @@
 .promo-premium .hero-actions { display:flex; flex-wrap:wrap; gap:10px; }
 .promo-premium .btn { border-radius:14px; min-height:48px; padding:12px 20px; font-size:15px; font-weight:600; line-height:1.3; text-align:center; }
 .promo-premium .btn-soft { border:1px solid var(--line); background:var(--surface); }
-.premium-visual { position:relative; min-width:0; padding:10px 0 0; }
+.premium-visual { position:relative; min-width:0; margin:0; padding:10px 0 0; }
 .premium-app { background:var(--surface); border:1px solid var(--line); border-radius:20px; overflow:hidden; box-shadow:0 18px 42px rgba(13,37,68,.18); }
 .premium-appbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:14px 16px; border-bottom:1px solid var(--line); font-size:12px; font-weight:600; }
 .premium-appbar strong { font-size:18px; letter-spacing:-.04em; color:var(--ink); }
@@ -94,7 +94,7 @@
 .promo-premium .dock { padding-bottom:calc(10px + env(safe-area-inset-bottom)); }
 .promo-premium .dock .btn { flex:1; min-width:0; }
 .promo-premium .lost,.promo-premium .today,.promo-premium .niches,.promo-premium .steps,.promo-premium .footer .wrap { grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); }
-@media (max-width:760px) {
+@media (max-width:900px) {
     .promo-premium .premium-hero { grid-template-columns:minmax(0,1fr); border-radius:24px; padding:22px; }
     .premium-bento { grid-template-columns:minmax(0,1fr); grid-template-areas:"voice" "marketing" "analytics" "base" "team"; gap:12px; }
     .promo-premium .hero-actions { align-items:stretch; }
@@ -116,4 +116,11 @@
 @media (prefers-reduced-motion:reduce) {
     .promo-premium .btn { transition:none; }
     .promo-premium .btn:hover { transform:none; }
+}
+
+@media (max-width:350px) {
+    .premium-bento .voice-booking-promo { grid-template-columns:minmax(0,1fr); }
+    .premium-bento .voice-booking-media { width:min(100%,160px); }
+    .promo-premium .dock { flex-wrap:wrap; }
+    .promo-premium { padding-bottom:140px; }
 }
