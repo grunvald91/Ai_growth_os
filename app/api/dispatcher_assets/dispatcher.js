@@ -1855,8 +1855,11 @@
       }
       body.client_key = key;
       if (createPage) root.dispatchEvent(new CustomEvent('sg:dispatcher:outgoing'));
-      previousCreateNodes = createPage ? Array.from(feed.children) : null;
-      if (previousCreateNodes) feed.replaceChildren();
+      previousCreateNodes = createPage ? Array.from(feed.children).filter(node => !node.classList.contains('dp-typing')) : null;
+      if (previousCreateNodes) {
+        feed.replaceChildren();
+        setBusy(true);
+      }
       if (echo && !createPage) {
         echoNode = renderMessage({id:'local-' + key, role:'user', text:echo});
         feed.appendChild(echoNode);
