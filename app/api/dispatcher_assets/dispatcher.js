@@ -1571,6 +1571,9 @@
         !Array.isArray(receipt.messages) || !receipt.messages.length) {
       throw new Error('Не удалось подтвердить карточку в текущей теме. Обновите страницу.');
     }
+    feed.querySelectorAll('[data-confirmation-receipt]').forEach(function (old) {
+      if (old.dataset.confirmationReceipt === block.confirmation_id) old.remove();
+    });
     applyResult(receipt);
     if (receipt.decision === 'pending') {
       notify('Подтверждение пока не зарегистрировано. Проверьте карточку перед повторным подтверждением.');
@@ -1585,9 +1588,6 @@
         var recovered = renderTask({task_id:task.task_id, title:'Видео — сохранённое задание',
           status:task.status, href:task.href});
         recovered.dataset.confirmationReceipt = block.confirmation_id;
-        feed.querySelectorAll('[data-confirmation-receipt]').forEach(function (old) {
-          if (old.dataset.confirmationReceipt === block.confirmation_id) old.remove();
-        });
         feed.appendChild(recovered);
         syncConversationLayout();
         toBottom();
