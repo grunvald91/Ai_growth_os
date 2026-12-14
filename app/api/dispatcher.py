@@ -346,7 +346,8 @@ def dispatch_operation_receipt(product_id: UUID, conversation_id: UUID, request:
         result = service.operation_receipt(db, _context(db, product, settings, request),
                                            conversation_id, client_key)
     except service.ConversationChangedError as exc:
-        raise HTTPException(409, str(exc)) from None
+        return JSONResponse({"detail": str(exc), "code": "conversation_changed"}, status_code=409,
+                            headers={"Cache-Control": "private, no-store"})
     return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
 
 
@@ -470,7 +471,11 @@ async def dispatch_message(product_id: UUID, request: Request, db: Session = Dep
             creation=body.creation, form_submission=body.form_submission,
             expected_conversation_id=body.conversation_id)
     except service.ConversationChangedError as exc:
-        raise HTTPException(409, str(exc)) from None
+        return JSONResponse({"detail": str(exc), "code": "conversation_changed"}, status_code=409,
+                            headers={"Cache-Control": "private, no-store"})
+    except service.OperationKeyConflictError as exc:
+        return JSONResponse({"detail": str(exc), "code": "operation_key_conflict"}, status_code=409,
+                            headers={"Cache-Control": "private, no-store"})
     except LookupError:
         if body.form_submission is None:
             raise
