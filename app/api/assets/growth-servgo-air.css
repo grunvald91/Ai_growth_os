@@ -2027,7 +2027,7 @@ html[data-theme]:has(body[data-growth-design="v4"]) {
   --s-text: #191b22;
   --s-text-2: #424854;
   --s-muted: #565d6b;
-  --s-muted-2: #626975;
+  --s-muted-2: #5b6270;
   --s-line: #e5e5ec;
   --s-line-2: #d7d9e2;
   --s-accent: #1764d5;
@@ -2059,13 +2059,13 @@ html[data-theme="dark"]:has(body[data-growth-design="v4"]) {
   --s-muted-2: #9aa8bd;
   --s-line: #303b4b;
   --s-line-2: #3c485b;
-  --s-accent: #8ab8ff;
+  --s-accent: #91bfff;
   --s-accent-press: #a2c6ff;
   --s-accent-ink: #101620;
   --s-accent-soft: #344a68;
   --sg-soft-primary: #448bf5;
   --s-accent-grad: linear-gradient(0deg,var(--sg-soft-primary),var(--sg-soft-primary));
-  --sg-soft-segment-selected: #46546c;
+  --sg-soft-segment-selected: #3b485d;
   --sg-soft-segment-shadow: 0 1px 3px rgba(0,0,0,.18);
   --sg-chevron-ink: #c6d0e0;
   --sg-chevron-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 5L7 9L11 5' fill='none' stroke='%23c6d0e0' stroke-opacity='.65' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
@@ -2169,7 +2169,9 @@ body[data-growth-design="v4"] .sg-create-screen .sg-create-video-sheet {
 /* One 14px rounded chevron for all reviewed disclosure controls. The glyph
  * has a 1.5px stroke, not a font-dependent triangle; its slot stays centred.
  * Native selects retain their real browser picker and keyboard semantics. */
-body[data-growth-design="v4"] :is(.route-content,.sg-create-screen,.dp-home) select:not([multiple]):not([size]) {
+body[data-growth-design="v4"] :is(.route-content,.sg-create-screen,.dp-home) select:not([multiple]):not([size]),
+body[data-growth-design="v4"] .sg-create-screen :is(.sg-create-primary-platform,.sg-create-vk-image-primary,.sg-create-format-options,.sg-create-extra-settings-slot,.sg-create-setting) select:not([multiple]):not([size]),
+body[data-growth-design="v4"] .sg-create-screen .sg-create-model-line #sg-create-video-image {
   appearance: none;
   background-image: var(--sg-chevron-image)!important;
   background-repeat: no-repeat!important;
@@ -2181,7 +2183,7 @@ body[data-growth-design="v4"] .sg-create-screen .sg-create-model-line #sg-create
   background-position: right 5px center!important;
   padding-inline-end: 24px!important;
 }
-body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details,.gv-result,.wb-details,.wb-result-technical,.seo-board-more,details.sg-surface,details:not([class]))>summary,
+body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details,.gv-result,.wb-details,.wb-result-technical,.seo-board-more,.sg-post-details,details.sg-surface,details:not([class]))>summary,
 body[data-growth-design="v4"] :is(.sg-resource-trigger,.sg-calendar-sdk-trigger,.dp-ui-sdk-trigger>button,.dp-post-review-section ui-collapsible-trigger>button) {
   display: flex;
   align-items: center;
@@ -2190,9 +2192,9 @@ body[data-growth-design="v4"] :is(.sg-resource-trigger,.sg-calendar-sdk-trigger,
   list-style: none;
   text-align: start;
 }
-body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details,.gv-result,.wb-details,.wb-result-technical,.seo-board-more,details.sg-surface,details:not([class]))>summary::marker {content: ""}
-body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details,.gv-result,.wb-details,.wb-result-technical,.seo-board-more,details.sg-surface,details:not([class]))>summary::-webkit-details-marker {display: none}
-body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details,.gv-result,.wb-details,.wb-result-technical,.seo-board-more,details.sg-surface,details:not([class]))>summary::after,
+body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details,.gv-result,.wb-details,.wb-result-technical,.seo-board-more,.sg-post-details,details.sg-surface,details:not([class]))>summary::marker {content: ""}
+body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details,.gv-result,.wb-details,.wb-result-technical,.seo-board-more,.sg-post-details,details.sg-surface,details:not([class]))>summary::-webkit-details-marker {display: none}
+body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details,.gv-result,.wb-details,.wb-result-technical,.seo-board-more,.sg-post-details,details.sg-surface,details:not([class]))>summary::after,
 body[data-growth-design="v4"] :is(.sg-resource-trigger,.sg-calendar-sdk-trigger,.dp-ui-sdk-trigger>button,.dp-post-review-section ui-collapsible-trigger>button)::after {
   content: "";
   display: block;
@@ -2211,7 +2213,7 @@ body[data-growth-design="v4"] :is(.sg-resource-trigger,.sg-calendar-sdk-trigger,
   transform: rotate(0deg);
   transition: transform 200ms ease;
 }
-body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details,.gv-result,.wb-details,.wb-result-technical,.seo-board-more,details.sg-surface,details:not([class]))[open]>summary::after,
+body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details,.gv-result,.wb-details,.wb-result-technical,.seo-board-more,.sg-post-details,details.sg-surface,details:not([class]))[open]>summary::after,
 body[data-growth-design="v4"] :is(.sg-resource-sdk,.sg-calendar-sdk-move,.dp-ui-sdk-collapsible,.dp-post-review-section)[data-open] :is(.sg-resource-trigger,.sg-calendar-sdk-trigger,.dp-ui-sdk-trigger>button,.dp-post-review-section ui-collapsible-trigger>button)::after {
   content: "";
   transform: rotate(180deg);
@@ -2253,21 +2255,27 @@ body[data-growth-design="v4"] .topbar .top-actions .biz-switch[aria-expanded="tr
   transform: rotate(180deg);
 }
 @supports selector(select:open) {
-  body[data-growth-design="v4"] :is(.route-content,.sg-create-screen,.dp-home) select:not([multiple]):not([size]):open {
+  body[data-growth-design="v4"] :is(.route-content,.sg-create-screen,.dp-home) select:not([multiple]):not([size]):open,
+  body[data-growth-design="v4"] .sg-create-screen :is(.sg-create-primary-platform,.sg-create-vk-image-primary,.sg-create-format-options,.sg-create-extra-settings-slot,.sg-create-setting) select:not([multiple]):not([size]):open,
+  body[data-growth-design="v4"] .sg-create-screen .sg-create-model-line #sg-create-video-image:open {
     background-image: var(--sg-chevron-open-image)!important;
   }
 }
 @media (forced-colors:active) {
-  body[data-growth-design="v4"] :is(.route-content,.sg-create-screen,.dp-home) select:not([multiple]):not([size]) {
+  body[data-growth-design="v4"] :is(.route-content,.sg-create-screen,.dp-home) select:not([multiple]):not([size]),
+  body[data-growth-design="v4"] .sg-create-screen :is(.sg-create-primary-platform,.sg-create-vk-image-primary,.sg-create-format-options,.sg-create-extra-settings-slot,.sg-create-setting) select:not([multiple]):not([size]),
+  body[data-growth-design="v4"] .sg-create-screen .sg-create-model-line #sg-create-video-image {
     appearance: auto;
     background-image: none!important;
   }
   @supports selector(select:open) {
-    body[data-growth-design="v4"] :is(.route-content,.sg-create-screen,.dp-home) select:not([multiple]):not([size]):open {
+    body[data-growth-design="v4"] :is(.route-content,.sg-create-screen,.dp-home) select:not([multiple]):not([size]):open,
+    body[data-growth-design="v4"] .sg-create-screen :is(.sg-create-primary-platform,.sg-create-vk-image-primary,.sg-create-format-options,.sg-create-extra-settings-slot,.sg-create-setting) select:not([multiple]):not([size]):open,
+    body[data-growth-design="v4"] .sg-create-screen .sg-create-model-line #sg-create-video-image:open {
       background-image: none!important;
     }
   }
-  body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details,.gv-result,.wb-details,.wb-result-technical,.seo-board-more,details.sg-surface,details:not([class]))>summary::after,
+  body[data-growth-design="v4"] :is(.sg-create-screen,.route-content,.dp-home) :is(.sg-create-advanced,.sg-create-extra,.sg-create-timing,.sg-create-format-more,.wb-create-more,.seo-help,.seo-process-overview,.seo-search,.seo-saved,.sg-resource-details,.gv-result,.wb-details,.wb-result-technical,.seo-board-more,.sg-post-details,details.sg-surface,details:not([class]))>summary::after,
   body[data-growth-design="v4"] :is(.sg-resource-trigger,.sg-calendar-sdk-trigger,.dp-ui-sdk-trigger>button,.dp-post-review-section ui-collapsible-trigger>button)::after {
     forced-color-adjust: none;
     background: CanvasText;
