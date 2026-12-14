@@ -58,6 +58,12 @@ async def run():
                 assert await video.get_attribute("preload") == "none", name
                 assert await page.locator(".story-voice-board").is_visible(), name
                 await page.screenshot(path=str(output / f"{name}-hero.png"))
+                if name in ("mobile", "mobile-dark", "small"):
+                    assert await page.evaluate("""() => {
+                        const node = document.querySelector('.growth-orbit-center').getBoundingClientRect();
+                        const dock = document.querySelector('.dock').getBoundingClientRect();
+                        return node.top + 24 <= dock.top;
+                    }"""), (name, "platform visual must begin above the fixed dock")
                 assert await page.locator("#growth").count() == 1
                 assert await page.locator("#studio").count() == 1
                 assert await page.locator("#growth").evaluate(
@@ -105,7 +111,9 @@ async def run():
                                 const dock = document.querySelector('.dock');
                                 const bottom = getComputedStyle(dock).display === 'none'
                                     ? innerHeight : dock.getBoundingClientRect().top;
-                                return board.top >= -2 && board.bottom <= bottom + 2;
+                                const title = document.querySelector('#story-voice-title').getBoundingClientRect();
+                                return board.top >= -2 && board.bottom <= bottom + 2
+                                    && title.top >= -2 && title.bottom <= bottom + 2;
                             }"""), (name, n, "scene clipped or covered by dock")
                             await page.screenshot(path=str(output / f"{name}-voice-{n}.png"))
                         assert values[-1] - values[0] > .8, (name, values)
@@ -160,6 +168,13 @@ async def run():
                         await video.evaluate("v => v.pause()")
                 else:
                     assert await page.locator("[data-story-voice-act]").get_attribute("data-sc-act") == "flow"
+                if name in ("desktop", "desktop-dark", "mobile", "mobile-dark", "small"):
+                    for section in ("growth", "studio", "management", "calculator", "offer", "launch"):
+                        await page.locator("#" + section).evaluate(
+                            "el => el.scrollIntoView({block:'start',behavior:'instant'})"
+                        )
+                        await page.wait_for_timeout(160)
+                        await page.screenshot(path=str(output / f"{name}-{section}.png"))
                 await video.scroll_into_view_if_needed()
                 await page.screenshot(path=str(output / f"{name}-video.png"))
                 assert not errors, (name, errors)
