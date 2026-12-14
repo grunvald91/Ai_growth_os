@@ -13,7 +13,7 @@ const [dispatcher, widgets, sdk, css, widgetCss] = await Promise.all([
   readFile(resolve("../app/api/dispatcher_assets/dispatcher.css")),
   readFile(resolve("../app/api/dispatcher_assets/resource-widgets.css")),
 ]);
-const state = {hints:[], messages:[{
+const state = {conversation_id:'fixture-workflow-thread',storage_scope:'fixture-account',hints:[], messages:[{
   id:"workflow-message", seq:1, role:"assistant",
   text:"Проверено 2 из 3 разделов. Остальные остановлены из-за ошибки.",
   blocks:[{type:"workflow",title:"Результаты поручения",steps:[
@@ -233,6 +233,10 @@ try{
     await create.locator(".dp-error").waitFor();
     await create.waitForFunction(()=>!document.querySelector(".dp-home").classList.contains("busy"));
     assert.equal(await draft.getByLabel("Количество дней").inputValue(),"30");
+    // Simulate closing/reopening the PWA after losing the HTTP response.
+    // The form is rendered again, with no request body kept in the journal.
+    await create.reload({waitUntil:"networkidle"});
+    await draft.getByLabel("Количество дней").fill("30");
     await draft.getByRole("button",{name:"Показать результат"}).click();
     await create.locator('[data-id="result"]').waitFor();
     assert.equal(retries.length,2);

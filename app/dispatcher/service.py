@@ -724,8 +724,52 @@ def _visual_preferences(text: str) -> tuple[str | None, str | None]:
     return channel, ratio
 
 
+class ConversationChangedError(Exception):
+    """The browser's operation belongs to a different dispatcher topic."""
+
+
+class OperationKeyConflictError(Exception):
+    """An existing operation key cannot authorize a different command."""
+
+
+def operation_receipt(db: Session, ctx: Context, conversation_id: UUID, client_key: str) -> dict:
+    # Lookup only; never open a conversation or execute a command to reconcile.
+    conversation = db.scalar(select(DispatcherConversation).where(
+        DispatcherConversation.id == conversation_id,
+        DispatcherConversation.product_id == ctx.product.id,
+        DispatcherConversation.account == ctx.account))
+    if conversation is None:
+        raise ConversationChangedError("Разговор изменился. Обновите страницу.")
+    original = db.scalar(select(DispatcherMessage).where(
+        DispatcherMessage.conversation_id == conversation.id,
+        DispatcherMessage.role == "user",
+        DispatcherMessage.client_key == client_key))
+    if original is None:
+        # Preparation forms use the server's reserved form key, not the
+        # transport key. Only these server-created rows may expose an alias.
+        original = db.scalar(select(DispatcherMessage).where(
+            DispatcherMessage.conversation_id == conversation.id,
+            DispatcherMessage.role == "user",
+            DispatcherMessage.client_key.startswith("form:"),
+            DispatcherMessage.params["_operation_key"].as_string() == client_key).limit(1))
+    if original is None:
+        return {"accepted": False, "messages": []}
+    reply = db.scalar(select(DispatcherMessage).where(
+        DispatcherMessage.conversation_id == conversation.id,
+        DispatcherMessage.role == "assistant",
+        DispatcherMessage.params["_reply_to"].as_string() == str(original.id)).limit(1))
+    edited = None
+    if reply is not None and (reply.params or {}).get("_edited_card_id"):
+        edited = db.scalar(select(DispatcherMessage).where(
+            DispatcherMessage.conversation_id == conversation.id,
+            DispatcherMessage.id == UUID(reply.params["_edited_card_id"])))
+    return {"accepted": True, "messages": [to_dict(original),
+             *([to_dict(edited)] if edited else []), *([to_dict(reply)] if reply else [])]}
+
+
 async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, text: str, client_key: str | None,
-                         mode: str = "text", chip: dict | None = None, creation=None, form_submission=None) -> dict:
+                         mode: str = "text", chip: dict | None = None, creation=None, form_submission=None,
+                         expected_conversation_id: UUID | None = None) -> dict:
     """Process one owner message and return the user and assistant messages."""
     if ctx.admin_schedule is not None and (creation is not None or form_submission is not None):
         raise PermissionError("Из расписания доступны только операции записи.")
@@ -744,9 +788,32 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
             creation.model_dump(mode="json"), sort_keys=True, ensure_ascii=False,
             separators=(",", ":")).encode("utf-8")).hexdigest()
     turn_deadline = time.monotonic() + DECISION_TIMEOUT_SECONDS
-    conversation = open_conversation(db, ctx.product.id, ctx.account)
-    # One message at a time per conversation; a retry with the same key returns the first answer.
-    db.scalar(select(DispatcherConversation).where(DispatcherConversation.id == conversation.id).with_for_update())
+    # Resolve and lock the current topic before any command-side effects.
+    # A stale browser must not create a replacement thread as a side effect
+    # of retrying an operation from an old topic.
+    if expected_conversation_id is not None:
+        conversation = db.scalar(select(DispatcherConversation).where(
+            DispatcherConversation.product_id == ctx.product.id,
+            DispatcherConversation.account == ctx.account,
+            DispatcherConversation.status == "open"
+        ).order_by(DispatcherConversation.created_at.desc()).limit(1).with_for_update()
+          .execution_options(populate_existing=True))
+        if conversation is None or conversation.id != expected_conversation_id:
+            raise ConversationChangedError("Разговор изменился. Обновите страницу.")
+    else:
+        conversation = open_conversation(db, ctx.product.id, ctx.account)
+        db.scalar(select(DispatcherConversation).where(
+            DispatcherConversation.id == conversation.id).with_for_update())
+    operation_key = client_key
+    # Bind new transport keys to the complete validated command, not only
+    # direct video launches. Keep the digest private and salted by the key.
+    operation_digest = None
+    if operation_key and expected_conversation_id is not None:
+        operation_digest = hashlib.sha256(json.dumps({
+            "key": operation_key, "text": text.strip(), "mode": mode, "chip": chip,
+            "creation": creation.model_dump(mode="json") if creation is not None else None,
+            "form": form_submission.model_dump(mode="json") if form_submission is not None else None,
+        }, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
     preparing = False
     if client_key and client_key.startswith("form:"):
         raise ValueError("Ключ зарезервирован для отправки формы.")
@@ -785,11 +852,16 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
         existing = db.scalar(select(DispatcherMessage).where(
             DispatcherMessage.conversation_id == conversation.id, DispatcherMessage.client_key == client_key))
         if existing is not None:
+            previous_digest = (existing.params or {}).get("_operation_digest")
+            # A preparation form uses its own reserved key across tabs. Its
+            # independent payload check below remains authoritative.
+            if not preparing and previous_digest is not None and operation_digest != previous_digest:
+                raise OperationKeyConflictError("Ключ запроса уже использован для другой команды.")
             previous_video_digest = (existing.params or {}).get("_video_launch_digest")
             if (previous_video_digest is not None or video_request_digest is not None) and previous_video_digest != video_request_digest:
                 raise FormPreparationError("Ключ запроса уже использован для другого задания. Начните новую тему.")
             if preparing:
-                previous = {key: value for key, value in (existing.params or {}).items() if key != "_linked_reply"}
+                previous = {key: value for key, value in (existing.params or {}).items() if key not in {"_linked_reply", "_operation_key", "_operation_digest"}}
                 if previous != submitted:
                     raise ValueError("Форма уже отправлена с другими параметрами. Измените карточку подтверждения.")
             reply = db.scalar(select(DispatcherMessage).where(
@@ -823,6 +895,8 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
         user = write_message(db, conversation, role="user", input_mode=mode, text=label, client_key=client_key,
                               capability=(chip or {}).get("capability"),
                               params={**((chip or {}).get("params") or {}), "_linked_reply": True,
+                                      **({"_operation_key": operation_key} if preparing and operation_key else {}),
+                                      **({"_operation_digest": operation_digest} if operation_digest else {}),
                                       **({"_video_launch_digest": video_request_digest} if video_request_digest else {})})
     except IntegrityError:
         db.rollback()

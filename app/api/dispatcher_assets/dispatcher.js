@@ -1795,8 +1795,45 @@
 
   // ---- sending ----------------------------------------------------------------------------
 
-  var pendingVideoRetry = null;
-  var pendingMessageKeys = new Map();
+  // Home and Create share one account/company journal. The unresolved
+  // marker retains the original topic even if another tab starts a new one.
+  function dispatcherJournal() {
+    if (!state.storage_scope) throw new Error('Не удалось определить аккаунт. Обновите страницу.');
+    return window.ServGoNetwork.operationJournal('dispatcher:' + state.storage_scope + ':' + api);
+  }
+  async function messageScope() {
+    if (!state.conversation_id || !state.storage_scope) {
+      // Create intentionally does not hydrate the conversation feed at boot.
+      // Obtain only the authorized topic ID before the first write.
+      var binding = await read('/operation-scope', {});
+      if (!binding?.conversation_id || !binding.storage_scope) throw new Error('Не удалось определить текущую тему. Отправка не начата.');
+      if ((state.storage_scope && state.storage_scope !== binding.storage_scope) ||
+          (state.conversation_id && state.conversation_id !== binding.conversation_id)) {
+        var changed = new Error('Аккаунт или разговор изменился. Обновите страницу.');
+        changed.code = 'conversation_changed';
+        throw changed;
+      }
+      state.conversation_id = binding.conversation_id;
+      state.storage_scope = binding.storage_scope;
+    }
+    return 'send';
+  }
+  async function reconcileMessage(journal, scope, conversationId) {
+    var pending = journal.read(scope);
+    if (!pending) return false;
+    var previousTopic = pending.context || conversationId;
+    var params = new URLSearchParams({conversation_id:previousTopic, client_key:pending.key});
+    var receipt = await read('/operation-receipt?' + params, {});
+    if (state.conversation_id !== conversationId) return false;
+    if (!receipt.accepted || !(receipt.messages || []).some(function (message) { return message.role === 'assistant'; })) return false;
+    // Never insert a response from a closed topic into a new topic.
+    if (previousTopic === conversationId) applyResult(receipt);
+    await journal.finish(scope, pending.key);
+    notify(previousTopic === conversationId ?
+      'Предыдущая команда найдена. Новый запрос не отправлен.' :
+      'Предыдущая команда найдена в другой теме. Новый запрос не отправлен.');
+    return true;
+  }
   function send(body, echo, voiceRequest, onSettled) {
     if (busy) return false;
     if (updatesBlocked) {
@@ -1804,66 +1841,78 @@
       return false;
     }
     cancelUpdates();
-    // Never send a request into an invisible Create conversation panel.
-    if (root.classList.contains('sg-create-dispatch')) {
-      root.dispatchEvent(new CustomEvent('sg:dispatcher:outgoing'));
-    }
-    // Preserve the same idempotency key when retrying an ambiguous network failure.
-    var videoSignature = body.creation?.direct_video_launch ? JSON.stringify(body.creation) : null;
-    var signature = JSON.stringify(Object.assign({}, body, {client_key:undefined}));
-    var key = pendingMessageKeys.get(signature) || body.client_key ||
-      (videoSignature && pendingVideoRetry?.signature === videoSignature ? pendingVideoRetry.key : newKey());
-    body.client_key = key;
-    pendingMessageKeys.set(signature, key);
-    if (videoSignature) pendingVideoRetry = {signature:videoSignature,key:key};
-    var echoNode = null;
-    // Detach rather than destroy the current form. A failed request must
-    // restore its actual controls and the closure holding the retry key.
-    var previousCreateNodes = root.classList.contains('sg-create-dispatch') ? Array.from(feed.children) : null;
-    if (previousCreateNodes) feed.replaceChildren();
+    var createPage = root.classList.contains('sg-create-dispatch');
+    var journal, scope, conversationId, key, echoNode = null, previousCreateNodes = null;
+    var acknowledged = false;
+    // Lock before hashing or resolving scope: double taps cannot start writes.
+    setBusy(true);
     function restoreCreateDraft() {
       if (!previousCreateNodes) return;
       previousCreateNodes.forEach(function (node) { feed.appendChild(node); });
       previousCreateNodes = null;
       syncConversationLayout();
     }
-    if (echo && !root.classList.contains('sg-create-dispatch')) {
-      echoNode = renderMessage({ id: 'local-' + key, role: 'user', text: echo });
-      feed.appendChild(echoNode);
-      syncConversationLayout();
-    }
-    setBusy(true);
-    post('/messages', body, 55000).then(function (data) {
+    (async function () {
+      scope = await messageScope();
+      journal = dispatcherJournal();
+      conversationId = state.conversation_id;
+      var payload = Object.assign({}, body);
+      delete payload.client_key;
+      payload.conversation_id = conversationId;
+      key = await journal.begin(scope, payload, function () { return body.client_key || newKey(); }, conversationId);
+      if (updatesBlocked || state.conversation_id !== conversationId) {
+        var changed = new Error('Разговор изменился. Обновите страницу.');
+        changed.outcomeUnknown = true;
+        throw changed;
+      }
+      body.client_key = key;
+      if (createPage) root.dispatchEvent(new CustomEvent('sg:dispatcher:outgoing'));
+      previousCreateNodes = createPage ? Array.from(feed.children).filter(node => !node.classList.contains('dp-typing')) : null;
+      if (previousCreateNodes) {
+        feed.replaceChildren();
+        setBusy(true);
+      }
+      if (echo && !createPage) {
+        echoNode = renderMessage({id:'local-' + key, role:'user', text:echo});
+        feed.appendChild(echoNode);
+        syncConversationLayout();
+      }
+      var data = await post('/messages', Object.assign({}, body, {conversation_id:conversationId}), 55000);
       if (echoNode) echoNode.remove();
       if (!(data?.messages || []).some(function (message) { return message.role === 'assistant'; })) {
         var unknown = new Error('Ответ ещё не получен. Повторите запрос с теми же параметрами.');
         unknown.outcomeUnknown = true;
         throw unknown;
       }
-      // Keep the key if rendering the acknowledgement fails; retrying the
-      // identical operation is safer than generating a fresh key.
       try { applyResult(data); }
       catch (error) { error.outcomeUnknown = true; throw error; }
-      pendingMessageKeys.delete(signature);
-      if (videoSignature) {
-        pendingVideoRetry = null;
-        if ((data.messages || []).some(function (message) { return message.role === 'assistant' && message.video_launch_accepted === true; })) {
-          root.dispatchEvent(new CustomEvent('sg:create:video-submitted', {detail:body.creation.video}));
-        }
+      await journal.finish(scope, key);
+      acknowledged = true;
+      if (body.creation?.direct_video_launch &&
+          (data.messages || []).some(function (message) { return message.role === 'assistant' && message.video_launch_accepted === true; })) {
+        root.dispatchEvent(new CustomEvent('sg:create:video-submitted', {detail:body.creation.video}));
       }
-      if (root.classList.contains('sg-create-dispatch')) {
-        root.dispatchEvent(new CustomEvent('sg:dispatcher:response',
-          {detail:{source:'create',hasConfirmation:Array.from(feed.querySelectorAll('.dp-confirm'))
-            .some(card=>card.querySelector('.dp-confirm-actions'))}}));
-      }
+      if (createPage) root.dispatchEvent(new CustomEvent('sg:dispatcher:response',
+        {detail:{source:'create',hasConfirmation:Array.from(feed.querySelectorAll('.dp-confirm'))
+          .some(card=>card.querySelector('.dp-confirm-actions'))}}));
       if (onSettled) onSettled(true);
       if (voiceRequest) showNote('');
-    }).catch(function (error) {
-      if (!error.outcomeUnknown) pendingMessageKeys.delete(signature);
+    })().catch(async function (error) {
+      if (acknowledged) { notify(error.message); return; }
+      if (journal && scope && key) await journal.finish(scope, key, error);
       if (echoNode) echoNode.remove();
       restoreCreateDraft();
       if (onSettled) onSettled(false);
-      notify(error.message);
+      if (error.code === 'conversation_changed') updatesBlocked = true;
+      var reconciled = false;
+      if ((error.pendingOperation || error.code === 'operation_key_conflict') && journal && scope) {
+        try { reconciled = await reconcileMessage(journal, scope, conversationId); }
+        catch (receiptError) {
+          if (receiptError.code === 'conversation_changed') updatesBlocked = true;
+          notify('Не удалось проверить прошлую команду. Ключ сохранён.');
+        }
+      }
+      if (!reconciled) notify(error.message);
       if (voiceRequest) {
         var retry = el('button', 'dp-voice-undo', 'Отправить ещё раз');
         retry.type = 'button';
@@ -1875,14 +1924,13 @@
           showLive('Повторно передаю команду…', '', true);
           send(body, echo, true);
         });
-        showNote('Голосовая команда сохранена, отправка не удалась.', true, retry);
+        showNote(reconciled ? 'Предыдущая команда найдена. Новая ещё не отправлена.' : 'Голосовая команда сохранена, отправка не удалась.', true, retry);
       } else if (body.mode === 'text') {
-        // A Create hint is transport context, not part of the user's draft.
-        var restored = root.classList.contains('sg-create-dispatch') && echo ? echo : body.text;
-        input.value = restored + (input.value.trim() ? '\n' + input.value : '');
+        var restored = createPage && echo ? echo : body.text;
+        if (input.value.trim() !== restored) input.value = restored + (input.value.trim() ? '\n' + input.value : '');
         grow();
       }
-    }).then(function () { setBusy(false); });
+    }).finally(function () { setBusy(false); });
     return true;
   }
 
@@ -2031,7 +2079,10 @@
     showNote('');
     input.value = '';
     grow();
-    send(Object.assign({mode:'text'}, request), text);
+    if (!send(Object.assign({mode:'text'}, request), text)) {
+      input.value = text;
+      grow();
+    }
   }
 
   function grow() {
@@ -2069,14 +2120,23 @@
     busy = true;
     sendButton.disabled = true;
     newButton.disabled = true;
-    post('/new', {}).then(function (data) {
+    var journal, pending;
+    (async function () {
+      // Do not silently abandon a lost acknowledgement by starting a new
+      // topic, including after reload on Create. Starting over never retries it.
+      await messageScope();
+      journal = dispatcherJournal();
+      pending = journal.read('send');
+      if (pending && !window.confirm('Предыдущая команда ещё не подтверждена. Она могла быть выполнена. Начать новую тему без повторной отправки?')) return;
+      var data = await post('/new', {});
       if (!data?.conversation_id) {
         var unknown = new Error('Создание темы не подтверждено. Обновите страницу.');
         unknown.outcomeUnknown = true;
         throw unknown;
       }
-      feed.textContent = ''; submittedForms = Object.create(null); pendingVideoRetry = null; pendingMessageKeys.clear(); syncConversationLayout();
+      feed.textContent = ''; submittedForms = Object.create(null); syncConversationLayout();
       state.conversation_id = data.conversation_id || null;
+      if (pending) await journal.finish('send', pending.key);
       resultCursor = 0; updatesBlocked = false;
       if (createPage) root.dispatchEvent(new CustomEvent('sg:create:new-topic'));
       state.hints = data.hints || []; renderHints();
@@ -2087,7 +2147,7 @@
       }
       if (voiceHoldEnabled) input.blur();
       else input.focus();
-    }).catch(function (error) {
+    })().catch(function (error) {
       if (error.outcomeUnknown) {
         updatesBlocked = true;
         notify('Создание темы не подтверждено. Обновите страницу, чтобы восстановить актуальный разговор.');

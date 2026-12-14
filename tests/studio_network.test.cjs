@@ -127,3 +127,79 @@ test('cancelled upload rejects and cannot publish late success',async()=>{
   await assert.rejects(result,{name:'AbortError'});
   assert.equal(calls,1);assert.equal(h.timers.size,0);
 });
+
+
+function journalHarness(storage, namespace='account-A:company-A'){
+  const window={location:{href:'https://servgo.test/studio',origin:'https://servgo.test'},
+    localStorage:storage,crypto:require('node:crypto').webcrypto};
+  vm.runInNewContext(source,{window,URL,AbortController,TextEncoder,Uint8Array,setTimeout,clearTimeout});
+  return window.ServGoNetwork.operationJournal(namespace);
+}
+function sharedStorage(){
+  const entries=new Map();
+  return {entries,getItem:k=>entries.get(k)??null,setItem:(k,v)=>entries.set(k,v),removeItem:k=>entries.delete(k)};
+}
+test('operation key survives reload without persisting payload and refuses changed request',async()=>{
+  const storage=sharedStorage();
+  const first=journalHarness(storage);
+  const scope='send:conversation';
+  const original={content:'private message example',attachment_ids:['private-attachment']};
+  assert.equal(await first.begin(scope,original,()=> 'opaque-first'),'opaque-first');
+  assert.equal(storage.entries.size,1);
+  assert.ok(!JSON.stringify([...storage.entries]).includes('private'));
+  await first.finish(scope,'opaque-first',{outcomeUnknown:true});
+  const afterReload=journalHarness(storage);
+  assert.equal(await afterReload.begin(scope,original,()=> 'must-not-use'),'opaque-first');
+  await assert.rejects(afterReload.begin(scope,{content:'different'},()=> 'new'),{pendingOperation:true});
+  await afterReload.finish(scope,'stale-other-key');
+  assert.equal(afterReload.read(scope).key,'opaque-first');
+  await afterReload.finish(scope,'opaque-first');
+  assert.equal(await afterReload.begin(scope,original,()=> 'opaque-second'),'opaque-second');
+});
+test('journal is separated by account and company',async()=>{
+  const storage=sharedStorage();
+  const a=journalHarness(storage,'account-A:company-A');
+  const b=journalHarness(storage,'account-B:company-A');
+  const c=journalHarness(storage,'account-A:company-B');
+  await a.begin('same',{text:'one'},()=> 'first');
+  assert.equal(b.read('same'),null);
+  assert.equal(c.read('same'),null);
+  assert.equal(await b.begin('same',{text:'one'},()=> 'second'),'second');
+});
+test('journal storage failure does not issue a usable operation key',async()=>{
+  const storage=sharedStorage();
+  storage.setItem=()=>{throw Error('quota');};
+  const journal=journalHarness(storage);
+  await assert.rejects(journal.begin('send:A',{content:'private'},()=> 'not-sent'),{outcomeUnknown:true});
+  assert.equal(storage.entries.size,0);
+});
+
+test('confirmed first rejection releases key but rejection after reload does not',async()=>{
+  const storage=sharedStorage();
+  const first=journalHarness(storage);
+  await first.begin('first',{text:'one'},()=> 'first-key');
+  await first.finish('first','first-key',{status:422});
+  assert.equal(first.read('first'),null);
+  await first.begin('repeated',{text:'two'},()=> 'repeat-key');
+  const reload=journalHarness(storage);
+  assert.equal(await reload.begin('repeated',{text:'two'},()=> 'unused'),'repeat-key');
+  await reload.finish('repeated','repeat-key',{status:401});
+  assert.equal(reload.read('repeated').key,'repeat-key');
+  await reload.finish('repeated','repeat-key');
+  assert.equal(reload.read('repeated'),null);
+});
+
+test('journal fingerprint ignores object property order but not array order',async()=>{
+  const storage=sharedStorage();
+  const first=journalHarness(storage);
+  await first.begin('form',{params:{b:'2',a:'1'},files:['a','b']},()=> 'key-one');
+  const reload=journalHarness(storage);
+  assert.equal(await reload.begin('form',{files:['a','b'],params:{a:'1',b:'2'}},()=> 'unused'),'key-one');
+  await assert.rejects(reload.begin('form',{params:{a:'1',b:'2'},files:['b','a']},()=> 'unused'),{pendingOperation:true});
+});
+test('operation-key conflict is distinct from a stale conversation',async()=>{
+  const h=harness(async()=>({ok:false,status:409,json:async()=>({detail:'Conflict',code:'operation_key_conflict'})}));
+  await assert.rejects(h.write('/messages',{method:'POST'}),{status:409,code:'operation_key_conflict',outcomeUnknown:true});
+  const read=harness(async()=>({ok:false,status:409,json:async()=>({detail:'Changed',code:'conversation_changed'})}));
+  await assert.rejects(read.read('/operation-receipt'),{status:409,code:'conversation_changed'});
+});

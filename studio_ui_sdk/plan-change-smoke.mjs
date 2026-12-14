@@ -10,7 +10,7 @@ const dispatcher = await Promise.all([readFile(resolve("../app/api/assets/studio
 const sdk = await readFile(resolve("../app/api/dispatcher_assets/ui-sdk-pilot.bundle.js"));
 const css = await readFile(resolve("../app/api/dispatcher_assets/dispatcher.css"));
 const calls = [];
-const state = {
+const state = {conversation_id:'fixture-plan-thread',storage_scope:'fixture-account',
   messages: [
     {id:"task-created", seq:1, role:"assistant", text:"Запустил задание.",
      blocks:[{type:"task", task_id:"task-1", title:"Подготовить статью",

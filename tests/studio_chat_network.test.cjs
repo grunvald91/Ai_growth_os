@@ -146,20 +146,17 @@ test('failed history list refresh is not a successful empty history',async()=>{
   assert.equal(toasts.length,1);
 });
 
-test('unacknowledged message and retry reuse exact operation key',()=>{
-  let next=0;
-  const h={pendingWrites:new Map(),genClientKey:()=>String(++next)};
+test('AI chat delegates key retention and acknowledgement to the scoped journal',async()=>{
+  const calls=[];
+  const h={journal:{begin:async(scope,payload,newKey)=>{calls.push(['begin',scope,payload.content]);return newKey();},
+    finish:async(scope,key,error)=>calls.push(['finish',scope,key,error?.outcomeUnknown])},genClientKey:()=> 'stable-key'};
   vm.createContext(h);
-  vm.runInContext(extract(chat,'writeKey')+'\n'+extract(chat,'finishWrite'),h);
+  vm.runInContext(extract(chat,'writeKey',true)+'\n'+extract(chat,'finishWrite',true),h);
   const scope='send:conversation';
-  const first=h.writeKey(scope,{content:'test'});
-  h.finishWrite(scope,{outcomeUnknown:true});
-  assert.equal(h.writeKey(scope,{content:'test'}),first);
-  assert.throws(()=>h.writeKey(scope,{content:'different'}),{outcomeUnknown:true});
-  h.finishWrite(scope,{outcomeUnknown:true});
-  assert.equal(h.writeKey(scope,{content:'test'}),first);
-  h.finishWrite(scope);
-  assert.notEqual(h.writeKey(scope,{content:'test'}),first);
+  const key=await h.writeKey(scope,{content:'test'});
+  await h.finishWrite(scope,key,{outcomeUnknown:true});
+  assert.equal(key,'stable-key');
+  assert.deepEqual(calls,[['begin',scope,'test'],['finish',scope,'stable-key',true]]);
 });
 test('stream recovery uses only saved conversation data and replaces partial text',async()=>{
   const calls=[],updates=[];
@@ -200,4 +197,100 @@ test('opening history containing queued or active generation never executes a st
   assert.equal(calls.length,1);
   assert.equal(h.state.messages[0].streamInterrupted,true);
   assert.equal(h.state.messages[1].streamInterrupted,true);
+});
+
+test('receipt reconciliation reads only and preserves a changed draft',async()=>{
+  const calls=[],finished=[],toasts=[];
+  const h={URLSearchParams,journal:{read:()=>({key:'stable'})},
+    state:{activeConversationId:'A',composerEpoch:1,messages:[],pendingAttachments:[],quote:null},
+    el:{chatTitle:{textContent:''},composerInput:{value:'new draft'}},
+    apiFetch:async(path)=>{
+      calls.push(path);
+      if(path.includes('operation-receipt'))return {accepted:true,request_id:'r',assistant_message_id:'m',user_message_id:'u'};
+      return {conversation:{title:'A'},messages:[{id:'u',role:'user',content:'old draft'},
+        {id:'m',role:'assistant',request_id:'r',status:'pending'}]};
+    },
+    renderMessages(){},showToast:s=>toasts.push(s),
+    localStorage:{removeItem(){throw Error('new draft must survive');}},
+    finishWrite:async(...args)=>finished.push(args),autoResizeTextarea(){throw Error('draft changed');}
+  };
+  vm.createContext(h);
+  vm.runInContext(extract(chat,'resolvePendingWrite',true),h);
+  await h.resolvePendingWrite('send:A','A');
+  assert.equal(calls.length,2);
+  assert.match(calls[0],/operation-receipt\?client_key=stable$/);
+  assert.equal(calls[1],'/conversations/A');
+  assert.equal(h.el.composerInput.value,'new draft');
+  assert.equal(h.state.messages[1].streamInterrupted,true);
+  assert.deepEqual(finished,[['send:A','stable']]);
+  assert.equal(toasts.length,1);
+});
+
+test('Create obtains its authorized conversation before assigning an operation scope',async()=>{
+  const calls=[];
+  const h={state:{},read:async path=>{calls.push(path);return {conversation_id:'thread-A',storage_scope:'account-A'};}};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'messageScope',true),h);
+  assert.equal(await h.messageScope(),'send');
+  assert.equal(await h.messageScope(),'send');
+  assert.equal(h.state.storage_scope,'account-A');
+  assert.deepEqual(calls,['/operation-scope']);
+});
+test('dispatcher recovery reads only and keeps marker until a linked response is available',async()=>{
+  const calls=[],finished=[],applied=[];
+  let receipt={accepted:true,messages:[{role:'user',id:'u'}]};
+  const h={URLSearchParams,state:{conversation_id:'A'},
+    read:async path=>{calls.push(path);return receipt;},
+    applyResult:data=>applied.push(data),notify(){}};
+  const journal={read:()=>({key:'stable'}),finish:async(...args)=>finished.push(args)};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'reconcileMessage',true),h);
+  assert.equal(await h.reconcileMessage(journal,'send:A','A'),false);
+  assert.equal(finished.length,0);
+  receipt={accepted:true,messages:[{role:'user',id:'u'},{role:'assistant',id:'r'}]};
+  assert.equal(await h.reconcileMessage(journal,'send:A','A'),true);
+  assert.deepEqual(finished,[['send:A','stable']]);
+  assert.equal(applied.length,1);
+  assert.ok(calls.every(path=>path.startsWith('/operation-receipt?')&&path.includes('conversation_id=A')));
+});
+
+test('receipt recovery does not erase identical text with a changed model or mode',async()=>{
+  const finished=[];
+  const h={URLSearchParams,journal:{read:()=>({key:'stable'})},
+    state:{activeConversationId:'A',composerEpoch:1,messages:[],pendingAttachments:[],quote:null},
+    el:{chatTitle:{textContent:''},composerInput:{value:'same text'}},
+    apiFetch:async(path)=>path.includes('operation-receipt') ?
+      {accepted:true,request_id:'r',assistant_message_id:'m',user_message_id:'u'} :
+      {conversation:{title:'A'},messages:[{id:'u',role:'user',content:'same text'},
+        {id:'m',role:'assistant',request_id:'r',status:'completed'}]},
+    renderMessages(){},showToast(){},
+    localStorage:{removeItem(){throw Error('draft must survive');}},
+    finishWrite:async(...args)=>finished.push(args),autoResizeTextarea(){throw Error('draft changed');}
+  };
+  vm.createContext(h);
+  vm.runInContext(extract(chat,'resolvePendingWrite',true),h);
+  await h.resolvePendingWrite('send:A','A');
+  assert.equal(h.el.composerInput.value,'same text');
+  assert.deepEqual(finished,[['send:A','stable']]);
+});
+
+test('Create refuses binding to a different account after login changes',async()=>{
+  const h={state:{storage_scope:'account-A'},read:async()=>({conversation_id:'B',storage_scope:'account-B'})};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'messageScope',true),h);
+  await assert.rejects(h.messageScope(),{code:'conversation_changed'});
+  assert.equal(h.state.conversation_id,undefined);
+});
+test('receipt from an older topic releases marker without rendering its messages',async()=>{
+  const calls=[],finished=[],applied=[];
+  const h={URLSearchParams,state:{conversation_id:'B'},
+    read:async path=>{calls.push(path);return {accepted:true,messages:[{role:'assistant',id:'old'}]};},
+    applyResult:data=>applied.push(data),notify(){}};
+  const journal={read:()=>({key:'stable',context:'A'}),finish:async(...args)=>finished.push(args)};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'reconcileMessage',true),h);
+  assert.equal(await h.reconcileMessage(journal,'send','B'),true);
+  assert.match(calls[0],/conversation_id=A/);
+  assert.equal(applied.length,0);
+  assert.deepEqual(finished,[['send','stable']]);
 });

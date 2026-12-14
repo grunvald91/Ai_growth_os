@@ -23,23 +23,42 @@
   ]);
   const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
 
-  // Only keep unacknowledged operation keys in memory; no extra private draft storage.
-  const pendingWrites = new Map();
-  function writeKey(scope, payload) {
-    const signature = JSON.stringify(payload);
-    const previous = pendingWrites.get(scope);
-    if (previous && previous.signature === signature) return previous.key;
-    if (previous) {
-      const error = new Error("Предыдущий запрос не подтверждён. Повторите его с прежними параметрами или проверьте историю.");
-      error.outcomeUnknown = true;
-      throw error;
-    }
-    const key = genClientKey();
-    pendingWrites.set(scope, {signature, key});
-    return key;
+  const journal = STORAGE_SCOPE === "unscoped-disabled" ? null :
+    window.ServGoNetwork.operationJournal("ai-chat:" + STORAGE_SCOPE + ":" + (PRODUCT_ID || "global"));
+  async function writeKey(scope, payload) {
+    if (!journal) throw new Error("Не удалось определить область аккаунта. Обновите страницу.");
+    return journal.begin(scope, payload, genClientKey);
   }
-  function finishWrite(scope, error) {
-    if (!error || !error.outcomeUnknown) pendingWrites.delete(scope);
+  async function finishWrite(scope, key, error) {
+    return journal.finish(scope, key, error);
+  }
+  async function resolvePendingWrite(scope, convId, messageId) {
+    const record = journal.read(scope);
+    if (!record) return;
+    const epoch = state.composerEpoch;
+    const current = () => state.activeConversationId === convId && state.composerEpoch === epoch;
+    const params = new URLSearchParams({client_key:record.key});
+    if (messageId) params.set("message_id", messageId);
+    const receipt = await apiFetch(`/conversations/${convId}/operation-receipt?${params}`);
+    if (!current()) return;
+    if (!receipt.accepted) {
+      showToast("Сервер пока не подтвердил прошлую операцию. Повторите исходный запрос без изменений.");
+      return;
+    }
+    // Read history without resetting the composer or executing a stream.
+    const detail = await apiFetch(`/conversations/${convId}`);
+    if (!current() || !detail.messages.some(msg => msg.id === receipt.assistant_message_id && msg.request_id === receipt.request_id)) return;
+    state.messages = detail.messages;
+    for (const msg of state.messages) {
+      if (msg.role === "assistant" && ["pending","streaming"].includes(msg.status) && msg.request_id) msg.streamInterrupted = true;
+    }
+    el.chatTitle.textContent = detail.conversation.title;
+    renderMessages();
+    // Reconciliation is invoked for a different payload. Equal text does
+    // not imply equal model, mode, specialist, attachments or quote. Keep
+    // the whole current draft intact; the user can submit it explicitly.
+    await finishWrite(scope, record.key);
+    showToast("Предыдущий запрос найден в истории. Новый запрос не отправлен.");
   }
   const state = {
     catalog: {
@@ -1690,7 +1709,7 @@
     if (!validateComposerCapabilities()) return;
 
     const currentDraftConv = state.activeConversationId;
-    let writeScope = null;
+    let writeScope = null, clientKey = null, acknowledged = false;
     setSendingUI(true, null);
 
     try {
@@ -1704,7 +1723,7 @@
         quote_text: state.quote ? state.quote.text : null,
       };
       writeScope = "send:" + convId;
-      const clientKey = writeKey(writeScope, payload);
+      clientKey = await writeKey(writeScope, payload);
       const resp = await apiFetch(`/conversations/${convId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1715,9 +1734,9 @@
         err.outcomeUnknown = true;
         throw err;
       }
-      finishWrite(writeScope);
+      acknowledged = true;
 
-      if (!isExplicitVoiceText) {
+      if (!isExplicitVoiceText && el.composerInput.value.trim() === content) {
         // Clear typed draft only when the typed message itself was sent.
         localStorage.removeItem(draftKey(currentDraftConv));
         localStorage.removeItem(draftKey(convId));
@@ -1738,11 +1757,16 @@
       renderMessages();
       scrollToBottom(true);
 
+      await finishWrite(writeScope, clientKey);
       void loadConversations();
       await consumeRequestStream(resp.request.id, resp.assistant_message.id);
     } catch (err) {
-      if (writeScope) finishWrite(writeScope, err);
-      showToast(err.message || "Ошибка отправки сообщения");
+      if (acknowledged) err.outcomeUnknown = true;
+      if (writeScope && clientKey) await finishWrite(writeScope, clientKey, err);
+      if (err.pendingOperation && writeScope && state.activeConversationId) {
+        try { await resolvePendingWrite(writeScope, state.activeConversationId); }
+        catch (_) { showToast("Не удалось проверить прошлую операцию. Ключ сохранён."); }
+      } else showToast(err.message || "Ошибка отправки сообщения");
       setSendingUI(false, null);
     }
   }
@@ -1751,11 +1775,13 @@
     if (!state.activeConversationId || state.isSending) return;
     if (!validateComposerCapabilities()) return;
     setSendingUI(true, null);
-    const writeScope = "retry:" + state.activeConversationId + ":" + messageId;
+    const convId = state.activeConversationId;
+    const writeScope = "retry:" + convId + ":" + messageId;
+    let clientKey = null, acknowledged = false;
     try {
       const payload = {model_id: state.selectedModelId};
-      const clientKey = writeKey(writeScope, payload);
-      const resp = await apiFetch(`/conversations/${state.activeConversationId}/messages/${messageId}/retry`, {
+      clientKey = await writeKey(writeScope, payload);
+      const resp = await apiFetch(`/conversations/${convId}/messages/${messageId}/retry`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({...payload, client_key: clientKey}),
@@ -1765,17 +1791,22 @@
         err.outcomeUnknown = true;
         throw err;
       }
-      finishWrite(writeScope);
+      acknowledged = true;
       const index = state.messages.findIndex(msg => msg.id === resp.assistant_message.id);
       if (index < 0) state.messages.push(resp.assistant_message);
       else state.messages[index] = resp.assistant_message;
       state.autoScrollPinned = true;
       renderMessages();
       scrollToBottom(true);
+      await finishWrite(writeScope, clientKey);
       await consumeRequestStream(resp.request.id, resp.assistant_message.id);
     } catch (err) {
-      finishWrite(writeScope, err);
-      showToast(err.message || "Не удалось повторить запрос");
+      if (acknowledged) err.outcomeUnknown = true;
+      if (clientKey) await finishWrite(writeScope, clientKey, err);
+      if (err.pendingOperation) {
+        try { await resolvePendingWrite(writeScope, convId, messageId); }
+        catch (_) { showToast("Не удалось проверить прошлую операцию. Ключ сохранён."); }
+      } else showToast(err.message || "Не удалось повторить запрос");
       setSendingUI(false, null);
     }
   }

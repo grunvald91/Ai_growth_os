@@ -25,7 +25,7 @@ const initial=msg("initial",[{type:"chips",items:[
   chip("Проверить поиск","show_mail_search",{job_id:jid})]}]);
 let history=[initial];
 function html(){
-  const state=JSON.stringify({messages:history,hints:[],workflows:[]}).replace(/</g,"\\u003c");
+  const state=JSON.stringify({conversation_id:'fixture-mail-thread',storage_scope:'fixture-account',messages:history,hints:[],workflows:[]}).replace(/</g,"\\u003c");
   return '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/dispatcher.css"><link rel="stylesheet" href="/resource-widgets.css"></head><body>'+
     '<section class="dp-home" data-api="/fake" data-voice-url=""><div id="dp-feed" class="dp-feed"></div><div id="dp-chips"></div>'+
     '<form id="dp-form"><textarea id="dp-input"></textarea><button id="dp-send" type="submit">Отправить</button></form>'+

@@ -5,11 +5,12 @@ work by itself; confirmations are separate, explicit requests.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import Session
@@ -31,7 +32,7 @@ from app.voice.dictionary import SLUG
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
 ASSETS = Path(__file__).parent / "dispatcher_assets"
-ASSET_VERSION = "40"
+ASSET_VERSION = "41"
 MAX_BODY_BYTES = 1_000_000  # same guard as the Studio forms
 
 
@@ -52,6 +53,10 @@ def get_dispatcher_llm(settings: Settings = Depends(get_settings)) -> LLMService
 
 def _account(request: Request) -> str:
     return getattr(request.state, "studio_login", None) or "local-owner"
+
+
+def dispatcher_storage_scope(request: Request) -> str:
+    return hashlib.sha256(_account(request).encode("utf-8")).hexdigest()[:20]
 
 
 def _context(db: Session, product: Product, settings: Settings, request: Request) -> Context:
@@ -82,6 +87,7 @@ class MessageIn(BaseModel):
     text: str = ""
     chip: ChipIn | None = None
     client_key: str | None = Field(default=None, max_length=100)
+    conversation_id: UUID | None = None
     mode: str = Field(default="text", pattern="^(text|chip|voice)$")
     creation: CreateHints | None = None
     form_submission: FormSubmissionIn | None = None
@@ -144,6 +150,7 @@ def _state(db: Session, product: Product, settings: Settings, request: Request) 
     from app.dispatcher.booking_confirm import _scope
     return {"booking_ready": bool(len(settings.servgo_internal_key or "")>=32 and _scope(ctx)),
             "conversation_id": str(conversation.id),
+            "storage_scope": dispatcher_storage_scope(request),
             "messages": [service.to_dict(m) for m in service.messages(db, conversation)],
             "hints": _hints(db, product, settings, request),
             "workflows": workflows.recent(ctx)}
@@ -328,6 +335,29 @@ def dispatch_state(product_id: UUID, request: Request, db: Session = Depends(get
     return JSONResponse(_state(db, product, settings, request), headers={"Cache-Control": "no-store"})
 
 
+@router.get("/studio/products/{product_id}/dispatch/operation-scope")
+def dispatch_operation_scope(product_id: UUID, request: Request, db: Session = Depends(get_db)):
+    product = _owner_product(db, product_id)
+    conversation = service.open_conversation(db, product.id, _account(request))
+    return JSONResponse({"conversation_id": str(conversation.id),
+                         "storage_scope": dispatcher_storage_scope(request)},
+                        headers={"Cache-Control": "private, no-store"})
+
+
+@router.get("/studio/products/{product_id}/dispatch/operation-receipt")
+def dispatch_operation_receipt(product_id: UUID, conversation_id: UUID, request: Request,
+                               client_key: str = Query(min_length=1, max_length=100),
+                               db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    product = _owner_product(db, product_id)
+    try:
+        result = service.operation_receipt(db, _context(db, product, settings, request),
+                                           conversation_id, client_key)
+    except service.ConversationChangedError as exc:
+        return JSONResponse({"detail": str(exc), "code": "conversation_changed"}, status_code=409,
+                            headers={"Cache-Control": "private, no-store"})
+    return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
+
+
 @router.get("/studio/products/{product_id}/dispatch/mail-drafts")
 async def dispatch_mail_drafts(product_id: UUID, campaign_id: str, request_id: str, request: Request,
                                db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
@@ -445,7 +475,14 @@ async def dispatch_message(product_id: UUID, request: Request, db: Session = Dep
         result = await service.handle_message(
             db, _context(db, product, settings, request), llm, text=text, client_key=body.client_key,
             mode="chip" if body.chip else body.mode, chip=body.chip.model_dump() if body.chip else None,
-            creation=body.creation, form_submission=body.form_submission)
+            creation=body.creation, form_submission=body.form_submission,
+            expected_conversation_id=body.conversation_id)
+    except service.ConversationChangedError as exc:
+        return JSONResponse({"detail": str(exc), "code": "conversation_changed"}, status_code=409,
+                            headers={"Cache-Control": "private, no-store"})
+    except service.OperationKeyConflictError as exc:
+        return JSONResponse({"detail": str(exc), "code": "operation_key_conflict"}, status_code=409,
+                            headers={"Cache-Control": "private, no-store"})
     except LookupError:
         if body.form_submission is None:
             raise
