@@ -1,0 +1,44 @@
+name: ServGo promo presentation browser checks
+on:
+  pull_request:
+    paths:
+      - 'services/booking_bot/webapp/**'
+      - 'services/booking_bot/tests/test_niche_landings.py'
+      - 'services/booking_bot/scripts/check_promo_scroll.py'
+      - '.github/workflows/promo-presentation-ci.yml'
+permissions:
+  contents: read
+concurrency:
+  group: promo-presentation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: services/booking_bot
+    env:
+      PYTHONPATH: ${{ github.workspace }}/services/booking_bot
+      BOT_TOKEN: '123:test'
+      DATABASE_URL: 'sqlite+aiosqlite:///:memory:'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt -r web/api/requirements.txt pytest aiosqlite jinja2 pyyaml playwright
+      - name: Check niche routes and actual media responses
+        run: python -m pytest -q tests/test_niche_landings.py
+      - name: Check video audio stream
+        run: ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 webapp/static/promo/voice-booking.mp4 | grep -Fx aac
+      - name: Test real Chrome scroll frames, playback and fallbacks
+        run: python scripts/check_promo_scroll.py
+      - name: Upload visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: promo-scroll-frames
+          path: services/booking_bot/promo-shots/
+          if-no-files-found: warn
