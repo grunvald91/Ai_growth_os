@@ -60,6 +60,8 @@ class ScheduleDecision(BaseModel):
             # A repeated name does not replace the contact. A phone correction
             # always invalidates the CRM choice, even with an identical suffix:
             # the full private number may have changed.
+            if "client_name" in params and not name_changed and "client_name" in pending_draft:
+                merged["client_name"] = pending_draft["client_name"]
             if name_changed or "phone_hint" in params:
                 merged.pop("contact_key", None)
             if name_changed and "phone_hint" not in params:
