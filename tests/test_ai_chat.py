@@ -233,7 +233,7 @@ def test_chat_page_renders_without_growth_design_wrapper_and_serves_assets(chat_
         assert "Вернуть как сказано" in js.text
         assert "const VOICE_HOLD_START_MS = 120;" in js.text
         assert 'performance.measure("servgo:voice-startup"' in js.text
-        assert 'ai-chat.js?v=16' in page.text
+        assert 'ai-chat.js?v=17' in page.text
 
 
 def test_chat_requires_auth_and_csrf_when_configured(chat_env):
@@ -360,6 +360,8 @@ def test_multi_account_and_tenant_isolation_including_files(chat_env):
         # Account B cannot list, read, patch, delete A's conversation or download A's file
         assert all(c["id"] != conv_a_id for c in client.get("/studio/api/ai-chat/conversations", auth=("manager_b", pass_b)).json())
         assert client.get(f"/studio/api/ai-chat/conversations/{conv_a_id}", auth=("manager_b", pass_b)).status_code == 404
+        assert client.get(f"/studio/api/ai-chat/conversations/{conv_a_id}/operation-receipt",
+                          auth=("manager_b", pass_b), params={"client_key":"other-account"}).status_code == 404
         assert client.patch(f"/studio/api/ai-chat/conversations/{conv_a_id}", auth=("manager_b", pass_b), json={"title": "x"}).status_code == 404
         assert client.delete(f"/studio/api/ai-chat/conversations/{conv_a_id}", auth=("manager_b", pass_b)).status_code == 404
         assert client.get(f"/studio/api/ai-chat/files/{att_a_id}", auth=("manager_b", pass_b)).status_code == 404
@@ -498,6 +500,17 @@ def test_capability_validation_no_auto_retry_and_manual_retry(chat_env):
         assert replay.status_code == 201
         assert replay.json()["request"]["id"] == r["request"]["id"]
         assert replay.json()["assistant_message"]["status"] == "outcome_unknown"
+        receipt_url = f"/studio/api/ai-chat/conversations/{conv_id}/operation-receipt"
+        receipt = client.get(receipt_url, params={"client_key":"timeout-1"})
+        assert receipt.status_code == 200 and receipt.json()["accepted"] is True
+        assert receipt.headers["cache-control"] == "private, no-store"
+        assert receipt.json()["request_id"] == r["request"]["id"]
+        assert receipt.json()["status"] == "outcome_unknown"
+        retry_receipt = client.get(receipt_url, params={"client_key":"same-manual-retry",
+                                                       "message_id":r["assistant_message"]["id"]})
+        assert retry_receipt.json()["request_id"] == retry_res.json()["request"]["id"]
+        assert client.get(receipt_url, params={"client_key":"missing"}).json() == {"accepted": False}
+        assert len(fake_client.chat_calls) == 2
         conflict = client.post(f"/studio/api/ai-chat/conversations/{conv_id}/messages",
                                json={**original, "content": "Изменённый запрос"})
         assert conflict.status_code == 409
@@ -1069,7 +1082,7 @@ def test_standalone_ai_chat_uses_shared_floating_header_design(chat_env):
     with TestClient(app) as client:
         page=client.get("/studio/chat")
         assert page.status_code == 200
-        assert "ai-chat.css?v=16" in page.text
+        assert "ai-chat.css?v=17" in page.text
         css=client.get("/studio/assets/ai-chat.css")
         assert css.status_code == 200
         source=css.text.split("/* ServGo Studio — unified floating controls for standalone AI Chat.", 1)[1]
