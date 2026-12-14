@@ -90,9 +90,12 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
     }
     cards = ''.join(
         f'<button type="button" class="sg-create-format" data-sg-format="{key}" '
-        f'aria-pressed="{str(key == "post").lower()}" data-sg-description="{html.escape(description,quote=True)}">'
-        f'<span>{html.escape(label)}</span>'
-        f'<small>{html.escape(summaries[key])}</small></button>'
+        f'aria-pressed="{str(key == "post").lower()}" data-sg-description="{html.escape(description,quote=True)}"'
+        + (' aria-label="Анимационное видео"' if key == "motion_lite" else '') + '>'
+        + ('<span class="sg-create-format-full">Анимационное видео</span>'
+           '<span class="sg-create-format-short">Анимационное</span>'
+           if key == "motion_lite" else f'<span>{html.escape(label)}</span>')
+        + f'<small>{html.escape(summaries[key])}</small></button>'
         for key, label, description in formats
     )
     tools = [
@@ -148,7 +151,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
               <button type="button" class="sg-create-sheet-trigger sg-create-script-trigger" id="sg-create-script-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false"><svg class="sg-create-quick-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l4 4v14H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M14 3v5h5M9 12h6M9 16h6"/></svg><span class="sg-create-quick-label">Сценарий</span><span id="sg-create-script-status">Добавить</span></button>
               <button type="button" class="sg-create-sheet-trigger" id="sg-create-cta-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false"><svg class="sg-create-quick-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11v2a2 2 0 0 0 2 2h3l10 4V5L8 9H5a2 2 0 0 0-2 2ZM8 15l2 5h3l-2-4M21 10v4"/></svg><span class="sg-create-quick-label">Призыв</span><span id="sg-create-cta-status">В конце</span></button>
               <button type="button" class="sg-create-sheet-trigger" id="sg-create-logo-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false"><svg class="sg-create-quick-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3 17 5-5 4 4 4-5 5 6"/></svg><span class="sg-create-quick-label">Логотип</span><span id="sg-create-logo-status">Выкл.</span></button>
-              <button type="button" class="sg-create-sheet-trigger" id="sg-create-sheet-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false"><svg class="sg-create-quick-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="var(--s-surface)"/><circle cx="16" cy="12" r="2" fill="var(--s-surface)"/><circle cx="10" cy="18" r="2" fill="var(--s-surface)"/></svg><span class="sg-create-quick-label">Настройки</span><span class="sg-create-quick-sub">Ещё</span></button>
+              <button type="button" class="sg-create-sheet-trigger" id="sg-create-sheet-trigger" aria-haspopup="dialog" aria-controls="sg-create-video-sheet" aria-expanded="false"><svg class="sg-create-quick-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="var(--s-surface)"/><circle cx="16" cy="12" r="2" fill="var(--s-surface)"/><circle cx="10" cy="18" r="2" fill="var(--s-surface)"/></svg><span class="sg-create-quick-label">Настройки</span></button>
             </div>
             <dialog id="sg-create-video-sheet" class="sg-create-video-sheet" aria-labelledby="sg-create-sheet-title" data-snap="compact">
               <header class="sg-create-sheet-header">
@@ -719,8 +722,8 @@ def render_v4(page, request, pid, switch):
     if home:
         extras = re.sub(r'(/studio/assets/dispatcher\.js\?v=)[^"&]+', r'\g<1>motion-lite-20261210-r1', extras)
     if pid and current == base+'/create':
-        extras += '<script src="/studio/assets/create-studio.js?v=create-polish-20261214-r3"></script>'
-        extras += '<script src="/studio/assets/dispatcher.js?v=create-polish-20261214-r3"></script>'
+        extras += '<script src="/studio/assets/create-studio.js?v=create-polish-20261214-r4"></script>'
+        extras += '<script src="/studio/assets/dispatcher.js?v=create-polish-20261214-r4"></script>'
     if pid and (home or current == base+'/create'):
         if '/studio/assets/resource-widgets.js' not in extras:
             extras += '<script src="/studio/assets/resource-widgets.js?v=2"></script>'
@@ -763,7 +766,7 @@ def render_v4(page, request, pid, switch):
     extras += '<script src="/studio/assets/servgo-organisations.js?v=3"></script>'
     extras += '<script src="/studio/assets/growth-daily.js?v=4"></script>'
     template = template.replace('</head>', (
-        '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=36-create-polish">'
+        '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=37-create-final-polish">'
         '<link rel="stylesheet" href="/studio/assets/servgo-air-tokens.css?v=1">'
         '<style>html[data-theme]{background:var(--s-bg)}</style>'
         '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=24-create-shell-isolation">'
