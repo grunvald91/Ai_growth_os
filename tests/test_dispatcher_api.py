@@ -213,7 +213,9 @@ def test_operation_receipt_and_topic_binding(env):
     assert fresh.json()["conversation_id"] != conversation_id
     stale = client.post(base + "/messages", json=body)
     assert stale.status_code == 409 and stale.json()["code"] == "conversation_changed"
-    assert client.get(base + "/operation-receipt", params=params).status_code == 409
+    closed_receipt = client.get(base + "/operation-receipt", params=params)
+    assert closed_receipt.status_code == 200 and closed_receipt.json()["accepted"] is True
+    assert closed_receipt.json()["messages"] == first.json()["messages"]
     assert client.get(base + "/state").json()["messages"] == []
     assert db.scalar(select(Task).where(Task.assigned_agent == "content_factory")) is None
 
