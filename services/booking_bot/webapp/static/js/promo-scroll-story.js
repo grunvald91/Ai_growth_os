@@ -57,6 +57,12 @@
 
     function setup() {
         if (motion.matches) { clear(); return; }
+        // Mobile keyboards resize the visual viewport without changing the
+        // intended scene layout. Never collapse earlier pinned space mid-input.
+        const editing = document.activeElement?.matches(
+            'input:not([type="checkbox"]):not([type="radio"]), textarea, select, [contenteditable="true"]'
+        );
+        if (instance && (editing || document.body.classList.contains('modal-open'))) return;
         const measured = measure();
         if (instance && measured.mode === mode) {
             // The upstream resize handler skips height-only changes on phones.
@@ -106,6 +112,7 @@
     window.addEventListener('resize',scheduleLayout,{passive:true});
     window.visualViewport?.addEventListener('resize',scheduleLayout,{passive:true});
     window.addEventListener('scroll',schedulePhase,{passive:true});
+    document.addEventListener('focusout',scheduleLayout);
     if (window.ResizeObserver) {
         const observer = new ResizeObserver(scheduleLayout);
         observer.observe(board);
