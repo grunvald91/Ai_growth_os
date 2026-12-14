@@ -490,6 +490,19 @@ def test_capability_validation_no_auto_retry_and_manual_retry(chat_env):
         assert _parse_sse(client.get(events_url).text)[-1][0] == "done"
         assert len(fake_client.chat_calls) == 2
 
+        # Reload preserves uncertainty; replay of the original key must not
+        # accidentally acknowledge the later manual regeneration.
+        original = {"content": "Проверь таймаут", "mode": "text",
+                    "model_id": "gemini-3.1-flash", "client_key": "timeout-1"}
+        replay = client.post(f"/studio/api/ai-chat/conversations/{conv_id}/messages", json=original)
+        assert replay.status_code == 201
+        assert replay.json()["request"]["id"] == r["request"]["id"]
+        assert replay.json()["assistant_message"]["status"] == "outcome_unknown"
+        conflict = client.post(f"/studio/api/ai-chat/conversations/{conv_id}/messages",
+                               json={**original, "content": "Изменённый запрос"})
+        assert conflict.status_code == 409
+        assert len(fake_client.chat_calls) == 2
+
 
 def test_stop_generation_stops_stream_cleanly(chat_env):
     db, _, company_a, _, fake_client = chat_env
