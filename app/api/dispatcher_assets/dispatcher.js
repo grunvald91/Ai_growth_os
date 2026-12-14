@@ -1811,7 +1811,7 @@
     // Preserve the same idempotency key when retrying an ambiguous network failure.
     var videoSignature = body.creation?.direct_video_launch ? JSON.stringify(body.creation) : null;
     var signature = JSON.stringify(Object.assign({}, body, {client_key:undefined}));
-    var key = body.client_key || pendingMessageKeys.get(signature) ||
+    var key = pendingMessageKeys.get(signature) || body.client_key ||
       (videoSignature && pendingVideoRetry?.signature === videoSignature ? pendingVideoRetry.key : newKey());
     body.client_key = key;
     pendingMessageKeys.set(signature, key);
@@ -1840,8 +1840,11 @@
         unknown.outcomeUnknown = true;
         throw unknown;
       }
+      // Keep the key if rendering the acknowledgement fails; retrying the
+      // identical operation is safer than generating a fresh key.
+      try { applyResult(data); }
+      catch (error) { error.outcomeUnknown = true; throw error; }
       pendingMessageKeys.delete(signature);
-      applyResult(data);
       if (videoSignature) {
         pendingVideoRetry = null;
         if ((data.messages || []).some(function (message) { return message.role === 'assistant' && message.video_launch_accepted === true; })) {
@@ -2067,6 +2070,11 @@
     sendButton.disabled = true;
     newButton.disabled = true;
     post('/new', {}).then(function (data) {
+      if (!data?.conversation_id) {
+        var unknown = new Error('Создание темы не подтверждено. Обновите страницу.');
+        unknown.outcomeUnknown = true;
+        throw unknown;
+      }
       feed.textContent = ''; submittedForms = Object.create(null); pendingVideoRetry = null; pendingMessageKeys.clear(); syncConversationLayout();
       state.conversation_id = data.conversation_id || null;
       resultCursor = 0; updatesBlocked = false;
@@ -2079,7 +2087,12 @@
       }
       if (voiceHoldEnabled) input.blur();
       else input.focus();
-    }).catch(function (error) { notify(error.message); }).finally(function () {
+    }).catch(function (error) {
+      if (error.outcomeUnknown) {
+        updatesBlocked = true;
+        notify('Создание темы не подтверждено. Обновите страницу, чтобы восстановить актуальный разговор.');
+      } else notify(error.message);
+    }).finally(function () {
       busy = false;
       sendButton.disabled = false;
       newButton.disabled = false;
