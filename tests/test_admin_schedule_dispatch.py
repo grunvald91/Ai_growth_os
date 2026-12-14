@@ -266,6 +266,18 @@ def test_schedule_draft_patch_keeps_unchanged_fields():
     assert "resource_id" not in new_master.params
     assert new_master.params["contact_key"] == "m:3"
     assert new_master.params["service_id"] == "11"
+    corrected_phone = edit(phone_hint="5678")
+    assert corrected_phone.params == {k:v for k,v in {**prior,"phone_hint":"5678"}.items() if k != "contact_key"}
+    assert "contact_key" not in edit(phone_hint="1234").params
+    cleared_phone = edit(phone_hint="")
+    assert cleared_phone.params["client_name"] == "Марина"
+    assert "phone_hint" not in cleared_phone.params and "contact_key" not in cleared_phone.params
+    new_service = edit(service_query="Диагностика")
+    assert "service_id" not in new_service.params
+    assert new_service.params["client_name"] == prior["client_name"]
+    assert new_service.params["phone_hint"] == prior["phone_hint"]
+    assert new_service.params["resource_id"] == prior["resource_id"]
+    assert new_service.params["time"] == prior["time"]
     new_client = edit(client_name="Ирина")
     assert "contact_key" not in new_client.params
     assert "phone_hint" not in new_client.params
@@ -313,3 +325,14 @@ async def test_admin_existing_booking_mutations_are_confirmed_once(db, monkeypat
     assert calls == [("preview",selection),("write","button")]
     assert (await service.confirm(db, ctx, card["confirmation_id"], accept=True, via="button", revision=0))["replayed"]
     assert len(calls) == 2
+
+
+def test_phone_correction_for_unselected_new_client_preserves_draft():
+    from app.dispatcher.admin_surface import ScheduleDecision
+    prior = {"client_name":"Андрей", "phone_hint":"0015", "service_id":"11",
+             "service_query":"Замена масла", "day":"2099-12-01", "time":"10:15"}
+    decision = ScheduleDecision(intent="edit_draft", capability=None,
+        params=[{"name":"phone_hint","value":"1215"}, {"name":"resource_query","value":"Илья"}],
+        confidence=1, reply_text="").dispatcher_decision(prior)
+    assert decision.capability == "prepare_admin_booking_draft"
+    assert decision.params == {**prior, "phone_hint":"1215", "resource_query":"Илья"}
