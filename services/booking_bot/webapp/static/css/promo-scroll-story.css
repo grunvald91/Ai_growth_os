@@ -300,3 +300,29 @@ html.sc-ready .story-voice-act[data-story-phase="book"] .story-book {
     .story-board-note { margin-top:8px; }
     .story-voice-act .story-voice-track { inset:108px auto 42px 12px; }
 }
+/* Growth team: editorial workflow, legible at 320px and without JavaScript. */
+.growth-team-board { padding:clamp(14px,2.4vw,28px); }
+.growth-team-header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; margin-bottom:12px; }
+.growth-team-header .eyebrow { color:var(--accent); font-size:12px; }
+.growth-team-example { color:var(--muted); font-size:11px; }
+.growth-team-flow { list-style:none; margin:18px 0 0; padding:0; display:grid; gap:10px; }
+.growth-team-flow li { display:grid; grid-template-columns:30px minmax(0,1fr); align-items:start; gap:10px; position:relative; }
+.growth-team-flow li:not(:last-child)::before { content:""; position:absolute; width:1px; background:var(--line); left:14px; top:30px; bottom:-10px; }
+.growth-team-number { position:relative; z-index:1; display:grid; place-items:center; width:30px; height:30px; border:1px solid var(--line); border-radius:50%; background:var(--surface); color:var(--accent); font-size:12px; font-weight:600; }
+.growth-team-flow li > div { min-width:0; padding:12px; border:1px solid var(--line); border-radius:14px; background:var(--surface); overflow-wrap:anywhere; }
+.growth-team-detail { color:var(--text-2); font-size:13px; line-height:1.45; margin-top:7px; }
+.growth-team-calendar { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:6px; margin-top:12px; }
+.growth-team-calendar span { display:grid; gap:4px; min-width:0; font-size:11px; color:var(--muted); text-align:center; }
+.growth-team-calendar i { display:block; height:9px; border-radius:3px; background:var(--line); }
+.growth-team-calendar i.free { background:var(--promo-tint); border:1px dashed var(--accent); }
+.growth-team-board .story-studio-output { gap:8px; margin-top:12px; }
+.growth-team-board .story-studio-output > div { background:var(--soft); padding:9px; }
+.growth-team-board .story-studio-output strong { font-size:13px; line-height:1.35; }
+@media (max-width:500px) {
+    .growth-team-board .story-studio-output { grid-template-columns:minmax(0,1fr); }
+    .growth-team-flow li { grid-template-columns:26px minmax(0,1fr); gap:8px; }
+    .growth-team-number { width:26px; height:26px; }
+    .growth-team-flow li:not(:last-child)::before { left:12px; top:26px; }
+    .growth-team-flow li > div { padding:10px; }
+    .growth-team-board .story-studio-output svg { max-width:160px; }
+}
