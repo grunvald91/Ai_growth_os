@@ -372,16 +372,23 @@ def test_content_queue_and_exact_receipt_roll_back_together_on_precommit_failure
     def fail_before_commit(*args, **kwargs):
         raise RuntimeError("Injected failure after local enqueue")
 
-    monkeypatch.setattr(service, "_record_tool_call", fail_before_commit)
-    assert client.post(base + "/confirm", json={**key, "accept": True}).status_code == 500
-    # The fixture shares one session rather than the production request scope.
-    db.rollback()
+    with monkeypatch.context() as failure:
+        failure.setattr(service, "_record_tool_call", fail_before_commit)
+        assert client.post(base + "/confirm", json={**key, "accept": True}).status_code == 500
     assert db.scalar(select(Task)) is None
     assert db.scalar(select(Artifact).where(Artifact.kind == "content_request")) is None
     receipt = client.get(base + "/confirmation-receipt", params=key).json()
-    assert receipt["decision"] == "confirmed"
+    assert receipt["decision"] == "pending"
     assert "task_receipt" not in receipt
     assert receipt["result_saved"] is False
+    # A user can now deliberately confirm the same card after recovery.
+    retry = client.post(base + "/confirm", json={**key, "accept": True})
+    assert retry.status_code == 200 and not retry.json()["replayed"]
+    receipt = client.get(base + "/confirmation-receipt", params=key).json()
+    assert receipt["decision"] == "confirmed" and receipt["result_saved"]
+    assert client.post(base + "/confirm", json={**key, "accept": True}).json()["replayed"]
+    assert len(list(db.scalars(select(Task)))) == 1
+    assert len(list(db.scalars(select(Artifact).where(Artifact.kind == "content_request")))) == 1
 
 
 
