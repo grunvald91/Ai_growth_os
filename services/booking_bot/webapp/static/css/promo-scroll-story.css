@@ -95,3 +95,14 @@ html.sc-ready .story-voice-act[data-story-animated] .story-book { border-color:c
 /* Browser-level accents follow ServGo rather than the vendor defaults. */
 html.promo-scroll-root { --sc-accent:#2a66be; --sc-accent-ink:#fff; --sc-canvas:#f6f9fd; --sc-ink:#101e32; }
 @media (prefers-color-scheme:dark) { html.promo-scroll-root:not([data-theme="light"]) { --sc-accent:#9ac1ff; --sc-accent-ink:#111a29; --sc-canvas:#111a29; --sc-ink:#f0f5fc; } }
+
+/* A labelled trace travels from the voice command to its appointment. */
+.story-voice-track { position:relative; }
+.story-token { display:none; }
+html.sc-ready .story-voice-act[data-story-animated] .story-voice-track { margin:32px 0; }
+html.sc-ready .story-voice-act[data-story-animated] .story-token {
+    display:block; position:absolute; top:50%; left:calc(var(--sc-p,0) * (100% - 112px));
+    width:112px; padding:6px 8px; border-radius:999px; transform:translateY(-50%);
+    color:#102138; background:var(--board-accent); text-align:center; font-size:12px; font-weight:600;
+    box-shadow:0 4px 16px rgba(0,0,0,.2); white-space:nowrap;
+}
