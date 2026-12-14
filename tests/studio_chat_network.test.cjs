@@ -228,11 +228,12 @@ test('receipt reconciliation reads only and preserves a changed draft',async()=>
 
 test('Create obtains its authorized conversation before assigning an operation scope',async()=>{
   const calls=[];
-  const h={state:{},read:async path=>{calls.push(path);return {conversation_id:'thread-A'};}};
+  const h={state:{},read:async path=>{calls.push(path);return {conversation_id:'thread-A',storage_scope:'account-A'};}};
   vm.createContext(h);
   vm.runInContext(extract(dispatch,'messageScope',true),h);
-  assert.equal(await h.messageScope(),'send:thread-A');
-  assert.equal(await h.messageScope(),'send:thread-A');
+  assert.equal(await h.messageScope(),'send');
+  assert.equal(await h.messageScope(),'send');
+  assert.equal(h.state.storage_scope,'account-A');
   assert.deepEqual(calls,['/operation-scope']);
 });
 test('dispatcher recovery reads only and keeps marker until a linked response is available',async()=>{
@@ -271,4 +272,25 @@ test('receipt recovery does not erase identical text with a changed model or mod
   await h.resolvePendingWrite('send:A','A');
   assert.equal(h.el.composerInput.value,'same text');
   assert.deepEqual(finished,[['send:A','stable']]);
+});
+
+test('Create refuses binding to a different account after login changes',async()=>{
+  const h={state:{storage_scope:'account-A'},read:async()=>({conversation_id:'B',storage_scope:'account-B'})};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'messageScope',true),h);
+  await assert.rejects(h.messageScope(),{code:'conversation_changed'});
+  assert.equal(h.state.conversation_id,undefined);
+});
+test('receipt from an older topic releases marker without rendering its messages',async()=>{
+  const calls=[],finished=[],applied=[];
+  const h={URLSearchParams,state:{conversation_id:'B'},
+    read:async path=>{calls.push(path);return {accepted:true,messages:[{role:'assistant',id:'old'}]};},
+    applyResult:data=>applied.push(data),notify(){}};
+  const journal={read:()=>({key:'stable',context:'A'}),finish:async(...args)=>finished.push(args)};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'reconcileMessage',true),h);
+  assert.equal(await h.reconcileMessage(journal,'send','B'),true);
+  assert.match(calls[0],/conversation_id=A/);
+  assert.equal(applied.length,0);
+  assert.deepEqual(finished,[['send','stable']]);
 });
