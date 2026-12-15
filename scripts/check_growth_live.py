@@ -367,6 +367,9 @@ def main():
                             assert all(b['left']>=-1 and b['right']<=width+1 for b in route_geometry['buttons']), (width,suffix,theme,route_geometry)
                             if width<=780:
                                 assert all(b['height']>=43.5 and b['width']>=43.5 for b in route_geometry['buttons']), (width,suffix,theme,route_geometry)
+                            if theme == 'dark' and width >= 1280 and suffix == '/analytics':
+                                assert page.locator('#leftNav .nav-btn:not(.active)').first.evaluate("(el)=>getComputedStyle(el).color") == 'rgb(174, 185, 202)'
+                                assert page.locator('.rail .rail-head h2').evaluate("(el)=>getComputedStyle(el).color") == 'rgb(247, 247, 250)'
                             if theme == 'dark' and suffix in ('/analytics','/comments'):
                                 selectors = ('.analytics-grid .kpi', '.analytics-statuses .empty') if suffix == '/analytics' else ('#comments-app .c-tabs','#comments-app .c-notice','#comments-app .c-filters select')
                                 for selector in selectors:

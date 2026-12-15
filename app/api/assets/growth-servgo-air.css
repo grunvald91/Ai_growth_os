@@ -2403,3 +2403,16 @@ html[data-theme="dark"] body[data-growth-design="v4"] .intel-card #intel-error {
 html[data-theme="dark"] body[data-growth-design="v4"] .intel-card :is(button[aria-selected="true"],#intel-submit) {
   background: var(--sg-soft-primary); color: var(--s-accent-ink); border-color: transparent;
 }
+
+html[data-theme="dark"] body[data-growth-design="v4"] #leftNav .nav-btn:not(.active) {
+  color: var(--s-muted);
+}
+html[data-theme="dark"] body[data-growth-design="v4"] #leftNav .nav-btn.active {
+  color: var(--s-accent);
+}
+html[data-theme="dark"] body[data-growth-design="v4"] .rail :is(.rail-head h2,.assistant-box h3) {
+  color: var(--s-text);
+}
+html[data-theme="dark"] body[data-growth-design="v4"] .rail .assistant-box {
+  border-color: var(--s-line-2);
+}
