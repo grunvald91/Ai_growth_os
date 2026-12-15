@@ -630,6 +630,13 @@ class CallLedger:
                     raise ReadinessError('storyboard_quality_used')
                 # Preserve the remaining approved production budget before starting an advisory call.
                 minimum_remaining = required_calls(payload.request, visual_review=payload.visual_review) - 1
+            if stage in {'visual_review', 'visual_decision', 'image_revision'} and payload.visual_repair_from is None:
+                # The optional critique/redraw cannot spend the reserved region and speech calls.
+                minimum_remaining = 1 + 3 * payload.request.scenes + int(payload.request.cta_position != 'off')
+                if stage in {'visual_review', 'visual_decision'} and db.scalar(
+                    select(AgentRun.id).where(AgentRun.task_id == task.id,
+                        AgentRun.agent_name == 'whiteboard_' + stage).limit(1)) is not None:
+                    raise ReadinessError('visual_advisory_used')
             if call_limit(value, payload) - budgeted_attempts(value) < minimum_remaining:
                 raise ReadinessError('call_limit')
             # Optional owner-authorized hard ceiling on the number of *begun*
