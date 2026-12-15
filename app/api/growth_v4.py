@@ -642,7 +642,7 @@ def render_v4(page, request, pid, switch):
             '<p>Опишите задачу обычными словами. Команда предложит следующий шаг.</p>'
             f'<a class="btn blue" href="{base}">Открыть помощника</a>'
             + (f'<a class="btn" style="margin-top:8px" href="/studio/chat?product_id={pid}">Открыть ИИ-чат</a>' if pid else '<a class="btn" style="margin-top:8px" href="/studio/chat">Открыть ИИ-чат</a>')
-            + '</div>'+''.join('<div class="rail-card">'+link(r)+'</div>' for r in links[:4])
+            + '</div>'
         )
     replacements = [
         (doc.find(ident='main'), content),
@@ -795,7 +795,7 @@ def render_v4(page, request, pid, switch):
         '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=37-create-final-polish">'
         '<link rel="stylesheet" href="/studio/assets/servgo-air-tokens.css?v=1">'
         '<style>html[data-theme]{background:var(--s-bg)}</style>'
-        '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=32-servgo-soft-nav">'
+        '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=33-servgo-soft-polish">'
         '</head>'
     ))
     # Inline the small shared read transport before consumers, with no extra
