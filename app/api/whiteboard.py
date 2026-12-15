@@ -467,6 +467,12 @@ def job_html(state, product_id, *, error=None):
                  'Видео собрано по исходному сценарию; проверьте его перед публикацией.</p>')
     review = state.get('visual_review_result')
     if isinstance(review, dict):
+        if review.get('critic_unavailable_reason'):
+            body += ('<p class="sg-warning" role="status">Критик рисунков не завершил проверку. '
+                     'Видео продолжено с исходными изображениями; проверьте их перед публикацией.</p>')
+        if review.get('redraw_not_changed_scenes'):
+            body += ('<p class="sg-warning" role="status">Часть рисунков не удалось исправить за один проход. '
+                     'Исходные рисунки сохранены; проверьте их перед публикацией.</p>')
         if review.get('author_decision_fallback'):
             body += ('<p class="sg-warning" role="status">ИИ-автор не смог выдать корректное решение '
                      'по замечаниям критика. Исходные рисунки сохранены без перерисовки; '
@@ -474,7 +480,7 @@ def job_html(state, product_id, *, error=None):
         body += '<details><summary>Замечания критика и решение автора</summary>'
         decisions = {d['issue_id']: d for d in review.get('author_decision', {}).get('decisions', [])}
         issues = review.get('review', {}).get('issues', [])
-        if not issues:
+        if not issues and not review.get('critic_unavailable_reason'):
             body += '<p>Критик не сообщил замечаний. Это не гарантия фактической точности рисунков.</p>'
         for issue in issues:
             choice = decisions.get(issue['id'], {})
