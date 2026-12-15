@@ -598,7 +598,8 @@ async def create_post(ctx: Context, params: PostParams) -> Outcome:
             critic_profile(ctx.settings)
         task = queue_content(ctx.db, ctx.product.id, params.topic, format="post", channel=params.channel,
                              audience=params.audience, editorial_brief=params.editorial_brief,
-                             image_model=params.image_model, image_ratio=params.image_ratio)
+                             image_model=params.image_model, image_ratio=params.image_ratio,
+                             commit=not ctx.defer_content_queue_commit)
     except (ValueError, LookupError):
         ctx.db.rollback()
         return Outcome("Не получилось поставить пост в работу: проверьте тему и площадку.",
@@ -648,7 +649,8 @@ async def confirm_create_creative(ctx: Context, stored: dict, via: str) -> Outco
                                                ("auto" if params.format in {"story", "static_image"} else "none")),
                                   aspect_ratio=params.aspect_ratio,
                                   brand_mode="auto" if params.format == "story" else "classic")
-        task = queue_creative(ctx.db, command, settings=ctx.settings)
+        task = queue_creative(ctx.db, command, settings=ctx.settings,
+                              commit=not ctx.defer_content_queue_commit)
     except (ValueError, ValidationError, LookupError):
         ctx.db.rollback()
         return Outcome("Не удалось создать задание. Проверьте тему, формат и площадку.", ok=False)
@@ -673,7 +675,8 @@ async def confirm_create_package(ctx: Context, stored: dict, via: str) -> Outcom
     try:
         params = PackageParams.model_validate(stored)
         task = queue_content(ctx.db, ctx.product.id, params.topic, format="package",
-                             audience=params.audience, editorial_brief=params.editorial_brief)
+                             audience=params.audience, editorial_brief=params.editorial_brief,
+                             commit=not ctx.defer_content_queue_commit)
     except (ValueError, LookupError):
         ctx.db.rollback()
         return Outcome("Не удалось создать пакет. Уточните тему.", ok=False)

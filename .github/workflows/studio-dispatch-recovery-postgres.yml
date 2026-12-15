@@ -1,0 +1,46 @@
+name: Studio dispatcher recovery PostgreSQL
+
+on:
+  pull_request:
+    paths:
+      - 'app/dispatcher/**'
+      - 'app/api/dispatcher.py'
+      - 'tests/test_dispatcher_recovery_postgres.py'
+      - '.github/workflows/studio-dispatch-recovery-postgres.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-dispatch-recovery-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: recovery
+          POSTGRES_PASSWORD: local-test-only
+          POSTGRES_DB: recovery_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U recovery -d recovery_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      SERVGO_DISPATCH_RECOVERY_TEST_DSN: postgresql+psycopg://recovery:local-test-only@localhost:5432/recovery_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -e '.[test]'
+      - run: python -m pytest -q tests/test_dispatcher_recovery_postgres.py

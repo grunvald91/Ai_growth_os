@@ -59,7 +59,7 @@
   // Bound only dispatcher messages: other confirmation requests have different budgets.
   // Keep the idempotency key in the caller so a mobile retry cannot duplicate an action.
   function post(path, body, timeoutMs) {
-    if (updatesBlocked && path !== '/new') {
+    if (updatesBlocked && path !== '/new' && !path.startsWith('/operation-release?')) {
       return Promise.reject(new Error('Разговор изменился в другой вкладке. Обновите страницу или начните новую тему.'));
     }
     // Never automatically replay writes. The caller retains the key/receipt
@@ -1466,6 +1466,10 @@
     });
   }
 
+  function recoverableConfirmation(block) {
+    return Boolean(block.paid || ['post','package','story','static_image','short_video'].includes(block.editable?.format));
+  }
+
   function renderConfirm(block) {
     var bookingAction = ['Записать клиента','Перенести запись','Отменить запись','Изменить услугу'].includes(block.confirm_label);
     var card = el('div', 'dp-confirm' + (block.paid ? ' paid' : '') + (bookingAction ? ' dp-booking-confirm' : ''));
@@ -1544,16 +1548,85 @@
       card.appendChild(actions);
     } else {
       card.appendChild(el('span','dp-confirm-state',block.state === 'confirmed' ? 'Подтверждено' : 'Отменено'));
+      if (recoverableConfirmation(block) && block.state === 'confirmed') {
+        var check = el('button', 'dp-btn ghost', 'Проверить результат');
+        check.type = 'button';
+        check.addEventListener('click', async function () {
+          if (busy) return;
+          check.disabled = true;
+          var topic = state.conversation_id;
+          setBusy(true);
+          try { await recoverConfirmation(block, topic); }
+          catch (error) { notify(error.message); }
+          finally { check.disabled = false; setBusy(false); }
+        });
+        card.appendChild(check);
+      }
     }
     return card;
   }
 
+  async function recoverConfirmation(block, topic) {
+    var params = new URLSearchParams({confirmation_id:block.confirmation_id});
+    var receipt = await read('/confirmation-receipt?' + params, {});
+    if (!topic || state.conversation_id !== topic || receipt.conversation_id !== topic ||
+        receipt.confirmation_id !== block.confirmation_id ||
+        !['pending','confirmed','declined'].includes(receipt.decision) ||
+        !Array.isArray(receipt.messages) || !receipt.messages.length) {
+      throw new Error('Не удалось подтвердить карточку в текущей теме. Обновите страницу.');
+    }
+    feed.querySelectorAll('[data-confirmation-receipt]').forEach(function (old) {
+      if (old.dataset.confirmationReceipt === block.confirmation_id) old.remove();
+    });
+    applyResult(receipt);
+    if (receipt.decision === 'pending') {
+      notify('Подтверждение пока не зарегистрировано. Проверьте карточку перед повторным подтверждением.');
+    } else if (!receipt.result_saved) {
+      var task = receipt.task_receipt;
+      var base = api.replace(/\/dispatch\/?$/, '');
+      if (receipt.decision === 'confirmed' && task &&
+          /^[0-9a-f-]{36}$/i.test(task.task_id || '') &&
+          [base + '/whiteboard/' + task.task_id, base + '/tasks/' + task.task_id].includes(task.href) &&
+          ['queued','running','completed','failed','cancelled'].includes(task.status)) {
+        notify('Найдено связанное задание. Проверьте его текущий статус; повторный запуск не выполнен.');
+        var recovered = renderTask({task_id:task.task_id, title:'Сохранённое задание',
+          status:task.status, href:task.href});
+        recovered.dataset.confirmationReceipt = block.confirmation_id;
+        feed.appendChild(recovered);
+        syncConversationLayout();
+        toBottom();
+      } else {
+        notify('Решение зарегистрировано, но результат пока не сохранён. Проверьте поручения. Не запускайте задание повторно.');
+      }
+    }
+    return receipt.decision;
+  }
+
   function answer(block, accept, no, yes) {
+    var recoverable = recoverableConfirmation(block);
+    if (recoverable && busy) return;
+    var topic = state.conversation_id;
+    if (recoverable) setBusy(true);
     no.disabled = yes.disabled = true;
-    post('/confirm', { confirmation_id: block.confirmation_id, accept: accept,
+    return post('/confirm', { confirmation_id: block.confirmation_id, accept: accept,
       via: 'button', revision: block.revision || 0 })
       .then(function (data) {
-        applyResult(data);
+        if (state.conversation_id !== topic) return;
+        try {
+          // A replay contains the saved card, not proof of a new decision.
+          // Reconcile recoverable operations through the read-only receipt.
+          if (recoverable && data?.replayed === true) {
+            throw new Error('Проверка сохранённого подтверждения');
+          }
+          if (recoverable && (!Array.isArray(data?.messages) || !data.messages.length)) {
+            throw new Error('Ответ подтверждения неполный');
+          }
+          applyResult(data);
+        } catch (error) {
+          error.outcomeUnknown = true;
+          throw error;
+        }
+        if (data?.replayed === true) return;
         if (root.classList.contains('sg-create-dispatch')) {
           root.dispatchEvent(new CustomEvent('sg:dispatcher:response',
             {detail:{source:'confirm',confirmed:accept}}));
@@ -1565,7 +1638,35 @@
           grow();
         }
       })
-      .catch(function (error) { no.disabled = yes.disabled = false; notify(error.message); });
+      .catch(async function (error) {
+        if (state.conversation_id !== topic) return;
+        if (recoverable && error.outcomeUnknown) {
+          try {
+            await recoverConfirmation(block, topic);
+            return;
+          } catch (receiptError) {
+            if (state.conversation_id !== topic) return;
+            notify('Результат не подтверждён. Проверьте его перед повторной отправкой.');
+            var actions = no.parentNode;
+            if (actions && !actions.querySelector('.dp-confirm-receipt')) {
+              var check = el('button', 'dp-btn ghost dp-confirm-receipt', 'Проверить результат');
+              check.type = 'button';
+              check.addEventListener('click', async function () {
+                if (busy) return;
+                check.disabled = true;
+                setBusy(true);
+                try { await recoverConfirmation(block, topic); }
+                catch (failure) { notify(failure.message); }
+                finally { check.disabled = false; setBusy(false); }
+              });
+              actions.appendChild(check);
+            }
+            return;
+          }
+        }
+        no.disabled = yes.disabled = false;
+        notify(error.message);
+      }).finally(function () { if (recoverable) setBusy(false); });
   }
 
   function renderMessage(message) {
@@ -1834,6 +1935,34 @@
       'Предыдущая команда найдена в другой теме. Новый запрос не отправлен.');
     return true;
   }
+  async function canStartNewTopic(journal, conversationId) {
+    var pending = journal.read('send');
+    if (!pending) return true;
+    // A recovered result stays visible; never start new work automatically.
+    if (await reconcileMessage(journal, 'send', conversationId)) return false;
+    var current = journal.read('send');
+    if (state.conversation_id !== conversationId || !current ||
+        current.key !== pending.key || current.context !== pending.context ||
+        !pending.context) {
+      notify('Состояние команды изменилось. Проверьте его ещё раз.');
+      return false;
+    }
+    if (!window.confirm('Проверить и закрыть старую тему, только если сервер не принял предыдущую команду? Принятая команда не будет повторена или отменена.')) return false;
+    // A negative read-only receipt is insufficient. The server must fence
+    // the exact original topic against late bound POSTs before key removal.
+    var params = new URLSearchParams({conversation_id:pending.context, client_key:pending.key});
+    var result = await post('/operation-release?' + params, {}, 55000);
+    if (!result || result.released !== true || result.conversation_id !== pending.context) {
+      notify('Предыдущая команда уже принята или её результат не подтверждён. Проверьте поручения; не запускайте её повторно.');
+      return false;
+    }
+    await journal.finish('send', pending.key);
+    if (state.conversation_id !== conversationId || journal.read('send')) {
+      notify('Состояние темы изменилось. Обновите страницу для проверки.');
+      return false;
+    }
+    return true;
+  }
   function send(body, echo, voiceRequest, onSettled) {
     if (busy) return false;
     if (updatesBlocked) {
@@ -1913,7 +2042,16 @@
         }
       }
       if (!reconciled) notify(error.message);
-      if (voiceRequest) {
+      if (voiceRequest && reconciled) {
+        // Preserve the unsent transcript as a draft, not as a retry button
+        // carrying the old operation key. Review before explicit submission.
+        var unsent = echo || body.text || '';
+        if (unsent && input.value.trim() !== unsent) {
+          input.value = unsent + (input.value.trim() ? '\n' + input.value : '');
+          grow();
+        }
+        showNote('Предыдущая команда найдена. Новая не отправлена. Проверьте текст команды.', true);
+      } else if (voiceRequest) {
         var retry = el('button', 'dp-voice-undo', 'Отправить ещё раз');
         retry.type = 'button';
         retry.addEventListener('click', function () {
@@ -1924,7 +2062,7 @@
           showLive('Повторно передаю команду…', '', true);
           send(body, echo, true);
         });
-        showNote(reconciled ? 'Предыдущая команда найдена. Новая ещё не отправлена.' : 'Голосовая команда сохранена, отправка не удалась.', true, retry);
+        showNote('Голосовая команда сохранена, отправка не удалась.', true, retry);
       } else if (body.mode === 'text') {
         var restored = createPage && echo ? echo : body.text;
         if (input.value.trim() !== restored) input.value = restored + (input.value.trim() ? '\n' + input.value : '');
@@ -2120,14 +2258,12 @@
     busy = true;
     sendButton.disabled = true;
     newButton.disabled = true;
-    var journal, pending;
     (async function () {
-      // Do not silently abandon a lost acknowledgement by starting a new
-      // topic, including after reload on Create. Starting over never retries it.
+      // Home and Create must retain an unresolved operation across topic
+      // changes. Only a verified receipt can release its journal marker.
       await messageScope();
-      journal = dispatcherJournal();
-      pending = journal.read('send');
-      if (pending && !window.confirm('Предыдущая команда ещё не подтверждена. Она могла быть выполнена. Начать новую тему без повторной отправки?')) return;
+      var journal = dispatcherJournal();
+      if (!(await canStartNewTopic(journal, state.conversation_id))) return;
       var data = await post('/new', {});
       if (!data?.conversation_id) {
         var unknown = new Error('Создание темы не подтверждено. Обновите страницу.');
@@ -2136,7 +2272,6 @@
       }
       feed.textContent = ''; submittedForms = Object.create(null); syncConversationLayout();
       state.conversation_id = data.conversation_id || null;
-      if (pending) await journal.finish('send', pending.key);
       resultCursor = 0; updatesBlocked = false;
       if (createPage) root.dispatchEvent(new CustomEvent('sg:create:new-topic'));
       state.hints = data.hints || []; renderHints();

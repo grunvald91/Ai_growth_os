@@ -38,7 +38,7 @@ from app.llm.costing import usage_cost_details
 from app.llm.lenient import relax
 from app.llm.schemas import LLMMessage, LLMRequest
 from app.llm.service import LLMService
-from app.models.domain import CostRecord, Product, ToolCall
+from app.models.domain import CostRecord, Product, Task, ToolCall
 from app.tools import ToolOperation
 
 _logger = logging.getLogger(__name__)
@@ -767,6 +767,32 @@ def operation_receipt(db: Session, ctx: Context, conversation_id: UUID, client_k
              *([to_dict(edited)] if edited else []), *([to_dict(reply)] if reply else [])]}
 
 
+def release_unaccepted_operation(db: Session, ctx: Context, conversation_id: UUID, client_key: str) -> dict:
+    """Fence a missing bound command before the browser may abandon its key.
+
+    A read-only missing receipt alone is not proof: the message POST could
+    still be waiting for this same conversation row lock. Close only the
+    original topic, not a newer topic opened elsewhere. Keep every accepted
+    command (including a preparation form alias) for reconciliation.
+    """
+    conversation = db.scalar(select(DispatcherConversation).where(
+        DispatcherConversation.id == conversation_id,
+        DispatcherConversation.product_id == ctx.product.id,
+        DispatcherConversation.account == ctx.account
+    ).with_for_update().execution_options(populate_existing=True))
+    if conversation is None:
+        raise ConversationChangedError("Разговор изменился. Обновите страницу.")
+    receipt = operation_receipt(db, ctx, conversation_id, client_key)
+    if receipt["accepted"]:
+        db.rollback()
+        return {"released": False, "reason": "accepted"}
+    # A bound POST waiting for the lock cannot execute after this commit:
+    # handle_message requires the exact currently open conversation.
+    conversation.status = "closed"
+    db.commit()
+    return {"released": True, "conversation_id": str(conversation_id)}
+
+
 async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, text: str, client_key: str | None,
                          mode: str = "text", chip: dict | None = None, creation=None, form_submission=None,
                          expected_conversation_id: UUID | None = None) -> dict:
@@ -1421,6 +1447,95 @@ async def edit_confirmation(db: Session, ctx: Context, edit, *, commit: bool = T
 
 
 
+_CONTENT_CONFIRMATION_AGENTS = {
+    "create_post": "content_factory",
+    "create_package": "content_factory",
+    "create_creative": "content_creative",
+}
+
+
+def _content_confirmation_task_receipt(db: Session, ctx: Context, card: DispatcherMessage) -> dict | None:
+    stored = card.params or {}
+    agent = _CONTENT_CONFIRMATION_AGENTS.get(stored.get("_capability", card.capability))
+    if not agent or card.confirmation_state != "confirmed":
+        return None
+    try:
+        task_id = UUID(str(stored["_confirmation_task_id"]))
+    except (KeyError, ValueError, TypeError):
+        return None
+    task = db.scalar(select(Task).where(
+        Task.id == task_id, Task.product_id == ctx.product.id,
+        Task.assigned_agent == agent).execution_options(populate_existing=True))
+    if task is None:
+        return None
+    return {"task_id": str(task.id), "status": task.status.value,
+            "href": f"/studio/products/{ctx.product.id}/tasks/{task.id}"}
+
+
+def _confirmation_video_task_receipt(db: Session, ctx: Context, card: DispatcherMessage) -> dict | None:
+    """Inspect only the immutable video request already referenced by this card."""
+    from app.content.whiteboard.jobs import digest, owner_task, records
+    from app.content.whiteboard.runtime import ReadinessError
+    from app.models.domain import ArtifactStatus, TaskStatus
+
+    stored = card.params or {}
+    if stored.get("_capability", card.capability) not in {"whiteboard_video", "repair_video_images"}:
+        return None
+    if card.confirmation_state != "confirmed":
+        return None
+    try:
+        task_id = UUID(str(stored["task_id"]))
+        expected = stored["request_digest"]
+        task = owner_task(db, ctx.product.id, task_id)
+        source, _, approval, _ = records(db, task)
+        if expected != digest(source.content):
+            return None
+    except (KeyError, ValueError, LookupError, ReadinessError):
+        return None
+    # A recorded decision alone does not establish that the job was queued.
+    # Require the immutable request and its actual approval ledger. This is
+    # the current state of the linked job, not proof of which UI launched it.
+    if approval.status != "approved" or source.status != ArtifactStatus.APPROVED:
+        return None
+    if task.status not in {TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.COMPLETED,
+                           TaskStatus.FAILED, TaskStatus.CANCELLED}:
+        return None
+    return {"task_id": str(task.id), "status": task.status.value,
+            "href": f"/studio/products/{ctx.product.id}/whiteboard/{task.id}"}
+
+
+def confirmation_receipt(db: Session, ctx: Context, confirmation_id: str) -> dict:
+    """Read a saved decision and its exact linked result, without running a confirmer."""
+    card = db.scalar(select(DispatcherMessage).join(
+        DispatcherConversation, DispatcherConversation.id == DispatcherMessage.conversation_id
+    ).where(
+        DispatcherConversation.product_id == ctx.product.id,
+        DispatcherConversation.account == ctx.account,
+        DispatcherMessage.product_id == ctx.product.id,
+        DispatcherMessage.confirmation_id == confirmation_id,
+        DispatcherMessage.role == "assistant"
+    ).execution_options(populate_existing=True))
+    if card is None:
+        raise LookupError("Карточка не найдена")
+    reply = db.scalar(select(DispatcherMessage).where(
+        DispatcherMessage.conversation_id == card.conversation_id,
+        DispatcherMessage.product_id == ctx.product.id,
+        DispatcherMessage.role == "assistant",
+        DispatcherMessage.input_mode == "confirm",
+        DispatcherMessage.params["_confirmation_reply_to"].as_string() == str(card.id)
+    ).order_by(DispatcherMessage.seq.desc()).limit(1))
+    result = {"conversation_id": str(card.conversation_id), "confirmation_id": confirmation_id,
+              "decision": card.confirmation_state, "result_saved": reply is not None,
+              "messages": [to_dict(card), *([to_dict(reply)] if reply is not None else [])]}
+    if reply is None:
+        task_receipt = (_content_confirmation_task_receipt(db, ctx, card)
+                        or _confirmation_video_task_receipt(db, ctx, card))
+        if task_receipt is not None:
+            result["task_receipt"] = task_receipt
+    return result
+
+
+
 async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bool,
                   via: str = "button", revision: int | None = None, booking_display: dict | None = None) -> dict:
     """Answer a confirmation card. A card works once; a voice 'yes' only answers the latest open card."""
@@ -1528,9 +1643,13 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
         recovery = recovery_chip(stored.get("job_id"), stored.get("request_id"))
         if recovery is not None:
             card.blocks = clean_blocks([*card.blocks, recovery])
-    # Consume the user decision durably before any handler that may commit or roll back.
-    # A failed or interrupted operation needs a fresh card, never a replay of this approval.
-    db.commit()
+    # Local content queues do not call providers. Hold the card lock and
+    # commit the approval, task and receipt together. A rollback leaves the
+    # original card pending, so a deliberate retry cannot duplicate a task.
+    # All other handlers keep the existing consume-before-side-effect rule.
+    local_content = accept and capability_id in _CONTENT_CONFIRMATION_AGENTS
+    if not local_content:
+        db.commit()
     booking_receipt = None
     if accept:
         if is_mcp_booking:
@@ -1538,16 +1657,37 @@ async def confirm(db: Session, ctx: Context, confirmation_id: str, *, accept: bo
             # Keep the original only in the conversation; do not copy private preview data into tool audit logs.
             _record_tool_call(db, ctx, capability_id, {"confirmation_id": confirmation_id, "transport": "mcp"}, outcome)
         else:
-            outcome = await executors.CONFIRMERS[capability_id](ctx, stored, via)
-            _record_tool_call(db, ctx, capability_id, stored, outcome)
+            agent = _CONTENT_CONFIRMATION_AGENTS.get(capability_id)
+            if agent:
+                try:
+                    scoped = replace(ctx, defer_content_queue_commit=True)
+                    outcome = await executors.CONFIRMERS[capability_id](scoped, stored, via)
+                    if not outcome.ok:
+                        raise PermissionError(outcome.text)
+                    task = db.scalar(select(Task).where(
+                        Task.id == outcome.task_id, Task.product_id == ctx.product.id,
+                        Task.assigned_agent == agent))
+                    if task is None:
+                        raise RuntimeError("Content confirmation returned no scoped task")
+                    card.params = {**(card.params or {}), "_confirmation_task_id": str(task.id)}
+                    _record_tool_call(db, ctx, capability_id, stored, outcome)
+                    db.commit()
+                except BaseException:
+                    db.rollback()
+                    raise
+            else:
+                outcome = await executors.CONFIRMERS[capability_id](ctx, stored, via)
+                _record_tool_call(db, ctx, capability_id, stored, outcome)
     else:
         outcome = await _decline(ctx, capability_id, stored)
-    db.commit()  # The card's answer is final before the reply is numbered.
+    if not local_content:
+        db.commit()  # The card's answer is final before the reply is numbered.
     reply = _add_committed(db, conversation, role="assistant", input_mode="confirm", text=outcome.text,
                            spoken=outcome.spoken,
                            blocks=clean_blocks([{"type": "text", "text": outcome.text}, *outcome.blocks,
                                                 {"type": "chips", "items": FOLLOW_UP}]),
-                           intent="answer", capability=capability_id, task_id=outcome.task_id)
+                           intent="answer", capability=capability_id, task_id=outcome.task_id,
+                           params={"_confirmation_reply_to": str(card.id)})
     return {"messages": [to_dict(card), to_dict(reply)], "replayed": False,
             **({"booking_receipt": booking_receipt} if is_mcp_booking and accept else {})}
 
