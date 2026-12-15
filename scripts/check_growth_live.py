@@ -344,14 +344,51 @@ def main():
                                 shot=suffix.removeprefix('/') or 'home'
                                 page.screenshot(path=str(screenshot_dir/f'floating-header-{shot}-{theme}-{width}.png'),animations='disabled')
                 page.evaluate("()=>window.ServGoTheme.setPreference('light')")
-                for width in (320, 390, 768, 1440):
+                for width in (320, 360, 390, 430, 768, 1280, 1440):
                     page.set_viewport_size({'width':width,'height':844})
                     for suffix in ('','/create','/work','/materials','/review','/channels',
                                    '/calendar','/analytics','/whiteboard','/seo','/campaigns','/profile','/accounts','/plan','/comments','/speed'):
                         result = page.goto(base+suffix)
                         assert result.status == 200, (suffix, result.status)
                         expect(page.locator('.topbar')).to_be_visible()
-                        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width,suffix,'overflow')
+                        for theme in ('light','dark'):
+                            page.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)',theme)
+                            route_geometry = page.evaluate("""() => {
+                              const head=document.querySelector('#main > .route-page-head');
+                              const headRect=head?.getBoundingClientRect();
+                              const buttons=headRect?.width>2 && headRect?.height>2
+                                ? [...head.querySelectorAll('.route-actions :is(a.btn,button.btn)')].filter(e=>{
+                                  const r=e.getBoundingClientRect(),s=getComputedStyle(e);
+                                  return r.width>0 && r.height>0 && s.visibility==='visible';
+                                }).map(e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,width:r.width,height:r.height};}) : [];
+                              return {width:document.documentElement.scrollWidth,viewport:innerWidth,theme:document.documentElement.dataset.theme,buttons};
+                            }""")
+                            assert route_geometry['width']<=width and route_geometry['theme']==theme, (width,suffix,theme,route_geometry)
+                            assert all(b['left']>=-1 and b['right']<=width+1 for b in route_geometry['buttons']), (width,suffix,theme,route_geometry)
+                            if width<=780:
+                                assert all(b['height']>=43.5 and b['width']>=43.5 for b in route_geometry['buttons']), (width,suffix,theme,route_geometry)
+                            if theme == 'dark' and width >= 1280 and suffix == '/analytics':
+                                # Clear hover inherited from earlier interactions.
+                                page.mouse.move(width-2, 1)
+                                nav = page.locator('#leftNav .nav-btn:not(.active):visible').first
+                                expect(nav).to_have_css('color', 'rgb(174, 185, 202)')
+                                expect(nav.locator('span').first).to_have_css('color', 'rgb(174, 185, 202)')
+                                expect(page.locator('.rail .rail-head h2')).to_have_css('color', 'rgb(247, 247, 250)')
+                                nav.hover()
+                                expect(nav).to_have_css('color', 'rgb(145, 191, 255)')
+                                page.mouse.move(width-2, 1)
+                                expect(nav).to_have_css('color', 'rgb(174, 185, 202)')
+                            if theme == 'dark' and suffix in ('/analytics','/comments'):
+                                selectors = ('.analytics-grid .kpi', '.analytics-statuses .empty') if suffix == '/analytics' else ('#comments-app .c-tabs','#comments-app .c-notice','#comments-app .c-filters select')
+                                for selector in selectors:
+                                    nodes = page.locator(selector)
+                                    assert nodes.count() > 0, (suffix, selector)
+                                    for node in nodes.all():
+                                        assert node.evaluate("(el)=>getComputedStyle(el).backgroundColor") == 'rgb(41, 51, 66)', (suffix,selector)
+                            if width in (390,1280):
+                                shot=suffix.strip('/') or 'home'
+                                page.screenshot(path=str(screenshot_dir/f'soft-audit-{shot}-{theme}-{width}.png'),animations='disabled')
+                        page.evaluate("()=>window.ServGoTheme.setPreference('light')")
                         if width in (320, 390) and suffix in ('/plan', '/channels'):
                             target = '#plan-requirements' if suffix == '/plan' else '#telegram-channel-name'
                             shortcut = page.locator(f'.route-actions a[href="{target}"]')
@@ -368,10 +405,49 @@ def main():
                             page.locator('#mobileNav summary').click()
                             expect(page.locator('.v4-more')).to_be_visible()
                             page.keyboard.press('Escape')
-                for destination in ('/studio/team','/studio/tune','/intelligence?product_id='+str(product.id)):
-                    response=page.goto(origin+destination)
-                    assert response.status==200, destination
-                    expect(page.locator('.topbar')).to_be_visible()
+                # Exercise the shared classes using isolated test markup in the
+                # real V4 stylesheet cascade; the route loop above tests live pages.
+                for width in (320,390,768,1440):
+                    page.set_viewport_size({'width':width,'height':844})
+                    page.goto(base+'/plan')
+                    for theme in ('light','dark'):
+                        page.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)',theme)
+                        shared = page.evaluate("""() => {
+                          const host=document.createElement('div');
+                          host.className='route-content';
+                          host.style.cssText='position:fixed;left:8px;top:8px;width:calc(100vw - 16px);visibility:hidden;pointer-events:none';
+                          host.innerHTML='<div class="sg-surface">A</div><div class="panel">B</div><div class="card">C</div><div class="section">D</div><div class="settings-card">E</div><div class="sg-fields"><label class="sg-field">Поле<input type="text"></label><label class="sg-choice"><input type="radio"><span class="sg-choice-copy">Выбор<small>Пояснение</small></span></label></div>';
+                          document.body.append(host);
+                          try {
+                            const style=e=>getComputedStyle(e);
+                            const q=s=>host.querySelector(s);
+                            return {cards:[...host.children].slice(0,5).map(e=>[style(e).paddingLeft,style(e).borderTopLeftRadius,style(e).marginBlockEnd]),
+                              fields:style(q('.sg-fields')).gap,field:style(q('.sg-field')).gap,
+                              choiceHeight:q('.sg-choice').getBoundingClientRect().height,choicePadding:style(q('.sg-choice')).paddingLeft,
+                              choiceGap:style(q('.sg-choice-copy')).gap};
+                          } finally {host.remove();}
+                        }""")
+                        inset = '16px' if width<=780 else '20px'
+                        assert all(c==[inset,'18px','16px'] for c in shared['cards']), (width,theme,shared)
+                        assert shared['fields']=='16px' and shared['field']=='8px', (width,theme,shared)
+                        assert shared['choiceHeight']>=44 and shared['choicePadding']=='12px' and shared['choiceGap']=='4px', (width,theme,shared)
+                page.evaluate("()=>window.ServGoTheme.setPreference('light')")
+                for width in (320,390,1280):
+                    page.set_viewport_size({'width':width,'height':844})
+                    for destination in ('/studio/team','/studio/tune','/intelligence?product_id='+str(product.id)):
+                        response=page.goto(origin+destination)
+                        assert response.status==200, destination
+                        expect(page.locator('.topbar')).to_be_visible()
+                        for theme in ('light','dark'):
+                            page.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)',theme)
+                            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width,destination,theme,'overflow')
+                            if theme == 'dark' and destination.startswith('/intelligence?'):
+                                assert page.locator('.intel-card').first.evaluate("(el)=>getComputedStyle(el).backgroundColor") == 'rgb(34, 43, 57)'
+                                assert page.locator('.intel-card label').first.evaluate("(el)=>getComputedStyle(el).color") == 'rgb(247, 247, 250)'
+                            if width==390:
+                                shot=destination.split('?')[0].strip('/').replace('/','-')
+                                page.screenshot(path=str(screenshot_dir/f'soft-audit-{shot}-{theme}-{width}.png'),animations='disabled')
+                page.evaluate("()=>window.ServGoTheme.setPreference('light')")
                 from app.models.domain import Artifact
                 db.add_all([Artifact(product_id=product.id,kind='article',title='ARTICLE_FIXTURE',content='unique-query'),Artifact(product_id=product.id,kind='channel_text',title='POST_FIXTURE',content='other')])
                 db.commit()
@@ -978,6 +1054,11 @@ def main():
                           return {image:s.backgroundImage,size:s.backgroundSize,repeat:s.backgroundRepeat};
                         }""")
                         assert picker_style['image']!='none' and picker_style['size']=='14px 14px' and picker_style['repeat']=='no-repeat', (width,theme,picker_style)
+                        insets = page.evaluate("""() => {
+                          const group=document.querySelector('#sg-create-video-settings').getBoundingClientRect();
+                          return [...document.querySelectorAll('.sg-create-duration-label,.sg-create-model-line>span')].map(e=>e.getBoundingClientRect().left-group.left);
+                        }""")
+                        assert len(insets)==2 and all(v>=11.5 for v in insets) and abs(insets[0]-insets[1])<=1, (width,theme,insets)
                     assert page.evaluate("""() => {
                       const picks=document.querySelector('#sg-create-format-picks').getBoundingClientRect();
                       const more=document.querySelector('#sg-create-all-formats').getBoundingClientRect();
@@ -1015,6 +1096,11 @@ def main():
                     expect(page.locator('#dp-input')).to_have_attribute('placeholder','О чём будет видео?')
                     page.locator('#sg-create-all-formats').click()
                     expect(page.locator('[data-sg-format="post"]')).to_be_visible()
+                    density = page.locator('#sg-create-format-picks .sg-create-format').evaluate_all("""cards=>cards.filter(e=>!e.hidden).map(e=>{
+                      const r=e.getBoundingClientRect(), small=e.querySelector('small');
+                      return {height:r.height,width:r.width,descriptionHidden:getComputedStyle(small).display==='none',fits:e.scrollHeight<=e.clientHeight+1 && e.scrollWidth<=e.clientWidth+1};
+                    })""")
+                    assert len(density)>=6 and all(44<=d['height']<=68 and d['width']>=44 and d['descriptionHidden'] and d['fits'] for d in density), (width,density)
                     page.wait_for_function("""() => {
                       const s=getComputedStyle(document.querySelector('#sg-create-all-formats svg'));
                       return Math.abs(new DOMMatrix(s.transform).a+1)<.01;

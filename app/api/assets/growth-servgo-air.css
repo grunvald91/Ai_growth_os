@@ -2045,6 +2045,12 @@ html[data-theme]:has(body[data-growth-design="v4"]) {
   --sg-chevron-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 5L7 9L11 5' fill='none' stroke='%23343a45' stroke-opacity='.65' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --sg-chevron-open-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 9L7 5L11 9' fill='none' stroke='%23343a45' stroke-opacity='.65' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --r-xs: 8px; --r-sm: 10px; --r-md: 12px; --r-lg: 14px; --r-xl: 18px;
+  --sg-soft-space-xs: 4px;
+  --sg-soft-space-sm: 8px;
+  --sg-soft-space-md: 12px;
+  --sg-soft-space-lg: 16px;
+  --sg-soft-panel-inset: 20px;
+  --sg-soft-touch: 44px;
   --sh-2: 0 2px 8px rgba(20,25,40,.035);
   --sh-pop: 0 12px 32px rgba(20,25,40,.14);
 }
@@ -2078,6 +2084,70 @@ html[data-theme="dark"]:has(body[data-growth-design="v4"]) {
  * treatment. No blanket opacity, backdrop filters, or layout rewrites. */
 body[data-growth-design="v4"] :is(.surface,.panel,.sg-surface,.material-card,.dp-resource,.sg-create-main,.sg-create-aside) {
   border-radius: var(--r-xl);
+}
+/* Shared route geometry. Keep specificity low so purpose-built layouts
+ * (whiteboard, SEO, Create and other module surfaces) retain their geometry. */
+body[data-growth-design="v4"] .route-content :where(.sg-surface,.panel,.card,.section,.settings-card) {
+  border-radius: var(--r-xl);
+  padding: var(--sg-soft-panel-inset);
+  margin-block-end: var(--sg-soft-space-lg);
+}
+body[data-growth-design="v4"] .route-content :where(.sg-fields,.sg-field,.sg-choice-copy) {
+  min-width: 0;
+}
+body[data-growth-design="v4"] .route-content :where(.sg-fields) {
+  gap: var(--sg-soft-space-lg);
+}
+body[data-growth-design="v4"] .route-content :where(.sg-field) {
+  gap: var(--sg-soft-space-sm);
+}
+body[data-growth-design="v4"] .route-content :where(.sg-choice) {
+  box-sizing: border-box;
+  min-height: var(--sg-soft-touch);
+  padding: var(--sg-soft-space-md);
+}
+body[data-growth-design="v4"] .route-content :where(.sg-choice-copy) {
+  gap: var(--sg-soft-space-xs);
+}
+body[data-growth-design="v4"] .route-content :where(.sg-choice):has(input:focus-visible) {
+  outline: 2px solid var(--s-accent);
+  outline-offset: 2px;
+}
+@media (max-width:780px) {
+  body[data-growth-design="v4"] .route-content {
+    --sg-soft-panel-inset: var(--sg-soft-space-lg);
+  }
+  body[data-growth-design="v4"] .route-content :where(.sg-form-bottom) :where(a.btn,button.btn),
+  body[data-growth-design="v4"] :where(.route-page-head) .route-actions :where(a.btn,button.btn) {
+    min-height: var(--sg-soft-touch);
+  }
+  /* Page actions are siblings of route-content, not descendants. Permit
+   * long labels to wrap instead of squeezing the title or leaving the page. */
+  body[data-growth-design="v4"] :where(#main) > .route-page-head:where(:has(> .route-actions)) {
+    flex-wrap: wrap;
+    gap: var(--sg-soft-space-sm);
+  }
+  body[data-growth-design="v4"] :where(#main) > .route-page-head:where(:has(> .route-actions)) > :where(div) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  body[data-growth-design="v4"] :where(#main) > .route-page-head h1 {
+    overflow-wrap: anywhere;
+  }
+  body[data-growth-design="v4"] :where(.route-page-head) > .route-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sg-soft-space-sm);
+    max-width: 100%;
+    min-width: 0;
+  }
+  body[data-growth-design="v4"] :where(.route-page-head) .route-actions :where(a.btn,button.btn) {
+    box-sizing: border-box;
+    min-inline-size: var(--sg-soft-touch);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 100%;
+  }
 }
 body[data-growth-design="v4"] :is(.route-content,.sg-create-screen) :is(.btn,.sg-choice) {
   border-radius: var(--r-md);
@@ -2135,7 +2205,7 @@ body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-crea
 body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] #sg-create-video-settings {
   background: var(--s-surface);
   border-radius: var(--r-xl);
-  padding-inline: 8px;
+  padding-inline: var(--sg-soft-space-md);
 }
 body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-create-duration-row {
   border-bottom-color: var(--s-line);
@@ -2154,8 +2224,19 @@ body[data-growth-design="v4"] .sg-create-screen .sg-create-video-sheet {
   background: var(--s-surface);
   border-radius: var(--r-xl) var(--r-xl) 0 0;
 }
-@media(max-width:380px) {
-  body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] #sg-create-video-settings {padding-inline: 4px}
+/* Keep full format names and the existing selected-format explanation. */
+@media(max-width:780px) {
+  body[data-growth-design="v4"] .sg-create-screen:not([data-video-mode="true"][data-formats-expanded="false"]) .sg-create-format,
+  body[data-growth-design="v4"] .sg-create-screen:not([data-video-mode="true"][data-formats-expanded="false"]) .sg-create-format[aria-pressed="true"] {
+    min-height: 48px;
+    padding: 8px 10px;
+    font-size: .875rem;
+    line-height: 1.3;
+    border-radius: var(--r-md);
+    gap: 0;
+  }
+  body[data-growth-design="v4"] .sg-create-screen:not([data-video-mode="true"][data-formats-expanded="false"]) .sg-create-format[aria-pressed="true"] {padding: 7px 9px}
+  body[data-growth-design="v4"] .sg-create-screen:not([data-video-mode="true"][data-formats-expanded="false"]) .sg-create-format small {display: none}
 }
 @media(min-width:781px) {
   body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] :is(#sg-create-video-settings,.sg-create-video-quick-actions) {
@@ -2283,4 +2364,63 @@ body[data-growth-design="v4"] .topbar .top-actions .biz-switch[aria-expanded="tr
   }
   body[data-growth-design="v4"] .sg-create-screen .sg-create-all-formats>svg,
   body[data-growth-design="v4"] .topbar .top-actions .biz-switch>svg {opacity:1;color:CanvasText}
+}
+
+/* ServGo Soft visual acceptance: legacy route elements still carried light
+ * surfaces and fixed secondary inks in dark mode. Scope the repair to V4. */
+body[data-growth-design="v4"] { --sg-text-secondary: var(--s-muted); }
+html[data-theme="dark"] body[data-growth-design="v4"] .route-content :is(.panel-sub,.empty,.kpi small,th) {
+  color: var(--s-muted);
+}
+html[data-theme="dark"] body[data-growth-design="v4"] .route-content .analytics-grid .kpi,
+html[data-theme="dark"] body[data-growth-design="v4"] .route-content .analytics-statuses .empty {
+  background: var(--s-surface-2); border-color: var(--s-line); box-shadow: none;
+}
+html[data-theme="dark"] body[data-growth-design="v4"] .route-content .analytics-grid .kpi strong { color: var(--s-text); }
+html[data-theme="dark"] body[data-growth-design="v4"] #comments-app :is(.c-tabs,.c-notice,.c-knowledge pre) {
+  background: var(--s-surface-2); color: var(--s-text); border-color: var(--s-line);
+}
+html[data-theme="dark"] body[data-growth-design="v4"] #comments-app .c-tabs .btn { color: var(--s-muted); background: transparent; }
+html[data-theme="dark"] body[data-growth-design="v4"] #comments-app .c-tabs .btn.primary {
+  background: var(--s-accent-soft); color: var(--s-accent); box-shadow: none;
+}
+html[data-theme="dark"] body[data-growth-design="v4"] #comments-app :is(input:not([type=checkbox]),textarea,select) {
+  background: var(--s-surface-2); color: var(--s-text); border-color: var(--s-line-2);
+}
+html[data-theme="dark"] body[data-growth-design="v4"] #comments-app #c-feedback:not(.error) { background: var(--s-surface-2); color: var(--s-text)!important; }
+html[data-theme="dark"] body[data-growth-design="v4"] #comments-app :is(.c-warning,#c-feedback.error) {
+  background: var(--s-surface-3); color: var(--s-warning)!important;
+}
+html[data-theme="dark"] body[data-growth-design="v4"] .intel-card {
+  background: var(--s-surface); color: var(--s-text); border-color: var(--s-line); box-shadow: none;
+}
+html[data-theme="dark"] body[data-growth-design="v4"] .intel-card label { color: var(--s-text); }
+html[data-theme="dark"] body[data-growth-design="v4"] .intel-card :is(input,textarea,select,button) {
+  background: var(--s-surface-2); color: var(--s-text); border-color: var(--s-line-2);
+}
+html[data-theme="dark"] body[data-growth-design="v4"] .intel-card :is(a,#intel-stages .current) { color: var(--s-accent); }
+html[data-theme="dark"] body[data-growth-design="v4"] .intel-card #intel-error { color: var(--s-danger); }
+html[data-theme="dark"] body[data-growth-design="v4"] .intel-card :is(button[aria-selected="true"],#intel-submit) {
+  background: var(--sg-soft-primary); color: var(--s-accent-ink); border-color: transparent;
+}
+
+/* Keep navigation text on the current palette in both themes. Do not
+ * animate text color between light and dark: intermediate colors can have
+ * insufficient contrast on the newly painted surface. */
+html[data-theme] body[data-growth-design="v4"] #leftNav .nav-btn {
+  color: var(--s-muted);
+  -webkit-text-fill-color: currentColor;
+  transition-property: background-color, transform;
+}
+html[data-theme] body[data-growth-design="v4"] #leftNav .nav-btn:is(.active,:hover,:focus-visible) {
+  color: var(--s-accent);
+}
+html[data-theme] body[data-growth-design="v4"] #leftNav .nav-btn.active {
+  background: var(--s-accent-soft);
+}
+html[data-theme="dark"] body[data-growth-design="v4"] .rail :is(.rail-head h2,.assistant-box h3) {
+  color: var(--s-text);
+}
+html[data-theme="dark"] body[data-growth-design="v4"] .rail .assistant-box {
+  border-color: var(--s-line-2);
 }
