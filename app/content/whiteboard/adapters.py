@@ -137,13 +137,13 @@ def storyboard_schema(scenes: int) -> dict:
 # What differs between the two video lengths: how many scenes and how much is said.
 STORYBOARD_LENGTHS = {
     3: ('Output precisely three scenes, each with exactly two short sequential beats. '
-        'Use this arc: a question, curiosity gap, visual explanation, and a final insight. '
+        'Open with the question or promise; spend the remaining beats on the explanation itself, then answer the opening question. '
         'The final insight must not invent an unsupported surprising fact. '
         'At most 50 spoken words across all scenes. Aim for approximately 20 seconds of narration. ', 2200),
     6: ('Output precisely six scenes, each with exactly two short sequential beats: a longer, deeper explanation. '
-        'Use this arc: a gripping question; why it matters or what people get wrong; the underlying mechanism '
-        'explained step by step across the middle scenes, each scene adding one new idea that builds on the previous; '
-        'a concrete everyday example; and a final insight. '
+        'Open with a concise question or promise; start explaining immediately. Develop the causes or mechanism '
+        'step by step, with each new idea depending on the previous one; use a concrete example only if it helps '
+        'explain the mechanism. End with a direct answer to the opening question. '
         'The final insight must not invent an unsupported surprising fact. '
         'At most 120 spoken words across all scenes. Aim for approximately 50 seconds of narration. ', 4500),
 }
@@ -178,6 +178,17 @@ class LLMStoryboardProvider:
             "each visual description is at least one full sentence. No empty strings, placeholders or one-word fields. "
             "Specify essential attachment points, orientation, relative position and motion direction for technical objects. "
             "Simplify shapes, never the underlying mechanism. Describe visible evidence, not abstract labels alone. "
+            "For a why/how question, first establish privately the answer and the minimum causal chain. "
+            "Distinguish why something originated from why it persists; never substitute one for the other. "
+            "Explain the missing link explicitly: state how the cause produces the observed result. "
+            "Prefer fewer explained ideas over a list of facts; omit filler and examples that do not advance the answer. "
+            "If evidence is uncertain or several explanations exist, state the limitation rather than inventing certainty. "
+            "Before returning JSON, make one brief self-check: does the final conclusion answer the opening question, "
+            "does every important inference have its premise, and can a new viewer follow it? "
+            "Each visual must demonstrate its own spoken claim: specify relative positions, viewpoints, directions "
+            "and the visible difference in a comparison. Use the same viewpoint for comparable diagrams. "
+            "Keep interacting objects in one complete diagram, not isolated decorative icons. "
+            "Do not request contradictory positions, reversed arrows, anachronistic symbols or unrelated decoration. "
             "Do not write a call to action, a goodbye or a request to subscribe or like: any requested call is added separately in code. "
             "Avoid unsupported factual claims, "
             "personal data, URLs, and promises. Do not add markdown. "
@@ -230,7 +241,7 @@ class OpenRouterImageProvider(OpenRouterBase):
 
     async def generate(self, scene: WhiteboardScene, request: WhiteboardRequest, *, corrections=()) -> bytes:
         elements = "; ".join(
-            f"{index + 1}: {b.visual} (label: {b.label})"
+            f"{index + 1}: narration: {b.narration}; visual: {b.visual} (label: {b.label})"
             for index, b in enumerate(scene.beats)
         )
         prompt = (
@@ -242,7 +253,8 @@ class OpenRouterImageProvider(OpenRouterBase):
             "Simple diagrams must preserve correct attachment points, orientation and physical mechanisms "
             "described in the specification. Keep the entire objects visible and separate in narration order. "
             "All visible labels are in Russian. "
-            f"Scene title: {scene.title}. Icons in narration order: {elements}"
+            "The narration is semantic context, not text to print. Use the visual specification to demonstrate the spoken relationship; do not contradict the narration. "
+            f"Video topic: {request.topic}. Scene title: {scene.title}. Diagrams in narration order: {elements}"
         )
         from .motion_direction import MotionScene
         if isinstance(scene, MotionScene):
@@ -256,12 +268,17 @@ class OpenRouterImageProvider(OpenRouterBase):
                 "Every object and necessary annotation must be entirely visible, with safe margins. "
                 "When depicting isolated objects, surround each complete icon with a generous pure white gutter; "
                 "never split connected mechanisms into disconnected parts for animation. "
-                f"Scene title: {scene.title}. Diagrams in narration order: {elements}"
+                "The narration is semantic context, not text to print. Make the visible cause, mechanism or comparison clear; keep interacting objects together. "
+                "For left/right comparisons use the same fixed viewpoint and depict the actual different positions and directions, not just different captions. "
+                "Avoid decorative frames, repeated titles and unnecessary labels. "
+                f"Video topic: {request.topic}. Scene title: {scene.title}. Diagrams in narration order: {elements}"
             )
         if len(scene.beats) == 2:
-            prompt += (' Title in the top 15% of the canvas. Below it, place the complete first diagram '
-                       'in the left half and the complete second diagram in the right half, with a clear '
-                       'white gutter. Keep every part, arrow and label inside its own diagram area.')
+            prompt += (' Use a compact heading if needed. Arrange two complete diagrams in narration order, '
+                       'side by side or as two wide horizontal bands, whichever makes the relationship clearer. '
+                       'Keep a clear white separator for sequential reveal, but never split a single mechanism '
+                       'between areas: all interacting objects, arrows and essential labels stay together. '
+                       'Use consistent viewpoints and scale when comparing two states.')
         elif len(scene.beats) == 3:
             prompt += (' Title in the top 12% of the canvas. Below it, three separate full-width horizontal '
                        'bands stacked top to bottom in narration order, each about a third of the remaining '
