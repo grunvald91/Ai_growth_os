@@ -253,7 +253,7 @@ class LLMStoryboardProvider:
             }, ensure_ascii=False))],
             max_tokens=max_tokens, response_schema=self.response_schema(request.scenes),
             metadata={'whiteboard_stage': 'storyboard-quality'},
-        ))
+        ), review_enabled=False)
         return self.decode(response.content, request)
 
 
