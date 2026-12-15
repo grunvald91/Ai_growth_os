@@ -248,6 +248,8 @@ class WhiteboardPipeline:
                     for issue in candidate.issues:
                         self._check_text(issue.evidence)
                         self._check_text(issue.correction)
+                    if len(candidate.model_dump_json().encode()) > 64_000:
+                        raise ValueError('Advisory critic output exceeds checkpoint limit')
                     return candidate
                 except ReadinessError as exc:
                     reasons = {'visual_review_too_large': 'payload_too_large',
@@ -347,7 +349,7 @@ class WhiteboardPipeline:
             chosen = [index for index in range(len(originals)) if decision.accepted(review, index)]
             total += len(chosen)
             fallback_kind = author_fallback_kind(decision)
-            visual_audit = {'policy': REVIEW_POLICY, 'critic_passes': 1,
+            visual_audit = {'policy': REVIEW_POLICY, 'critic_passes': int(review.unavailable_reason is None),
                 'author_decision_fallback': fallback_kind is not None,
                 'review': review.model_dump(), 'author_decision': decision.model_dump(),
                 'redrawn_scenes': [], 'revised_images_reviewed_again': False,
