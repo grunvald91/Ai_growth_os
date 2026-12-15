@@ -2372,8 +2372,7 @@ body[data-growth-design="v4"] { --sg-text-secondary: var(--s-muted); }
 html[data-theme="dark"] body[data-growth-design="v4"] .route-content :is(.panel-sub,.empty,.kpi small,th) {
   color: var(--s-muted);
 }
-html[data-theme="dark"] body[data-growth-design="v4"] .route-content .analytics-grid .kpi,
-html[data-theme="dark"] body[data-growth-design="v4"] .route-content .analytics-statuses .empty {
+html[data-theme="dark"] body[data-growth-design="v4"] .route-content .analytics-grid .kpi {
   background: var(--s-surface-2); border-color: var(--s-line); box-shadow: none;
 }
 html[data-theme="dark"] body[data-growth-design="v4"] .route-content .analytics-grid .kpi strong { color: var(--s-text); }
@@ -2423,4 +2422,172 @@ html[data-theme="dark"] body[data-growth-design="v4"] .rail :is(.rail-head h2,.a
 }
 html[data-theme="dark"] body[data-growth-design="v4"] .rail .assistant-box {
   border-color: var(--s-line-2);
+}
+
+/* ServGo Soft: one surface per semantic group. Structural wrappers are not
+ * extra cards. Preserve independent items, notices, choices, form borders
+ * and focus indicators; only flatten generic non-interactive inner groups. */
+body[data-growth-design="v4"] .route-content :where(.sg-surface,.panel,.card,.section,.settings-card) {
+  box-shadow: none;
+}
+body[data-growth-design="v4"] .route-content :where(.sg-surface,.panel,.card,.section,.settings-card)
+  :is(div,section,article):is([class="sg-surface"],[class="panel"],[class="surface module-card panel"],[class="surface panel"],[class="card"],[class="section"],[class="settings-card"]):not([role],[tabindex],[data-sg-soft-surface]) {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+  margin-block: 0 var(--sg-soft-space-lg);
+}
+body[data-growth-design="v4"] .route-content .panel > .panel-head {
+  padding: 0 0 var(--sg-soft-space-md);
+}
+body[data-growth-design="v4"] .route-content .panel > .analytics-statuses {
+  padding: 0;
+  gap: var(--sg-soft-space-sm);
+}
+html[data-theme] body[data-growth-design="v4"] .route-content .analytics-statuses > div {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: var(--sg-soft-space-sm) 0;
+  box-shadow: none;
+}
+html[data-theme] body[data-growth-design="v4"] .route-content .analytics-statuses > div + div {
+  border-top: 1px solid var(--s-line);
+}
+body[data-growth-design="v4"] .route-content .analytics-grid {
+  margin-block-end: var(--sg-soft-space-lg);
+}
+html[data-theme] body[data-growth-design="v4"] .intel-card .intel-card {
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--s-line);
+  border-radius: 0;
+  box-shadow: none;
+  padding: var(--sg-soft-space-md) 0 !important;
+  margin-block: 0 var(--sg-soft-space-lg);
+}
+
+/* Shared primary and secondary actions, including header siblings. No
+ * recoloring status buttons, selected tabs, disabled controls or danger. */
+html[data-theme] body[data-growth-design="v4"] .route-page-head
+  .route-actions .btn.primary:not(.danger,.destructive,.warning,.success,[disabled],[aria-disabled="true"]) {
+  background: var(--sg-soft-primary);
+  color: var(--s-accent-ink);
+  border-color: transparent;
+  box-shadow: none;
+  border-radius: var(--r-lg);
+}
+html[data-theme] body[data-growth-design="v4"] :is(.route-content,.route-page-head)
+  :is(.btn.secondary,.btn.ghost):not(.primary,.active,.on,.danger,.destructive,.warning,.success,[aria-pressed="true"],[aria-selected="true"],[disabled],[aria-disabled="true"]) {
+  background: var(--s-surface-2);
+  color: var(--s-text);
+  border-color: transparent;
+  box-shadow: none;
+  border-radius: var(--r-md);
+}
+html[data-theme] body[data-growth-design="v4"] :is(.route-content,.route-page-head)
+  :is(.btn.secondary,.btn.ghost):not(.primary,.active,.on,.danger,.destructive,.warning,.success,[aria-pressed="true"],[aria-selected="true"],[disabled],[aria-disabled="true"]):hover {
+  background: var(--s-surface-3);
+}
+body[data-growth-design="v4"] :is(.route-content,.route-page-head) .btn:focus-visible {
+  outline: 2px solid var(--s-accent);
+  outline-offset: 2px;
+}
+body[data-growth-design="v4"] #main > .route-page-head {
+  margin-block-end: var(--sg-soft-space-lg);
+}
+body[data-growth-design="v4"] .route-content :is(.panel-sub,.kpi small,.analytics-statuses .empty) {
+  font-size: 13px;
+  line-height: 1.5;
+}
+body[data-growth-design="v4"] .route-content :is(.panel-title .ico,.kpi-icon) {
+  background: var(--s-surface-3) !important;
+  color: var(--s-accent) !important;
+  flex-shrink: 0;
+}
+body[data-growth-design="v4"] .route-content .panel-title > div { min-width: 0; }
+body[data-growth-design="v4"] .route-content .panel-title h2 { overflow-wrap: anywhere; }
+
+/* Owner-only Tune retains its existing navigation and table data. Scope
+ * presentation to the transplanted Tune header, not the global topbar. */
+body[data-growth-design="v4"] #main:has(> header > nav a[href="/studio/tune"]) > header {
+  display: grid;
+  gap: var(--sg-soft-space-sm);
+  padding: 0 0 var(--sg-soft-space-md);
+  margin: 0 0 var(--sg-soft-space-lg);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+body[data-growth-design="v4"] #main:has(> header > nav a[href="/studio/tune"]) > header > nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sg-soft-space-xs);
+  min-width: 0;
+  padding: 4px;
+  border-radius: var(--r-lg);
+  background: var(--s-surface-2);
+}
+body[data-growth-design="v4"] #main:has(> header > nav a[href="/studio/tune"]) > header > nav > a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--sg-soft-touch);
+  min-width: 0;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--r-md);
+  color: var(--s-muted);
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: center;
+  white-space: normal;
+}
+body[data-growth-design="v4"] #main:has(> header > nav a[href="/studio/tune"]) > header > nav > a.on {
+  color: var(--s-accent);
+  background: var(--sg-soft-segment-selected);
+}
+body[data-growth-design="v4"] #main:has(> header > nav a[href="/studio/tune"]) > header > nav > a:focus-visible {
+  outline: 2px solid var(--s-accent);
+  outline-offset: 2px;
+}
+body[data-growth-design="v4"] #main:has(> header > nav a[href="/studio/tune"]) table {
+  width: 100%;
+  background: var(--s-surface);
+  color: var(--s-text);
+  border-radius: var(--r-md);
+  border-collapse: collapse;
+  box-shadow: none;
+}
+body[data-growth-design="v4"] #main:has(> header > nav a[href="/studio/tune"]) :is(th,td) {
+  border: 0;
+  border-bottom: 1px solid var(--s-line);
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+body[data-growth-design="v4"] #main:has(> header > nav a[href="/studio/tune"]) th {
+  color: var(--s-muted);
+  background: var(--s-surface-2);
+}
+body[data-growth-design="v4"] .rail .assistant-box {
+  background: var(--s-surface);
+  border: 0;
+  box-shadow: none;
+  border-radius: var(--r-xl);
+}
+body[data-growth-design="v4"] .rail .assistant-box .btn:not(.blue) {
+  background: var(--s-surface-2);
+  color: var(--s-text);
+}
+@media (max-width:780px) {
+  body[data-growth-design="v4"] #main:has(> header > nav a[href="/studio/tune"]) > header > nav > a {
+    flex: 1 1 28%;
+  }
+  body[data-growth-design="v4"] #main:has(> header > nav a[href="/studio/tune"]) table {
+    min-width: 520px;
+  }
 }

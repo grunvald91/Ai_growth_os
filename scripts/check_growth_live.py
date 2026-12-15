@@ -384,8 +384,27 @@ def main():
                                     nodes = page.locator(selector)
                                     assert nodes.count() > 0, (suffix, selector)
                                     for node in nodes.all():
-                                        assert node.evaluate("(el)=>getComputedStyle(el).backgroundColor") == 'rgb(41, 51, 66)', (suffix,selector)
+                                        expected_bg = 'rgba(0, 0, 0, 0)' if selector == '.analytics-statuses .empty' else 'rgb(41, 51, 66)'
+                                        expect(node).to_have_css('background-color', expected_bg)
                             if width in (390,1280):
+                                primary = 'rgb(68, 139, 245)' if theme == 'dark' else 'rgb(23, 100, 213)'
+                                neutral = 'rgb(41, 51, 66)' if theme == 'dark' else 'rgb(233, 233, 239)'
+                                page.mouse.move(width-2, 1)
+                                if suffix in ('/plan','/channels'):
+                                    cta = page.locator('.route-actions .btn.primary.sg-route-primary-shortcut')
+                                    expect(cta).to_have_css('background-color', primary)
+                                secondary_selectors = {'/calendar': '.panel-head .btn.secondary', '/materials': '.library-controls .btn.secondary',
+                                    '/profile': '.sg-intake-section .btn.secondary', '/seo': '.seo-action-row .btn.secondary',
+                                    '/channels': '.route-actions .btn.secondary'}
+                                if suffix in secondary_selectors:
+                                    button = page.locator(secondary_selectors[suffix]).first
+                                    expect(button).to_have_css('background-color', neutral)
+                                if suffix == '/analytics':
+                                    expect(page.locator('.analytics-statuses .empty')).to_have_css('border-top-width', '0px')
+                                    expect(page.locator('.analytics-statuses .empty')).to_have_css('background-color', 'rgba(0, 0, 0, 0)')
+                                    expect(page.locator('.analytics-grid .kpi-icon').first).to_have_css('background-color', 'rgb(54, 66, 83)' if theme == 'dark' else 'rgb(224, 226, 233)')
+                                if width==1280 and suffix=='/analytics':
+                                    expect(page.locator('#rail .rail-card')).to_have_count(0)
                                 shot=suffix.strip('/') or 'home'
                                 page.screenshot(path=str(screenshot_dir/f'soft-audit-{shot}-{theme}-{width}.png'),animations='disabled')
                         page.evaluate("()=>window.ServGoTheme.setPreference('light')")
@@ -416,12 +435,14 @@ def main():
                           const host=document.createElement('div');
                           host.className='route-content';
                           host.style.cssText='position:fixed;left:8px;top:8px;width:calc(100vw - 16px);visibility:hidden;pointer-events:none';
-                          host.innerHTML='<div class="sg-surface">A</div><div class="panel">B</div><div class="card">C</div><div class="section">D</div><div class="settings-card">E</div><div class="sg-fields"><label class="sg-field">Поле<input type="text"></label><label class="sg-choice"><input type="radio"><span class="sg-choice-copy">Выбор<small>Пояснение</small></span></label></div>';
+                          host.innerHTML='<div class="sg-surface">A<div class="panel" id="nested-panel">Nested<div class="card" id="nested-card">Inner<input type="text" id="nested-field"></div><div class="card" data-sg-soft-surface id="independent-card">Independent</div></div></div><div class="panel">B</div><div class="card">C</div><div class="section">D</div><div class="settings-card">E</div><div class="sg-fields"><label class="sg-field">Поле<input type="text"></label><label class="sg-choice"><input type="radio"><span class="sg-choice-copy">Выбор<small>Пояснение</small></span></label></div>';
                           document.body.append(host);
                           try {
                             const style=e=>getComputedStyle(e);
                             const q=s=>host.querySelector(s);
                             return {cards:[...host.children].slice(0,5).map(e=>[style(e).paddingLeft,style(e).borderTopLeftRadius,style(e).marginBlockEnd]),
+                              nested:['#nested-panel','#nested-card'].map(s=>[style(q(s)).borderTopWidth,style(q(s)).backgroundColor,style(q(s)).paddingLeft,style(q(s)).boxShadow]),
+                              fieldBorder:style(q('#nested-field')).borderTopWidth,independentBorder:style(q('#independent-card')).borderTopWidth,
                               fields:style(q('.sg-fields')).gap,field:style(q('.sg-field')).gap,
                               choiceHeight:q('.sg-choice').getBoundingClientRect().height,choicePadding:style(q('.sg-choice')).paddingLeft,
                               choiceGap:style(q('.sg-choice-copy')).gap};
@@ -429,6 +450,8 @@ def main():
                         }""")
                         inset = '16px' if width<=780 else '20px'
                         assert all(c==[inset,'18px','16px'] for c in shared['cards']), (width,theme,shared)
+                        assert all(x==['0px','rgba(0, 0, 0, 0)','0px','none'] for x in shared['nested']), (width,theme,shared)
+                        assert shared['fieldBorder']=='1px' and shared['independentBorder']=='1px', (width,theme,shared)
                         assert shared['fields']=='16px' and shared['field']=='8px', (width,theme,shared)
                         assert shared['choiceHeight']>=44 and shared['choicePadding']=='12px' and shared['choiceGap']=='4px', (width,theme,shared)
                 page.evaluate("()=>window.ServGoTheme.setPreference('light')")
@@ -444,6 +467,14 @@ def main():
                             if theme == 'dark' and destination.startswith('/intelligence?'):
                                 assert page.locator('.intel-card').first.evaluate("(el)=>getComputedStyle(el).backgroundColor") == 'rgb(34, 43, 57)'
                                 assert page.locator('.intel-card label').first.evaluate("(el)=>getComputedStyle(el).color") == 'rgb(247, 247, 250)'
+                            if destination.startswith('/intelligence?'):
+                                expect(page.locator('.intel-card .intel-card').first).to_have_css('background-color','rgba(0, 0, 0, 0)')
+                                expect(page.locator('.intel-card .intel-card').first).to_have_css('border-left-width','0px')
+                            if destination=='/studio/tune':
+                                tune_nav=page.locator('#main > header > nav')
+                                expect(tune_nav.locator('a.on')).to_have_count(1)
+                                assert all(link.bounding_box()['height']>=43.5 for link in tune_nav.locator('a').all())
+                                expect(page.locator('#main table th').first).to_have_css('background-color','rgb(41, 51, 66)' if theme=='dark' else 'rgb(233, 233, 239)')
                             if width==390:
                                 shot=destination.split('?')[0].strip('/').replace('/','-')
                                 page.screenshot(path=str(screenshot_dir/f'soft-audit-{shot}-{theme}-{width}.png'),animations='disabled')
