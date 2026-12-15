@@ -36,7 +36,9 @@ async def test_styled_prompt_without_changing_transport():
     assert len(bodies) == 2
     assert "whiteboard explainer" in bodies[0]["prompt"]
     assert "Modern editorial educational illustration" in bodies[1]["prompt"]
-    assert "left half" in bodies[1]["prompt"]
+    assert "side by side or as two wide horizontal bands" in bodies[1]["prompt"]
+    assert "never split a single mechanism" in bodies[1]["prompt"]
+    assert item.scene.beats[0].narration in bodies[1]["prompt"]
     assert {k: v for k, v in bodies[0].items() if k != "prompt"} == {k: v for k, v in bodies[1].items() if k != "prompt"}
 
 

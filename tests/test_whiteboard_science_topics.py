@@ -88,7 +88,7 @@ def test_topic_picker_and_quote_are_authenticated_and_company_scoped(environment
                                 "science_mode": "general", "visual_review": "once",
                                 "max_api_calls": "auto"})
     assert quote.status_code == 200
-    assert quote.json()["limit"] == 19
+    assert quote.json()["limit"] == 20
     assert browser.get(f"/studio/products/{other_id}/whiteboard/topics.json").json()["topics"] == []
     html = browser.get(f"/studio/products/{product_id}/whiteboard").text
     assert 'id="wb-suggest-btn"' in html and 'name="source_script"' in html
@@ -257,7 +257,7 @@ def test_legacy_auto_detects_script_but_new_quote_requires_opt_in(environment):
               "max_api_calls": "auto"})
     assert quote.status_code == 200
     assert quote.json()["science_review"] is False
-    assert quote.json()["required_calls"] == 14
+    assert quote.json()["required_calls"] == 15
 
 
 def test_model_science_schema_has_no_server_only_fields_and_is_strict():
@@ -292,7 +292,7 @@ def test_scientific_quote_matches_explicit_checkbox(environment):
     })
     assert quote.status_code == 200
     assert quote.json()["science_review"] is False
-    assert quote.json()["required_calls"] == 14
+    assert quote.json()["required_calls"] == 15
     checked = browser.post(f"/studio/products/{product_id}/whiteboard/quote.json", data={
         "topic": "Почему заряженный аккумулятор обладает большей массой?",
         "duration_seconds": "30", "science_mode": "scientific",
@@ -300,7 +300,7 @@ def test_scientific_quote_matches_explicit_checkbox(environment):
     })
     assert checked.status_code == 200
     assert checked.json()["science_review"] is True
-    assert checked.json()["required_calls"] == 15
+    assert checked.json()["required_calls"] == 16
 
 
 @pytest.mark.asyncio

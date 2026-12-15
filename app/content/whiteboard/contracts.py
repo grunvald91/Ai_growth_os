@@ -43,6 +43,8 @@ class WhiteboardRequest(Contract):
     # Legacy v0/v1 approvals retain their policy; v2 requires explicit opt-in.
     science_mode: Literal["general", "auto", "scientific"] = "general"
     science_policy_version: int = Field(default=0, ge=0, le=2)
+    # Opt-in on new approvals; legacy and explicitly tight budgets remain compatible.
+    quality_policy_version: Literal[0, 1] = 0
     # API execution must be manually approved. This is NOT a spending cap.
     request_generation: bool = False
 
@@ -77,6 +79,8 @@ class WhiteboardRequest(Contract):
             data.pop("science_mode", None)
         if not data.get("science_policy_version"):
             data.pop("science_policy_version", None)
+        if not data.get("quality_policy_version"):
+            data.pop("quality_policy_version", None)
         return data
 
 
@@ -162,3 +166,4 @@ class WhiteboardOutput:
     duration_seconds: float
     visual_review: dict | None = None
     science_review: dict | None = None
+    storyboard_quality: dict | None = None

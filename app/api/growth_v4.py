@@ -170,7 +170,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
           </label>
 
             <label class="sg-create-setting"><span>Проверка рисунков</span>
-              <select id="sg-create-video-review"><option value="off">Без критика</option><option value="once">Один проход критика</option></select>
+              <select id="sg-create-video-review"><option value="once" selected>Один проход критика</option><option value="off">Без критика</option></select>
             </label>
             <label class="sg-create-setting sg-create-toggle">
               <span class="sg-create-toggle-copy"><span>Научное подтверждение</span><small>Поиск источников и проверка фактов</small></span>

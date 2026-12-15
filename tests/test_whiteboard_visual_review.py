@@ -189,16 +189,75 @@ async def test_all_three_redraws_are_bounded_and_charged_once(environment):
 
 
 @pytest.mark.asyncio
-async def test_failed_critic_stops_before_speech_and_is_not_retried(environment):
+async def test_failed_critic_keeps_originals_and_completes_without_retry(environment):
     factory,settings,product,_=environment;task=reviewed_job(environment);approve(environment,task);seen=[]
     settings=settings.model_copy(update={'whiteboard_auto_resume_attempts':0})
     build=pipeline_factory(seen,review(),fail=True)
     await run_whiteboard_once(factory,settings,factory=build,readiness=ready)
     assert await run_whiteboard_once(factory,settings,factory=build,readiness=ready)==0
-    assert seen==['image','image','image','critic']
+    assert seen.count('critic') == 1 and 'author' not in seen
+    assert len([x for x in seen if isinstance(x, tuple) and x[0] == 'regions']) == 3
     with factory() as db:
         t=db.get(Task,task);state=json.loads(records(db,t)[1].content)
-        assert t.status==TaskStatus.FAILED and state['calls']==5 and state['failed_stage']=='visual_review'
+        assert t.status==TaskStatus.COMPLETED and state['calls']==14
+        audit=state['visual_review_result']
+        assert audit['critic_unavailable_reason']=='provider_unavailable'
+        assert audit['review']['checked_scenes']==[] and audit['redrawn_scenes']==[]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('interrupted', [False, True])
+async def test_optional_redraw_failure_or_interruption_keeps_original_without_second_charge(environment, interrupted):
+    import asyncio
+    from app.content.whiteboard.jobs import resume_job
+
+    factory, settings, product, _ = environment
+    settings = settings.model_copy(update={'whiteboard_auto_resume_attempts': 0})
+    task = reviewed_job(environment)
+    approve(environment, task)
+    seen = []
+    base = pipeline_factory(seen, review(issue()))
+
+    def build(settings, payload, store):
+        pipe = base(settings, payload, store)
+        original = pipe.images
+
+        class Images:
+            async def generate(self, *args):
+                return await original.generate(*args)
+
+            async def revise(self, scene, req, corrections):
+                seen.append(('revise', corrections[0].scene_index))
+                if interrupted:
+                    raise asyncio.CancelledError()
+                raise TimeoutError('optional redraw outcome unknown')
+
+        pipe.images = Images()
+        return pipe
+
+    if interrupted:
+        with pytest.raises(asyncio.CancelledError):
+            await run_whiteboard_once(factory, settings, factory=build, readiness=ready)
+        with factory() as db:
+            assert db.get(Task, task).status == TaskStatus.FAILED
+            resume_job(db, product, task, confirmed=True, decided_by='owner')
+    await run_whiteboard_once(factory, settings, factory=build, readiness=ready)
+    assert seen.count(('revise', 0)) == 1
+    assert seen.count('critic') == seen.count('author') == 1
+    with factory() as db:
+        saved = db.get(Task, task)
+        assert saved.status == TaskStatus.COMPLETED
+        state = json.loads(records(db, saved)[1].content)
+        assert state['calls'] == 16
+        assert state['advisory_revision_attempts'] == [0]
+        audit = state['visual_review_result']
+        assert audit['redrawn_scenes'] == []
+        assert audit['redraw_not_changed_scenes'] == [0]
+        assert all(item['original_sha256'] == item['final_sha256'] for item in audit['images'])
+        runs = list(db.scalars(select(AgentRun).where(
+            AgentRun.task_id == task, AgentRun.agent_name == 'whiteboard_image_revision')))
+        assert len(runs) == 1
+
 
 
 def test_review_is_immutable_and_insufficient_budget_is_rejected_before_queue(environment):
@@ -323,10 +382,11 @@ async def test_adversarial_author_cannot_expand_scope_into_stylistic_redraws(env
                     reason='Попытка принять всё должна остановить платную перерисовку.') for i in report.issues])
         p.visual_author=Author();return p
     await run_whiteboard_once(factory,settings,factory=build,readiness=ready)
-    assert seen==['image','image','image','critic','author']
+    assert seen.count('author')==1 and not any(isinstance(x,tuple) and x[0]=='revise' for x in seen)
     with factory() as db:
-        t=db.get(Task,task);assert t.status==TaskStatus.FAILED
-        assert json.loads(records(db,t)[1].content)['calls']==6
+        t=db.get(Task,task);assert t.status==TaskStatus.COMPLETED
+        state=json.loads(records(db,t)[1].content)
+        assert state['calls']==15 and state['visual_review_result']['author_decision_fallback']
 
 
 @pytest.mark.asyncio

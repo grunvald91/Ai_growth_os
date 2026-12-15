@@ -312,6 +312,10 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
             ledger = CallLedger(session_factory, product_id, task_id)
             for attribute, stage in (('storyboard', 'storyboard'), ('images', 'image'), ('speech', 'speech'), ('regions', 'regions')):
                 setattr(pipeline, attribute, GuardedStage(getattr(pipeline, attribute), stage, ledger))
+            if payload.request.quality_policy_version == 1 and not pipeline.cached_audio_only:
+                author = pipeline.storyboard.provider
+                if callable(getattr(author, 'review', None)):
+                    pipeline.quality_reviewer = GuardedStage(author, 'storyboard_quality', ledger)
             if requires_science_review(payload.request):
                 if pipeline.science_reviewer is None:
                     raise ReadinessError('science_reviewer_missing')
@@ -342,7 +346,8 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                          'primary_image_model': payload.models.image, 'final_image_model': active_model,
                         'primary_speech_model': payload.models.speech, 'final_speech_model': speech_model,
                         'visual_review': output.visual_review,
-                        'science_review': output.science_review}, ensure_ascii=False))
+                        'science_review': output.science_review,
+                        'storyboard_quality': output.storyboard_quality}, ensure_ascii=False))
                 db.add(result); db.flush()
                 value = json.loads(state.content); value.update(stage='completed', error=None, artifact_id=str(result.id))
                 if value.get('progress_total') is not None:

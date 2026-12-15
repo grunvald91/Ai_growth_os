@@ -434,7 +434,15 @@ async def test_redraw_recovers_author_and_uses_local_regions_at_cap(environment,
             async def revise(self, scene, request, corrections):
                 assert corrections == (report.issues[0],)
                 seen.append('revision')
-                return await old_images.generate(scene, request)
+                # Simulate a genuinely changed image, not a byte-identical response.
+                import io
+                from PIL import Image, ImageDraw
+                with Image.open(io.BytesIO(await old_images.generate(scene, request))) as original:
+                    revised = original.convert('RGB')
+                ImageDraw.Draw(revised).rectangle((5, 9, 15, 20), fill='black')
+                buffer = io.BytesIO()
+                revised.save(buffer, format='PNG')
+                return buffer.getvalue()
         class Critic:
             async def review(self, *args):
                 seen.append('critic')

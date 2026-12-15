@@ -99,7 +99,9 @@ def _review_value(value, key, alias, normalize=lambda item: item):
 
 
 class VisualReview(Contract):
-    checked_scenes: list[int] = Field(min_length=3, max_length=6)
+    checked_scenes: list[int] = Field(max_length=6)
+    # Internal checkpoint marker; an unavailable critic must never look like a passed review.
+    unavailable_reason: Literal['provider_unavailable', 'invalid_reply', 'payload_too_large', 'budget', 'already_attempted'] | None = None
     issues: list[VisualIssue] = Field(default_factory=list)
     omitted_issue_count: int = Field(default=0, ge=0, le=100)
 
@@ -165,6 +167,12 @@ class VisualReview(Contract):
 
     @model_validator(mode='after')
     def distinct(self):
+        if self.unavailable_reason is not None:
+            if self.checked_scenes or self.issues or self.omitted_issue_count:
+                raise ValueError('Unavailable review cannot claim checked scenes or findings')
+            return self
+        if len(self.checked_scenes) < 3:
+            raise ValueError('Review must cover at least three scenes')
         if (sorted(self.checked_scenes) != list(range(len(self.checked_scenes)))
                 or len({i.id for i in self.issues}) != len(self.issues)):
             raise ValueError('Review must cover every scene with unique issue IDs')
@@ -173,6 +181,8 @@ class VisualReview(Contract):
         return self
 
     def check_for(self, storyboard):
+        if self.unavailable_reason is not None:
+            return
         if sorted(self.checked_scenes) != list(range(len(storyboard.scenes))):
             raise ValueError('Review must cover every scene of the storyboard')
         if any(i.scene_index >= len(storyboard.scenes) for i in self.issues):
@@ -340,11 +350,14 @@ class OpenRouterVisualCritic(OpenRouterBase):
             'must preserve the mechanism. A hook described behind an aircraft must not be drawn at its nose. '
             'Do not demand realism, new topics, new narration, decorative detail or stylistic changes. '
             'A clean simple diagram is acceptable; warped or misleading shapes are not. '
+            'Judge whether a viewer can see the claimed mechanism or contrast, not merely whether named objects are present. '
+            'For comparisons check a consistent viewpoint, opposite or relative directions, and actual visual differences. '
+            'Do not flag a missing decorative detail, an alternate valid composition or a harmless simplification. '
             'For each issue name the visible object/location as evidence and a specific minimal correction. '
             'Do not claim external fact checking or invent references. If uncertain, mark confidence uncertain. '
             'Severity blocking/major only for demonstrably misleading or unreadable content, minor otherwise. '
             'Report every substantial visible issue concisely; do not impose an arbitrary issue count. '
-            'Return strict JSON matching this schema, Russian evidence/correction, '
+            'Return strict JSON matching this schema, Russian evidence/correction. Do not set unavailable_reason (internal field). '
             f'checked_scenes {list(range(len(images)))}, no prose: ' + json.dumps(VisualReview.model_json_schema()) +
             '\nStoryboard (0-based scene and beat indices): ' + storyboard.model_dump_json()
         )

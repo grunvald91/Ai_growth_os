@@ -135,6 +135,8 @@ async def test_storyboard_request_matches_the_chosen_length(scenes, seconds, wor
 
 def test_storyboard_schema_has_exact_scene_count():
     assert storyboard_schema(6)['properties']['scenes']['minItems'] == 6
+    beats = storyboard_schema(6)['$defs']['WhiteboardScene']['properties']['beats']
+    assert beats['minItems'] == beats['maxItems'] == 2
     assert WhiteboardStoryboard.model_json_schema()['properties']['scenes']['maxItems'] == 6
 
 
@@ -210,8 +212,9 @@ def test_api_defaults_to_thirty_seconds_with_exactly_the_needed_calls(environmen
     with client() as browser:
         state = create(browser, product).json()
         assert state['request']['scenes'] == 3 and state['request']['duration_seconds'] == 30
-        assert state['max_api_calls'] == 14
-        assert create(browser, product, visual_review=True).json()['max_api_calls'] == 19
+        assert state['max_api_calls'] == 15
+        assert state['request']['quality_policy_version'] == 1
+        assert create(browser, product, visual_review=True).json()['max_api_calls'] == 20
 
 
 def test_api_minute_video_has_six_scenes_and_a_larger_call_limit(environment):
@@ -220,8 +223,9 @@ def test_api_minute_video_has_six_scenes_and_a_larger_call_limit(environment):
         state = create(browser, product, duration_seconds=60, call_to_action='Напишите, что объяснить дальше').json()
         assert state['request']['scenes'] == 6 and state['request']['duration_seconds'] == 60
         assert state['request']['call_to_action'] == 'Напишите, что объяснить дальше'
-        assert state['max_api_calls'] == 26
-        assert create(browser, product, duration_seconds=60, visual_review=True).json()['max_api_calls'] == 34
+        assert state['max_api_calls'] == 27
+        assert state['request']['quality_policy_version'] == 1
+        assert create(browser, product, duration_seconds=60, visual_review=True).json()['max_api_calls'] == 35
 
 
 def test_api_rejects_a_limit_below_what_the_video_needs(environment):
@@ -263,7 +267,7 @@ def test_form_creates_a_minute_job_and_the_page_says_so(environment):
         assert response.status_code == 303
         page = browser.get(response.headers['location']).text
         assert 'Около минуты' in page and '6 сцен' in page and 'Напишите, что объяснить дальше' in page
-        assert 'до 26 API-вызовов' in page
+        assert 'до 27 API-вызовов' in page
         too_few = browser.post(f'/studio/products/{product}/whiteboard', data={
             'topic': 'Как работает онлайн-запись', 'duration_seconds': '60', 'max_api_calls': '19', 'visual_review': 'off'})
         assert too_few.status_code == 422 and 'не меньше 26' in too_few.text
@@ -272,7 +276,7 @@ def test_form_creates_a_minute_job_and_the_page_says_so(environment):
 # --- the worker: the promised number of calls is the number actually made ---
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('seconds,scenes,limit', [(30, 3, 14), (60, 6, 26)])
+@pytest.mark.parametrize('seconds,scenes,limit', [(30, 3, 15), (60, 6, 27)])
 async def test_worker_finishes_inside_the_calculated_limit(environment, seconds, scenes, limit):
     factory, settings, product, _ = environment
     with client() as browser:
@@ -286,6 +290,9 @@ async def test_worker_finishes_inside_the_calculated_limit(environment, seconds,
         class Planner:
             async def plan(self, request):
                 return with_call_to_action(story(request.scenes), request)
+
+            async def review(self, draft, request):
+                return draft
 
         class Speech:
             async def synthesize(self, text, *, language, voice):
@@ -315,11 +322,12 @@ async def test_worker_finishes_inside_the_calculated_limit(environment, seconds,
         state = json.loads(saved.content)
         assert task.status == TaskStatus.COMPLETED, state
         assert state['calls'] == limit == payload.max_api_calls
+        assert state['storyboard_quality_result']['status'] == 'accepted'
     assert heard[-1] == DEFAULT_CALL_TO_ACTION and len(heard) == 2 * scenes + 1
 
 
 @pytest.mark.asyncio
-async def test_malformed_regions_do_not_exhaust_the_26_call_minute_video_budget(environment):
+async def test_malformed_regions_do_not_exhaust_the_27_call_minute_video_budget(environment):
     from app.content.whiteboard.adapters import InvalidRegionResponse
     from app.content.whiteboard.pipeline import WhiteboardPipeline
 
@@ -332,6 +340,9 @@ async def test_malformed_regions_do_not_exhaust_the_26_call_minute_video_budget(
     class Planner:
         async def plan(self, request):
             return with_call_to_action(story(request.scenes), request)
+
+        async def review(self, draft, request):
+            return draft
 
     class Regions:
         async def detect(self, scene, image):
@@ -368,7 +379,8 @@ async def test_malformed_regions_do_not_exhaust_the_26_call_minute_video_budget(
         state = json.loads(saved.content)
     assert task.status == TaskStatus.COMPLETED, state
     assert len(region_attempts) == 6
-    assert state['calls'] == payload.max_api_calls == 26
+    assert state['calls'] == payload.max_api_calls == 27
+    assert state['storyboard_quality_result']['status'] == 'accepted'
     assert state.get('auto_resumes', 0) == 0
     assert not state.get('errors')
     assert any(entry['scene_index'] == 0 and entry['reason'] == 'invalid_region_json'

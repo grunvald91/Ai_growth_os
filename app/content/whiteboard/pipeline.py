@@ -13,11 +13,12 @@ import httpx
 
 from app.content.whiteboard.science import FactReview, evidence_supported, requires_science_review
 from .adapters import InvalidRegionResponse
-from .runtime import TRANSIENT_STATUSES
+from .runtime import TRANSIENT_STATUSES, ProviderRequestNotSent
+from .quality import QualityReviewResult
 
 from app.content.whiteboard.contracts import (
     WhiteboardOutput, WhiteboardRegionPlan, WhiteboardRequest,
-    WhiteboardScene, WhiteboardSceneAssets, WhiteboardStoryboard,
+    WhiteboardScene, WhiteboardSceneAssets, WhiteboardStoryboard, cta_location,
 )
 
 
@@ -103,29 +104,88 @@ class WhiteboardPipeline:
             if callable(prepare):
                 await prepare(request, checkpoints=self.checkpoints)  # Zero paid model calls.
         self._report('storyboard', 0)
-        if self.checkpoints is not None:
-            if self.checkpoints.identity['request'] != request.model_dump(mode='json'):
-                raise ValueError('Checkpoint request does not match this job')
-            storyboard = await self.checkpoints.json_stage(
-                'storyboard', lambda: self.storyboard.plan(request), self.storyboard_contract,
-            )
+        from .runtime import ReadinessError
+        if self.checkpoints is not None and self.checkpoints.identity['request'] != request.model_dump(mode='json'):
+            raise ValueError('Checkpoint request does not match this job')
+
+        def validate_story(story):
+            if type(story) is not self.storyboard_contract or len(story.scenes) != request.scenes:
+                raise ValueError('Storyboard contract or scene count mismatch')
+            if request.visual_style == 'motion_lite':
+                expected = [2] * request.scenes
+                location = cta_location(story, request.cta_position)
+                if location is not None:
+                    expected[location[0]] += 1
+                if [len(scene.beats) for scene in story.scenes] != expected:
+                    raise ValueError('Motion storyboard does not match the approved beat budget')
+            for scene in story.scenes:
+                for text in (scene.title, *(b.label for b in scene.beats),
+                             *(b.narration for b in scene.beats), *(b.visual for b in scene.beats)):
+                    self._check_text(text)
+
+        quality_audit = None
+        if request.quality_policy_version == 1 and not getattr(self, 'cached_audio_only', False):
+            draft = (await self.checkpoints.json_stage('storyboard-draft',
+                lambda: self.storyboard.plan(request), self.storyboard_contract)
+                if self.checkpoints else await self.storyboard.plan(request))
+            validate_story(draft)
+            self._report('storyboard_quality', 1)
+
+            async def review_once():
+                def keep(reason):
+                    return QualityReviewResult(status='unavailable', reason=reason,
+                                               storyboard=draft.model_dump())
+                reviewer = getattr(self, 'quality_reviewer', None)
+                if reviewer is None:
+                    return keep('reviewer_missing')
+                try:
+                    candidate = await reviewer.review(draft, request)
+                    validate_story(candidate)
+                    if [len(s.beats) for s in candidate.scenes] != [len(s.beats) for s in draft.scenes]:
+                        raise ValueError('Advisory editor changed the beat budget')
+                    location = cta_location(draft, request.cta_position)
+                    if location is not None:
+                        index, insert_at = location
+                        pos = len(draft.scenes[index].beats) - 1 if insert_at is None else insert_at
+                        if candidate.scenes[index].beats[pos] != draft.scenes[index].beats[pos]:
+                            raise ValueError('Advisory editor changed the owner CTA')
+                except ReadinessError as exc:
+                    reasons = {'call_limit': 'budget', 'storyboard_quality_used': 'already_attempted',
+                               'storyboard_empty': 'invalid_reply', 'storyboard_truncated': 'invalid_reply',
+                               'configuration_missing': 'provider_unavailable'}
+                    if exc.code not in reasons:
+                        raise
+                    return keep(reasons[exc.code])
+                except (TimeoutError, httpx.HTTPError, ProviderRequestNotSent):
+                    return keep('provider_unavailable')
+                except (ValueError, TypeError, KeyError, IndexError):
+                    return keep('invalid_reply')
+                return QualityReviewResult(status='accepted' if candidate == draft else 'revised',
+                                           reason='none', storyboard=candidate.model_dump())
+
+            quality = (await self.checkpoints.json_stage('storyboard-quality', review_once, QualityReviewResult)
+                       if self.checkpoints else await review_once())
+            final = self.storyboard_contract.model_validate(quality.storyboard)
+            validate_story(final)
+            async def final_story():
+                return final
+            storyboard = (await self.checkpoints.json_stage('storyboard', final_story, self.storyboard_contract)
+                          if self.checkpoints else final)
+            quality_audit = quality.audit()
+            if self.progress:
+                self.progress({'storyboard_quality_result': quality_audit})
         else:
-            storyboard = await self.storyboard.plan(request)
-        if type(storyboard) is not self.storyboard_contract:
-            raise ValueError('Storyboard contract mismatch')
-        if len(storyboard.scenes) != request.scenes:
-            raise ValueError("Storyboard scene count mismatch")
-        if request.visual_style == "motion_lite":
-            if [len(scene.beats) for scene in storyboard.scenes] != [2] * (request.scenes - 1) + [3]:
-                raise ValueError("Motion storyboard does not match the approved beat budget")
+            storyboard = (await self.checkpoints.json_stage('storyboard',
+                lambda: self.storyboard.plan(request), self.storyboard_contract)
+                if self.checkpoints else await self.storyboard.plan(request))
+        validate_story(storyboard)
         total = 2 + 2 * len(storyboard.scenes) + sum(len(scene.beats) for scene in storyboard.scenes)
         if science_required:
             total += 1
         completed = 1
-        for scene in storyboard.scenes:
-            for text in (scene.title, *(b.label for b in scene.beats),
-                         *(b.narration for b in scene.beats), *(b.visual for b in scene.beats)):
-                self._check_text(text)
+        if quality_audit is not None:
+            total += 1
+            completed += 1
 
         science_audit = None
         if science_required:
@@ -157,9 +217,15 @@ class WhiteboardPipeline:
                 VISUAL_DECISION_PROVIDER_FALLBACK_REASON, author_fallback_kind)
             from pydantic import ValidationError
             from .runtime import ReadinessError
-            if (not getattr(self, 'cached_audio_only', False)
-                    and total - 1 + 2 + len(storyboard.scenes) > self.max_api_calls):
-                raise ReadinessError('review_budget')
+            if not getattr(self, 'cached_audio_only', False):
+                # Optional redraw allowance is not a prerequisite for production.
+                # Only fail early if even the mandatory stages cannot fit.
+                mandatory = total - 1 - int(quality_audit is not None)
+                if mandatory > self.max_api_calls:
+                    raise ReadinessError('review_budget')
+                if self.progress:
+                    self.progress({'advisory_media_calls_remaining': len(storyboard.scenes) +
+                                   sum(len(scene.beats) for scene in storyboard.scenes)})
             total += 2
             originals = []
             for index, scene in enumerate(storyboard.scenes):
@@ -172,8 +238,30 @@ class WhiteboardPipeline:
                     raise ValueError('Image provider returned invalid PNG bytes')
                 originals.append(image); completed += 1
             self._report('visual_review', completed, total)
+            repair_job = getattr(self, 'cached_audio_only', False)
             async def review_images():
-                return await self.critic.review(storyboard, tuple(originals))
+                if repair_job:
+                    return await self.critic.review(storyboard, tuple(originals))
+                try:
+                    candidate = await self.critic.review(storyboard, tuple(originals))
+                    candidate.check_for(storyboard)
+                    for issue in candidate.issues:
+                        self._check_text(issue.evidence)
+                        self._check_text(issue.correction)
+                    if len(candidate.model_dump_json().encode()) > 64_000:
+                        raise ValueError('Advisory critic output exceeds checkpoint limit')
+                    return candidate
+                except ReadinessError as exc:
+                    reasons = {'visual_review_too_large': 'payload_too_large',
+                               'call_limit': 'budget', 'visual_advisory_used': 'already_attempted'}
+                    if exc.code not in reasons:
+                        raise
+                    reason = reasons[exc.code]
+                except (TimeoutError, httpx.HTTPError, ProviderRequestNotSent):
+                    reason = 'provider_unavailable'
+                except (ValueError, TypeError, KeyError, IndexError):
+                    reason = 'invalid_reply'
+                return VisualReview(checked_scenes=[], unavailable_reason=reason)
             review = (await self.checkpoints.json_stage('visual-review', review_images, VisualReview)
                       if self.checkpoints else await review_images())
             review.check_for(storyboard)
@@ -184,15 +272,23 @@ class WhiteboardPipeline:
             async def decide(make_decision):
                 if any(i.eligible for i in review.issues):
                     try:
-                        return await make_decision()
-                    except (InvalidAuthorDecision, ValidationError, json.JSONDecodeError):
+                        candidate = await make_decision()
+                        if not repair_job:
+                            candidate.check_for(review)
+                            for item in candidate.decisions:
+                                self._check_text(item.reason)
+                        return candidate
+                    except (InvalidAuthorDecision, ValidationError, json.JSONDecodeError, ValueError):
                         fallback_reason = VISUAL_DECISION_FALLBACK_REASON
                     except ReadinessError as exc:
-                        if exc.code not in {'storyboard_empty', 'storyboard_truncated'}:
+                        if not repair_job and exc.code in {'call_limit', 'visual_advisory_used'}:
+                            fallback_reason = VISUAL_DECISION_PROVIDER_FALLBACK_REASON
+                        elif exc.code in {'storyboard_empty', 'storyboard_truncated'}:
+                            fallback_reason = VISUAL_DECISION_FALLBACK_REASON
+                        else:
                             raise
-                        fallback_reason = VISUAL_DECISION_FALLBACK_REASON
                     except httpx.HTTPStatusError as exc:
-                        if exc.response.status_code not in TRANSIENT_STATUSES:
+                        if repair_job and exc.response.status_code not in TRANSIENT_STATUSES:
                             raise
                         fallback_reason = VISUAL_DECISION_PROVIDER_FALLBACK_REASON
                     except (TimeoutError, httpx.TimeoutException, httpx.NetworkError,
@@ -253,11 +349,13 @@ class WhiteboardPipeline:
             chosen = [index for index in range(len(originals)) if decision.accepted(review, index)]
             total += len(chosen)
             fallback_kind = author_fallback_kind(decision)
-            visual_audit = {'policy': REVIEW_POLICY, 'critic_passes': 1,
+            visual_audit = {'policy': REVIEW_POLICY, 'critic_passes': int(review.unavailable_reason is None),
                 'author_decision_fallback': fallback_kind is not None,
                 'review': review.model_dump(), 'author_decision': decision.model_dump(),
-                'redrawn_scenes': chosen, 'revised_images_reviewed_again': False,
+                'redrawn_scenes': [], 'revised_images_reviewed_again': False,
                 'human_review_required': True, 'images': []}
+            if review.unavailable_reason is not None:
+                visual_audit['critic_unavailable_reason'] = review.unavailable_reason
             if fallback_kind is not None:
                 visual_audit['author_decision_fallback_kind'] = fallback_kind
             if recovery_outcome is not None:
@@ -270,16 +368,33 @@ class WhiteboardPipeline:
                 if corrections:
                     self._report('image_revision', completed, total, scene=index)
                     async def revise():
-                        return await getattr(self, 'revision_images', self.images).revise(scene, request, corrections)
+                        provider = getattr(self, 'revision_images', self.images)
+                        if repair_job:
+                            return await provider.revise(scene, request, corrections)
+                        try:
+                            revised = await provider.revise(scene, request, corrections)
+                            if not isinstance(revised, bytes) or not revised.startswith(b'\x89PNG\r\n\x1a\n'):
+                                raise ValueError('Revised image provider returned invalid PNG bytes')
+                            return revised
+                        except ReadinessError as exc:
+                            if exc.code not in {'call_limit', 'visual_advisory_used'}:
+                                raise
+                        except (TimeoutError, httpx.HTTPError, ValueError, ProviderRequestNotSent):
+                            pass
+                        # Cache the original as the final image. No repeated paid redraw on resume.
+                        return originals[index]
                     image = (await self.checkpoints.bytes_stage(f'scene-{index:02}-image-revised', revise)
                              if self.checkpoints else await revise())
                     if not isinstance(image, bytes) or not image.startswith(b'\x89PNG\r\n\x1a\n'):
                         raise ValueError('Revised image provider returned invalid PNG bytes')
                     completed += 1
+                    if image == originals[index]:
+                        visual_audit.setdefault('redraw_not_changed_scenes', []).append(index)
                 reviewed_images[index] = image
                 visual_audit['images'].append({'scene_index': index,
                     'original_sha256': hashlib.sha256(originals[index]).hexdigest(),
                     'final_sha256': hashlib.sha256(image).hexdigest()})
+            visual_audit['redrawn_scenes'] = [i for i in chosen if i not in visual_audit.get('redraw_not_changed_scenes', [])]
             if self.progress:
                 self.progress({'visual_review_result': visual_audit})
 
@@ -407,7 +522,7 @@ class WhiteboardPipeline:
             raise RuntimeError("Renderer did not produce a nonempty MP4")
         if not (0 < duration <= 180):
             raise ValueError("Renderer returned an invalid video duration")
-        if visual_audit is not None or science_audit is not None:
+        if visual_audit is not None or science_audit is not None or quality_audit is not None:
             meta_path = destination.with_suffix('.json')
             if meta_path.is_file() and not meta_path.is_symlink():
                 meta = json.loads(meta_path.read_text())
@@ -415,5 +530,7 @@ class WhiteboardPipeline:
                     meta['visual_review'] = visual_audit
                 if science_audit is not None:
                     meta['science_review'] = science_audit
+                if quality_audit is not None:
+                    meta['storyboard_quality'] = quality_audit
                 meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2))
-        return WhiteboardOutput(destination, storyboard, len(assets), duration, visual_audit, science_audit)
+        return WhiteboardOutput(destination, storyboard, len(assets), duration, visual_audit, science_audit, quality_audit)

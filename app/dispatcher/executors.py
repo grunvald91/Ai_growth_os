@@ -825,6 +825,7 @@ def whiteboard_confirmation(task_id, state):
                  f"Озвучка: {state['models']['speech']} · {state['request']['voice']}.",
                  f"Научное подтверждение: {'включено' if state['request'].get('science_mode') == 'scientific' else 'выключено'}.",
                  f"Проверка рисунков: {'да' if state['visual_review_enabled'] else 'нет'}.",
+                 f"Проверка логики: {'один проход' if request.get('quality_policy_version') == 1 else 'без отдельного вызова'}.",
                  f"Это платная генерация: до {state['max_api_calls']} обращений к ИИ.",
                  "Пока вы не подтвердите, ничего не списывается."],
         params={"task_id": str(task_id), "request_digest": state["request_digest"]},
