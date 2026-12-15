@@ -135,6 +135,8 @@ async def test_storyboard_request_matches_the_chosen_length(scenes, seconds, wor
 
 def test_storyboard_schema_has_exact_scene_count():
     assert storyboard_schema(6)['properties']['scenes']['minItems'] == 6
+    beats = storyboard_schema(6)['$defs']['WhiteboardScene']['properties']['beats']
+    assert beats['minItems'] == beats['maxItems'] == 2
     assert WhiteboardStoryboard.model_json_schema()['properties']['scenes']['maxItems'] == 6
 
 
