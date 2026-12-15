@@ -131,6 +131,8 @@ def storyboard_schema(scenes: int) -> dict:
     """JSON schema of the storyboard with the exact number of scenes this video needs."""
     schema = WhiteboardStoryboard.model_json_schema()
     schema['properties']['scenes'].update(minItems=scenes, maxItems=scenes)
+    # The provider-authored story has two beats; the local CTA is inserted later.
+    schema['$defs']['WhiteboardScene']['properties']['beats'].update(minItems=2, maxItems=2)
     return schema
 
 
@@ -250,6 +252,7 @@ class LLMStoryboardProvider:
                 "draft": draft.model_dump(),
             }, ensure_ascii=False))],
             max_tokens=max_tokens, response_schema=self.response_schema(request.scenes),
+            metadata={'whiteboard_stage': 'storyboard-quality'},
         ))
         return self.decode(response.content, request)
 
