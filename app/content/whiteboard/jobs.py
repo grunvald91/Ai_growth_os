@@ -40,7 +40,16 @@ def required_calls(request: WhiteboardRequest, *, visual_review: bool = False) -
     at worst, one redrawn picture per scene."""
     beats = 2 * request.scenes + int(request.cta_position != "off")
     calls = 1 + 2 * request.scenes + beats
-    return calls + (2 + request.scenes if visual_review else 0) + (1 if requires_science_review(request) else 0)
+    return (calls + (2 + request.scenes if visual_review else 0)
+            + (1 if requires_science_review(request) else 0) + int(request.quality_policy_version == 1))
+
+
+def with_storyboard_quality(request, *, visual_review, explicit_limit=None):
+    """One advisory text pass, never increase an explicit owner call limit."""
+    candidate = request.model_copy(update={'quality_policy_version': 1})
+    if explicit_limit is not None and required_calls(candidate, visual_review=visual_review) > explicit_limit:
+        return request
+    return candidate
 
 
 class JobRequest(Contract):
@@ -613,6 +622,14 @@ class CallLedger:
                     raise ReadinessError('visual_decision_recovery_used')
             elif minimum_remaining != 1 or check_only:
                 raise ReadinessError('approval_invalid')
+            if stage == 'storyboard_quality':
+                if payload.request.quality_policy_version != 1 or payload.visual_repair_from is not None:
+                    raise ReadinessError('approval_invalid')
+                if db.scalar(select(AgentRun.id).where(AgentRun.task_id == task.id,
+                        AgentRun.agent_name == 'whiteboard_storyboard_quality').limit(1)) is not None:
+                    raise ReadinessError('storyboard_quality_used')
+                # Preserve the remaining approved production budget before starting an advisory call.
+                minimum_remaining = required_calls(payload.request, visual_review=payload.visual_review) - 1
             if call_limit(value, payload) - budgeted_attempts(value) < minimum_remaining:
                 raise ReadinessError('call_limit')
             # Optional owner-authorized hard ceiling on the number of *begun*
@@ -646,7 +663,7 @@ class CallLedger:
                     raise ReadinessError('call_limit')
             if check_only:
                 return None
-            model_stage = {'visual_review': 'regions', 'visual_decision': 'storyboard',
+            model_stage = {'storyboard_quality': 'storyboard', 'visual_review': 'regions', 'visual_decision': 'storyboard',
                            'visual_decision_recovery': 'storyboard', 'image_revision': 'image',
                            'science_review': 'regions'}.get(stage, stage)
             speech_model, _ = effective_speech(db, task, source, value, payload)
