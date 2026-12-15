@@ -214,7 +214,7 @@ class WhiteboardPipeline:
         layout_repairs = []
         if self.visual_review:
             from .review import (VisualReview, VisualDecision, IssueDecision, REVIEW_POLICY,
-                InvalidAuthorDecision, VISUAL_DECISION_FALLBACK_REASON,
+                InvalidAuthorDecision, InvalidVisualReview, VISUAL_DECISION_FALLBACK_REASON,
                 VISUAL_DECISION_PROVIDER_FALLBACK_REASON, author_fallback_kind)
             from pydantic import ValidationError
             from .runtime import ReadinessError
@@ -233,8 +233,28 @@ class WhiteboardPipeline:
                     raise ValueError('Image provider returned invalid PNG bytes')
                 originals.append(image); completed += 1
             self._report('visual_review', completed, total)
+            repair_job = getattr(self, 'cached_audio_only', False)
             async def review_images():
-                return await self.critic.review(storyboard, tuple(originals))
+                if repair_job:
+                    return await self.critic.review(storyboard, tuple(originals))
+                try:
+                    candidate = await asyncio.wait_for(self.critic.review(storyboard, tuple(originals)), timeout=180)
+                    candidate.check_for(storyboard)
+                    for issue in candidate.issues:
+                        self._check_text(issue.evidence)
+                        self._check_text(issue.correction)
+                    return candidate
+                except ReadinessError as exc:
+                    reasons = {'visual_review_too_large': 'payload_too_large',
+                               'call_limit': 'budget', 'visual_advisory_used': 'already_attempted'}
+                    if exc.code not in reasons:
+                        raise
+                    reason = reasons[exc.code]
+                except (TimeoutError, httpx.HTTPError):
+                    reason = 'provider_unavailable'
+                except (ValueError, TypeError, KeyError, IndexError):
+                    reason = 'invalid_reply'
+                return VisualReview(checked_scenes=[], unavailable_reason=reason)
             review = (await self.checkpoints.json_stage('visual-review', review_images, VisualReview)
                       if self.checkpoints else await review_images())
             review.check_for(storyboard)
@@ -245,15 +265,23 @@ class WhiteboardPipeline:
             async def decide(make_decision):
                 if any(i.eligible for i in review.issues):
                     try:
-                        return await make_decision()
-                    except (InvalidAuthorDecision, ValidationError, json.JSONDecodeError):
+                        candidate = await make_decision() if repair_job else await asyncio.wait_for(make_decision(), timeout=150)
+                        if not repair_job:
+                            candidate.check_for(review)
+                            for item in candidate.decisions:
+                                self._check_text(item.reason)
+                        return candidate
+                    except (InvalidAuthorDecision, ValidationError, json.JSONDecodeError, ValueError):
                         fallback_reason = VISUAL_DECISION_FALLBACK_REASON
                     except ReadinessError as exc:
-                        if exc.code not in {'storyboard_empty', 'storyboard_truncated'}:
+                        if not repair_job and exc.code in {'call_limit', 'visual_advisory_used'}:
+                            fallback_reason = VISUAL_DECISION_PROVIDER_FALLBACK_REASON
+                        elif exc.code in {'storyboard_empty', 'storyboard_truncated'}:
+                            fallback_reason = VISUAL_DECISION_FALLBACK_REASON
+                        else:
                             raise
-                        fallback_reason = VISUAL_DECISION_FALLBACK_REASON
                     except httpx.HTTPStatusError as exc:
-                        if exc.response.status_code not in TRANSIENT_STATUSES:
+                        if repair_job and exc.response.status_code not in TRANSIENT_STATUSES:
                             raise
                         fallback_reason = VISUAL_DECISION_PROVIDER_FALLBACK_REASON
                     except (TimeoutError, httpx.TimeoutException, httpx.NetworkError,
@@ -319,6 +347,8 @@ class WhiteboardPipeline:
                 'review': review.model_dump(), 'author_decision': decision.model_dump(),
                 'redrawn_scenes': chosen, 'revised_images_reviewed_again': False,
                 'human_review_required': True, 'images': []}
+            if review.unavailable_reason is not None:
+                visual_audit['critic_unavailable_reason'] = review.unavailable_reason
             if fallback_kind is not None:
                 visual_audit['author_decision_fallback_kind'] = fallback_kind
             if recovery_outcome is not None:
@@ -331,16 +361,34 @@ class WhiteboardPipeline:
                 if corrections:
                     self._report('image_revision', completed, total, scene=index)
                     async def revise():
-                        return await getattr(self, 'revision_images', self.images).revise(scene, request, corrections)
+                        provider = getattr(self, 'revision_images', self.images)
+                        if repair_job:
+                            return await provider.revise(scene, request, corrections)
+                        try:
+                            revised = await asyncio.wait_for(provider.revise(scene, request, corrections), timeout=180)
+                            if not isinstance(revised, bytes) or not revised.startswith(b'\\x89PNG\\r\\n\\x1a\\n'):
+                                raise ValueError('Revised image provider returned invalid PNG bytes')
+                            return revised
+                        except ReadinessError as exc:
+                            if exc.code != 'call_limit':
+                                raise
+                        except (TimeoutError, httpx.HTTPError, ValueError):
+                            pass
+                        # Cache the original as the final image. No repeated paid redraw on resume.
+                        return originals[index]
                     image = (await self.checkpoints.bytes_stage(f'scene-{index:02}-image-revised', revise)
                              if self.checkpoints else await revise())
                     if not isinstance(image, bytes) or not image.startswith(b'\x89PNG\r\n\x1a\n'):
                         raise ValueError('Revised image provider returned invalid PNG bytes')
                     completed += 1
+                    if not repair_job and image == originals[index]:
+                        visual_audit.setdefault('redraw_not_changed_scenes', []).append(index)
                 reviewed_images[index] = image
                 visual_audit['images'].append({'scene_index': index,
                     'original_sha256': hashlib.sha256(originals[index]).hexdigest(),
                     'final_sha256': hashlib.sha256(image).hexdigest()})
+            if visual_audit.get('redraw_not_changed_scenes'):
+                visual_audit['redrawn_scenes'] = [i for i in chosen if i not in visual_audit['redraw_not_changed_scenes']]
             if self.progress:
                 self.progress({'visual_review_result': visual_audit})
 
