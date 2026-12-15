@@ -171,8 +171,8 @@ class VisualReview(Contract):
             if self.checked_scenes or self.issues or self.omitted_issue_count:
                 raise ValueError('Unavailable review cannot claim checked scenes or findings')
             return self
-        if len(self.checked_scenes) not in (3, 6):
-            raise ValueError('Review must cover three or six scenes')
+        if len(self.checked_scenes) < 3:
+            raise ValueError('Review must cover at least three scenes')
         if (sorted(self.checked_scenes) != list(range(len(self.checked_scenes)))
                 or len({i.id for i in self.issues}) != len(self.issues)):
             raise ValueError('Review must cover every scene with unique issue IDs')
