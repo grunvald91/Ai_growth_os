@@ -2404,11 +2404,19 @@ html[data-theme="dark"] body[data-growth-design="v4"] .intel-card :is(button[ari
   background: var(--sg-soft-primary); color: var(--s-accent-ink); border-color: transparent;
 }
 
-html[data-theme="dark"] body[data-growth-design="v4"] #leftNav .nav-btn:not(.active) {
+/* Keep navigation text on the current palette in both themes. Do not
+ * animate text color between light and dark: intermediate colors can have
+ * insufficient contrast on the newly painted surface. */
+html[data-theme] body[data-growth-design="v4"] #leftNav .nav-btn {
   color: var(--s-muted);
+  -webkit-text-fill-color: currentColor;
+  transition-property: background-color, transform;
 }
-html[data-theme="dark"] body[data-growth-design="v4"] #leftNav .nav-btn.active {
+html[data-theme] body[data-growth-design="v4"] #leftNav .nav-btn:is(.active,:hover,:focus-visible) {
   color: var(--s-accent);
+}
+html[data-theme] body[data-growth-design="v4"] #leftNav .nav-btn.active {
+  background: var(--s-accent-soft);
 }
 html[data-theme="dark"] body[data-growth-design="v4"] .rail :is(.rail-head h2,.assistant-box h3) {
   color: var(--s-text);

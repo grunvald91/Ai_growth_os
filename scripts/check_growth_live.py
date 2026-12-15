@@ -368,8 +368,16 @@ def main():
                             if width<=780:
                                 assert all(b['height']>=43.5 and b['width']>=43.5 for b in route_geometry['buttons']), (width,suffix,theme,route_geometry)
                             if theme == 'dark' and width >= 1280 and suffix == '/analytics':
-                                assert page.locator('#leftNav .nav-btn:not(.active)').first.evaluate("(el)=>getComputedStyle(el).color") == 'rgb(174, 185, 202)'
-                                assert page.locator('.rail .rail-head h2').evaluate("(el)=>getComputedStyle(el).color") == 'rgb(247, 247, 250)'
+                                # Clear hover inherited from earlier interactions.
+                                page.mouse.move(width-2, 1)
+                                nav = page.locator('#leftNav .nav-btn:not(.active):visible').first
+                                expect(nav).to_have_css('color', 'rgb(174, 185, 202)')
+                                expect(nav.locator('span').first).to_have_css('color', 'rgb(174, 185, 202)')
+                                expect(page.locator('.rail .rail-head h2')).to_have_css('color', 'rgb(247, 247, 250)')
+                                nav.hover()
+                                expect(nav).to_have_css('color', 'rgb(145, 191, 255)')
+                                page.mouse.move(width-2, 1)
+                                expect(nav).to_have_css('color', 'rgb(174, 185, 202)')
                             if theme == 'dark' and suffix in ('/analytics','/comments'):
                                 selectors = ('.analytics-grid .kpi', '.analytics-statuses .empty') if suffix == '/analytics' else ('#comments-app .c-tabs','#comments-app .c-notice','#comments-app .c-filters select')
                                 for selector in selectors:
