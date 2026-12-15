@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Protocol
+import asyncio
 import hashlib
 import json
 import httpx
@@ -14,10 +15,11 @@ import httpx
 from app.content.whiteboard.science import FactReview, evidence_supported, requires_science_review
 from .adapters import InvalidRegionResponse
 from .runtime import TRANSIENT_STATUSES
+from .quality import QualityReviewResult
 
 from app.content.whiteboard.contracts import (
     WhiteboardOutput, WhiteboardRegionPlan, WhiteboardRequest,
-    WhiteboardScene, WhiteboardSceneAssets, WhiteboardStoryboard,
+    WhiteboardScene, WhiteboardSceneAssets, WhiteboardStoryboard, cta_location,
 )
 
 
@@ -103,29 +105,88 @@ class WhiteboardPipeline:
             if callable(prepare):
                 await prepare(request, checkpoints=self.checkpoints)  # Zero paid model calls.
         self._report('storyboard', 0)
-        if self.checkpoints is not None:
-            if self.checkpoints.identity['request'] != request.model_dump(mode='json'):
-                raise ValueError('Checkpoint request does not match this job')
-            storyboard = await self.checkpoints.json_stage(
-                'storyboard', lambda: self.storyboard.plan(request), self.storyboard_contract,
-            )
+        from .runtime import ReadinessError
+        if self.checkpoints is not None and self.checkpoints.identity['request'] != request.model_dump(mode='json'):
+            raise ValueError('Checkpoint request does not match this job')
+
+        def validate_story(story):
+            if type(story) is not self.storyboard_contract or len(story.scenes) != request.scenes:
+                raise ValueError('Storyboard contract or scene count mismatch')
+            if request.visual_style == 'motion_lite':
+                expected = [2] * request.scenes
+                location = cta_location(story, request.cta_position)
+                if location is not None:
+                    expected[location[0]] += 1
+                if [len(scene.beats) for scene in story.scenes] != expected:
+                    raise ValueError('Motion storyboard does not match the approved beat budget')
+            for scene in story.scenes:
+                for text in (scene.title, *(b.label for b in scene.beats),
+                             *(b.narration for b in scene.beats), *(b.visual for b in scene.beats)):
+                    self._check_text(text)
+
+        quality_audit = None
+        if request.quality_policy_version == 1 and not getattr(self, 'cached_audio_only', False):
+            draft = (await self.checkpoints.json_stage('storyboard-draft',
+                lambda: self.storyboard.plan(request), self.storyboard_contract)
+                if self.checkpoints else await self.storyboard.plan(request))
+            validate_story(draft)
+            self._report('storyboard_quality', 1)
+
+            async def review_once():
+                def keep(reason):
+                    return QualityReviewResult(status='unavailable', reason=reason,
+                                               storyboard=draft.model_dump())
+                reviewer = getattr(self, 'quality_reviewer', None)
+                if reviewer is None:
+                    return keep('reviewer_missing')
+                try:
+                    candidate = await asyncio.wait_for(reviewer.review(draft, request), timeout=150)
+                    validate_story(candidate)
+                    if [len(s.beats) for s in candidate.scenes] != [len(s.beats) for s in draft.scenes]:
+                        raise ValueError('Advisory editor changed the beat budget')
+                    location = cta_location(draft, request.cta_position)
+                    if location is not None:
+                        index, insert_at = location
+                        pos = len(draft.scenes[index].beats) - 1 if insert_at is None else insert_at
+                        if candidate.scenes[index].beats[pos] != draft.scenes[index].beats[pos]:
+                            raise ValueError('Advisory editor changed the owner CTA')
+                except ReadinessError as exc:
+                    reasons = {'call_limit': 'budget', 'storyboard_quality_used': 'already_attempted',
+                               'storyboard_empty': 'invalid_reply', 'storyboard_truncated': 'invalid_reply',
+                               'configuration_missing': 'provider_unavailable'}
+                    if exc.code not in reasons:
+                        raise
+                    return keep(reasons[exc.code])
+                except (TimeoutError, httpx.HTTPError):
+                    return keep('provider_unavailable')
+                except (ValueError, TypeError, KeyError, IndexError):
+                    return keep('invalid_reply')
+                return QualityReviewResult(status='accepted' if candidate == draft else 'revised',
+                                           reason='none', storyboard=candidate.model_dump())
+
+            quality = (await self.checkpoints.json_stage('storyboard-quality', review_once, QualityReviewResult)
+                       if self.checkpoints else await review_once())
+            final = self.storyboard_contract.model_validate(quality.storyboard)
+            validate_story(final)
+            async def final_story():
+                return final
+            storyboard = (await self.checkpoints.json_stage('storyboard', final_story, self.storyboard_contract)
+                          if self.checkpoints else final)
+            quality_audit = quality.audit()
+            if self.progress:
+                self.progress({'storyboard_quality_result': quality_audit})
         else:
-            storyboard = await self.storyboard.plan(request)
-        if type(storyboard) is not self.storyboard_contract:
-            raise ValueError('Storyboard contract mismatch')
-        if len(storyboard.scenes) != request.scenes:
-            raise ValueError("Storyboard scene count mismatch")
-        if request.visual_style == "motion_lite":
-            if [len(scene.beats) for scene in storyboard.scenes] != [2] * (request.scenes - 1) + [3]:
-                raise ValueError("Motion storyboard does not match the approved beat budget")
+            storyboard = (await self.checkpoints.json_stage('storyboard',
+                lambda: self.storyboard.plan(request), self.storyboard_contract)
+                if self.checkpoints else await self.storyboard.plan(request))
+        validate_story(storyboard)
         total = 2 + 2 * len(storyboard.scenes) + sum(len(scene.beats) for scene in storyboard.scenes)
         if science_required:
             total += 1
         completed = 1
-        for scene in storyboard.scenes:
-            for text in (scene.title, *(b.label for b in scene.beats),
-                         *(b.narration for b in scene.beats), *(b.visual for b in scene.beats)):
-                self._check_text(text)
+        if quality_audit is not None:
+            total += 1
+            completed += 1
 
         science_audit = None
         if science_required:
@@ -407,7 +468,7 @@ class WhiteboardPipeline:
             raise RuntimeError("Renderer did not produce a nonempty MP4")
         if not (0 < duration <= 180):
             raise ValueError("Renderer returned an invalid video duration")
-        if visual_audit is not None or science_audit is not None:
+        if visual_audit is not None or science_audit is not None or quality_audit is not None:
             meta_path = destination.with_suffix('.json')
             if meta_path.is_file() and not meta_path.is_symlink():
                 meta = json.loads(meta_path.read_text())
@@ -415,5 +476,7 @@ class WhiteboardPipeline:
                     meta['visual_review'] = visual_audit
                 if science_audit is not None:
                     meta['science_review'] = science_audit
+                if quality_audit is not None:
+                    meta['storyboard_quality'] = quality_audit
                 meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2))
-        return WhiteboardOutput(destination, storyboard, len(assets), duration, visual_audit, science_audit)
+        return WhiteboardOutput(destination, storyboard, len(assets), duration, visual_audit, science_audit, quality_audit)
