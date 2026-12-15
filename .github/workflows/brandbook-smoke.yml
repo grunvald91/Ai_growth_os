@@ -1,0 +1,29 @@
+name: ServGo brandbook browser smoke
+on:
+  pull_request:
+    paths:
+      - 'docs/brand-site/**'
+      - 'docs/servgo-brandbook.md'
+      - 'app/api/assets/growth-servgo-air.css'
+      - 'services/booking_bot/web/frontend/src/styles/design-system.css'
+      - 'services/booking_bot/docs/brand/logos/**'
+      - 'scripts/check_servgo_brandbook.py'
+      - '.github/workflows/brandbook-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: brandbook-smoke-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.51.0
+      - run: python -m playwright install --with-deps chromium
+      - run: python scripts/check_servgo_brandbook.py
