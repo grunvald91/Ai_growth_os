@@ -14,7 +14,7 @@ import httpx
 
 from app.content.whiteboard.science import FactReview, evidence_supported, requires_science_review
 from .adapters import InvalidRegionResponse
-from .runtime import TRANSIENT_STATUSES
+from .runtime import TRANSIENT_STATUSES, ProviderRequestNotSent
 from .quality import QualityReviewResult
 
 from app.content.whiteboard.contracts import (
@@ -214,7 +214,7 @@ class WhiteboardPipeline:
         layout_repairs = []
         if self.visual_review:
             from .review import (VisualReview, VisualDecision, IssueDecision, REVIEW_POLICY,
-                InvalidAuthorDecision, InvalidVisualReview, VISUAL_DECISION_FALLBACK_REASON,
+                InvalidAuthorDecision, VISUAL_DECISION_FALLBACK_REASON,
                 VISUAL_DECISION_PROVIDER_FALLBACK_REASON, author_fallback_kind)
             from pydantic import ValidationError
             from .runtime import ReadinessError
@@ -366,13 +366,13 @@ class WhiteboardPipeline:
                             return await provider.revise(scene, request, corrections)
                         try:
                             revised = await asyncio.wait_for(provider.revise(scene, request, corrections), timeout=180)
-                            if not isinstance(revised, bytes) or not revised.startswith(b'\\x89PNG\\r\\n\\x1a\\n'):
+                            if not isinstance(revised, bytes) or not revised.startswith(b'\x89PNG\r\n\x1a\n'):
                                 raise ValueError('Revised image provider returned invalid PNG bytes')
                             return revised
                         except ReadinessError as exc:
                             if exc.code != 'call_limit':
                                 raise
-                        except (TimeoutError, httpx.HTTPError, ValueError):
+                        except (TimeoutError, httpx.HTTPError, ValueError, ProviderRequestNotSent):
                             pass
                         # Cache the original as the final image. No repeated paid redraw on resume.
                         return originals[index]
@@ -381,7 +381,7 @@ class WhiteboardPipeline:
                     if not isinstance(image, bytes) or not image.startswith(b'\x89PNG\r\n\x1a\n'):
                         raise ValueError('Revised image provider returned invalid PNG bytes')
                     completed += 1
-                    if not repair_job and image == originals[index]:
+                    if image == originals[index]:
                         visual_audit.setdefault('redraw_not_changed_scenes', []).append(index)
                 reviewed_images[index] = image
                 visual_audit['images'].append({'scene_index': index,
