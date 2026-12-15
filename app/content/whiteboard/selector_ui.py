@@ -80,6 +80,7 @@ def topic_picker_html(product_id) -> str:
       quote.textContent = "Выбранная тема: " + chosen + ". Максимум " + data.limit + " API-вызовов. " + recovery +
         (data.science_review ? "Перед созданием рисунков будет проведена проверка научных утверждений." :
           "Стандартное видео без отдельной научной проверки.") +
+        (data.storyboard_quality ? " Один проход редактора сценария." : " Без отдельного платного прохода редактора.") +
         " Точная денежная стоимость не известна.";
       caption.textContent = "Разрешаю платную генерацию выбранной темы: до " + data.limit + " API-вызовов." + recovery;
       quoteReady = true; consent.disabled = false;
