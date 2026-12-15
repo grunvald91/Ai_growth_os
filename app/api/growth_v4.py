@@ -795,7 +795,7 @@ def render_v4(page, request, pid, switch):
         '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=37-create-final-polish">'
         '<link rel="stylesheet" href="/studio/assets/servgo-air-tokens.css?v=1">'
         '<style>html[data-theme]{background:var(--s-bg)}</style>'
-        '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=28-servgo-soft-shared">'
+        '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=29-servgo-soft-audit">'
         '</head>'
     ))
     # Inline the small shared read transport before consumers, with no extra

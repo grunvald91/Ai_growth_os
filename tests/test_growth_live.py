@@ -1454,7 +1454,7 @@ def test_mobile_seo_dashboard_prioritizes_status_and_hides_process_details(live)
     assert 'Запусков пока нет.' in page.text
     assert 'Подключить SEO-завод' in page.text
     assert 'после отдельного серверного выпуска' not in page.text
-    assert '/studio/assets/growth-servgo-air.css?v=28-servgo-soft-shared' in page.text
+    assert '/studio/assets/growth-servgo-air.css?v=29-servgo-soft-audit' in page.text
 
 
 def test_notification_bell_is_real_svg_centered_on_every_v4_screen(live):
@@ -1610,7 +1610,7 @@ def test_owner_home_chat_canvas_overrides_later_air_surface_styles():
     assert 'outline:none;' in active
     assert 'outline:1px solid var(--s-accent);' not in active
     assert (ASSETS.parent / "growth_v4.py").read_text(encoding="utf-8").count(
-        "growth-servgo-air.css?v=28-servgo-soft-shared"
+        "growth-servgo-air.css?v=29-servgo-soft-audit"
     ) == 1
 
 
@@ -1618,7 +1618,7 @@ def test_v4_header_uses_transparent_shell_and_separate_opaque_controls(live):
     """Every Studio route shares the floating header, including mobile pages."""
     client, _, product = live
     base = f"/studio/products/{product.id}"
-    asset = "/studio/assets/growth-servgo-air.css?v=28-servgo-soft-shared"
+    asset = "/studio/assets/growth-servgo-air.css?v=29-servgo-soft-audit"
     for suffix in ("", "/create", "/work", "/materials", "/seo", "/calendar"):
         response = client.get(base + suffix + "?design=v4")
         assert response.status_code == 200, suffix

@@ -2117,8 +2117,34 @@ body[data-growth-design="v4"] .route-content :where(.sg-choice):has(input:focus-
   body[data-growth-design="v4"] .route-content {
     --sg-soft-panel-inset: var(--sg-soft-space-lg);
   }
-  body[data-growth-design="v4"] .route-content :where(.route-actions,.sg-form-bottom) :where(a.btn,button.btn) {
+  body[data-growth-design="v4"] .route-content :where(.sg-form-bottom) :where(a.btn,button.btn),
+  body[data-growth-design="v4"] :where(.route-page-head) .route-actions :where(a.btn,button.btn) {
     min-height: var(--sg-soft-touch);
+  }
+  /* Page actions are siblings of route-content, not descendants. Permit
+   * long labels to wrap instead of squeezing the title or leaving the page. */
+  body[data-growth-design="v4"] :where(#main) > .route-page-head:where(:has(> .route-actions)) {
+    flex-wrap: wrap;
+    gap: var(--sg-soft-space-sm);
+  }
+  body[data-growth-design="v4"] :where(#main) > .route-page-head > :where(div) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  body[data-growth-design="v4"] :where(#main) > .route-page-head h1 {
+    overflow-wrap: anywhere;
+  }
+  body[data-growth-design="v4"] :where(.route-page-head) > .route-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sg-soft-space-sm);
+    max-width: 100%;
+    min-width: 0;
+  }
+  body[data-growth-design="v4"] :where(.route-page-head) .route-actions :where(a.btn,button.btn) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 100%;
   }
 }
 body[data-growth-design="v4"] :is(.route-content,.sg-create-screen) :is(.btn,.sg-choice) {

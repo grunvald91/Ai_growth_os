@@ -344,14 +344,33 @@ def main():
                                 shot=suffix.removeprefix('/') or 'home'
                                 page.screenshot(path=str(screenshot_dir/f'floating-header-{shot}-{theme}-{width}.png'),animations='disabled')
                 page.evaluate("()=>window.ServGoTheme.setPreference('light')")
-                for width in (320, 390, 768, 1440):
+                for width in (320, 360, 390, 430, 768, 1280, 1440):
                     page.set_viewport_size({'width':width,'height':844})
                     for suffix in ('','/create','/work','/materials','/review','/channels',
                                    '/calendar','/analytics','/whiteboard','/seo','/campaigns','/profile','/accounts','/plan','/comments','/speed'):
                         result = page.goto(base+suffix)
                         assert result.status == 200, (suffix, result.status)
                         expect(page.locator('.topbar')).to_be_visible()
-                        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width,suffix,'overflow')
+                        for theme in ('light','dark'):
+                            page.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)',theme)
+                            route_geometry = page.evaluate("""() => {
+                              const head=document.querySelector('#main > .route-page-head');
+                              const headRect=head?.getBoundingClientRect();
+                              const buttons=headRect?.width>2 && headRect?.height>2
+                                ? [...head.querySelectorAll('.route-actions :is(a.btn,button.btn)')].filter(e=>{
+                                  const r=e.getBoundingClientRect(),s=getComputedStyle(e);
+                                  return r.width>0 && r.height>0 && s.visibility==='visible';
+                                }).map(e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,height:r.height};}) : [];
+                              return {width:document.documentElement.scrollWidth,viewport:innerWidth,theme:document.documentElement.dataset.theme,buttons};
+                            }""")
+                            assert route_geometry['width']<=width and route_geometry['theme']==theme, (width,suffix,theme,route_geometry)
+                            assert all(b['left']>=-1 and b['right']<=width+1 for b in route_geometry['buttons']), (width,suffix,theme,route_geometry)
+                            if width<=780:
+                                assert all(b['height']>=43.5 for b in route_geometry['buttons']), (width,suffix,theme,route_geometry)
+                            if width in (390,1280):
+                                shot=suffix.strip('/') or 'home'
+                                page.screenshot(path=str(screenshot_dir/f'soft-audit-{shot}-{theme}-{width}.png'),animations='disabled')
+                        page.evaluate("()=>window.ServGoTheme.setPreference('light')")
                         if width in (320, 390) and suffix in ('/plan', '/channels'):
                             target = '#plan-requirements' if suffix == '/plan' else '#telegram-channel-name'
                             shortcut = page.locator(f'.route-actions a[href="{target}"]')
@@ -395,10 +414,19 @@ def main():
                         assert shared['fields']=='16px' and shared['field']=='8px', (width,theme,shared)
                         assert shared['choiceHeight']>=44 and shared['choicePadding']=='12px' and shared['choiceGap']=='4px', (width,theme,shared)
                 page.evaluate("()=>window.ServGoTheme.setPreference('light')")
-                for destination in ('/studio/team','/studio/tune','/intelligence?product_id='+str(product.id)):
-                    response=page.goto(origin+destination)
-                    assert response.status==200, destination
-                    expect(page.locator('.topbar')).to_be_visible()
+                for width in (320,390,1280):
+                    page.set_viewport_size({'width':width,'height':844})
+                    for destination in ('/studio/team','/studio/tune','/intelligence?product_id='+str(product.id)):
+                        response=page.goto(origin+destination)
+                        assert response.status==200, destination
+                        expect(page.locator('.topbar')).to_be_visible()
+                        for theme in ('light','dark'):
+                            page.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)',theme)
+                            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width,destination,theme,'overflow')
+                            if width==390:
+                                shot=destination.split('?')[0].strip('/').replace('/','-')
+                                page.screenshot(path=str(screenshot_dir/f'soft-audit-{shot}-{theme}-{width}.png'),animations='disabled')
+                page.evaluate("()=>window.ServGoTheme.setPreference('light')")
                 from app.models.domain import Artifact
                 db.add_all([Artifact(product_id=product.id,kind='article',title='ARTICLE_FIXTURE',content='unique-query'),Artifact(product_id=product.id,kind='channel_text',title='POST_FIXTURE',content='other')])
                 db.commit()
