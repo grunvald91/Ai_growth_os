@@ -2127,7 +2127,7 @@ body[data-growth-design="v4"] .route-content :where(.sg-choice):has(input:focus-
     flex-wrap: wrap;
     gap: var(--sg-soft-space-sm);
   }
-  body[data-growth-design="v4"] :where(#main) > .route-page-head > :where(div) {
+  body[data-growth-design="v4"] :where(#main) > .route-page-head:where(:has(> .route-actions)) > :where(div) {
     min-width: 0;
     max-width: 100%;
   }
@@ -2142,6 +2142,8 @@ body[data-growth-design="v4"] .route-content :where(.sg-choice):has(input:focus-
     min-width: 0;
   }
   body[data-growth-design="v4"] :where(.route-page-head) .route-actions :where(a.btn,button.btn) {
+    box-sizing: border-box;
+    min-inline-size: var(--sg-soft-touch);
     white-space: normal;
     overflow-wrap: anywhere;
     max-width: 100%;

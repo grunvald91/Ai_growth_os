@@ -360,13 +360,13 @@ def main():
                                 ? [...head.querySelectorAll('.route-actions :is(a.btn,button.btn)')].filter(e=>{
                                   const r=e.getBoundingClientRect(),s=getComputedStyle(e);
                                   return r.width>0 && r.height>0 && s.visibility==='visible';
-                                }).map(e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,height:r.height};}) : [];
+                                }).map(e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,width:r.width,height:r.height};}) : [];
                               return {width:document.documentElement.scrollWidth,viewport:innerWidth,theme:document.documentElement.dataset.theme,buttons};
                             }""")
                             assert route_geometry['width']<=width and route_geometry['theme']==theme, (width,suffix,theme,route_geometry)
                             assert all(b['left']>=-1 and b['right']<=width+1 for b in route_geometry['buttons']), (width,suffix,theme,route_geometry)
                             if width<=780:
-                                assert all(b['height']>=43.5 for b in route_geometry['buttons']), (width,suffix,theme,route_geometry)
+                                assert all(b['height']>=43.5 and b['width']>=43.5 for b in route_geometry['buttons']), (width,suffix,theme,route_geometry)
                             if width in (390,1280):
                                 shot=suffix.strip('/') or 'home'
                                 page.screenshot(path=str(screenshot_dir/f'soft-audit-{shot}-{theme}-{width}.png'),animations='disabled')

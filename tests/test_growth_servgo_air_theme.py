@@ -313,3 +313,4 @@ def test_soft_route_heading_actions_are_not_scoped_to_route_content():
     assert 'body[data-growth-design="v4"] :where(.route-page-head) .route-actions :where(a.btn,button.btn)' in css
     assert 'body[data-growth-design="v4"] :where(#main) > .route-page-head:where(:has(> .route-actions))' in css
     assert 'body[data-growth-design="v4"] :where(#main) > .route-page-head h1' in css
+    assert 'min-inline-size: var(--sg-soft-touch)' in css
