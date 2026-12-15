@@ -109,10 +109,10 @@ jobs:
                       stages = directory / 'stages'
                       for p in sorted(stages.glob('*')):
                           if p.is_symlink() or not p.is_file(): continue
-                          if p.name not in ('manifest.json','storyboard.data','visual-review.data','visual-decision.data','visual-decision-recovery.data','science-review.data','science-sources.data') and not re.fullmatch(r'scene-\d\d-(?:image(?:-revised)?|regions|recovered-regions)\.data', p.name): continue
+                          if p.name not in ('manifest.json','storyboard.data') and not re.fullmatch(r'storyboard-response-[a-f0-9]{32}\.json', p.name): continue
                           if p.stat().st_size <= 12000000:
                               add_bytes('stages/' + p.name, p.read_bytes())
-                      for name in ('video.json','video.srt','video.png'):
+                      for name in ('video.json','video.srt'):
                           p = directory / 'output' / name
                           if p.is_file() and not p.is_symlink() and p.stat().st_size <= 12000000:
                               add_bytes('output/' + name,p.read_bytes())
@@ -126,7 +126,7 @@ jobs:
           sha256sum encrypted-audit/audit.der
       - uses: actions/upload-artifact@v4
         with:
-          name: encrypted-whiteboard-audit
+          name: encrypted-whiteboard-raw-response
           path: encrypted-audit/audit.der
           retention-days: 1
           if-no-files-found: error
