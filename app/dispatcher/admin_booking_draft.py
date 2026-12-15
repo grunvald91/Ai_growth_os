@@ -73,8 +73,11 @@ async def prepare_admin_booking_draft(ctx, params):
         try:
             live = await read_booking_options(ctx.db, ctx.settings, ctx.product.id, f"servgo:{user_id}",
                 service_id=int(raw["service_id"]), resource_id=int(raw["resource_id"]), day=raw["day"], **binding)
-            times = sorted({slot_time for row in live.slots if row.resource_id == int(raw["resource_id"])
-                            for slot_time in row.times})
+            # BookingBot orders preferred calendar-grid suggestions first, then
+            # every other permitted manual start. Keep that order when the
+            # administrator did not specify a time.
+            times = list(dict.fromkeys(slot_time for row in live.slots
+                         if row.resource_id == int(raw["resource_id"]) for slot_time in row.times))
             requested = raw.get("time")
             def minutes(value):
                 hour, minute = map(int, value.split(":"))

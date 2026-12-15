@@ -160,7 +160,8 @@ async def find_booking_options(ctx: Context, params):
     rows=[]
     slot_chips=[]
     for slot in data.slots:
-        times=sorted(set(slot.times))
+        # Keep server-selected preferred starts ahead of off-grid options.
+        times=list(dict.fromkeys(slot.times))
         if not times:
             continue
         if params.desired_time:
