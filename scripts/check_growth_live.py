@@ -978,6 +978,11 @@ def main():
                           return {image:s.backgroundImage,size:s.backgroundSize,repeat:s.backgroundRepeat};
                         }""")
                         assert picker_style['image']!='none' and picker_style['size']=='14px 14px' and picker_style['repeat']=='no-repeat', (width,theme,picker_style)
+                        insets = page.evaluate("""() => {
+                          const group=document.querySelector('#sg-create-video-settings').getBoundingClientRect();
+                          return [...document.querySelectorAll('.sg-create-duration-label,.sg-create-model-line>span')].map(e=>e.getBoundingClientRect().left-group.left);
+                        }""")
+                        assert len(insets)==2 and all(v>=11.5 for v in insets) and abs(insets[0]-insets[1])<=1, (width,theme,insets)
                     assert page.evaluate("""() => {
                       const picks=document.querySelector('#sg-create-format-picks').getBoundingClientRect();
                       const more=document.querySelector('#sg-create-all-formats').getBoundingClientRect();
@@ -1015,6 +1020,11 @@ def main():
                     expect(page.locator('#dp-input')).to_have_attribute('placeholder','О чём будет видео?')
                     page.locator('#sg-create-all-formats').click()
                     expect(page.locator('[data-sg-format="post"]')).to_be_visible()
+                    density = page.locator('#sg-create-format-picks .sg-create-format').evaluate_all("""cards=>cards.filter(e=>!e.hidden).map(e=>{
+                      const r=e.getBoundingClientRect(), small=e.querySelector('small');
+                      return {height:r.height,width:r.width,descriptionHidden:getComputedStyle(small).display==='none',fits:e.scrollHeight<=e.clientHeight+1 && e.scrollWidth<=e.clientWidth+1};
+                    })""")
+                    assert len(density)>=6 and all(44<=d['height']<=68 and d['width']>=44 and d['descriptionHidden'] and d['fits'] for d in density), (width,density)
                     page.wait_for_function("""() => {
                       const s=getComputedStyle(document.querySelector('#sg-create-all-formats svg'));
                       return Math.abs(new DOMMatrix(s.transform).a+1)<.01;
