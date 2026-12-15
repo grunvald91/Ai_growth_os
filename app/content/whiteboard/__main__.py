@@ -105,6 +105,13 @@ def render_checkpoint(directory: Path, destination: Path, *, width=720, height=1
             'author_decision_fallback': fallback_kind is not None,
             'redrawn_scenes': [i for i in range(len(storyboard.scenes)) if decision.accepted(review, i)],
             'revised_images_reviewed_again': False, 'human_review_required': True, 'images': image_hashes}
+        if review.unavailable_reason is not None:
+            value['visual_review']['critic_unavailable_reason'] = review.unavailable_reason
+        unchanged = [i for i in value['visual_review']['redrawn_scenes']
+                     if image_hashes[i]['original_sha256'] == image_hashes[i]['final_sha256']]
+        if unchanged and not manifest.get('visual_repair_from'):
+            value['visual_review']['redraw_not_changed_scenes'] = unchanged
+            value['visual_review']['redrawn_scenes'] = [i for i in value['visual_review']['redrawn_scenes'] if i not in unchanged]
         if fallback_kind is not None:
             value['visual_review']['author_decision_fallback_kind'] = fallback_kind
         audit_stage = 'visual-layout-audit-recovered' if recovered else 'visual-layout-audit'
