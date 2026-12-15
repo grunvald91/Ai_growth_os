@@ -248,6 +248,8 @@ def approval_card(state, product_id, error=None):
     )
     review = ('<p>Один проход визуального критика. Автор выбирает существенные исправления; '
               'каждая выбранная сцена перерисовывается максимум один раз.</p>' if state.get('visual_review_enabled') else '')
+    quality = ('<p>Одна проверка логики сценария; при сбое сохраняется исходный сценарий.</p>'
+               if inputs.get('quality_policy_version') == 1 else '<p>Без отдельного платного прохода редактора сценария.</p>')
     recovery = (' До 105 дополнительных потенциально платных попыток при сбоях изображений; '
                 'резервная модель только после 24 часов непрерывной недоступности основной.' if state.get('image_recovery') else '')
     provider = (f'<p>Новые рисунки и перерисовки: {esc(state["models"]["image"])} через API ClaudeHub. '
@@ -264,7 +266,7 @@ def approval_card(state, product_id, error=None):
             'Ограничено число API-вызовов, а не сумма списаний. '
             'После сбоя генерация автоматически продолжится только в подтверждённом лимите.</p></section>'
             '<details class="wb-details"><summary>Как будет создано видео</summary>'
-            f'{source_description}{review}{provider}<h3>Модели и голос</h3><ul>{models}</ul>'
+            f'{source_description}{quality}{review}{provider}<h3>Модели и голос</h3><ul>{models}</ul>'
             f'<p>Голос: {esc(state["request"]["voice"])}</p></details>'
             f'<footer class="wb-actions"><form method="post" action="{base}/approve" class="sg-form">'
             f'<input type="hidden" name="request_digest" value="{esc(state["request_digest"])}">'
@@ -464,7 +466,7 @@ def job_html(state, product_id, *, error=None):
     quality = state.get('storyboard_quality_result')
     if isinstance(quality, dict) and quality.get('status') == 'unavailable':
         body += ('<p class="sg-warning" role="status">Не удалось проверить логику сценария. '
-                 'Видео собрано по исходному сценарию; проверьте его перед публикацией.</p>')
+                 'Используется исходный сценарий; проверьте его перед публикацией.</p>')
     review = state.get('visual_review_result')
     if isinstance(review, dict):
         if review.get('critic_unavailable_reason'):
