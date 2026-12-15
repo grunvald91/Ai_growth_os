@@ -1608,10 +1608,16 @@
     var topic = state.conversation_id;
     if (recoverable) setBusy(true);
     no.disabled = yes.disabled = true;
-    post('/confirm', { confirmation_id: block.confirmation_id, accept: accept,
+    return post('/confirm', { confirmation_id: block.confirmation_id, accept: accept,
       via: 'button', revision: block.revision || 0 })
       .then(function (data) {
+        if (state.conversation_id !== topic) return;
         try {
+          // A replay contains the saved card, not proof of a new decision.
+          // Reconcile recoverable operations through the read-only receipt.
+          if (recoverable && data?.replayed === true) {
+            throw new Error('Проверка сохранённого подтверждения');
+          }
           if (recoverable && (!Array.isArray(data?.messages) || !data.messages.length)) {
             throw new Error('Ответ подтверждения неполный');
           }
@@ -1620,6 +1626,7 @@
           error.outcomeUnknown = true;
           throw error;
         }
+        if (data?.replayed === true) return;
         if (root.classList.contains('sg-create-dispatch')) {
           root.dispatchEvent(new CustomEvent('sg:dispatcher:response',
             {detail:{source:'confirm',confirmed:accept}}));
@@ -1632,11 +1639,13 @@
         }
       })
       .catch(async function (error) {
+        if (state.conversation_id !== topic) return;
         if (recoverable && error.outcomeUnknown) {
           try {
             await recoverConfirmation(block, topic);
             return;
           } catch (receiptError) {
+            if (state.conversation_id !== topic) return;
             notify('Результат не подтверждён. Проверьте его перед повторной отправкой.');
             var actions = no.parentNode;
             if (actions && !actions.querySelector('.dp-confirm-receipt')) {
