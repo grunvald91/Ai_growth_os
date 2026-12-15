@@ -171,6 +171,12 @@ def revised_video(payload, settings, patch):
         raise VideoDraftPatchError("В теме или призыве обнаружены чувствительные данные. Черновик не изменён.")
     visual = patch.get("visual_review", payload.visual_review)
     needed = required_calls(request, visual_review=visual)
+    # Advisory quality must never block an otherwise affordable owner edit.
+    if needed > payload.max_api_calls and request.quality_policy_version == 1:
+        without_quality = request.model_copy(update={'quality_policy_version': 0})
+        if required_calls(without_quality, visual_review=visual) <= payload.max_api_calls:
+            request = without_quality
+            needed = required_calls(request, visual_review=visual)
     if needed > payload.max_api_calls:
         raise VideoDraftPatchError(
             f"Для этих настроек нужно не меньше {needed} вызовов, а в черновике лимит {payload.max_api_calls}. "
@@ -195,6 +201,7 @@ def video_change_rows(before, after):
                        {"start": "В начале", "middle": "В середине", "end": "В конце"}[request.get("cta_position", "end")]
                        + ": " + (request.get("call_to_action") or "Обычный призыв")),
             "Проверка рисунков": "Да" if state["visual_review_enabled"] else "Нет",
+            "Проверка логики": "Да" if request.get("quality_policy_version") == 1 else "Нет",
             "Научная проверка": "Да" if mode == "scientific" else "Нет",
         }
 
