@@ -20,7 +20,7 @@ from app.content.whiteboard.topics import suggest_company_video_topics, suggest_
 from app.content.whiteboard.selector_ui import topic_picker_html
 from app.content.whiteboard.image_recovery import IMAGE_RECOVERY_RESERVE
 from app.content.whiteboard.jobs import (AGENT, MAX_API_CALLS, TOP_UP_STEP, TOP_UP_TOTAL, approve_job, call_limit, can_resume, can_top_up, cancel_job,
-                                         digest, job_directory, owner_task, queue_job, records, required_calls, resume_job, can_switch_to_fish, resume_with_fish, started_attempts, budgeted_attempts, not_sent_attempts, outage_attempts)
+                                         digest, job_directory, owner_task, queue_job, records, required_calls, with_storyboard_quality, resume_job, can_switch_to_fish, resume_with_fish, started_attempts, budgeted_attempts, not_sent_attempts, outage_attempts)
 from app.content.whiteboard.runtime import (MESSAGES, ReadinessError, generation_profile, preflight, scoped_settings,
                                             DEFAULT_IMAGE_MODEL, CLAUDEHUB_IMAGE_MODELS)
 from app.content.whiteboard.image_models import VideoImageModel, image_model_options
@@ -132,6 +132,7 @@ def _queue(db, product, body, settings):
                                 source_script=body.source_script, background_notes=body.background_notes,
                                 reference_materials=body.reference_materials, science_mode='scientific' if body.science_mode == 'scientific' else 'general',
                                 science_policy_version=2, **logo)
+    request = with_storyboard_quality(request, visual_review=body.visual_review, explicit_limit=body.max_api_calls)
     needed = required_calls(request, visual_review=body.visual_review)
     if body.max_api_calls is not None and body.max_api_calls < needed:
         raise HTTPException(422, f'Для этого видео нужно не меньше {needed} вызовов. Выберите лимит {needed} или больше, либо минимальный автоматический лимит.')
@@ -278,7 +279,7 @@ def job_html(state, product_id, *, error=None):
     if state['status'] == 'waiting_approval' and not state.get('visual_repair_from'):
         return approval_card(state, product_id, error or MESSAGES.get(state.get('error')))
     base = f'/studio/products/{product_id}/whiteboard/{state["task_id"]}'
-    stages = {'storyboard': 'Сценарий', 'science_review': 'Проверка научных утверждений', 'image': 'Рисунок', 'regions': 'Области рисования', 'speech': 'Озвучка',
+    stages = {'storyboard': 'Сценарий', 'storyboard_quality': 'Проверка логики сценария', 'science_review': 'Проверка научных утверждений', 'image': 'Рисунок', 'regions': 'Области рисования', 'speech': 'Озвучка',
               'visual_review': 'Критик проверяет рисунки', 'visual_decision': 'Автор разбирает замечания',
               'image_revision': 'Перерисовка выбранной сцены',
               'audio_reuse': 'Использование исходной озвучки без генерации',
@@ -460,6 +461,10 @@ def job_html(state, product_id, *, error=None):
         if state['status'] == 'waiting_approval':
             body += ('<p class="sg-warning" role="status"><strong>Задание на перерисовку создано.</strong> '
                      'Для запуска новых рисунков подтвердите дополнительные платные вызовы ниже.</p>')
+    quality = state.get('storyboard_quality_result')
+    if isinstance(quality, dict) and quality.get('status') == 'unavailable':
+        body += ('<p class="sg-warning" role="status">Не удалось проверить логику сценария. '
+                 'Видео собрано по исходному сценарию; проверьте его перед публикацией.</p>')
     review = state.get('visual_review_result')
     if isinstance(review, dict):
         if review.get('author_decision_fallback'):
@@ -796,8 +801,11 @@ async def studio_topic_quote(product_id: UUID, request: Request, db: Session = D
             duration_seconds=seconds, scenes=SCENES_FOR_SECONDS[seconds],
             science_mode='scientific' if q.get('science_mode') == 'scientific' else 'general', science_policy_version=2,
             source_script=q.get('source_script', ''))
-        needed = required_calls(draft, visual_review=q.get('visual_review', 'once') == 'once')
+        visual = q.get('visual_review', 'once') == 'once'
         raw = q.get('max_api_calls', 'auto')
+        draft = with_storyboard_quality(draft, visual_review=visual,
+            explicit_limit=None if raw in ('auto', 'robust') else int(raw))
+        needed = required_calls(draft, visual_review=visual)
         limit = needed if raw == 'auto' else min(MAX_API_CALLS, needed + 5) if raw == 'robust' else int(raw)
         if not 13 <= limit <= MAX_API_CALLS:
             raise ValueError('Invalid limit')
@@ -805,7 +813,8 @@ async def studio_topic_quote(product_id: UUID, request: Request, db: Session = D
         raise HTTPException(422, 'Проверьте тему и лимит API-вызовов.') from None
     return {'required_calls': needed, 'limit': limit, 'allowed': limit >= needed,
             'image_recovery_reserve': IMAGE_RECOVERY_RESERVE,
-            'science_review': requires_science_review(draft)}
+            'science_review': requires_science_review(draft),
+            'storyboard_quality': draft.quality_policy_version == 1}
 
 
 @router.get('/studio/products/{product_id}/whiteboard', response_class=HTMLResponse)
