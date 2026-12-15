@@ -767,8 +767,9 @@ def test_unattended_headroom_is_explicitly_approved_at_creation(environment):
         assert minimum.id != robust.id
         _, _, approval_min, request_min = records(db, minimum)
         _, _, approval_robust, request_robust = records(db, robust)
-        assert request_min.max_api_calls == 14
-        assert request_robust.max_api_calls == 19
+        assert request_min.max_api_calls == 15
+        assert request_min.request.quality_policy_version == 1
+        assert request_robust.max_api_calls == 20
         assert minimum.status == TaskStatus.WAITING_APPROVAL
         assert robust.status == TaskStatus.WAITING_APPROVAL
         assert approval_min.status == approval_robust.status == 'pending'
@@ -778,8 +779,8 @@ def test_unattended_headroom_is_explicitly_approved_at_creation(environment):
         quote = browser.get(f'/studio/products/{product_id}/whiteboard/quote.json',
                             params=params)
         assert quote.status_code == 200
-        assert quote.json()['required_calls'] == 14
-        assert quote.json()['limit'] == 19
+        assert quote.json()['required_calls'] == 15
+        assert quote.json()['limit'] == 20
 
 
 @pytest.mark.asyncio
