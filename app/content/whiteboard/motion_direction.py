@@ -75,7 +75,7 @@ class MotionStoryboardProvider(LLMStoryboardProvider):
         "Choose the effect to support the spoken meaning; do not use motion for decoration. "
         "Use layer only for an isolated icon or self-contained diagram surrounded by white space. Do not animate parts of connected mechanisms or imply physical movement, rotation or causality. Each scene is a flat image; the renderer extracts only isolated regions. "
         "No coordinates, executable code, external assets, or arbitrary animation instructions in motion. "
-        "Use a clean illustration with separated readable regions and safe margins. "
+        "Use a clean illustration with readable regions and safe margins. A region can contain a complete multi-object mechanism or comparison; never separate its interacting parts merely to animate them. "
     )
 
     def response_schema(self, scenes: int) -> dict:

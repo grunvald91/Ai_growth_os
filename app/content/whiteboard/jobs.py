@@ -40,7 +40,16 @@ def required_calls(request: WhiteboardRequest, *, visual_review: bool = False) -
     at worst, one redrawn picture per scene."""
     beats = 2 * request.scenes + int(request.cta_position != "off")
     calls = 1 + 2 * request.scenes + beats
-    return calls + (2 + request.scenes if visual_review else 0) + (1 if requires_science_review(request) else 0)
+    return (calls + (2 + request.scenes if visual_review else 0)
+            + (1 if requires_science_review(request) else 0) + int(request.quality_policy_version == 1))
+
+
+def with_storyboard_quality(request, *, visual_review, explicit_limit=None):
+    """One advisory text pass, never increase an explicit owner call limit."""
+    candidate = request.model_copy(update={'quality_policy_version': 1})
+    if explicit_limit is not None and required_calls(candidate, visual_review=visual_review) > explicit_limit:
+        return request
+    return candidate
 
 
 class JobRequest(Contract):
@@ -595,7 +604,7 @@ class CallLedger:
     def __init__(self, session_factory, product_id, task_id):
         self.session_factory, self.product_id, self.task_id = session_factory, product_id, task_id
 
-    def begin(self, stage, *, minimum_remaining=1, check_only=False):
+    def begin(self, stage, *, minimum_remaining=1, check_only=False, scene_index=None):
         with self.session_factory() as db:
             task = owner_task(db, self.product_id, self.task_id, lock=True)
             source, state, approval, payload = records(db, task, lock=True)
@@ -613,6 +622,37 @@ class CallLedger:
                     raise ReadinessError('visual_decision_recovery_used')
             elif minimum_remaining != 1 or check_only:
                 raise ReadinessError('approval_invalid')
+            if scene_index is not None and stage != 'image_revision':
+                raise ReadinessError('approval_invalid')
+            revision_attempts = None
+            if stage == 'storyboard_quality':
+                if payload.request.quality_policy_version != 1 or payload.visual_repair_from is not None:
+                    raise ReadinessError('approval_invalid')
+                if db.scalar(select(AgentRun.id).where(AgentRun.task_id == task.id,
+                        AgentRun.agent_name == 'whiteboard_storyboard_quality').limit(1)) is not None:
+                    raise ReadinessError('storyboard_quality_used')
+                # Preserve the remaining approved production budget before starting an advisory call.
+                minimum_remaining = required_calls(payload.request, visual_review=False) - 1
+            if stage in {'visual_review', 'visual_decision', 'image_revision'} and payload.visual_repair_from is None:
+                # The optional critique/redraw cannot spend the reserved region and speech calls.
+                # For older simple-video replies with extra beats, reserve their actual media budget.
+                base_remaining = 3 * payload.request.scenes + int(payload.request.cta_position != 'off')
+                recorded_remaining = value.get('advisory_media_calls_remaining', base_remaining)
+                if type(recorded_remaining) is not int or not 0 <= recorded_remaining <= 7 * payload.request.scenes:
+                    raise ReadinessError('approval_invalid')
+                minimum_remaining = 1 + recorded_remaining
+                if stage == 'image_revision':
+                    if type(scene_index) is not int or not 0 <= scene_index < payload.request.scenes:
+                        raise ReadinessError('approval_invalid')
+                    revision_attempts = value.get('advisory_revision_attempts', [])
+                    if not isinstance(revision_attempts, list) or any(type(i) is not int or not 0 <= i < payload.request.scenes for i in revision_attempts):
+                        raise ReadinessError('approval_invalid')
+                    if scene_index in revision_attempts:
+                        raise ReadinessError('visual_advisory_used')
+                if stage in {'visual_review', 'visual_decision'} and db.scalar(
+                    select(AgentRun.id).where(AgentRun.task_id == task.id,
+                        AgentRun.agent_name == 'whiteboard_' + stage).limit(1)) is not None:
+                    raise ReadinessError('visual_advisory_used')
             if call_limit(value, payload) - budgeted_attempts(value) < minimum_remaining:
                 raise ReadinessError('call_limit')
             # Optional owner-authorized hard ceiling on the number of *begun*
@@ -646,7 +686,7 @@ class CallLedger:
                     raise ReadinessError('call_limit')
             if check_only:
                 return None
-            model_stage = {'visual_review': 'regions', 'visual_decision': 'storyboard',
+            model_stage = {'storyboard_quality': 'storyboard', 'visual_review': 'regions', 'visual_decision': 'storyboard',
                            'visual_decision_recovery': 'storyboard', 'image_revision': 'image',
                            'science_review': 'regions'}.get(stage, stage)
             speech_model, _ = effective_speech(db, task, source, value, payload)
@@ -665,6 +705,8 @@ class CallLedger:
                                   getattr(payload.models, model_stage)), status='running',
                            started_at=datetime.now(timezone.utc), input_references=[str(source.id)])
             db.add(run); db.flush()
+            if revision_attempts is not None:
+                value['advisory_revision_attempts'] = [*revision_attempts, scene_index]
             if 'attempts_started' in value:
                 value['attempts_started'] += 1  # Never decremented on HTTP 502.
             if stage == 'science_review':
@@ -735,6 +777,12 @@ class GuardedStage:
         async def guarded(*args, **kwargs):
             if self.stage == 'visual_decision_recovery':
                 run_id = self.ledger.begin(self.stage, minimum_remaining=kwargs.pop('_minimum_remaining'))
+            elif self.stage == 'image_revision' and name == 'revise':
+                corrections = args[2] if len(args) > 2 else kwargs.get('corrections', ())
+                indices = {item.scene_index for item in corrections}
+                if len(indices) != 1:
+                    raise ReadinessError('approval_invalid')
+                run_id = self.ledger.begin(self.stage, scene_index=next(iter(indices)))
             else:
                 run_id = self.ledger.begin(self.stage)
             trace = []
