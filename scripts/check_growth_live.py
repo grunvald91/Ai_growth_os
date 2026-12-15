@@ -368,6 +368,33 @@ def main():
                             page.locator('#mobileNav summary').click()
                             expect(page.locator('.v4-more')).to_be_visible()
                             page.keyboard.press('Escape')
+                # Exercise the shared classes using isolated test markup in the
+                # real V4 stylesheet cascade; the route loop above tests live pages.
+                for width in (320,390,768,1440):
+                    page.set_viewport_size({'width':width,'height':844})
+                    page.goto(base+'/plan')
+                    for theme in ('light','dark'):
+                        page.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)',theme)
+                        shared = page.evaluate("""() => {
+                          const host=document.createElement('div');
+                          host.className='route-content';
+                          host.style.cssText='position:fixed;left:8px;top:8px;width:calc(100vw - 16px);visibility:hidden;pointer-events:none';
+                          host.innerHTML='<div class="sg-surface">A</div><div class="panel">B</div><div class="card">C</div><div class="section">D</div><div class="settings-card">E</div><div class="sg-fields"><label class="sg-field">Поле<input type="text"></label><label class="sg-choice"><input type="radio"><span class="sg-choice-copy">Выбор<small>Пояснение</small></span></label></div>';
+                          document.body.append(host);
+                          try {
+                            const style=e=>getComputedStyle(e);
+                            const q=s=>host.querySelector(s);
+                            return {cards:[...host.children].slice(0,5).map(e=>[style(e).paddingLeft,style(e).borderTopLeftRadius,style(e).marginBlockEnd]),
+                              fields:style(q('.sg-fields')).gap,field:style(q('.sg-field')).gap,
+                              choiceHeight:q('.sg-choice').getBoundingClientRect().height,choicePadding:style(q('.sg-choice')).paddingLeft,
+                              choiceGap:style(q('.sg-choice-copy')).gap};
+                          } finally {host.remove();}
+                        }""")
+                        inset = '16px' if width<=780 else '20px'
+                        assert all(c==[inset,'18px','16px'] for c in shared['cards']), (width,theme,shared)
+                        assert shared['fields']=='16px' and shared['field']=='8px', (width,theme,shared)
+                        assert shared['choiceHeight']>=44 and shared['choicePadding']=='12px' and shared['choiceGap']=='4px', (width,theme,shared)
+                page.evaluate("()=>window.ServGoTheme.setPreference('light')")
                 for destination in ('/studio/team','/studio/tune','/intelligence?product_id='+str(product.id)):
                     response=page.goto(origin+destination)
                     assert response.status==200, destination

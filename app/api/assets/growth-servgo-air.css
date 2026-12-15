@@ -2045,6 +2045,12 @@ html[data-theme]:has(body[data-growth-design="v4"]) {
   --sg-chevron-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 5L7 9L11 5' fill='none' stroke='%23343a45' stroke-opacity='.65' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --sg-chevron-open-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 9L7 5L11 9' fill='none' stroke='%23343a45' stroke-opacity='.65' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --r-xs: 8px; --r-sm: 10px; --r-md: 12px; --r-lg: 14px; --r-xl: 18px;
+  --sg-soft-space-xs: 4px;
+  --sg-soft-space-sm: 8px;
+  --sg-soft-space-md: 12px;
+  --sg-soft-space-lg: 16px;
+  --sg-soft-panel-inset: 20px;
+  --sg-soft-touch: 44px;
   --sh-2: 0 2px 8px rgba(20,25,40,.035);
   --sh-pop: 0 12px 32px rgba(20,25,40,.14);
 }
@@ -2078,6 +2084,42 @@ html[data-theme="dark"]:has(body[data-growth-design="v4"]) {
  * treatment. No blanket opacity, backdrop filters, or layout rewrites. */
 body[data-growth-design="v4"] :is(.surface,.panel,.sg-surface,.material-card,.dp-resource,.sg-create-main,.sg-create-aside) {
   border-radius: var(--r-xl);
+}
+/* Shared route geometry. Keep specificity low so purpose-built layouts
+ * (whiteboard, SEO, Create and other module surfaces) retain their geometry. */
+body[data-growth-design="v4"] .route-content :where(.sg-surface,.panel,.card,.section,.settings-card) {
+  border-radius: var(--r-xl);
+  padding: var(--sg-soft-panel-inset);
+  margin-block-end: var(--sg-soft-space-lg);
+}
+body[data-growth-design="v4"] .route-content :where(.sg-fields,.sg-field,.sg-choice-copy) {
+  min-width: 0;
+}
+body[data-growth-design="v4"] .route-content :where(.sg-fields) {
+  gap: var(--sg-soft-space-lg);
+}
+body[data-growth-design="v4"] .route-content :where(.sg-field) {
+  gap: var(--sg-soft-space-sm);
+}
+body[data-growth-design="v4"] .route-content :where(.sg-choice) {
+  box-sizing: border-box;
+  min-height: var(--sg-soft-touch);
+  padding: var(--sg-soft-space-md);
+}
+body[data-growth-design="v4"] .route-content :where(.sg-choice-copy) {
+  gap: var(--sg-soft-space-xs);
+}
+body[data-growth-design="v4"] .route-content :where(.sg-choice):has(input:focus-visible) {
+  outline: 2px solid var(--s-accent);
+  outline-offset: 2px;
+}
+@media (max-width:780px) {
+  body[data-growth-design="v4"] .route-content {
+    --sg-soft-panel-inset: var(--sg-soft-space-lg);
+  }
+  body[data-growth-design="v4"] .route-content :where(.route-actions,.sg-form-bottom) :where(a.btn,button.btn) {
+    min-height: var(--sg-soft-touch);
+  }
 }
 body[data-growth-design="v4"] :is(.route-content,.sg-create-screen) :is(.btn,.sg-choice) {
   border-radius: var(--r-md);
@@ -2135,7 +2177,7 @@ body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-crea
 body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] #sg-create-video-settings {
   background: var(--s-surface);
   border-radius: var(--r-xl);
-  padding-inline: 12px;
+  padding-inline: var(--sg-soft-space-md);
 }
 body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-create-duration-row {
   border-bottom-color: var(--s-line);

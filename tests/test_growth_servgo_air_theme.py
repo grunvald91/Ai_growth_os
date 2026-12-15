@@ -24,7 +24,7 @@ def test_growth_v4_loads_canonical_css_and_theme_script():
         "/studio/team?design=classic",
     )
     assert "/studio/assets/servgo-air-tokens.css?v=1" in html
-    assert "/studio/assets/growth-servgo-air.css?v=27-servgo-soft-density" in html
+    assert "/studio/assets/growth-servgo-air.css?v=28-servgo-soft-shared" in html
     assert "/studio/assets/servgo-air-theme.js?v=1" in html
     assert html.count('/studio/assets/servgo-air-theme.js?v=1') == 1
     assert html.index('/studio/assets/servgo-air-theme.js?v=1') < html.index('<style>')
@@ -147,8 +147,8 @@ def test_growth_profile_adapter_is_after_legacy_studio_css_in_html_head():
     result = render_v4(legacy, request, None, "/studio?design=classic")
     assert "Материалы · 1" in result
     assert "ServGo: данные заведения" in result
-    assert result.index("/studio/assets/studio.css?v=14") < result.index("/studio/assets/growth-servgo-air.css?v=27-servgo-soft-density")
-    assert result.count("/studio/assets/growth-servgo-air.css?v=27-servgo-soft-density") == 1
+    assert result.index("/studio/assets/studio.css?v=14") < result.index("/studio/assets/growth-servgo-air.css?v=28-servgo-soft-shared")
+    assert result.count("/studio/assets/growth-servgo-air.css?v=28-servgo-soft-shared") == 1
 
 
 
@@ -237,7 +237,7 @@ def test_dispatcher_review_cards_keep_video_subjects_and_material_status_separat
         '-webkit-line-clamp: 5',
     ):
         assert fragment in adapter, fragment
-    assert 'growth-servgo-air.css?v=27-servgo-soft-density' in v4
+    assert 'growth-servgo-air.css?v=28-servgo-soft-shared' in v4
     assert 'create-studio.js?v=create-network-20261214-r2' in v4
 
 
@@ -291,3 +291,18 @@ def test_soft_studio_theme_is_scoped_and_keeps_canonical_air_tokens():
     assert 'stroke-width=\'1.5\'' in adapter
     assert '@media (forced-colors:active)' in adapter
     assert 'appearance: auto' in adapter
+
+
+def test_soft_shared_route_geometry_uses_spacing_tokens_and_scoped_controls():
+    css = (ASSETS / "growth-servgo-air.css").read_text(encoding="utf-8")
+    for fragment in (
+        '--sg-soft-space-xs: 4px', '--sg-soft-space-sm: 8px',
+        '--sg-soft-space-md: 12px', '--sg-soft-space-lg: 16px',
+        '--sg-soft-touch: 44px',
+        '.route-content :where(.sg-surface,.panel,.card,.section,.settings-card)',
+        'padding: var(--sg-soft-panel-inset)',
+        'margin-block-end: var(--sg-soft-space-lg)',
+        '.route-content :where(.sg-choice):has(input:focus-visible)',
+        'min-height: var(--sg-soft-touch)',
+    ):
+        assert fragment in css, fragment
