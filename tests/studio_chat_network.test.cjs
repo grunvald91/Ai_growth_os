@@ -461,3 +461,57 @@ test('confirmation recovery links the exact content task without another write',
   assert.equal(rendered[0].status,'completed');
   assert.equal(appended.length,1);
 });
+
+
+function confirmationAnswerHarness() {
+  const request=deferred(), reads=[],applied=[],events=[],notices=[];
+  const h={state:{conversation_id:'A'},busy:false,
+    setBusy(v){h.busy=v;},
+    root:{classList:{contains:()=>true},dispatchEvent:e=>events.push(e)},
+    CustomEvent:class {constructor(type,opts){this.type=type;this.detail=opts.detail;}},
+    input:{value:''},grow(){},
+    post(path){assert.equal(path,'/confirm');return request.promise;},
+    recoverConfirmation:async(block,topic)=>{reads.push([block.confirmation_id,topic]);return 'declined';},
+    applyResult:data=>applied.push(data),notify:m=>notices.push(m)};
+  vm.createContext(h);
+  vm.runInContext(extract(dispatch,'recoverableConfirmation')+'\n'+extract(dispatch,'answer'),h);
+  return {h,request,reads,applied,events,notices};
+}
+
+test('replayed paid confirmation reads saved decision and never announces a new approval',async()=>{
+  const {h,request,reads,applied,events}=confirmationAnswerHarness();
+  const waiting=h.answer({confirmation_id:'card-1',paid:true},true,{},{});
+  request.resolve({replayed:true,messages:[{id:'card',state:'declined'}]});
+  await waiting;
+  assert.deepEqual(reads,[['card-1','A']]);
+  assert.equal(applied.length,0);
+  assert.equal(events.length,0);
+  assert.equal(h.busy,false);
+});
+
+test('confirmation response from the former topic cannot replace the new topic',async()=>{
+  const {h,request,reads,applied,events}=confirmationAnswerHarness();
+  const waiting=h.answer({confirmation_id:'card-1',paid:true},true,{},{});
+  h.state.conversation_id='B';
+  request.resolve({messages:[{id:'reply'}]});
+  await waiting;
+  assert.equal(applied.length,0);
+  assert.equal(events.length,0);
+  assert.equal(reads.length,0);
+  assert.equal(h.busy,false);
+});
+
+test('ordinary confirmation retains explicit success event; replay never fabricates it',async()=>{
+  const first=confirmationAnswerHarness();
+  const waiting=first.h.answer({confirmation_id:'card-1',paid:true},true,{},{});
+  first.request.resolve({messages:[{id:'reply'}]});
+  await waiting;
+  assert.equal(first.applied.length,1);
+  assert.equal(first.events[0].detail.confirmed,true);
+  const second=confirmationAnswerHarness();
+  const replay=second.h.answer({confirmation_id:'card-2',paid:false},true,{},{});
+  second.request.resolve({replayed:true,messages:[{id:'saved'}]});
+  await replay;
+  assert.equal(second.applied.length,1);
+  assert.equal(second.events.length,0);
+});
