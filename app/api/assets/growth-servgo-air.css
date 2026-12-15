@@ -2365,3 +2365,41 @@ body[data-growth-design="v4"] .topbar .top-actions .biz-switch[aria-expanded="tr
   body[data-growth-design="v4"] .sg-create-screen .sg-create-all-formats>svg,
   body[data-growth-design="v4"] .topbar .top-actions .biz-switch>svg {opacity:1;color:CanvasText}
 }
+
+/* ServGo Soft visual acceptance: legacy route elements still carried light
+ * surfaces and fixed secondary inks in dark mode. Scope the repair to V4. */
+body[data-growth-design="v4"] { --sg-text-secondary: var(--s-muted); }
+html[data-theme="dark"] body[data-growth-design="v4"] .route-content :is(.panel-sub,.empty,.kpi small,th) {
+  color: var(--s-muted);
+}
+html[data-theme="dark"] body[data-growth-design="v4"] .route-content .analytics-grid .kpi,
+html[data-theme="dark"] body[data-growth-design="v4"] .route-content .analytics-statuses .empty {
+  background: var(--s-surface-2); border-color: var(--s-line); box-shadow: none;
+}
+html[data-theme="dark"] body[data-growth-design="v4"] .route-content .analytics-grid .kpi strong { color: var(--s-text); }
+html[data-theme="dark"] body[data-growth-design="v4"] #comments-app :is(.c-tabs,.c-notice,.c-knowledge pre) {
+  background: var(--s-surface-2); color: var(--s-text); border-color: var(--s-line);
+}
+html[data-theme="dark"] body[data-growth-design="v4"] #comments-app .c-tabs .btn { color: var(--s-muted); background: transparent; }
+html[data-theme="dark"] body[data-growth-design="v4"] #comments-app .c-tabs .btn.primary {
+  background: var(--s-accent-soft); color: var(--s-accent); box-shadow: none;
+}
+html[data-theme="dark"] body[data-growth-design="v4"] #comments-app :is(input:not([type=checkbox]),textarea,select) {
+  background: var(--s-surface-2); color: var(--s-text); border-color: var(--s-line-2);
+}
+html[data-theme="dark"] body[data-growth-design="v4"] #comments-app #c-feedback:not(.error) { background: var(--s-surface-2); color: var(--s-text)!important; }
+html[data-theme="dark"] body[data-growth-design="v4"] #comments-app :is(.c-warning,#c-feedback.error) {
+  background: var(--s-surface-3); color: var(--s-warning)!important;
+}
+html[data-theme="dark"] body[data-growth-design="v4"] .intel-card {
+  background: var(--s-surface); color: var(--s-text); border-color: var(--s-line); box-shadow: none;
+}
+html[data-theme="dark"] body[data-growth-design="v4"] .intel-card label { color: var(--s-text); }
+html[data-theme="dark"] body[data-growth-design="v4"] .intel-card :is(input,textarea,select,button) {
+  background: var(--s-surface-2); color: var(--s-text); border-color: var(--s-line-2);
+}
+html[data-theme="dark"] body[data-growth-design="v4"] .intel-card :is(a,#intel-stages .current) { color: var(--s-accent); }
+html[data-theme="dark"] body[data-growth-design="v4"] .intel-card #intel-error { color: var(--s-danger); }
+html[data-theme="dark"] body[data-growth-design="v4"] .intel-card :is(button[aria-selected="true"],#intel-submit) {
+  background: var(--sg-soft-primary); color: var(--s-accent-ink); border-color: transparent;
+}

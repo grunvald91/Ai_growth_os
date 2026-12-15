@@ -24,7 +24,7 @@ def test_growth_v4_loads_canonical_css_and_theme_script():
         "/studio/team?design=classic",
     )
     assert "/studio/assets/servgo-air-tokens.css?v=1" in html
-    assert "/studio/assets/growth-servgo-air.css?v=29-servgo-soft-audit" in html
+    assert "/studio/assets/growth-servgo-air.css?v=30-servgo-soft-contrast" in html
     assert "/studio/assets/servgo-air-theme.js?v=1" in html
     assert html.count('/studio/assets/servgo-air-theme.js?v=1') == 1
     assert html.index('/studio/assets/servgo-air-theme.js?v=1') < html.index('<style>')
@@ -147,8 +147,8 @@ def test_growth_profile_adapter_is_after_legacy_studio_css_in_html_head():
     result = render_v4(legacy, request, None, "/studio?design=classic")
     assert "Материалы · 1" in result
     assert "ServGo: данные заведения" in result
-    assert result.index("/studio/assets/studio.css?v=14") < result.index("/studio/assets/growth-servgo-air.css?v=29-servgo-soft-audit")
-    assert result.count("/studio/assets/growth-servgo-air.css?v=29-servgo-soft-audit") == 1
+    assert result.index("/studio/assets/studio.css?v=14") < result.index("/studio/assets/growth-servgo-air.css?v=30-servgo-soft-contrast")
+    assert result.count("/studio/assets/growth-servgo-air.css?v=30-servgo-soft-contrast") == 1
 
 
 
@@ -237,7 +237,7 @@ def test_dispatcher_review_cards_keep_video_subjects_and_material_status_separat
         '-webkit-line-clamp: 5',
     ):
         assert fragment in adapter, fragment
-    assert 'growth-servgo-air.css?v=29-servgo-soft-audit' in v4
+    assert 'growth-servgo-air.css?v=30-servgo-soft-contrast' in v4
     assert 'create-studio.js?v=create-network-20261214-r2' in v4
 
 

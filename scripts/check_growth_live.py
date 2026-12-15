@@ -367,6 +367,13 @@ def main():
                             assert all(b['left']>=-1 and b['right']<=width+1 for b in route_geometry['buttons']), (width,suffix,theme,route_geometry)
                             if width<=780:
                                 assert all(b['height']>=43.5 and b['width']>=43.5 for b in route_geometry['buttons']), (width,suffix,theme,route_geometry)
+                            if theme == 'dark' and suffix in ('/analytics','/comments'):
+                                selectors = ('.analytics-grid .kpi', '.analytics-statuses .empty') if suffix == '/analytics' else ('#comments-app .c-tabs','#comments-app .c-notice','#comments-app .c-filters select')
+                                for selector in selectors:
+                                    nodes = page.locator(selector)
+                                    assert nodes.count() > 0, (suffix, selector)
+                                    for node in nodes.all():
+                                        assert node.evaluate("(el)=>getComputedStyle(el).backgroundColor") == 'rgb(41, 51, 66)', (suffix,selector)
                             if width in (390,1280):
                                 shot=suffix.strip('/') or 'home'
                                 page.screenshot(path=str(screenshot_dir/f'soft-audit-{shot}-{theme}-{width}.png'),animations='disabled')
@@ -423,6 +430,9 @@ def main():
                         for theme in ('light','dark'):
                             page.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)',theme)
                             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width,destination,theme,'overflow')
+                            if theme == 'dark' and destination.startswith('/intelligence?'):
+                                assert page.locator('.intel-card').first.evaluate("(el)=>getComputedStyle(el).backgroundColor") == 'rgb(34, 43, 57)'
+                                assert page.locator('.intel-card label').first.evaluate("(el)=>getComputedStyle(el).color") == 'rgb(247, 247, 250)'
                             if width==390:
                                 shot=destination.split('?')[0].strip('/').replace('/','-')
                                 page.screenshot(path=str(screenshot_dir/f'soft-audit-{shot}-{theme}-{width}.png'),animations='disabled')
