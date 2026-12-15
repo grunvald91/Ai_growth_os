@@ -100,7 +100,7 @@ def render_checkpoint(directory: Path, destination: Path, *, width=720, height=1
         metadata = destination.with_suffix('.json')
         value = json.loads(metadata.read_text())
         fallback_kind = author_fallback_kind(decision)
-        value['visual_review'] = {'policy': policy, 'critic_passes': 1, 'review': review.model_dump(),
+        value['visual_review'] = {'policy': policy, 'critic_passes': int(review.unavailable_reason is None), 'review': review.model_dump(),
             'author_decision': decision.model_dump(),
             'author_decision_fallback': fallback_kind is not None,
             'redrawn_scenes': [i for i in range(len(storyboard.scenes)) if decision.accepted(review, i)],
