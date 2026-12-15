@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Protocol
-import asyncio
 import hashlib
 import json
 import httpx
@@ -140,7 +139,7 @@ class WhiteboardPipeline:
                 if reviewer is None:
                     return keep('reviewer_missing')
                 try:
-                    candidate = await asyncio.wait_for(reviewer.review(draft, request), timeout=150)
+                    candidate = await reviewer.review(draft, request)
                     validate_story(candidate)
                     if [len(s.beats) for s in candidate.scenes] != [len(s.beats) for s in draft.scenes]:
                         raise ValueError('Advisory editor changed the beat budget')
@@ -157,7 +156,7 @@ class WhiteboardPipeline:
                     if exc.code not in reasons:
                         raise
                     return keep(reasons[exc.code])
-                except (TimeoutError, httpx.HTTPError):
+                except (TimeoutError, httpx.HTTPError, ProviderRequestNotSent):
                     return keep('provider_unavailable')
                 except (ValueError, TypeError, KeyError, IndexError):
                     return keep('invalid_reply')
@@ -218,9 +217,15 @@ class WhiteboardPipeline:
                 VISUAL_DECISION_PROVIDER_FALLBACK_REASON, author_fallback_kind)
             from pydantic import ValidationError
             from .runtime import ReadinessError
-            if (not getattr(self, 'cached_audio_only', False)
-                    and total - 1 + 2 + len(storyboard.scenes) > self.max_api_calls):
-                raise ReadinessError('review_budget')
+            if not getattr(self, 'cached_audio_only', False):
+                # Optional redraw allowance is not a prerequisite for production.
+                # Only fail early if even the mandatory stages cannot fit.
+                mandatory = total - 1 - int(quality_audit is not None)
+                if mandatory > self.max_api_calls:
+                    raise ReadinessError('review_budget')
+                if self.progress:
+                    self.progress({'advisory_media_calls_remaining': len(storyboard.scenes) +
+                                   sum(len(scene.beats) for scene in storyboard.scenes)})
             total += 2
             originals = []
             for index, scene in enumerate(storyboard.scenes):
@@ -238,7 +243,7 @@ class WhiteboardPipeline:
                 if repair_job:
                     return await self.critic.review(storyboard, tuple(originals))
                 try:
-                    candidate = await asyncio.wait_for(self.critic.review(storyboard, tuple(originals)), timeout=180)
+                    candidate = await self.critic.review(storyboard, tuple(originals))
                     candidate.check_for(storyboard)
                     for issue in candidate.issues:
                         self._check_text(issue.evidence)
@@ -250,7 +255,7 @@ class WhiteboardPipeline:
                     if exc.code not in reasons:
                         raise
                     reason = reasons[exc.code]
-                except (TimeoutError, httpx.HTTPError):
+                except (TimeoutError, httpx.HTTPError, ProviderRequestNotSent):
                     reason = 'provider_unavailable'
                 except (ValueError, TypeError, KeyError, IndexError):
                     reason = 'invalid_reply'
@@ -265,7 +270,7 @@ class WhiteboardPipeline:
             async def decide(make_decision):
                 if any(i.eligible for i in review.issues):
                     try:
-                        candidate = await make_decision() if repair_job else await asyncio.wait_for(make_decision(), timeout=150)
+                        candidate = await make_decision()
                         if not repair_job:
                             candidate.check_for(review)
                             for item in candidate.decisions:
@@ -345,7 +350,7 @@ class WhiteboardPipeline:
             visual_audit = {'policy': REVIEW_POLICY, 'critic_passes': 1,
                 'author_decision_fallback': fallback_kind is not None,
                 'review': review.model_dump(), 'author_decision': decision.model_dump(),
-                'redrawn_scenes': chosen, 'revised_images_reviewed_again': False,
+                'redrawn_scenes': [], 'revised_images_reviewed_again': False,
                 'human_review_required': True, 'images': []}
             if review.unavailable_reason is not None:
                 visual_audit['critic_unavailable_reason'] = review.unavailable_reason
@@ -365,12 +370,12 @@ class WhiteboardPipeline:
                         if repair_job:
                             return await provider.revise(scene, request, corrections)
                         try:
-                            revised = await asyncio.wait_for(provider.revise(scene, request, corrections), timeout=180)
+                            revised = await provider.revise(scene, request, corrections)
                             if not isinstance(revised, bytes) or not revised.startswith(b'\x89PNG\r\n\x1a\n'):
                                 raise ValueError('Revised image provider returned invalid PNG bytes')
                             return revised
                         except ReadinessError as exc:
-                            if exc.code != 'call_limit':
+                            if exc.code not in {'call_limit', 'visual_advisory_used'}:
                                 raise
                         except (TimeoutError, httpx.HTTPError, ValueError, ProviderRequestNotSent):
                             pass
@@ -387,8 +392,7 @@ class WhiteboardPipeline:
                 visual_audit['images'].append({'scene_index': index,
                     'original_sha256': hashlib.sha256(originals[index]).hexdigest(),
                     'final_sha256': hashlib.sha256(image).hexdigest()})
-            if visual_audit.get('redraw_not_changed_scenes'):
-                visual_audit['redrawn_scenes'] = [i for i in chosen if i not in visual_audit['redraw_not_changed_scenes']]
+            visual_audit['redrawn_scenes'] = [i for i in chosen if i not in visual_audit.get('redraw_not_changed_scenes', [])]
             if self.progress:
                 self.progress({'visual_review_result': visual_audit})
 
