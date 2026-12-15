@@ -109,7 +109,7 @@ def render_checkpoint(directory: Path, destination: Path, *, width=720, height=1
             value['visual_review']['critic_unavailable_reason'] = review.unavailable_reason
         unchanged = [i for i in value['visual_review']['redrawn_scenes']
                      if image_hashes[i]['original_sha256'] == image_hashes[i]['final_sha256']]
-        if unchanged and not manifest.get('visual_repair_from'):
+        if unchanged:
             value['visual_review']['redraw_not_changed_scenes'] = unchanged
             value['visual_review']['redrawn_scenes'] = [i for i in value['visual_review']['redrawn_scenes'] if i not in unchanged]
         if fallback_kind is not None:
@@ -123,6 +123,13 @@ def render_checkpoint(directory: Path, destination: Path, *, width=720, height=1
                 layout_repairs = snapshot['regions']
         if layout_repairs:
             value['visual_review']['region_layout'] = layout_repairs
+        metadata.write_text(json.dumps(value, ensure_ascii=False, indent=2))
+    if manifest['stages'].get('storyboard-quality', {}).get('status') == 'complete':
+        from .quality import QualityReviewResult
+        quality = QualityReviewResult.model_validate_json(store.load('storyboard-quality', limit=64_000))
+        metadata = destination.with_suffix('.json')
+        value = json.loads(metadata.read_text())
+        value['storyboard_quality'] = quality.audit()
         metadata.write_text(json.dumps(value, ensure_ascii=False, indent=2))
     return {'video': str(destination), 'duration_seconds': duration, 'provider_calls': 0}
 
