@@ -580,6 +580,13 @@
     },
     {
       "source": "app/api/growth_live.py",
+      "path": "/studio/products/{product_id}/seo/backlog",
+      "category": "seo",
+      "access": "review-role-and-tenant",
+      "url": "declared"
+    },
+    {
+      "source": "app/api/growth_live.py",
       "path": "/studio/products/{product_id}/seo/search-metrics",
       "category": "seo",
       "access": "review-role-and-tenant",
