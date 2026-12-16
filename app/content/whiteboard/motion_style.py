@@ -59,14 +59,15 @@ class MotionStyledRenderer(MotionLiteRenderer):
                   font=font, fill=color, anchor="mm")
         return canvas
 
-    def frame(self, image, assets: WhiteboardSceneAssets, durations, elapsed):
-        artwork = super().frame(image, assets, durations, elapsed)
+    def frame(self, image, assets: WhiteboardSceneAssets, durations, elapsed, *, opening=False):
+        artwork = super().frame(image, assets, durations, elapsed, opening=opening)
         boundaries = [0.0]
         for duration in durations:
             boundaries.append(boundaries[-1] + duration)
         beat = min(len(durations) - 1, max(0, bisect.bisect_right(boundaries, max(0, elapsed)) - 1))
         progress = (elapsed - boundaries[beat]) / durations[beat]
-        return self._compose(artwork, assets.scene.beats[beat].label, ease(progress / 0.22))
+        opacity = 1.0 if opening and beat == 0 else ease(progress / 0.22)
+        return self._compose(artwork, assets.scene.beats[beat].label, opacity)
 
     def complete_frame(self, image, assets):
         return self._compose(image, assets.scene.beats[-1].label)
