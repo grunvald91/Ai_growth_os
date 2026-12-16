@@ -573,9 +573,7 @@ def seo_progress_html(product_id, result, *, issues_only=False) -> str:
     cards = []
     for entry in result.records:
         task, article = entry["task"], entry["article"]
-        title = article.title if article else (
-            task.title.removeprefix("SEO-ARTICLE:").strip() or "SEO-статья — материал пока не готов"
-        )
+        title = entry["title"]
         dates = (
             '<dl class="sg-seo-review-dates">'
             f'<div><dt>Создано задание</dt><dd>{_seo_review_time(task.created_at)}</dd></div>'

@@ -6,6 +6,7 @@ statuses, schedules work or invokes the AI workers.
 """
 from __future__ import annotations
 
+import json
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -99,6 +100,7 @@ def audit_seo(db: Session, product_id: UUID, *, now: datetime | None = None,
     task_ids = [task.id for task in tasks]
     articles: dict[UUID, Artifact] = {}
     critic_present: set[UUID] = set()
+    request_topics: dict[UUID, str] = {}
     for ids in _chunks(task_ids):
         for artifact in db.scalars(select(Artifact).where(
             Artifact.product_id == product_id,
@@ -106,6 +108,21 @@ def audit_seo(db: Session, product_id: UUID, *, now: datetime | None = None,
             Artifact.kind == "article",
         ).order_by(Artifact.created_at.desc(), Artifact.id.desc())):
             articles.setdefault(artifact.task_id, artifact)
+        # A failed job may not have an article yet. Its original brief is
+        # the source of the topic; the task title is only a deduplication key.
+        for task_id, content in db.execute(select(Artifact.task_id, Artifact.content).where(
+            Artifact.product_id == product_id, Artifact.task_id.in_(ids),
+            Artifact.kind == "content_request",
+        ).order_by(Artifact.created_at.desc(), Artifact.id.desc())):
+            if task_id in request_topics:
+                continue
+            try:
+                data = json.loads(content or "{}")
+                topic = data.get("topic") if isinstance(data, dict) else None
+            except (TypeError, ValueError):
+                topic = None
+            if isinstance(topic, str) and topic.strip():
+                request_topics[task_id] = topic.strip()[:140]
         critic_present.update(db.scalars(select(Artifact.task_id).where(
             Artifact.product_id == product_id,
             Artifact.task_id.in_(ids),
@@ -186,15 +203,19 @@ def audit_seo(db: Session, product_id: UUID, *, now: datetime | None = None,
         else:
             status = "Результат ещё не найден"
 
+        title = (row.title.strip() if row and row.title else "")
+        if not title or title.startswith(SEO_TASK_PREFIX):
+            title = request_topics.get(task.id, "SEO-статья по контент-плану")
         if issue_code:
             issues.append(SeoIssue(
                 task_id=task.id, article_id=row.id if row else None,
-                title=str(row.title if row else task.title)[:140],
+                title=title[:140],
                 code=issue_code,
             ))
         records.append({
             "task": task,
             "article": row,
+            "title": title[:140],
             "status": status,
             "critic_recorded": task.id in critic_present,
             "published": published,

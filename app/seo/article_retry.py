@@ -101,6 +101,36 @@ def _retry(db: Session, *, product_id: UUID, task_id: UUID, actor: str,
             or original.channel != "own_site" or not original.light
             or original.produce_ready_assets):
         raise RecoveryBlocked("request_plan_mismatch", "Задание не соответствует исходному SEO-плану")
+    # Every retry entry point (owner, dispatcher and automatic worker) must
+    # respect the same topic guard. A newer plan can cover a failed old slot.
+    from app.seo.planner import consumer_appointment_query, planned_queries
+    from app.seo.publishing import publication_query_key
+    from app.models.domain import Publication
+    from app.workflows.article_contracts import ArticleArtifact
+
+    query = original.seo_brief.primary_query
+    key_for = publication_query_key(db, product_id)
+    key = key_for(query)
+    product = db.get(Product, product_id)
+    if not key:
+        raise RecoveryBlocked("invalid_topic", "Некорректная тема SEO-статьи")
+    if product.slug == "servgo" and consumer_appointment_query(query):
+        raise RecoveryBlocked("consumer_intent", "Тема не соответствует целевой аудитории ServGo")
+    if key in {key_for(q) for q in planned_queries(db, product_id)}:
+        raise RecoveryBlocked("topic_already_covered", "Тема уже есть в плане или публикациях")
+    # Editorial changes may update the actual primary query independently
+    # of the old brief. Match the published article's current SEO query too.
+    for published in db.scalars(select(Artifact).join(
+            Publication, Publication.artifact_id == Artifact.id).where(
+            Artifact.product_id == product_id, Artifact.kind == "article",
+            Publication.product_id == product_id, Publication.channel == "own_site",
+            Publication.status == "published")):
+        try:
+            article = ArticleArtifact.model_validate_json(published.content)
+        except (ValueError, TypeError):
+            continue
+        if key_for(article.seo.primary_query) == key:
+            raise RecoveryBlocked("topic_already_covered", "Тема уже есть в публикациях")
     # A finished artifact must never be generated a second time under its ID.
     article = db.scalar(select(Artifact.id).where(
         Artifact.product_id == product_id, Artifact.task_id == task.id,
@@ -130,9 +160,14 @@ def _retry(db: Session, *, product_id: UUID, task_id: UUID, actor: str,
             raise RecoveryBlocked("manual_retry_cooldown", "Recent owner retry; wait for cooldown")
         if db.scalar(select(exists().where(
             Artifact.product_id == product_id, Artifact.kind == AUTO_RECOVERY,
-            (Artifact.task_id == task.id) | (Artifact.created_at >= cutoff),
+            Artifact.task_id == task.id,
         ))):
-            raise RecoveryBlocked("recovery_attempt_or_cooldown", "Automatic recovery already attempted or cooling down")
+            raise RecoveryBlocked("recovery_attempt_exhausted", "Automatic recovery already attempted")
+        if db.scalar(select(exists().where(
+            Artifact.product_id == product_id, Artifact.kind == AUTO_RECOVERY,
+            Artifact.created_at >= cutoff,
+        ))):
+            raise RecoveryBlocked("recovery_company_cooldown", "Automatic recovery cooling down")
         if task.updated_at is None or (
                 task.updated_at.replace(tzinfo=timezone.utc) if task.updated_at.tzinfo is None
                 else task.updated_at) > now - timedelta(minutes=30):
@@ -148,12 +183,26 @@ def _retry(db: Session, *, product_id: UUID, task_id: UUID, actor: str,
             "content_strategist", "seo_editor", "article_writer", "conversion_editor",
             "human_editor", "marketing_editor"}) or
             (family == "assembly_failed" and stage == "invalid_marketing_editor_grounding"))
-        # A known unusable provider envelope did not produce an article.
-        # Retry it once on the same task so it can use the bounded reserve
-        # model and its prior checkpoints. Auth/quota errors aren't eligible.
+        # Recover an interrupted handoff from the existing transient retry
+        # policy, not an additional provider retry. Require a recorded first
+        # start and no scheduled retry; historical generic errors are not proof.
         if latest and family == "provider_request_failed":
             _, code = safe_detail(latest.error)
-            eligible = code in {"malformed_response", "empty_response"}
+            starts = list(db.scalars(select(Artifact.id).where(
+                Artifact.product_id == product_id, Artifact.task_id == task.id,
+                Artifact.kind == "seo_article_started",
+            ).limit(2)))
+            scheduled_retry = db.scalar(select(exists().where(
+                Artifact.product_id == product_id, Artifact.task_id == task.id,
+                Artifact.kind == "seo_article_retry_scheduled",
+            )))
+            envelope_error = code in {"malformed_response", "empty_response"}
+            transient_error = code in {"timeout", "transport", "http_408",
+                                       "http_502", "http_503", "http_504"}
+            eligible = envelope_error or (transient_error and bool(starts))
+            if eligible and (len(starts) >= 2 or scheduled_retry):
+                raise RecoveryBlocked("provider_retry_exhausted",
+                                      "Existing provider retry budget has been used")
         if (latest is None or latest.status not in {"failed", "completed"}
                 or latest.finished_at is None or not eligible):
             raise RecoveryBlocked("failure_evidence_not_eligible", "Failure is not eligible for automatic schema recovery")
