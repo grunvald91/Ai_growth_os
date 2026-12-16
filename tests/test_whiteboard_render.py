@@ -246,3 +246,70 @@ def test_video_brand_logo_and_end_card_are_rendered_without_provider(tmp_path, t
     with pytest.raises(ValueError,match="Pinned logo"):
         renderer.render_sync((assets(tone),)*3,tmp_path/"bad.mp4",request)
     assert not (tmp_path/"bad.mp4").exists()
+
+
+@pytest.mark.parametrize("kind", ["marker", "motion", "styled"])
+def test_opening_hook_reveals_only_first_beat_without_changing_later_beats(kind):
+    from app.content.whiteboard.motion import MotionLiteRenderer
+    from app.content.whiteboard.motion_style import MotionStyledRenderer
+    item = assets()
+    renderer = {"marker": MarkerSweepRenderer, "motion": MotionLiteRenderer,
+                "styled": MotionStyledRenderer}[kind](width=180, height=320, fps=5)
+    with Image.open(io.BytesIO(item.image_png)) as image:
+        first = renderer.frame(image, item, (4.0, 4.0), 0.0, opening=True)
+        old_first = renderer.frame(image, item, (4.0, 4.0), 0.0)
+        red, blue = ((46, 35), (125, 200)) if kind == "styled" else ((40, 40), (130, 230))
+        assert first.getpixel(red) == (255, 0, 0)
+        assert first.getpixel(blue) == (255, 255, 255)
+        assert old_first.getpixel(red) == (255, 255, 255)
+        for elapsed in (4.0, 5.0, 7.9):
+            normal = renderer.frame(image, item, (4.0, 4.0), elapsed)
+            opening = renderer.frame(image, item, (4.0, 4.0), elapsed, opening=True)
+            assert normal.tobytes() == opening.tobytes()
+        if kind == "styled":
+            # The first label is already visible at t=0, not fading from navy.
+            assert first.crop((0, 280, 180, 320)).tobytes() != old_first.crop((0, 280, 180, 320)).tobytes()
+
+
+@pytest.mark.parametrize("kind", ["marker", "styled"])
+def test_encoded_mp4_starts_with_visible_hook_and_no_future_diagram(tmp_path, tone, kind):
+    from app.content.whiteboard.motion_style import MotionStyledRenderer
+    renderer = (MarkerSweepRenderer if kind == "marker" else MotionStyledRenderer)(
+        width=180, height=320, fps=5)
+    item = assets(tone)
+    destination = tmp_path / "opening.mp4"
+    assert renderer.render_sync((item,) * 3, destination, req()) == 30
+    frame = subprocess.run(["ffmpeg", "-v", "error", "-i", str(destination),
+        "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+        capture_output=True, check=True).stdout
+    first = Image.frombytes("RGB", (180, 320), frame)
+    red = sum(r > 180 and g < 80 and b < 80 for r, g, b in first.getdata())
+    blue = sum(b > 180 and r < 80 and g < 80 for r, g, b in first.getdata())
+    assert red > 200
+    assert blue < 10
+    manifest = json.loads(destination.with_suffix(".json").read_text())
+    assert manifest["opening_policy"] == "first_beat_visible_from_frame_zero_v1"
+    assert manifest["opening_fallback"] is None
+    assert manifest["beats"][0]["start"] == 0
+    assert len(manifest["beats"]) == 6
+
+
+@pytest.mark.parametrize("kind", ["marker", "styled"])
+def test_empty_opening_region_uses_existing_label_without_showing_future(tmp_path, tone, kind):
+    from app.content.whiteboard.motion_style import MotionStyledRenderer
+    renderer = (MarkerSweepRenderer if kind == "marker" else MotionStyledRenderer)(
+        width=180, height=320, fps=5)
+    item = incomplete_assets(tone)
+    destination = tmp_path / "empty-opening.mp4"
+    assert renderer.render_sync((item,) * 3, destination, req()) == 30
+    frame = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(destination),
+        "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
+    first = Image.frombytes("RGB", (180, 320), frame)
+    # The fallback shows only the existing first label, not unrelated artwork.
+    assert first.crop((10, 125, 170, 195)).convert("L").point(
+        lambda value: 255 if value < 100 else 0).getbbox() is not None
+    assert first.getpixel((40, 40)) == (255, 255, 255)
+    assert first.getpixel((130, 230)) == (255, 255, 255)
+    manifest = json.loads(destination.with_suffix(".json").read_text())
+    assert manifest["opening_fallback"] == "label_only"
+    assert len(manifest["beats"]) == 6

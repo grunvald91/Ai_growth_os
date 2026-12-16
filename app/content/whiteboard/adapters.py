@@ -139,16 +139,34 @@ def storyboard_schema(scenes: int) -> dict:
 # What differs between the two video lengths: how many scenes and how much is said.
 STORYBOARD_LENGTHS = {
     3: ('Output precisely three scenes, each with exactly two short sequential beats. '
-        'Open with the question or promise; spend the remaining beats on the explanation itself, then answer the opening question. '
+        'Use one compact curiosity arc: a specific question or visual puzzle, one mechanism, and a visible payoff. '
+        'Begin the explanation in the next beat; do not spend a scene on a separate introduction. '
         'The final insight must not invent an unsupported surprising fact. '
         'At most 50 spoken words across all scenes. Aim for approximately 20 seconds of narration. ', 2200),
     6: ('Output precisely six scenes, each with exactly two short sequential beats: a longer, deeper explanation. '
-        'Open with a concise question or promise; start explaining immediately. Develop the causes or mechanism '
-        'step by step, with each new idea depending on the previous one; use a concrete example only if it helps '
-        'explain the mechanism. End with a direct answer to the opening question. '
+        'Use a flexible narrative arc: immediate hook, a precise open question, early partial answer, '
+        'successive discoveries that advance the causal explanation, and a visually demonstrated payoff. '
+        'Each discovery should change the viewer\'s understanding; place the payoff when it is earned, '
+        'not mechanically in the last scene. End with a direct, memorable answer. '
         'The final insight must not invent an unsupported surprising fact. '
         'At most 120 spoken words across all scenes. Aim for approximately 50 seconds of narration. ', 4500),
 }
+
+
+# Shared by the writer and the one existing advisory editor. No new model call.
+STORYTELLING_GUIDANCE = (
+    "Design the first beat as a first-frame hook: a recognizable, striking visual situation, concrete contrast, "
+    "unexpected observation or specific question, understandable on a phone without sound. "
+    "Use a short natural first spoken line that starts with the interesting subject immediately; "
+    "no greeting, channel intro, vague teaser or generic question. The first visual must be a complete, "
+    "readable setup, not an empty canvas, decorative title or the final answer. Make its label short and meaningful. "
+    "Establish the exact curiosity gap quickly and make progress toward resolving it in the next beat. "
+    "Reveal useful information throughout rather than withholding the answer artificially. "
+    "Use the strongest relevant demonstration (comparison, cause and effect, or before/after) as the payoff, "
+    "so the viewer can see why the answer follows; avoid invented physical movement or unsupported claims. "
+    "Connect the final insight to the opening question. Finish when the promise is fulfilled; no recap of every fact, "
+    "filler, fake suspense, sensationalism or extra ending. Adapt the arc naturally to the topic and any owner-supplied script. "
+)
 
 
 class LLMStoryboardProvider:
@@ -172,12 +190,13 @@ class LLMStoryboardProvider:
     async def plan(self, request: WhiteboardRequest) -> WhiteboardStoryboard:
         length_rules, max_tokens = STORYBOARD_LENGTHS[request.scenes]
         prompt = (
-            self.format_instruction + length_rules +
+            self.format_instruction + length_rules + STORYTELLING_GUIDANCE +
             "Each beat requires a short label, one spoken sentence (narration), "
             "and a precise description of one clean educational diagram (visual). "
             "Fill in every field completely: each scene has a title of at least three characters and EXACTLY "
-            "two beats (never one, never none); each narration is a full sentence of at least six words; "
-            "each visual description is at least one full sentence. No empty strings, placeholders or one-word fields. "
+            "two beats (never one, never none); each narration is a complete natural sentence or question; "
+            "the opening line may be shorter when clear, without padding; keep all text fields within the schema. "
+            "Each visual description is at least one full sentence. No empty strings, placeholders or one-word fields. "
             "Specify essential attachment points, orientation, relative position and motion direction for technical objects. "
             "Simplify shapes, never the underlying mechanism. Describe visible evidence, not abstract labels alone. "
             "For a why/how question, first establish privately the answer and the minimum causal chain. "
@@ -231,12 +250,15 @@ class LLMStoryboardProvider:
         response = await self.service.generate(LLMRequest(
             model=self.model,
             system_prompt=(
-                self.format_instruction + length_rules +
+                self.format_instruction + length_rules + STORYTELLING_GUIDANCE +
                 "You are a separate advisory editor reviewing an existing draft once. "
                 "Return the draft unchanged if it is already sufficient. Correct only substantial defects: "
                 "the opening question is unanswered, a necessary causal link is missing, "
                 "the narration contradicts itself, a clearly unsupported claim is presented as certain, "
                 "or a visual specification would contradict the narration or its own geometry. "
+                "Also fix only material storytelling gaps: the opening is generic or visually empty, the curiosity gap "
+                "is unclear, several beats stall the answer, or the payoff cannot be understood from its visual. "
+                "Do not demand a dramatic twist, fixed timing or a rewrite when the existing story already works. "
                 "For a why/how explanation, make the cause-to-result link explicit. "
                 "For a comparison preserve the viewpoint and specify the actual visible differences. "
                 "Do not polish style, add facts merely for interest, add scenes, or change the owner's intended meaning. "
@@ -568,7 +590,8 @@ class OpenRouterRegionProvider(OpenRouterBase):
             "Each rectangle must contain the ENTIRE relevant diagram, not only its caption: "
             "all parts, tails/hooks, arrows, connecting lines and labels belonging to that beat. "
             "Use the narration and visual specification to assign the whole object to its spoken beat. "
-            "Include the scene heading as a separate beat-0 region. Avoid overlaps between different beats "
+            "For beat 0 include its actual illustration, not just a heading or empty space. Include a scene heading "
+            "as a separate beat-0 region only if it exists. Avoid overlaps between different beats "
             "and do not reveal a later diagram during an earlier beat. Do not fabricate elements. "
             "Beats, in order: " + json.dumps([{'beat_index': i, **b.model_dump()} for i, b in enumerate(scene.beats)], ensure_ascii=False)
         )

@@ -7,32 +7,11 @@ No inferred numeric data or fabricated chart values.
 from __future__ import annotations
 
 import bisect
-from functools import lru_cache
-
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 from .contracts import WhiteboardSceneAssets
 from .motion import MotionLiteRenderer, ease
-
-
-@lru_cache(maxsize=32)
-def _font(size: int):
-    # Existing production Dockerfile installs fonts-dejavu-core.
-    return ImageFont.truetype("DejaVuSans-Bold.ttf", size)
-
-
-def _fit_label(draw, label, width, max_size):
-    # Labels already have a validated 60-character limit. Fit or truncate by
-    # actual glyph width, never draw outside the reserved area.
-    for size in range(max_size, max(8, max_size // 2) - 1, -1):
-        font = _font(size)
-        if draw.textlength(label, font=font) <= width:
-            return label, font
-    font = _font(max(8, max_size // 2))
-    suffix = "…"
-    while label and draw.textlength(label + suffix, font=font) > width:
-        label = label[:-1]
-    return (label + suffix if label else ""), font
+from .render import _fit_label
 
 
 class MotionStyledRenderer(MotionLiteRenderer):
@@ -59,14 +38,15 @@ class MotionStyledRenderer(MotionLiteRenderer):
                   font=font, fill=color, anchor="mm")
         return canvas
 
-    def frame(self, image, assets: WhiteboardSceneAssets, durations, elapsed):
-        artwork = super().frame(image, assets, durations, elapsed)
+    def frame(self, image, assets: WhiteboardSceneAssets, durations, elapsed, *, opening=False):
+        artwork = super().frame(image, assets, durations, elapsed, opening=opening)
         boundaries = [0.0]
         for duration in durations:
             boundaries.append(boundaries[-1] + duration)
         beat = min(len(durations) - 1, max(0, bisect.bisect_right(boundaries, max(0, elapsed)) - 1))
         progress = (elapsed - boundaries[beat]) / durations[beat]
-        return self._compose(artwork, assets.scene.beats[beat].label, ease(progress / 0.22))
+        opacity = 1.0 if opening and beat == 0 else ease(progress / 0.22)
+        return self._compose(artwork, assets.scene.beats[beat].label, opacity)
 
     def complete_frame(self, image, assets):
         return self._compose(image, assets.scene.beats[-1].label)

@@ -31,7 +31,7 @@ class MotionLiteRenderer(MarkerSweepRenderer):
     completion_policy = "full_canvas_at_scene_boundary"
 
     def frame(self, image: Image.Image, assets: WhiteboardSceneAssets,
-              durations: tuple[float, ...], elapsed: float) -> Image.Image:
+              durations: tuple[float, ...], elapsed: float, *, opening=False) -> Image.Image:
         boundaries = [0.0]
         for duration in durations:
             boundaries.append(boundaries[-1] + duration)
@@ -42,7 +42,9 @@ class MotionLiteRenderer(MarkerSweepRenderer):
         w, h = image.size
         # The final beat fades in the rest of the artwork, retaining all prior
         # regions. Unlike the marker renderer there is no horizontal sweep.
-        reveal = ease(progress / 0.6)
+        # The opening hook is visible immediately, but the selected motion can
+        # still run during the narration and future beats remain masked.
+        reveal = 1.0 if opening and beat == 0 else ease(progress / 0.6)
         is_final = beat == len(durations) - 1
         mask = Image.new("L", image.size, round(255 * reveal) if is_final else 0)
         draw = ImageDraw.Draw(mask)
