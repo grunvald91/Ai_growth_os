@@ -578,6 +578,90 @@ def seo_retry_run(product_id: UUID, task_id: UUID, request: Request,
     return RedirectResponse(f'/studio/products/{product_id}/seo', status_code=303)
 
 
+@router.get('/studio/products/{product_id}/seo/backlog', response_class=HTMLResponse)
+def seo_backlog_page(product_id: UUID, request: Request, db: Session = Depends(get_db)):
+    """All failed SEO jobs, not just those in the currently visible calendar."""
+    product = _owner_product(db, product_id)
+    _require_seo_owner_role(request)
+    from app.seo.backlog import failed_articles
+    from app.api.seo_run_view import SEO_STATUS_NAMES
+    rows = failed_articles(db, product_id)
+    enabled = is_enabled(db, product_id)
+    base = f'/studio/products/{product_id}'
+    labels = {
+        'retry': 'Совпадений в действующем плане не найдено',
+        'published_duplicate': 'По этому запросу уже есть подтверждённая публикация',
+        'current_plan': 'Совпадение с действующим планом или историей публикаций. Сверьте результат.',
+        'consumer_intent': 'Запрос на запись потребителя, а не покупателя ServGo',
+        'existing_work': 'Есть статья или активный исполнитель. Нужна отдельная сверка.',
+        'invalid_request': 'Исходные данные задания некорректны. Повтор недоступен.',
+    }
+    esc = lambda value: html.escape(str(value), quote=True)
+    cards = []
+    for row in rows:
+        task_id = row['task_id']
+        evidence = ''.join(
+            f'<li><a href="{base}/materials/{m["article_id"]}">{esc(m["title"])}</a>'
+            ' · подтверждённая публикация</li>' for m in row['published'])
+        evidence += ''.join(
+            f'<li><a href="{base}/tasks/{m["task_id"]}">{esc(m["title"])}</a>'
+            f' · {esc(SEO_STATUS_NAMES.get(m["status"], m["status"]))}'
+            + (' · есть сохранённая статья' if m['article_states'] else ' · готовая статья не найдена')
+            + '</li>' for m in row['successors'])
+        actions = ''
+        if row['can_cancel']:
+            url = f'{base}/seo/backlog/{task_id}/resolve'
+            actions = (
+                f'<form class="seo-board-retry" method="post" action="{url}">'
+                f'<input type="hidden" name="expected_updated_at" value="{esc(row["updated_at"])}">'
+                + ('<button class="btn primary" name="action" value="retry" type="submit">'
+                   'Доделать (возможны платные запросы ИИ)</button>'
+                   if enabled and row['recommendation'] == 'retry' else '')
+                + ('<button class="btn secondary" name="action" value="duplicate" type="submit">'
+                   'Отменить как дубль</button>'
+                   if row['recommendation'] in ('published_duplicate', 'current_plan') else '')
+                + '<button class="btn secondary" name="action" value="outdated" type="submit">'
+                  'Отменить как неактуальную</button></form>')
+        cards.append(
+            f'<li class="seo-board-item"><div class="seo-board-copy">'
+            f'<strong>{esc(row["title"])}</strong><small>{esc(row["query"])}</small>'
+            f'<span>{esc(labels[row["recommendation"]])}</span>'
+            + (f'<ul>{evidence}</ul>' if evidence else '')
+            + '</div>' + actions + '</li>')
+    body = (
+        '<section class="panel seo-plan-board"><h2>Неудачные SEO-задания: '
+        + str(len(rows)) + '</h2>'
+        '<p>Здесь собраны все задания со статусом ошибки. Отмена сохраняет историю, '
+        'не удаляет материалы и не запускает ИИ. Совпадение с планом не означает '
+        'готовность новой статьи — проверьте её перед отменой старой.</p>'
+        + ('<ol class="seo-board-list">' + ''.join(cards) + '</ol>' if cards else
+           '<p>Неудачных заданий нет.</p>')
+        + f'<a class="btn secondary" href="{base}/seo">Вернуться в SEO-завод</a></section>')
+    return studio_page_shell(product, active='seo', title='Разбор SEO-заданий',
+                             subtitle='Восстановление или отмена с сохранением истории.', body=body)
+
+
+@router.post('/studio/products/{product_id}/seo/backlog/{task_id}/resolve')
+async def seo_backlog_resolve(product_id: UUID, task_id: UUID, request: Request,
+                              db: Session = Depends(get_db)):
+    _owner_product(db, product_id)
+    _require_seo_owner_role(request)
+    from app.seo.backlog import resolve_failed_article
+    values = await _studio_form(request)
+    try:
+        resolve_failed_article(db, product_id=product_id, task_id=task_id,
+            action=str(values.get('action', '')),
+            expected_updated_at=str(values.get('expected_updated_at', '')),
+            actor=getattr(request.state, 'studio_login', 'studio_owner'))
+    except LookupError:
+        db.rollback()
+        raise HTTPException(404, 'SEO-задание не найдено') from None
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from None
+    return RedirectResponse(f'/studio/products/{product_id}/seo/backlog', status_code=303)
+
+
 @router.post('/studio/products/{product_id}/seo/articles/{task_id}/retry')
 def seo_article_retry(product_id: UUID, task_id: UUID, request: Request,
                       db: Session = Depends(get_db)):
@@ -975,7 +1059,8 @@ def seo_page(product_id: UUID, db: Session = Depends(get_db)):
         activation_form
         + f'<nav class="seo-action-row" aria-label="Результаты SEO">'
           f'<a class="btn secondary" href="{base}/seo/search-metrics">'
-          'Поисковые показатели</a></nav>'
+          'Поисковые показатели</a>'
+          f'<a class="btn secondary" href="{base}/seo/backlog">Неудачные задания</a></nav>'
         + historical_note
         + seo_plan_board(visible_run, product_id,
                          autorun=autorun_enabled, enabled=enabled)
