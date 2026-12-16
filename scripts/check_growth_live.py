@@ -1089,7 +1089,11 @@ def main():
                           const group=document.querySelector('#sg-create-video-settings').getBoundingClientRect();
                           return [...document.querySelectorAll('.sg-create-duration-label,.sg-create-model-line>span')].map(e=>e.getBoundingClientRect().left-group.left);
                         }""")
-                        assert len(insets)==2 and all(v>=11.5 for v in insets) and abs(insets[0]-insets[1])<=1, (width,theme,insets)
+                        approved_inset = 4 if width<=380 else 8
+                        assert len(insets)==2 and all(abs(v-approved_inset)<=1 for v in insets), (width,theme,insets)
+                        # Generic route card and button polish must not alter
+                        # the owner-approved Create geometry in either theme.
+                        assert not page.evaluate("""() => document.body.matches('body[data-growth-design="v4"]:where(:not(:has(.sg-create-screen)))')""")
                     assert page.evaluate("""() => {
                       const picks=document.querySelector('#sg-create-format-picks').getBoundingClientRect();
                       const more=document.querySelector('#sg-create-all-formats').getBoundingClientRect();
@@ -1131,7 +1135,7 @@ def main():
                       const r=e.getBoundingClientRect(), small=e.querySelector('small');
                       return {height:r.height,width:r.width,descriptionHidden:getComputedStyle(small).display==='none',fits:e.scrollHeight<=e.clientHeight+1 && e.scrollWidth<=e.clientWidth+1};
                     })""")
-                    assert len(density)>=6 and all(44<=d['height']<=68 and d['width']>=44 and d['descriptionHidden'] and d['fits'] for d in density), (width,density)
+                    assert len(density)>=6 and all(d['height']>=69.5 and d['width']>=44 and not d['descriptionHidden'] and d['fits'] for d in density), (width,density)
                     page.wait_for_function("""() => {
                       const s=getComputedStyle(document.querySelector('#sg-create-all-formats svg'));
                       return Math.abs(new DOMMatrix(s.transform).a+1)<.01;
