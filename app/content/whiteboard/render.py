@@ -84,7 +84,7 @@ class MarkerSweepRenderer:
     async def render(self, scenes: tuple[WhiteboardSceneAssets, ...], destination: Path, request: WhiteboardRequest) -> float:
         return await asyncio.to_thread(self.render_sync, scenes, destination, request)
 
-    def frame(self, image: Image.Image, assets: WhiteboardSceneAssets, durations: tuple[float, ...], elapsed: float) -> Image.Image:
+    def frame(self, image: Image.Image, assets: WhiteboardSceneAssets, durations: tuple[float, ...], elapsed: float, *, opening=False) -> Image.Image:
         boundaries = [0.0]
         for duration in durations:
             boundaries.append(boundaries[-1] + duration)
@@ -92,6 +92,10 @@ class MarkerSweepRenderer:
             return image.copy()
         beat = max(0, bisect.bisect_right(boundaries, max(0.0, elapsed)) - 1)
         progress = min(1.0, max(0.0, (elapsed - boundaries[beat]) / durations[beat]) / 0.85)
+        # Only the first beat of the video starts fully revealed. Subsequent beats
+        # retain their original timing; never show a future diagram as a teaser.
+        if opening and beat == 0:
+            progress = 1.0
         mask = Image.new("L", image.size, 0)
         draw = ImageDraw.Draw(mask)
         w, h = image.size
@@ -251,7 +255,8 @@ class MarkerSweepRenderer:
                         else:
                             held_bytes = b""
                             held_scene = -1
-                            frame = self.frame(images[scene_index], scenes[scene_index], durations[scene_index], elapsed - offset)
+                            frame = self.frame(images[scene_index], scenes[scene_index], durations[scene_index],
+                                               elapsed - offset, opening=scene_index == 0)
                             process.stdin.write((self._stamp_logo(frame, stamp) if show_logo else frame).tobytes())
                     process.stdin.close()
                     if process.wait(timeout=10) != 0:
@@ -275,7 +280,7 @@ class MarkerSweepRenderer:
             srt.write_text("\n".join(subtitles), encoding="utf-8")
             first = self._stamp_logo(images[0], stamp) if stamp is not None and request.logo_position in ("start", "throughout") else images[0]
             first.save(cover, format="PNG")
-            manifest.write_text(json.dumps({"renderer": self.renderer_id, "completion_policy": self.completion_policy, "product_id": str(request.product_id), "duration_seconds": duration, "narration_seconds": total_samples / SAMPLE_RATE, "width": self.size[0], "height": self.size[1], "fps": self.fps, "beats": timeline, **({"logo_position": request.logo_position, "logo_sha256": request.logo_sha256, "logo_end_card": card_enabled} if stamp is not None else {}), "video_sha256": hashlib.sha256(rendered.read_bytes()).hexdigest()}, ensure_ascii=False, indent=2), encoding="utf-8")
+            manifest.write_text(json.dumps({"renderer": self.renderer_id, "completion_policy": self.completion_policy, "opening_policy": "first_beat_visible_from_frame_zero_v1", "product_id": str(request.product_id), "duration_seconds": duration, "narration_seconds": total_samples / SAMPLE_RATE, "width": self.size[0], "height": self.size[1], "fps": self.fps, "beats": timeline, **({"logo_position": request.logo_position, "logo_sha256": request.logo_sha256, "logo_end_card": card_enabled} if stamp is not None else {}), "video_sha256": hashlib.sha256(rendered.read_bytes()).hexdigest()}, ensure_ascii=False, indent=2), encoding="utf-8")
             try:
                 # Same-filesystem hard links publish complete files without overwrite.
                 for source, target in zip((rendered, srt, cover, manifest), targets, strict=True):
