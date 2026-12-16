@@ -130,9 +130,14 @@ def _retry(db: Session, *, product_id: UUID, task_id: UUID, actor: str,
             raise RecoveryBlocked("manual_retry_cooldown", "Recent owner retry; wait for cooldown")
         if db.scalar(select(exists().where(
             Artifact.product_id == product_id, Artifact.kind == AUTO_RECOVERY,
-            (Artifact.task_id == task.id) | (Artifact.created_at >= cutoff),
+            Artifact.task_id == task.id,
         ))):
-            raise RecoveryBlocked("recovery_attempt_or_cooldown", "Automatic recovery already attempted or cooling down")
+            raise RecoveryBlocked("recovery_attempt_exhausted", "Automatic recovery already attempted")
+        if db.scalar(select(exists().where(
+            Artifact.product_id == product_id, Artifact.kind == AUTO_RECOVERY,
+            Artifact.created_at >= cutoff,
+        ))):
+            raise RecoveryBlocked("recovery_company_cooldown", "Automatic recovery cooling down")
         if task.updated_at is None or (
                 task.updated_at.replace(tzinfo=timezone.utc) if task.updated_at.tzinfo is None
                 else task.updated_at) > now - timedelta(minutes=30):
@@ -148,12 +153,26 @@ def _retry(db: Session, *, product_id: UUID, task_id: UUID, actor: str,
             "content_strategist", "seo_editor", "article_writer", "conversion_editor",
             "human_editor", "marketing_editor"}) or
             (family == "assembly_failed" and stage == "invalid_marketing_editor_grounding"))
-        # A known unusable provider envelope did not produce an article.
-        # Retry it once on the same task so it can use the bounded reserve
-        # model and its prior checkpoints. Auth/quota errors aren't eligible.
+        # Recover an interrupted handoff from the existing transient retry
+        # policy, not an additional provider retry. Require a recorded first
+        # start and no scheduled retry; historical generic errors are not proof.
         if latest and family == "provider_request_failed":
             _, code = safe_detail(latest.error)
-            eligible = code in {"malformed_response", "empty_response"}
+            starts = list(db.scalars(select(Artifact.id).where(
+                Artifact.product_id == product_id, Artifact.task_id == task.id,
+                Artifact.kind == "seo_article_started",
+            ).limit(2)))
+            scheduled_retry = db.scalar(select(exists().where(
+                Artifact.product_id == product_id, Artifact.task_id == task.id,
+                Artifact.kind == "seo_article_retry_scheduled",
+            )))
+            envelope_error = code in {"malformed_response", "empty_response"}
+            transient_error = code in {"timeout", "transport", "http_408",
+                                       "http_502", "http_503", "http_504"}
+            eligible = envelope_error or (transient_error and len(starts) == 1)
+            if eligible and (len(starts) >= 2 or scheduled_retry):
+                raise RecoveryBlocked("provider_retry_exhausted",
+                                      "Existing provider retry budget has been used")
         if (latest is None or latest.status not in {"failed", "completed"}
                 or latest.finished_at is None or not eligible):
             raise RecoveryBlocked("failure_evidence_not_eligible", "Failure is not eligible for automatic schema recovery")
