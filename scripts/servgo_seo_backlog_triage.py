@@ -40,7 +40,7 @@ with SessionLocal() as db:
         Task.product_id == pid, Task.assigned_agent == "content_factory",
         Task.title.like("SEO-ARTICLE:%"), Task.status.in_([
             TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.WAITING_APPROVAL,
-            TaskStatus.COMPLETED]))))}
+            TaskStatus.COMPLETED])))}
     successors = defaultdict(list)
     for plan in db.scalars(select(Artifact).where(
             Artifact.product_id == pid, Artifact.kind == "seo_content_plan")):
