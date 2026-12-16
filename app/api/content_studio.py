@@ -26,6 +26,7 @@ from starlette.background import BackgroundTask
 from tempfile import SpooledTemporaryFile
 
 from app.seo.publishing import factory_article_filter, is_factory_article
+from app.content.review_inbox import pending_review_count, pending_review_filters
 from app.api.content_studio_design import STUDIO_CSS, STUDIO_JS
 from app.api.studio_servgo_org_js import JS as STUDIO_SERVGO_ORG_JS
 from app.api.content_studio_brand import SERVGO_FAVICON_SVG, servgo_brand_html
@@ -974,12 +975,7 @@ def product_dashboard(db: Session, product: Product) -> str:
     generated = (plan or {}).get("generated_at")
     review = (plan or {}).get("review_at")
 
-    review_count = db.scalar(select(func.count(Artifact.id)).where(
-        Artifact.product_id == product.id,
-        Artifact.kind.in_(["channel_text", "creative_brief", "article", "video_script", "video_render"]),
-        Artifact.status == ArtifactStatus.AWAITING_APPROVAL,
-        ~factory_article_filter(),
-    )) or 0
+    review_count = pending_review_count(db, product.id)
     publishing_counts = dict(db.execute(
         select(Publication.status, func.count(Publication.id))
         .where(Publication.product_id == product.id, Publication.channel == "telegram")
@@ -3136,10 +3132,7 @@ def studio_review_page(product_id: UUID, kind: str = "all", page: int = 1,
     # Count all reviews before pagination, so the category counters and
     # total never incorrectly claim that the first 30 are all materials.
     rows = db.execute(select(Artifact.kind, func.count(Artifact.id)).where(
-        Artifact.product_id == product.id,
-        Artifact.kind.in_(REVIEW_KINDS_BY_FILTER["all"]),
-        Artifact.status == ArtifactStatus.AWAITING_APPROVAL,
-        ~factory_article_filter(),
+        *pending_review_filters(product.id, kinds=REVIEW_KINDS_BY_FILTER["all"]),
     ).group_by(Artifact.kind)).all()
     counts = {name: int(count) for name, count in rows}
     total = sum(counts.values())
@@ -3148,10 +3141,7 @@ def studio_review_page(product_id: UUID, kind: str = "all", page: int = 1,
     page_count = max(1, (filtered_total + page_size - 1) // page_size)
     page = min(max(1, page), page_count)
     records = list(db.scalars(select(Artifact).where(
-        Artifact.product_id == product.id,
-        Artifact.kind.in_(REVIEW_KINDS_BY_FILTER[kind]),
-        Artifact.status == ArtifactStatus.AWAITING_APPROVAL,
-        ~factory_article_filter(),
+        *pending_review_filters(product.id, kinds=REVIEW_KINDS_BY_FILTER[kind]),
     ).order_by(Artifact.created_at.desc(), Artifact.id.desc())
         .offset((page - 1) * page_size).limit(page_size)))
     response = HTMLResponse(studio_page_shell(
