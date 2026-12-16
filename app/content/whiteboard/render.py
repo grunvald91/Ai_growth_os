@@ -17,8 +17,9 @@ import shutil
 import subprocess
 import tempfile
 import threading
+from functools import lru_cache
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from .contracts import WhiteboardRequest, WhiteboardSceneAssets
 
@@ -59,6 +60,26 @@ def _validate_regions(assets: WhiteboardSceneAssets) -> None:
             a, b = first.box, second.box
             if max(a[0], b[0]) < min(a[2], b[2]) and max(a[1], b[1]) < min(a[3], b[3]):
                 raise ValueError("Regions from different beats must not overlap")
+
+
+@lru_cache(maxsize=32)
+def _font(size: int):
+    # Existing production Dockerfile installs fonts-dejavu-core.
+    return ImageFont.truetype("DejaVuSans-Bold.ttf", size)
+
+
+def _fit_label(draw, label, width, max_size):
+    # Labels already have a validated 60-character limit. Fit or truncate by
+    # actual glyph width, never draw outside the reserved area.
+    for size in range(max_size, max(8, max_size // 2) - 1, -1):
+        font = _font(size)
+        if draw.textlength(label, font=font) <= width:
+            return label, font
+    font = _font(max(8, max_size // 2))
+    suffix = "…"
+    while label and draw.textlength(label + suffix, font=font) > width:
+        label = label[:-1]
+    return (label + suffix if label else ""), font
 
 
 class MarkerSweepRenderer:
@@ -124,6 +145,15 @@ class MarkerSweepRenderer:
                 xl = left if row % 2 == 0 else right - span
                 draw.rectangle((xl, y, xl + span - 1, min(bottom, y + stripe) - 1), fill=255)
         return Image.composite(image, Image.new("RGB", image.size, "white"), mask)
+
+    def _opening_label_frame(self, assets: WhiteboardSceneAssets) -> Image.Image:
+        """Local fallback if the first assigned drawing is missing; no later beat is exposed."""
+        canvas = Image.new("RGB", self.size, "white")
+        draw = ImageDraw.Draw(canvas)
+        w, h = self.size
+        label, font = _fit_label(draw, assets.scene.beats[0].label, round(w * .86), max(10, w // 12))
+        draw.text((w // 2, h // 2), label, font=font, fill=(18, 35, 54), anchor="mm")
+        return canvas
 
     def complete_frame(self, image: Image.Image, assets: WhiteboardSceneAssets) -> Image.Image:
         """Frame at scene boundary; legacy output stays identical."""
@@ -213,6 +243,13 @@ class MarkerSweepRenderer:
                     chunks.append(pcm)
                 durations.append(tuple(scene_durations))
                 ends.append(total_samples / SAMPLE_RATE)
+            # Inspect the actual opening region, not the complete illustration or styled footer.
+            # A structurally valid but empty region must not leave the video starting in white.
+            opening_art = MarkerSweepRenderer.frame(self, images[0], scenes[0], durations[0], 0.0, opening=True)
+            opening_missing = opening_art.convert("L").point(lambda value: 255 if value < 245 else 0).getbbox() is None
+            opening_frame = (self._opening_label_frame(scenes[0]) if opening_missing else
+                             self.frame(images[0], scenes[0], durations[0], 0.0, opening=True))
+            opening_end = durations[0][0]
             narration = total_samples / SAMPLE_RATE
             card_enabled = request.logo_position == "end_card" and narration <= limit_seconds - 2
             seconds = max(request.duration_seconds, min(limit_seconds, math.ceil(narration + (2 if card_enabled else 0.5))))
@@ -243,6 +280,11 @@ class MarkerSweepRenderer:
                             (request.logo_position in ("end", "end_card") and not card_enabled and elapsed >= seconds - 3))
                         scene_index = min(bisect.bisect_right(ends, elapsed), len(scenes) - 1)
                         offset = ends[scene_index - 1] if scene_index else 0.0
+                        # Even an exceptionally short opening must not bypass frame zero.
+                        if index == 0 or (opening_missing and elapsed < opening_end):
+                            process.stdin.write((self._stamp_logo(opening_frame, stamp) if show_logo
+                                                 else opening_frame).tobytes())
+                            continue
                         # Frame sampling can skip the final 15% of a short beat.
                         # Keep one complete frame immediately before each switch.
                         if elapsed + 1 / self.fps >= ends[scene_index]:
@@ -280,7 +322,7 @@ class MarkerSweepRenderer:
             srt.write_text("\n".join(subtitles), encoding="utf-8")
             first = self._stamp_logo(images[0], stamp) if stamp is not None and request.logo_position in ("start", "throughout") else images[0]
             first.save(cover, format="PNG")
-            manifest.write_text(json.dumps({"renderer": self.renderer_id, "completion_policy": self.completion_policy, "opening_policy": "first_beat_visible_from_frame_zero_v1", "product_id": str(request.product_id), "duration_seconds": duration, "narration_seconds": total_samples / SAMPLE_RATE, "width": self.size[0], "height": self.size[1], "fps": self.fps, "beats": timeline, **({"logo_position": request.logo_position, "logo_sha256": request.logo_sha256, "logo_end_card": card_enabled} if stamp is not None else {}), "video_sha256": hashlib.sha256(rendered.read_bytes()).hexdigest()}, ensure_ascii=False, indent=2), encoding="utf-8")
+            manifest.write_text(json.dumps({"renderer": self.renderer_id, "completion_policy": self.completion_policy, "opening_policy": "first_beat_visible_from_frame_zero_v1", "opening_fallback": "label_only" if opening_missing else None, "product_id": str(request.product_id), "duration_seconds": duration, "narration_seconds": total_samples / SAMPLE_RATE, "width": self.size[0], "height": self.size[1], "fps": self.fps, "beats": timeline, **({"logo_position": request.logo_position, "logo_sha256": request.logo_sha256, "logo_end_card": card_enabled} if stamp is not None else {}), "video_sha256": hashlib.sha256(rendered.read_bytes()).hexdigest()}, ensure_ascii=False, indent=2), encoding="utf-8")
             try:
                 # Same-filesystem hard links publish complete files without overwrite.
                 for source, target in zip((rendered, srt, cover, manifest), targets, strict=True):
