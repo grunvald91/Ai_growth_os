@@ -7,32 +7,11 @@ No inferred numeric data or fabricated chart values.
 from __future__ import annotations
 
 import bisect
-from functools import lru_cache
-
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 from .contracts import WhiteboardSceneAssets
 from .motion import MotionLiteRenderer, ease
-
-
-@lru_cache(maxsize=32)
-def _font(size: int):
-    # Existing production Dockerfile installs fonts-dejavu-core.
-    return ImageFont.truetype("DejaVuSans-Bold.ttf", size)
-
-
-def _fit_label(draw, label, width, max_size):
-    # Labels already have a validated 60-character limit. Fit or truncate by
-    # actual glyph width, never draw outside the reserved area.
-    for size in range(max_size, max(8, max_size // 2) - 1, -1):
-        font = _font(size)
-        if draw.textlength(label, font=font) <= width:
-            return label, font
-    font = _font(max(8, max_size // 2))
-    suffix = "…"
-    while label and draw.textlength(label + suffix, font=font) > width:
-        label = label[:-1]
-    return (label + suffix if label else ""), font
+from .render import _fit_label
 
 
 class MotionStyledRenderer(MotionLiteRenderer):
