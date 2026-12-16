@@ -122,7 +122,8 @@ async def test_storyboard_request_matches_the_chosen_length(scenes, seconds, wor
 
     service = LLMService(privacy_gateway=PrivacyGateway(), provider=Provider())
     request = long_request(duration_seconds=seconds, scenes=scenes)
-    got = await LLMStoryboardProvider(service, model='test-model').plan(request)
+    planner = LLMStoryboardProvider(service, model='test-model')
+    got = await planner.plan(request)
     asked = seen['request']
     assert words in asked.system_prompt
     assert 'Do not write a call to action' in asked.system_prompt
@@ -131,6 +132,16 @@ async def test_storyboard_request_matches_the_chosen_length(scenes, seconds, wor
     assert asked.response_schema['properties']['scenes']['maxItems'] == scenes
     assert len(got.scenes) == scenes and len(got.scenes[-1].beats) == 3
     assert got.scenes[-1].beats[-1].narration == DEFAULT_CALL_TO_ACTION
+    assert 'first-frame hook' in asked.system_prompt
+    assert 'curiosity gap' in asked.system_prompt
+    assert 'visually demonstrated payoff' in asked.system_prompt if scenes == 6 else 'one mechanism' in asked.system_prompt
+    reviewed = await planner.review(got, request)
+    review_request = seen['request']
+    assert reviewed == got
+    assert 'first-frame hook' in review_request.system_prompt
+    assert 'fix only material storytelling gaps' in review_request.system_prompt
+    assert 'Do not demand a dramatic twist' in review_request.system_prompt
+    assert review_request.response_schema == asked.response_schema
 
 
 def test_storyboard_schema_has_exact_scene_count():
