@@ -196,7 +196,7 @@ class LLMStoryboardProvider:
             "Fill in every field completely: each scene has a title of at least three characters and EXACTLY "
             "two beats (never one, never none); each narration is a complete natural sentence or question; "
             "the opening line may be shorter when clear, without padding; keep all text fields within the schema. "
-            "each visual description is at least one full sentence. No empty strings, placeholders or one-word fields. "
+            "Each visual description is at least one full sentence. No empty strings, placeholders or one-word fields. "
             "Specify essential attachment points, orientation, relative position and motion direction for technical objects. "
             "Simplify shapes, never the underlying mechanism. Describe visible evidence, not abstract labels alone. "
             "For a why/how question, first establish privately the answer and the minimum causal chain. "
@@ -590,7 +590,8 @@ class OpenRouterRegionProvider(OpenRouterBase):
             "Each rectangle must contain the ENTIRE relevant diagram, not only its caption: "
             "all parts, tails/hooks, arrows, connecting lines and labels belonging to that beat. "
             "Use the narration and visual specification to assign the whole object to its spoken beat. "
-            "Include the scene heading as a separate beat-0 region. Avoid overlaps between different beats "
+            "For beat 0 include its actual illustration, not just a heading or empty space. Include a scene heading "
+            "as a separate beat-0 region only if it exists. Avoid overlaps between different beats "
             "and do not reveal a later diagram during an earlier beat. Do not fabricate elements. "
             "Beats, in order: " + json.dumps([{'beat_index': i, **b.model_dump()} for i, b in enumerate(scene.beats)], ensure_ascii=False)
         )
