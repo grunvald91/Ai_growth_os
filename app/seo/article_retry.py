@@ -101,6 +101,36 @@ def _retry(db: Session, *, product_id: UUID, task_id: UUID, actor: str,
             or original.channel != "own_site" or not original.light
             or original.produce_ready_assets):
         raise RecoveryBlocked("request_plan_mismatch", "Задание не соответствует исходному SEO-плану")
+    # Every retry entry point (owner, dispatcher and automatic worker) must
+    # respect the same topic guard. A newer plan can cover a failed old slot.
+    from app.seo.planner import consumer_appointment_query, planned_queries
+    from app.seo.publishing import publication_query_key
+    from app.models.domain import Publication
+    from app.workflows.article_contracts import ArticleArtifact
+
+    query = original.seo_brief.primary_query
+    key_for = publication_query_key(db, product_id)
+    key = key_for(query)
+    product = db.get(Product, product_id)
+    if not key:
+        raise RecoveryBlocked("invalid_topic", "Некорректная тема SEO-статьи")
+    if product.slug == "servgo" and consumer_appointment_query(query):
+        raise RecoveryBlocked("consumer_intent", "Тема не соответствует целевой аудитории ServGo")
+    if key in {key_for(q) for q in planned_queries(db, product_id)}:
+        raise RecoveryBlocked("topic_already_covered", "Тема уже есть в плане или публикациях")
+    # Editorial changes may update the actual primary query independently
+    # of the old brief. Match the published article's current SEO query too.
+    for published in db.scalars(select(Artifact).join(
+            Publication, Publication.artifact_id == Artifact.id).where(
+            Artifact.product_id == product_id, Artifact.kind == "article",
+            Publication.product_id == product_id, Publication.channel == "own_site",
+            Publication.status == "published")):
+        try:
+            article = ArticleArtifact.model_validate_json(published.content)
+        except (ValueError, TypeError):
+            continue
+        if key_for(article.seo.primary_query) == key:
+            raise RecoveryBlocked("topic_already_covered", "Тема уже есть в публикациях")
     # A finished artifact must never be generated a second time under its ID.
     article = db.scalar(select(Artifact.id).where(
         Artifact.product_id == product_id, Artifact.task_id == task.id,

@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from app.models.domain import AgentRun, Artifact, Product, Task, TaskStatus
 from app.seo.backlog import CANCEL_KIND, failed_articles, resolve_failed_article
+from app.seo.article_retry import RecoveryBlocked, inspect_failed_article, recovery_blocker, retry_failed_article
 from app.seo.contracts import PlanItem, SeoContentPlan
 from app.workflows.article_contracts import ArticleProductionInput, SeoBrief
 from test_seo_factory import env  # noqa: F401
@@ -137,3 +138,22 @@ def test_owner_can_close_unusable_request_but_not_task_with_article(env):
             resolve(db, pid, another, "outdated")
         db.rollback()
         assert another.status == TaskStatus.FAILED
+
+
+def test_all_retry_entry_points_reject_topic_covered_by_new_plan(env):
+    factory, _, pid = env
+    with factory() as db:
+        failed = make_task(db, pid, "CRM для салона красоты")
+        successor = make_task(db, pid, "CRM для салона красоты", TaskStatus.QUEUED)
+        for retry in (inspect_failed_article, retry_failed_article):
+            kwargs = {"actor": "fixture-owner"} if retry is retry_failed_article else {}
+            with pytest.raises(RecoveryBlocked) as exc:
+                retry(db, product_id=pid, task_id=failed.id, **kwargs)
+            assert exc.value.code == "topic_already_covered"
+            db.rollback()
+        assert recovery_blocker(db, product_id=pid, task_id=failed.id) == "topic_already_covered"
+        assert failed.status == TaskStatus.FAILED
+        assert successor.status == TaskStatus.QUEUED
+        assert not list(db.scalars(select(Artifact).where(
+            Artifact.task_id == failed.id,
+            Artifact.kind.in_(("seo_article_manual_retry", "seo_article_auto_recovery")))))
