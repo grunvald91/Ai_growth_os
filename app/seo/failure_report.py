@@ -117,6 +117,8 @@ def failure_report(db: Session, product_id: UUID, *, limit: int = 100) -> dict:
         "reported": len(rows),
         "truncated": total > len(rows),
         "recorded_error_families": dict(Counter(r["last_recorded_error_family"] for r in rows)),
+        "reported_recovery_blockers": dict(Counter(
+            r["automatic_recovery_blocker"] or "eligible" for r in rows)),
         "tasks": rows,
         "latest_planning_failure": latest_planning_failure(db, product_id),
         "semantic_evidence": semantic_evidence(db, product_id),

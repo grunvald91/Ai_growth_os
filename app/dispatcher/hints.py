@@ -10,6 +10,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
+from app.content.review_inbox import pending_review_count
 from app.dispatcher.blocks import Chip
 from app.dispatcher.readers import attention, plans
 from app.dispatcher.registry import CAPABILITIES
@@ -42,12 +43,14 @@ def compute_hints(db: Session, product: Product, products_root: Path, *, schedul
     chips: list[Chip] = []
     notes = attention(db, product.id)
     active, draft = plans(db, product.id)
-    review = [n for n in notes if n["kind"] == "review"]
+    review = pending_review_count(db, product.id)
     errors = [n for n in notes if n["kind"] == "error"]
     if draft is not None:
         chips.append(Chip(label="Утвердить контент-план", capability="approve_plan"))
     if review:
-        chips.append(Chip(label=f"Проверить готовое ({len(review)})", capability="show_review"))
+        chips.append(Chip(label=f"Проверить готовое ({review})", capability="show_review"))
+    elif any(n["kind"] == "review" for n in notes):
+        chips.append(Chip(label="Проверить готовое", capability="show_review"))
     if errors:
         chips.append(Chip(label="Что пошло не так", capability="show_work"))
     chips.append(Chip(label="Что в работе", capability="show_work"))

@@ -76,6 +76,18 @@ def test_daily_summary_uses_company_data_and_separates_pending_approval(env):
         Artifact(product_id=servgo.id, title="Пост", kind="channel_text",
                  content="{}", status=ArtifactStatus.AWAITING_APPROVAL),
     ])
+    db.add_all([
+        Artifact(product_id=servgo.id, title="Черновик", kind="channel_text",
+                 content="{}", status=ArtifactStatus.DRAFT),
+        Artifact(product_id=other.id, title="Чужой пост", kind="channel_text",
+                 content="{}", status=ArtifactStatus.AWAITING_APPROVAL),
+    ])
+    seo_task = Task(product_id=servgo.id, title="SEO-ARTICLE:plan:one",
+                    assigned_agent="content_factory", status=TaskStatus.COMPLETED)
+    db.add(seo_task)
+    db.flush()
+    db.add(Artifact(product_id=servgo.id, task_id=seo_task.id, title="SEO",
+                    kind="article", content="{}", status=ArtifactStatus.AWAITING_APPROVAL))
     db.commit()
     client = TestClient(app)
     response = client.get(f"/studio/products/{servgo.id}/home-summary.json")
@@ -83,7 +95,15 @@ def test_daily_summary_uses_company_data_and_separates_pending_approval(env):
     assert response.headers["cache-control"] == "private, no-store"
     values = response.json()
     assert values["in_work"] == 1   # Waiting for approval must not count as work.
-    assert values["review"] == 2    # One draft material and one video confirmation.
+    assert values["review"] == 1    # Only the material in the owner approval inbox.
+    from app.dispatcher.hints import compute_hints
+    from pathlib import Path
+    assert "Проверить готовое (1)" in [
+        chip.label for chip in compute_hints(db, servgo, Path("/nonexistent"))
+    ]
+    review = client.get(f"/studio/products/{servgo.id}/review")
+    assert review.status_code == 200
+    assert "1 на проверке" in review.text
     assert values["planned_week"] == 0
     assert all("/studio/products/" + str(other.id) not in n["url"] for n in values["attention"])
     chooser = client.get(f"/studio/products/{servgo.id}/organizations.json").json()

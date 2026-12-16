@@ -56,6 +56,7 @@ def test_failed_article_report_is_scoped_and_preserves_state(env):
         assert row["checkpoint_records"] == 1
         assert row["article_exists"] is False
         assert row["automatic_recovery_blocker"] == "invalid_plan_reference"
+        assert report["reported_recovery_blockers"] == {"invalid_plan_reference": 1}
         assert "private" not in json.dumps(report)
         assert str(other_task.id) not in json.dumps(report)
         assert task.status == TaskStatus.FAILED

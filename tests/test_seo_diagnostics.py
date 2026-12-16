@@ -182,6 +182,8 @@ def test_seo_issue_filter_pagination_and_owner_daily_summary(diagnostic_env):
     assert state["seo_issues_scanned"] == 37
     assert state["attention"][0]["url"] == base + "/review?section=seo&view=issues"
     assert state["attention"][0]["kind"] == "error"
+    assert "Заданий: 36" in state["attention"][0]["title"]
+    assert "SEO-ARTICLE:" not in state["attention"][0]["title"]
     assert all(str(other.id) not in item["url"] for item in state["attention"])
     # Querying review/statuses never queues a retry or changes the publication.
     assert list(db.scalars(select(Publication))) == []
@@ -205,3 +207,22 @@ def test_seo_audit_does_not_flag_future_publications_or_pending_owner_review(dia
     assert "Проблемных заданий: 0" in page.text
     assert "Заданий с обнаруженными отклонениями нет" in page.text
     assert "Ожидает владельца" not in page.text
+
+
+def test_seo_failed_job_uses_saved_topic_not_internal_key(diagnostic_env):
+    db, client, own, other = diagnostic_env
+    task = job(db, own, "internal-key-123", TaskStatus.FAILED)
+    db.add(Artifact(product_id=own.id, task_id=task.id, kind="content_request",
+                    title="Brief", content='{"topic": "Как уменьшить неявки"}'))
+    db.commit()
+
+    audit = audit_seo(db, own.id)
+    assert audit.issues[0].title == "Как уменьшить неявки"
+    base = f"/studio/products/{own.id}"
+    summary = client.get(base + "/home-summary.json").json()
+    assert "Как уменьшить неявки" in summary["attention"][0]["title"]
+    assert "internal-key-123" not in summary["attention"][0]["title"]
+    page = client.get(base + "/review?section=seo&view=issues")
+    assert page.status_code == 200
+    assert "Как уменьшить неявки" in page.text
+    assert "internal-key-123" not in page.text
