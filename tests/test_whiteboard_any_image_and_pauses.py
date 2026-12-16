@@ -126,4 +126,4 @@ async def test_storyboard_prompt_demands_complete_fields():
         await LLMStoryboardProvider(LLMService(privacy_gateway=PrivacyGateway(), provider=provider),
                                     model="m").plan(request())
     text = provider.last_request.system_prompt
-    assert "EXACTLY two beats" in text and "at least six words" in text and "No empty strings" in text
+    assert "EXACTLY two beats" in text and "the opening line may be shorter when clear" in text and "No empty strings" in text
