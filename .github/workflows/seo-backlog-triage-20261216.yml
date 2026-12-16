@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Classify old tasks (no mutations or paid calls)
+      - name: Resolve successor task evidence (no mutations or paid calls)
         shell: bash
         run: |
           set -euo pipefail
