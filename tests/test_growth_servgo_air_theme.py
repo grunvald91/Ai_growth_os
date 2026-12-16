@@ -24,7 +24,7 @@ def test_growth_v4_loads_canonical_css_and_theme_script():
         "/studio/team?design=classic",
     )
     assert "/studio/assets/servgo-air-tokens.css?v=1" in html
-    assert "/studio/assets/growth-servgo-air.css?v=33-servgo-soft-polish" in html
+    assert "/studio/assets/growth-servgo-air.css?v=34-create-approved-layout" in html
     assert "/studio/assets/servgo-air-theme.js?v=1" in html
     assert html.count('/studio/assets/servgo-air-theme.js?v=1') == 1
     assert html.index('/studio/assets/servgo-air-theme.js?v=1') < html.index('<style>')
@@ -147,8 +147,8 @@ def test_growth_profile_adapter_is_after_legacy_studio_css_in_html_head():
     result = render_v4(legacy, request, None, "/studio?design=classic")
     assert "Материалы · 1" in result
     assert "ServGo: данные заведения" in result
-    assert result.index("/studio/assets/studio.css?v=14") < result.index("/studio/assets/growth-servgo-air.css?v=33-servgo-soft-polish")
-    assert result.count("/studio/assets/growth-servgo-air.css?v=33-servgo-soft-polish") == 1
+    assert result.index("/studio/assets/studio.css?v=14") < result.index("/studio/assets/growth-servgo-air.css?v=34-create-approved-layout")
+    assert result.count("/studio/assets/growth-servgo-air.css?v=34-create-approved-layout") == 1
 
 
 
@@ -237,7 +237,7 @@ def test_dispatcher_review_cards_keep_video_subjects_and_material_status_separat
         '-webkit-line-clamp: 5',
     ):
         assert fragment in adapter, fragment
-    assert 'growth-servgo-air.css?v=33-servgo-soft-polish' in v4
+    assert 'growth-servgo-air.css?v=34-create-approved-layout' in v4
     assert 'create-studio.js?v=create-network-20261214-r2' in v4
 
 
@@ -310,7 +310,20 @@ def test_soft_shared_route_geometry_uses_spacing_tokens_and_scoped_controls():
 
 def test_soft_route_heading_actions_are_not_scoped_to_route_content():
     css = (ASSETS / "growth-servgo-air.css").read_text(encoding="utf-8")
-    assert 'body[data-growth-design="v4"] :where(.route-page-head) .route-actions :where(a.btn,button.btn)' in css
-    assert 'body[data-growth-design="v4"] :where(#main) > .route-page-head:where(:has(> .route-actions))' in css
-    assert 'body[data-growth-design="v4"] :where(#main) > .route-page-head h1' in css
+    assert 'body[data-growth-design="v4"]:where(:not(:has(.sg-create-screen))) :where(.route-page-head) .route-actions :where(a.btn,button.btn)' in css
+    assert 'body[data-growth-design="v4"]:where(:not(:has(.sg-create-screen))) :where(#main) > .route-page-head:where(:has(> .route-actions))' in css
+    assert 'body[data-growth-design="v4"]:where(:not(:has(.sg-create-screen))) :where(#main) > .route-page-head h1' in css
     assert 'min-inline-size: var(--sg-soft-touch)' in css
+
+
+def test_create_keeps_approved_geometry_separate_from_generic_soft_polish():
+    css = (ASSETS / "growth-servgo-air.css").read_text(encoding="utf-8")
+    scope = 'body[data-growth-design="v4"]:where(:not(:has(.sg-create-screen)))'
+    shared = css.split("/* Shared route geometry.", 1)[1].split('body[data-growth-design="v4"] :is(.route-content,.sg-create-screen) :is(.btn,.sg-choice)', 1)[0]
+    polish = css.split("/* ServGo Soft: one surface per semantic group.", 1)[1].split("/* Owner-only Tune retains", 1)[0]
+    for block in (shared, polish):
+        assert scope in block
+        assert 'body[data-growth-design="v4"] ' not in block
+    assert 'padding-inline: 8px;' in css
+    assert '#sg-create-video-settings {padding-inline: 4px}' in css
+    assert '.sg-create-screen:not([data-video-mode="true"][data-formats-expanded="false"]) .sg-create-format small {display: none}' not in css
