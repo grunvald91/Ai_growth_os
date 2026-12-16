@@ -1,0 +1,62 @@
+name: ServGo SEO legacy backlog 2026-12-16 (owner authorized)
+
+# One fixed snapshot, not an automatic recovery rule. No PR can access production.
+# Runs only on the owner's trusted main push changing this operation, or an explicit
+# owner dispatch. Re-runs are guarded by exact task versions and the dry-run digest.
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/seo-servgo-legacy-reconcile-20261216.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seo-servgo-legacy-reconcile-20261216
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    if: ${{ github.repository == 'grunvald91/Ai_growth_os' && github.ref == 'refs/heads/main' && github.actor == 'grunvald91' && github.triggering_actor == 'grunvald91' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate pinned production SSH identity
+        env:
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+          HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS" || { echo "::error::SERVER_SSH_PASSWORD is not configured"; exit 1; }
+          sudo apt-get install -y -qq sshpass >/dev/null
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > /tmp/seo-legacy-host-keys
+          while IFS= read -r line; do
+            printf '%s\n' "$line" > /tmp/seo-legacy-key
+            if ssh-keygen -lf /tmp/seo-legacy-key 2>/dev/null | grep -q "SHA256:$HOST_FP "; then
+              printf '%s\n' "$line" >> ~/.ssh/known_hosts
+            fi
+          done < /tmp/seo-legacy-host-keys
+          test -s ~/.ssh/known_hosts || { echo "::error::Server host key mismatch"; exit 1; }
+      - name: Dry-run, apply approved snapshot, verify resulting task states
+        env:
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          script=app/seo/reconcile_servgo_legacy_20261216.py
+          ssh_options=(-o StrictHostKeyChecking=yes -o ConnectTimeout=20)
+          dry="$(sshpass -e ssh "${ssh_options[@]}" "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -u - --plan' < "$script")"
+          printf '%s\n' "$dry"
+          digest="$(printf '%s\n' "$dry" | python3 -c 'import json,sys; print(json.loads(next(line.split("=", 1)[1] for line in sys.stdin if line.startswith("SEO_LEGACY_PLAN=")))["digest"])')"
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid plan hash"; exit 1; }
+          sshpass -e ssh "${ssh_options[@]}" "root@$HOST" "docker exec -i ai-growth-os-api-1 python -u - --apply $digest" < "$script"
