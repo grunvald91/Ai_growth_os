@@ -93,10 +93,18 @@ def _snapshot(db, product_id):
                 continue
             key = key_for(item.primary_query)
             if key:
+                states = set()
+                for article in articles[other.id]:
+                    try:
+                        parsed = ArticleArtifact.model_validate_json(article.content)
+                        if key_for(parsed.seo.primary_query) == key:
+                            states.add(article.status.value)
+                    except (ValueError, TypeError):
+                        continue
                 successors[key][other.id] = {
                     "task_id": other.id, "title": item.working_title,
                     "status": other.status.value,
-                    "article_states": sorted({a.status.value for a in articles[other.id]}),
+                    "article_states": sorted(states),
                 }
     # Keep the existing planner's conservative duplicate guard, even when
     # a legacy plan/publication cannot be mapped to an individual successor.
@@ -161,8 +169,8 @@ def resolve_failed_article(db, *, product_id, task_id, expected_updated_at, acti
             raise ValueError("Повтор заблокирован: проверьте тему и действующий план.")
         return retry_failed_article(db, product_id=product_id, task_id=task_id,
                                     expected_updated_at=expected_updated_at, actor=actor).status.value
-    if action == "duplicate" and row["recommendation"] not in {"published_duplicate", "current_plan"}:
-        raise ValueError("Совпадение темы больше не подтверждено.")
+    if action == "duplicate" and not (row["published"] or row["successors"]):
+        raise ValueError("Конкретное совпадение темы больше не подтверждено.")
     task.status = TaskStatus.CANCELLED
     db.add(Artifact(product_id=product_id, task_id=task_id, kind=CANCEL_KIND,
                     title="Отмена неудачного задания SEO",
