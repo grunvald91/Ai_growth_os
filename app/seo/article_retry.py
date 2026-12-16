@@ -169,7 +169,7 @@ def _retry(db: Session, *, product_id: UUID, task_id: UUID, actor: str,
             envelope_error = code in {"malformed_response", "empty_response"}
             transient_error = code in {"timeout", "transport", "http_408",
                                        "http_502", "http_503", "http_504"}
-            eligible = envelope_error or (transient_error and len(starts) == 1)
+            eligible = envelope_error or (transient_error and bool(starts))
             if eligible and (len(starts) >= 2 or scheduled_retry):
                 raise RecoveryBlocked("provider_retry_exhausted",
                                       "Existing provider retry budget has been used")
