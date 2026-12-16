@@ -134,7 +134,8 @@ async def test_storyboard_request_matches_the_chosen_length(scenes, seconds, wor
     assert got.scenes[-1].beats[-1].narration == DEFAULT_CALL_TO_ACTION
     assert 'first-frame hook' in asked.system_prompt
     assert 'curiosity gap' in asked.system_prompt
-    assert 'visually demonstrated payoff' in asked.system_prompt if scenes == 6 else 'one mechanism' in asked.system_prompt
+    expected_arc = 'visually demonstrated payoff' if scenes == 6 else 'one mechanism'
+    assert expected_arc in asked.system_prompt
     reviewed = await planner.review(got, request)
     review_request = seen['request']
     assert reviewed == got
