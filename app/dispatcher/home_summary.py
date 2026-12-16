@@ -11,9 +11,10 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.api.content_studio_activity import RESULT_KINDS, notice_items
+from app.api.content_studio_activity import notice_items
+from app.content.review_inbox import pending_review_count
 from app.dispatcher.readers import plans, upcoming_slots
-from app.models.domain import Artifact, ArtifactStatus, Product, Publication, Task, TaskStatus
+from app.models.domain import Artifact, Product, Publication, Task, TaskStatus
 from app.seo.schedule import SEO_TASK_PREFIX
 from app.seo.diagnostics import audit_seo
 
@@ -87,22 +88,7 @@ def home_summary(db: Session, product: Product) -> dict:
                  or_(Task.due_at.is_(None), Task.due_at <= now)),
         ),
     )) or 0
-    waiting_video = db.scalar(select(func.count(Task.id)).where(
-        Task.product_id == product_id,
-        Task.assigned_agent == "whiteboard_renderer",
-        Task.status == TaskStatus.WAITING_APPROVAL,
-    )) or 0
-    awaiting_artifacts = db.scalar(select(func.count(Artifact.id)).where(
-        Artifact.product_id == product_id,
-        Artifact.status == ArtifactStatus.AWAITING_APPROVAL,
-        Artifact.kind.in_(RESULT_KINDS - {"editorial_plan"}),
-    )) or 0
-    recent_drafts = db.scalar(select(func.count(Artifact.id)).where(
-        Artifact.product_id == product_id,
-        Artifact.status == ArtifactStatus.DRAFT,
-        Artifact.kind.in_(RESULT_KINDS - {"editorial_plan"}),
-        Artifact.created_at >= now - timedelta(days=3),
-    )) or 0
+    review = pending_review_count(db, product_id)
 
     approved_plan, draft_plan = plans(db, product_id)
     editorial_slots = upcoming_slots(approved_plan[1], now) if approved_plan else []
@@ -152,7 +138,7 @@ def home_summary(db: Session, product: Product) -> dict:
     return {
         "company": product.name,
         "in_work": active,
-        "review": awaiting_artifacts + recent_drafts + waiting_video + (1 if draft_plan else 0),
+        "review": review,
         "planned_week": planned_week,
         "seo_planned_week": seo_planned_week,
         "seo_issues": len(seo_audit.issues),
