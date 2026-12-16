@@ -73,6 +73,8 @@ class MotionStoryboardProvider(LLMStoryboardProvider):
         "For each narration beat select exactly one motion: fade (gradual reveal for a new concept), "
         "camera (gentle non-cropping movement toward a detail), focus (outline emphasizing a region), pointer (a locator pointing to the current detail, not a process arrow), or layer (gently move one isolated illustration region). "
         "Choose the effect to support the spoken meaning; do not use motion for decoration. "
+        "The first beat is visible from the first frame; choose a complete hook illustration and use motion only to focus attention. "
+        "Build the payoff from accurate successive diagrams or a clear visual comparison rather than decorative animation. "
         "Use layer only for an isolated icon or self-contained diagram surrounded by white space. Do not animate parts of connected mechanisms or imply physical movement, rotation or causality. Each scene is a flat image; the renderer extracts only isolated regions. "
         "No coordinates, executable code, external assets, or arbitrary animation instructions in motion. "
         "Use a clean illustration with readable regions and safe margins. A region can contain a complete multi-object mechanism or comparison; never separate its interacting parts merely to animate them. "
