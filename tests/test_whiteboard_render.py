@@ -289,5 +289,27 @@ def test_encoded_mp4_starts_with_visible_hook_and_no_future_diagram(tmp_path, to
     assert blue < 10
     manifest = json.loads(destination.with_suffix(".json").read_text())
     assert manifest["opening_policy"] == "first_beat_visible_from_frame_zero_v1"
+    assert manifest["opening_fallback"] is None
     assert manifest["beats"][0]["start"] == 0
+    assert len(manifest["beats"]) == 6
+
+
+@pytest.mark.parametrize("kind", ["marker", "styled"])
+def test_empty_opening_region_uses_existing_label_without_showing_future(tmp_path, tone, kind):
+    from app.content.whiteboard.motion_style import MotionStyledRenderer
+    renderer = (MarkerSweepRenderer if kind == "marker" else MotionStyledRenderer)(
+        width=180, height=320, fps=5)
+    item = incomplete_assets(tone)
+    destination = tmp_path / "empty-opening.mp4"
+    assert renderer.render_sync((item,) * 3, destination, req()) == 30
+    frame = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(destination),
+        "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
+    first = Image.frombytes("RGB", (180, 320), frame)
+    # The fallback shows only the existing first label, not unrelated artwork.
+    assert first.crop((10, 125, 170, 195)).convert("L").point(
+        lambda value: 255 if value < 100 else 0).getbbox() is not None
+    assert first.getpixel((40, 40)) == (255, 255, 255)
+    assert first.getpixel((130, 230)) == (255, 255, 255)
+    manifest = json.loads(destination.with_suffix(".json").read_text())
+    assert manifest["opening_fallback"] == "label_only"
     assert len(manifest["beats"]) == 6
