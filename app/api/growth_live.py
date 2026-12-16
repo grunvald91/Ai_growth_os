@@ -619,7 +619,7 @@ def seo_backlog_page(product_id: UUID, request: Request, db: Session = Depends(g
                    if enabled and row['recommendation'] == 'retry' else '')
                 + ('<button class="btn secondary" name="action" value="duplicate" type="submit">'
                    'Отменить как дубль</button>'
-                   if row['recommendation'] in ('published_duplicate', 'current_plan') else '')
+                   if row['published'] or row['successors'] else '')
                 + '<button class="btn secondary" name="action" value="outdated" type="submit">'
                   'Отменить как неактуальную</button></form>')
         cards.append(
