@@ -119,13 +119,22 @@ def home_summary(db: Session, product: Product) -> dict:
         Task.updated_at >= now - timedelta(days=21),
     ).order_by(Task.updated_at.desc(), Task.id.desc()).limit(2)))
     seo_audit = audit_seo(db, product_id, now=now)
-    attention = [
-        {"title": f"SEO: {issue.message} — {issue.title[:70]}",
-         "kind": "error" if issue.code in
-         {"publication_mismatch", "generation_failed", "missing_article"} else "warning",
-         "url": base + "/review?section=seo&view=issues"}
-        for issue in seo_audit.issues[:3]
-    ]
+    attention = []
+    seen_codes = set()
+    for issue in seo_audit.issues:
+        if issue.code in seen_codes:
+            continue
+        seen_codes.add(issue.code)
+        count = seo_audit.counts[issue.code]
+        detail = issue.title[:70] if count == 1 else f"Заданий: {count}"
+        attention.append({
+            "title": f"SEO: {issue.message} — {detail}",
+            "kind": "error" if issue.code in
+            {"publication_mismatch", "generation_failed", "missing_article"} else "warning",
+            "url": base + "/review?section=seo&view=issues",
+        })
+        if len(attention) == 3:
+            break
     attention.extend(
         {"title": "SEO-завод: задание завершилось с ошибкой",
          "kind": "error", "url": base + "/seo/queue"}
