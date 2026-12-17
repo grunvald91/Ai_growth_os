@@ -1607,9 +1607,9 @@ def materials_page(db: Session, product: Product, kind: str = "all", q: str = ""
       <form class="library-controls" method="get">
         <input type="hidden" name="kind" value="{esc(kind)}">
         <label class="search"><input name="q" type="search" value="{esc(query_text)}"
-          maxlength="120" placeholder="Найти тему или текст материала…" aria-label="Поиск материалов"></label>
-        <div class="tabs">{tabs}</div>
+          maxlength="120" placeholder="Найти материал" aria-label="Поиск материалов"></label>
         <button class="btn secondary small" type="submit">Найти</button>
+        <div class="tabs">{tabs}</div>
       </form>
       <div class="material-grid route-material-grid">{cards or '<div class="empty">По запросу ничего не найдено.</div>'}</div>
       {nav}
