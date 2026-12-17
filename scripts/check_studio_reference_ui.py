@@ -51,6 +51,8 @@ def main():
         db.add(conversation)
         db.flush()
         base = f'/studio/products/{product.id}'
+        task_id = str(uuid4())
+        edited_id = str(uuid4())
         for seq in range(1, 9):
             text = f'Сообщение {seq}. Команда готовит материалы для бизнеса.'
             blocks = [{'type':'text','text':text}]
@@ -58,6 +60,14 @@ def main():
                 blocks.append({'type':'resource_list','items':[
                     {'kind':'task','title':'Проверка ссылки на задание','href':base+'/work',
                      'status':'Готово'}]})
+                blocks.extend([
+                    {'type':'task','task_id':task_id,'title':'Подготовить публикацию',
+                     'status':'running','href':base+'/tasks/'+task_id},
+                    {'type':'material','artifact_id':edited_id,'kind':'Пост','version':2,
+                     'title':'Отредактированный пост','status':'Ждёт вашего решения',
+                     'body':'Начало полной версии публикации.','truncated':True,
+                     'href':base+'/materials/'+edited_id},
+                ])
             if seq == 8:
                 text = 'Запустил простое видео. Оно появится в ленте, когда будет готово.'
                 blocks = [{'type':'text','text':text}, {'type':'links','items':[
@@ -136,7 +146,10 @@ def main():
                 assert page.get_by_text('Старый дизайн',exact=True).count() == 0
                 assert page.locator('#dp-mic').count() == 0
                 assert page.locator('#vgKnob').count() == 1
-                assert page.locator('.dp-material').count() == 2
+                dispatcher_src = page.locator('script[src*="/studio/assets/dispatcher.js?v="]').get_attribute('src')
+                from app.api.growth_v4 import DISPATCHER_ASSET_URL
+                assert dispatcher_src == DISPATCHER_ASSET_URL, dispatcher_src
+                assert page.locator('.dp-material--video').count() == 2
                 simple_card = page.locator('.dp-material--video').filter(has_text=subject)
                 motion_card = page.locator('.dp-material--video').filter(has_text=motion_subject)
                 for card, label, title_text in ((simple_card,'Простое видео',subject),
@@ -145,6 +158,16 @@ def main():
                     expect(card.locator('.dp-material-status')).to_have_text('На проверке')
                     expect(card.locator('.dp-material-title')).to_have_text(title_text)
                     expect(card.locator('.dp-material-status')).to_have_attribute('data-state','review')
+                    expect(card.locator('..').locator('.sg-resource-details,.sg-resource-sdk')).to_have_count(0)
+                task = page.locator(f'[data-task-id="{task_id}"]')
+                expect(task.locator('.dp-task-status')).to_have_text('При создании: Готовится')
+                expect(task.locator('.dp-task')).to_have_attribute('href',base+'/tasks/'+task_id)
+                expect(task.locator('.sg-resource-details,.sg-resource-sdk')).to_have_count(0)
+                edited = page.locator(f'.dp-material[data-artifact-id="{edited_id}"]')
+                expect(edited.locator('.dp-material-kind')).to_have_text('Пост · версия 2')
+                expect(edited.locator('.dp-post-preview-hint')).to_contain_text('Перед утверждением')
+                expect(edited.locator('.dp-link')).to_have_attribute('href',base+'/materials/'+edited_id)
+                expect(edited.locator('..').locator('.sg-resource-details,.sg-resource-sdk')).to_have_count(0)
                 assert page.get_by_text('Готово: 0123456789abcdef01234567.',exact=True).count() == 0
                 motion_resource = page.locator('.dp-resource--video').filter(has_text=motion_subject)
                 expect(motion_resource.locator('.dp-resource-kind')).to_have_text('Анимационное видео')
@@ -381,7 +404,24 @@ def main():
                         # The former two-button layout is no longer rendered here.
                         actions=item.locator('.sg-inline-actions .btn')
                         assert actions.count() == 1
+                        wrapper=item.locator('..')
+                        expect(wrapper).to_have_css('border-top-width','0px')
+                        expect(wrapper).to_have_css('padding-top','12px')
+                        expect(item).to_have_css('background-color','rgba(0, 0, 0, 0)')
+                        expect(item).to_have_css('padding-top','0px')
+                        trigger=wrapper.locator('.sg-resource-details>summary,.sg-resource-trigger')
+                        expect(trigger).to_have_text('Что проверить')
+                        expect(trigger).to_have_css('border-top-width','0px')
+                        expect(trigger).to_have_css('background-color','rgba(0, 0, 0, 0)')
+                        assert trigger.bounding_box()['height']>=44
+                        trigger.click()
+                        expect(wrapper.locator('.sg-resource-note')).to_be_visible()
+                        expect(wrapper.locator('.sg-resource-note')).to_contain_text('провер')
+                        expect(wrapper.locator('.sg-resource-details-body')).to_have_css('border-top-width','0px')
+                        trigger.click()
+                        expect(wrapper.locator('.sg-resource-note')).to_be_hidden()
                         action=actions.first.bounding_box()
+                        assert abs(action['width']-item.locator('.sg-inline-actions').bounding_box()['width'])<=1
                         assert 44<=action['height']<=64,(width,action)  # Text may wrap at 320px; min touch target stays 44px
                         assert action['x']>=0 and action['x']+action['width']<=width,(width,action)
                         assert item.locator('p').bounding_box()['height']<=130, (width, item.locator('p').bounding_box())
@@ -439,6 +479,17 @@ def main():
                     response = page.goto(origin + base + suffix)
                     assert response.status == 200, suffix
                     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), suffix
+                    if suffix == '/create':
+                        expect(page.locator('script[src*="/studio/assets/dispatcher.js?v="]')).to_have_attribute('src', dispatcher_src)
+                    if suffix == '/materials':
+                        library = page.locator('.materials-grid > .sg-resource-widget').first
+                        trigger = library.locator('.sg-resource-details>summary,.sg-resource-trigger')
+                        expect(trigger).to_have_css('border-top-width','0px')
+                        expect(trigger).to_have_css('background-color','rgba(0, 0, 0, 0)')
+                        trigger.click()
+                        expect(library.locator('.sg-resource-note')).to_be_visible()
+                        trigger.click()
+                        expect(library.locator('.sg-resource-note')).to_be_hidden()
                 response=page.goto(origin + '/studio/new')
                 assert response.status==200
                 page.locator('#bizBtn').click()

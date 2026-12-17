@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.main import app
+from app.api.growth_v4 import DISPATCHER_ASSET_URL
 from app.core.config import Settings, get_settings
 from app.db.models import Base
 from app.db.session import get_db
@@ -267,7 +268,7 @@ def test_create_has_bottom_dispatcher_and_real_voice_controls(live):
     assert page.text.count(init) == 1
     assert init + release in page.text
     assert page.text.index('root.ServGoNetwork = Object.freeze') < page.text.index(init)
-    assert page.text.index(init) < page.text.index('/studio/assets/dispatcher.js?v=decorative-links-20261217-r14')
+    assert page.text.index(init) < page.text.index(DISPATCHER_ASSET_URL)
     assert '/studio/assets/dispatcher-review.css?v=2' in page.text
     assert page.text.count('/studio/assets/dispatcher.js?v=') == 1
     assert page.text.count('href="/studio/assets/resource-widgets.css') == 1
@@ -368,7 +369,7 @@ def test_create_v4_layout_follows_visible_task_flow(live):
     assert 'id="sg-create-vk-image-slot"' in html
     assert 'id="sg-create-format-help"' in html
     assert 'data-sg-description="' in html
-    assert 'dispatcher.js?v=decorative-links-20261217-r14' in html
+    assert DISPATCHER_ASSET_URL in html
     assert 'growth-live.css?v=38-decorative-links' in html
     assert "vkImageSlot.appendChild(vkReviewTip)" not in js
     assert html.index('id="dp-input"') < html.index('id="sg-create-vk-image-slot"') < html.index('id="sg-create-vk-review-tip"') < html.index('id="dp-send"')
@@ -444,7 +445,12 @@ def test_home_keeps_real_dispatcher_and_voice(live):
     assert page.text.index('id="dp-feed"') < page.text.index('id="dp-new"')
     assert '/studio/assets/growth-live.css?v=38-decorative-links' in page.text
     assert '/studio/assets/dispatcher-review.css?v=2' in page.text
-    assert '/studio/assets/dispatcher.js?v=motion-lite-20261214-r4' in page.text
+    assert page.text.count('/studio/assets/dispatcher.js?v=') == 1
+    assert f'<script src="{DISPATCHER_ASSET_URL}"></script>' in page.text
+    create = client.get(f'/studio/products/{product.id}/create?design=v4')
+    assert create.status_code == 200
+    assert create.text.count('/studio/assets/dispatcher.js?v=') == 1
+    assert f'<script src="{DISPATCHER_ASSET_URL}"></script>' in create.text
     assert page.text.count('href="/studio/assets/resource-widgets.css') == 1
     assert page.text.count('src="/studio/assets/resource-widgets.js') == 1
     assert '/studio/assets/growth-live.js?v=16-task-board-authority' in page.text
