@@ -593,14 +593,25 @@ def main():
                     page.set_viewport_size({'width':390,'height':844})
                     page.goto(base+'/materials?kind=video')
                     expect(page.locator('.materials-grid .material-card')).to_have_count(3)
+                    expect(page.locator('.library-controls .tab.active')).to_have_text('Видео и сценарии')
                     for theme in ('light','dark'):
                         page.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)',theme)
+                        muted = 'rgb(174, 185, 202)' if theme=='dark' else 'rgb(86, 93, 107)'
+                        accent = 'rgb(145, 191, 255)' if theme=='dark' else 'rgb(23, 100, 213)'
+                        text_color = 'rgb(247, 247, 250)' if theme=='dark' else 'rgb(25, 27, 34)'
+                        surface = 'rgb(41, 51, 66)' if theme=='dark' else 'rgb(233, 233, 239)'
+                        line = 'rgb(48, 59, 75)' if theme=='dark' else 'rgb(229, 229, 236)'
                         for topic, label in (('Тест простого ролика','Простое видео'),
                                              ('Тест анимации','Анимационное видео'),
                                              ('Старый ролик без типа','Видео')):
                             card = page.locator('.materials-grid .material-card').filter(
                                 has=page.get_by_role('heading',name=topic,exact=True))
                             expect(card.locator('.material-kind')).to_have_text(label)
+                            expect(card.locator('.material-kind')).to_have_css('color',text_color)
+                            expect(card.locator('.material-kind')).to_have_css('background-color',surface)
+                            expect(card.locator('.package-foot')).to_have_css('border-top-color',line)
+                            expect(card.locator('.package-foot span').first).to_have_css('color',muted)
+                            expect(card.locator('.package-foot span').last).to_have_css('color',accent)
                             expect(card.locator('.material-body p')).to_have_text(
                                 'Готовый MP4 — просмотр и скачивание.')
                         page.screenshot(path=str(screenshot_dir/f'soft-audit-materials-populated-{theme}-390.png'),

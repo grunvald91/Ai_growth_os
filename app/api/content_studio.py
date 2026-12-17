@@ -1586,7 +1586,7 @@ def materials_page(db: Session, product: Product, kind: str = "all", q: str = ""
         f'href="/studio/products/{product.id}/materials?kind={value}{query_url}">{label}</a>'
         for value, label in (
             ("all", "Все"), ("article", "Статьи"), ("post", "Посты"),
-            ("video", "Видеосценарии"), ("creative", "Stories и креативы"),
+            ("video", "Видео и сценарии"), ("creative", "Stories и креативы"),
         )
     )
     nav = '<div class="sg-pagination">'
@@ -1605,7 +1605,7 @@ def materials_page(db: Session, product: Product, kind: str = "all", q: str = ""
     body = f"""
     <section class="panel">
       <div class="panel-head"><div class="panel-title"><span class="ico">▤</span><div>
-      <h2>Библиотека</h2><div class="panel-sub">Все статьи, посты, сценарии и визуальные брифы</div>
+      <h2>Библиотека</h2><div class="panel-sub">Все статьи, посты, видео, сценарии и визуальные брифы</div>
       </div></div><span class="chip blue">Страница {page}</span></div>
       <form class="library-controls" method="get">
         <input type="hidden" name="kind" value="{esc(kind)}">

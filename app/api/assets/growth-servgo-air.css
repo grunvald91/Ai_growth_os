@@ -2652,3 +2652,17 @@ body[data-growth-design="v4"] .route-content .sg-count {
   background:var(--s-surface-2);
   color:var(--s-muted);
 }
+
+/* Release acceptance: populated library cards must stay legible in both
+ * themes, including their metadata and action, without changing navigation. */
+body[data-growth-design="v4"] .route-content .materials-grid .material-card .material-kind {
+  background:var(--s-surface-2);
+  color:var(--s-text);
+}
+body[data-growth-design="v4"] .route-content .materials-grid .material-card .package-foot {
+  border-color:var(--s-line);
+  color:var(--s-muted);
+}
+body[data-growth-design="v4"] .route-content .materials-grid .material-card .package-foot>span:last-child {
+  color:var(--s-accent);
+}
