@@ -9,6 +9,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.dispatcher.materials import KIND_LABELS, card
+from app.content.whiteboard.presentation import video_format, video_label, video_topic
 from app.dispatcher.models import DispatcherConversation, DispatcherMessage
 from app.dispatcher.outcome import Context
 import json
@@ -27,9 +28,15 @@ def _task_block(message: DispatcherMessage, task: Task) -> dict | None:
 
 
 def _result(ctx: Context, task: Task) -> Artifact | None:
-    return ctx.db.scalar(select(Artifact).where(
-        Artifact.product_id == ctx.product.id, Artifact.task_id == task.id, Artifact.kind.in_(RESULT_KINDS),
-        Artifact.status.in_(READY)).order_by(Artifact.created_at.desc(), Artifact.id.desc()).limit(1))
+    query = select(Artifact).where(
+        Artifact.product_id == ctx.product.id, Artifact.task_id == task.id)
+    if task.assigned_agent == "whiteboard_renderer":
+        # A video may already have been reviewed elsewhere before the chat
+        # receives its completion. Its own saved status remains authoritative.
+        query = query.where(Artifact.kind == "whiteboard_video")
+    else:
+        query = query.where(Artifact.kind.in_(RESULT_KINDS), Artifact.status.in_(READY))
+    return ctx.db.scalar(query.order_by(Artifact.created_at.desc(), Artifact.id.desc()).limit(1))
 
 
 DECISION_LABELS = {"KEEP": "Оставить", "STOP": "Остановить", "SCALE": "Усилить", "TEST": "Проверить"}
@@ -78,6 +85,9 @@ def _completed(ctx: Context, task: Task, title: str, href: str) -> tuple[str, li
     base = f"/studio/products/{ctx.product.id}"
     result = _result(ctx, task)
     if result is None:
+        if task.assigned_agent == "whiteboard_renderer":
+            return "Задание завершено, но видео не найдено.", [
+                {"type": "links", "items": [{"label": "Открыть задание", "href": f"{base}/whiteboard/{task.id}"}]}]
         return f"Готово: {title}.", [{"type": "links", "items": [{"label": "Открыть", "href": href}]}]
     if result.kind == "business_review":
         return _business_review(ctx, result, href)
@@ -88,7 +98,10 @@ def _completed(ctx: Context, task: Task, title: str, href: str) -> tuple[str, li
             {"type": "links", "items": [{"label": "Открыть план", "href": f"{base}/plan?view=draft"}]}]
     item = card(ctx, result)
     if result.kind == "whiteboard_video":
-        item = {**item, "kind": "Простое видео", "href": f"{base}/whiteboard/{task.id}"}
+        format_key = video_format(result.title, task.description)
+        title = video_topic(result.title)
+        item = {**item, "kind": video_label(format_key), "video_format": format_key,
+                "title": title, "href": f"{base}/whiteboard/{task.id}"}
     blocks: list[dict] = [item]
     if (result.status == ArtifactStatus.AWAITING_APPROVAL and result.kind in KIND_LABELS
             and not item.get("truncated")):
@@ -133,6 +146,9 @@ def collect_updates(db: Session, ctx: Context, conversation: DispatcherConversat
         block = _task_block(message, task)
         title = (block or {}).get("title") or task.title.split(": ", 1)[-1]
         href = (block or {}).get("href") or f"/studio/products/{ctx.product.id}/tasks/{task.id}"
+        if task.assigned_agent == "whiteboard_renderer":
+            title = video_topic(task.description or title)
+            href = f"/studio/products/{ctx.product.id}/whiteboard/{task.id}"
         if status == "completed":
             text, blocks = _completed(ctx, task, title, href)
         else:

@@ -174,6 +174,7 @@ class CalendarBlock(_Block):
 class ResourceItem(_Block):
     """One clickable resource with its own status, never a detached text/link pair."""
     kind: Literal["video", "post", "plan", "material", "task", "publication"] = "material"
+    video_format: Literal["whiteboard_marker", "motion_lite"] | None = None
     title: str = Field(min_length=1, max_length=140)
     status: str = Field(max_length=80)
     href: str
@@ -209,6 +210,7 @@ class MaterialBlock(_Block):
     type: Literal["material"] = "material"
     artifact_id: str
     kind: str = Field(max_length=40)
+    video_format: Literal["whiteboard_marker", "motion_lite"] | None = None
     title: str = Field(max_length=300)
     status: str = Field(max_length=40)
     excerpt: str = Field(default="", max_length=800)
@@ -342,6 +344,12 @@ def clean_blocks(raw: list[dict]) -> list[dict]:
             if block.get("type") == "confirm" and block.get("booking_preview") is None:
                 block.pop("booking_preview", None)
                 block.pop("booking_operation", None)
+            if block.get("type") == "material" and block.get("video_format") is None:
+                block.pop("video_format", None)
+            if block.get("type") == "resource_list":
+                for resource in block["items"]:
+                    if resource.get("video_format") is None:
+                        resource.pop("video_format", None)
             kept.append(block)
         except (ValidationError, ValueError, TypeError):
             continue
