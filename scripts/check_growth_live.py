@@ -1431,7 +1431,7 @@ def main():
                         {'type':'links','items':[{'label':'Не удалось подготовить материал — проверьте задание','href':f'/studio/products/{product.id}/work'} for _ in range(5)]}])
                 db.commit()
                 page.evaluate("localStorage.setItem('servgo-desktop-theme','light')")
-                for width,height in [(360,740),(390,780),(412,820),(390,400),(1440,900)]:
+                for width,height in [(320,640),(360,740),(390,780),(412,820),(390,400),(1440,900)]:
                     page.set_viewport_size({'width':width,'height':height})
                     page.goto(base+'?design=v4')
                     expect(page.locator('.dp-msg').last).to_be_visible()
@@ -1446,11 +1446,13 @@ def main():
                         mainStyle:getComputedStyle(document.querySelector('#main')).padding,rootStyle:getComputedStyle(document.querySelector('.dp-home')).padding,rootMargin:getComputedStyle(document.querySelector('.dp-home')).margin,headerBottom:top.bottom,floatingBottom:Math.max(crumbs.bottom,actions.bottom),overflow:document.documentElement.scrollWidth>innerWidth,scrollable:el.scrollHeight>el.clientHeight};
                     }""")
                     assert metrics['scrollable'] and not metrics['overflow'],metrics
-                    assert 0<=metrics['feedTop']<=metrics['floatingBottom']-32,metrics
-                    # The transparent floating composer intentionally overlaps
-                    # the scroll region; the dedicated voice UI smoke checks
-                    # that the latest message stays readable above it.
-                    assert metrics['feedBottom']<=metrics['dockBottom']+1,metrics
+                    if width <= 780:
+                        assert metrics['feedTop']>=metrics['floatingBottom']-1,metrics
+                        assert metrics['feedBottom']<=metrics['formTop']+1,metrics
+                        assert metrics['feedBottom']>metrics['feedTop'],metrics
+                    else:
+                        assert 0<=metrics['feedTop']<=metrics['floatingBottom']-32,metrics
+                        assert metrics['feedBottom']<=metrics['dockBottom']+1,metrics
                     assert metrics['formTop']>=metrics['feedTop'],metrics
                     assert metrics['dockBottom']<=metrics['navTop']+1,metrics
                     page.locator('#dp-feed').evaluate('e=>e.scrollTop=0')
@@ -1460,7 +1462,7 @@ def main():
                 check_create_permission_hint(browser, base)
                 check_studio_polling_keeps_mobile_menus(browser, origin, db, Path(database_dir.name))
                 browser.close()
-                print('PASS: 32 live page layouts + 3 global pages, queue creation, real dispatcher, theme persistence, legacy entry and new UI without migration/search controls, 30-message history at 5 viewport sizes; no JS errors')
+                print('PASS: 32 live page layouts + 3 global pages, queue creation, real dispatcher, theme persistence, legacy entry and new UI without migration/search controls, 30-message history at 6 viewport sizes; no JS errors')
         finally:
             server.should_exit = True
             thread.join(timeout=10)

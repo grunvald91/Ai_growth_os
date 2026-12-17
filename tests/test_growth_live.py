@@ -1398,6 +1398,14 @@ def test_owner_home_scrolls_behind_floating_command_dock():
     assert "background:var(--bg);" in rules
     assert "new ResizeObserver(syncDockSpace).observe(dock);" in js
     assert "--sg-chat-dock-height" in js
+    # The mobile override reserves actual layout space instead of overlaying text.
+    mobile = (ASSETS / "growth-servgo-air.css").read_text(encoding="utf-8").split("/* P3: on phones", 1)[1]
+    assert '@media(max-width:780px)' in mobile
+    assert 'body.home-page:not(.home-empty)[data-growth-design="v4"]' in mobile
+    assert 'padding-top:calc(64px + env(safe-area-inset-top,0px)) !important;' in mobile
+    assert 'position:relative;inset:auto;flex:0 0 auto' in mobile
+    assert 'padding:6px 8px 8px 30px !important;' in mobile
+    assert 'body.home-page.sg-keyboard-open[data-growth-design="v4"]' in mobile
 
 
 

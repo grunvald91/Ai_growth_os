@@ -190,7 +190,7 @@ def main():
                     assert control.evaluate("e=>getComputedStyle(e).textDecorationLine") == 'none'
                 for mode in ('dark','light'):
                     page.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)', mode)
-                    for width in (320,390,430,1440):
+                    for width in (320,360,390,412,430,1440):
                         page.set_viewport_size({'width':width,'height':844})
                         page.locator('#dp-feed').evaluate('(el)=>el.scrollTop=el.scrollHeight')
                         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), (mode,width,'overflow')
@@ -207,12 +207,25 @@ def main():
                             expect(page.locator('#crumbTitle')).to_be_hidden()
                         bounds = page.evaluate("""() => ({
                           feed:document.querySelector('#dp-feed').getBoundingClientRect().bottom,
+                          feedTop:document.querySelector('#dp-feed').getBoundingClientRect().top,
+                          headerBottom:Math.max(...Array.from(document.querySelectorAll('.topbar .crumbs,.topbar .top-actions'),e=>e.getBoundingClientRect().bottom)),
+                          navTop:document.querySelector('#mobileNav').getBoundingClientRect().top,
+                          last:document.querySelector('#dp-feed').lastElementChild.getBoundingClientRect().bottom,
                           dock:document.querySelector('.command-dock').getBoundingClientRect().top,
                           dockBottom:document.querySelector('.command-dock').getBoundingClientRect().bottom,
                           tab:document.querySelector('.sg-daily-tab').getBoundingClientRect().right,
                           card:document.querySelector('.dp-material').getBoundingClientRect().left
                         })""")
-                        assert bounds['feed'] >= bounds['dockBottom'] - 1, (mode,width,bounds)
+                        if width <= 780:
+                            assert bounds['feedTop'] >= bounds['headerBottom']-1, (mode,width,bounds)
+                            assert bounds['feed'] <= bounds['dock']+1, (mode,width,bounds)
+                            assert bounds['last'] <= bounds['feed']+1, (mode,width,bounds)
+                            assert bounds['dockBottom'] <= bounds['navTop']+1, (mode,width,bounds)
+                            page.locator('#dp-feed').evaluate('(el)=>el.scrollTop=0')
+                            assert page.locator('#dp-feed').evaluate('e=>e.firstElementChild.getBoundingClientRect().top>=e.getBoundingClientRect().top-1')
+                            page.locator('#dp-feed').evaluate('(el)=>el.scrollTop=el.scrollHeight')
+                        else:
+                            assert bounds['feed'] >= bounds['dockBottom']-1, (mode,width,bounds)
                         assert bounds['tab'] < bounds['card'], (mode,width,bounds)
                         for card, target in ((simple_card,video),(motion_card,motion_video)):
                             assert card.get_attribute('href') == target
@@ -254,12 +267,15 @@ def main():
                     bounds=page.evaluate("""() => {
                       const box=s=>document.querySelector(s).getBoundingClientRect().toJSON();
                       return {dock:box('.command-dock'),form:box('#dp-form'),input:box('#dp-input'),
-                        chips:box('#dp-chips'),feed:box('#dp-feed'),header:box('.topbar'),height:innerHeight};
+                        chips:box('#dp-chips'),feed:box('#dp-feed'),header:box('.topbar'),height:innerHeight,
+                        headerBottom:Math.max(box('.topbar .crumbs').bottom,box('.topbar .top-actions').bottom)};
                     }""")
                     assert bounds['height']==844, bounds
                     assert bounds['header']['width']==390, bounds
                     assert 410+offset-14 <= bounds['dock']['bottom'] <= 410+offset, bounds
-                    assert bounds['feed']['bottom'] >= bounds['dock']['bottom']-1, bounds
+                    assert bounds['feed']['top'] >= bounds['headerBottom']-1, bounds
+                    assert bounds['feed']['bottom'] <= bounds['dock']['top']+1, bounds
+                    assert bounds['feed']['height'] > 0, bounds
                     assert bounds['form']['x']>=12 and bounds['form']['right']<=378, bounds
                     assert bounds['input']['x']-bounds['form']['x']>=10, bounds
                     assert bounds['input']['top']-bounds['form']['top']>=5, bounds
