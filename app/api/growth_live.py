@@ -60,7 +60,7 @@ def decorate(page: str, request: Request, new: bool) -> str:
     """Keep the original document and event targets intact inside the workspace."""
     switch = html.escape(switch_url(request, 'classic' if new else 'v4'), quote=True)
     if not new:
-        return page.replace('</body>', f'<a class="gv-switch" href="{switch}">Новый дизайн →</a>'
+        return page.replace('</body>', f'<a class="gv-switch" href="{switch}">Новый дизайн</a>'
                             '<style>.gv-switch{position:fixed;bottom:90px;right:16px;z-index:60;'
                             'padding:12px 18px;border-radius:24px;background:#215da9;color:white;'
                             'font:600 14px system-ui;box-shadow:0 3px 16px #1234}</style></body>')

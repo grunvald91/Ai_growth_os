@@ -816,7 +816,7 @@ def notice_html(product_id: UUID) -> str:
           <button type="button" class="sg-notify-read" data-sg-read-all
                   data-read-url="/studio/products/{product_id}/notifications/read-all" hidden>Прочитать все</button></div>
         <div data-sg-notify-list role="status" aria-live="polite">Загрузка уведомлений…</div>
-        <a class="sg-notify-all" href="/studio/products/{product_id}/work">Все задания →</a>
+        <a class="sg-notify-all" href="/studio/products/{product_id}/work">Все задания</a>
       </div>
     </details>"""
 
@@ -1044,10 +1044,10 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
     if paged:
         links = ""
         if page > 1:
-            links += f'<a rel="prev" href="{href(tab, page - 1)}">← Назад</a>'
+            links += f'<a rel="prev" href="{href(tab, page - 1)}">Назад</a>'
         links += f'<span>Страница {page} из {page_count}</span>'
         if page < page_count:
-            links += f'<a rel="next" href="{href(tab, page + 1)}">Вперёд →</a>'
+            links += f'<a rel="next" href="{href(tab, page + 1)}">Вперёд</a>'
         pagination = (
             '<nav class="sg-work-pagination" aria-label="Страницы заданий">'
             f'<span class="sg-work-page-summary">Показано {start_at}–{end_at} из {total}</span>'
@@ -1093,7 +1093,7 @@ def activity_overview(product_id: UUID, items: list[dict]) -> str:
             f'<div class="sg-work-item-main"><b>{safe(item["title"])}</b>'
             f'<p>{safe(item.get("display_summary") or item.get("current_stage") or (ANIMATOR_PHASES.get(str(item.get("animator_stage")), item["description"]) if item.get("agent") == "whiteboard_renderer" else item["description"]))}</p></div>'
             f'<span class="sg-work-status sg-work-{item["tone"]}">{safe(item["label"])}</span>'
-            '<span class="sg-work-arrow" aria-hidden="true">→</span></a>'
+            '</a>'
         )
         cards.append(resource_widget(
             kind="task", primary_html=primary,
@@ -1105,7 +1105,7 @@ def activity_overview(product_id: UUID, items: list[dict]) -> str:
         '<div class="sg-section-head"><div><h2>' +
         ("Сейчас создаётся" if working else "Последние задания") +
         '</h2><p>Задания не пропадут: вернуться можно в любой момент.</p></div>'
-        f'<a class="sg-mini-link" href="{base}/work">Все задания →</a></div>'
+        f'<a class="sg-mini-link" href="{base}/work">Все задания</a></div>'
         + "".join(cards) + '</section>'
     )
 
@@ -1266,7 +1266,7 @@ def task_detail_html(product_id: UUID, task: Task, runs: list[AgentRun],
             f'<div><span>{safe(label)}</span><b>{safe(title)}</b>'
             + ('<small>Это сценарий и кадры. MP4 создаётся отдельным заданием.</small>'
                if result.kind == "creative_brief" else '') + '</div>'
-            '<span aria-hidden="true">Открыть →</span></a>'
+            '<span aria-hidden="true">Открыть</span></a>'
         )
     if key == "completed" and not count:
         explanation = ('Обработка отмечена как завершённая, но готовый материал '

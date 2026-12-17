@@ -47,7 +47,6 @@ CSS = r"""
 .sg-work-item-main b{display:block;font-size:15px;font-weight:650;color:#263D56;
   line-height:1.42;overflow-wrap:anywhere}
 .sg-work-item-main p{font-size:13px;line-height:1.48;color:#5B6E83;margin:5px 0 0}
-.sg-work-arrow{color:#8092A6;font-size:18px}
 .sg-work-status{display:inline-flex;align-items:center;justify-content:center;
   border-radius:9px;padding:7px 11px;font-size:12px;font-weight:650;line-height:1.35;
   flex-shrink:0;max-width:100%;white-space:normal;text-align:center}
@@ -161,7 +160,6 @@ CSS = r"""
  .sg-work-item{padding:14px 2px;gap:8px;flex-wrap:wrap}
  .sg-work-item-main{flex:1 1 calc(100% - 20px)}
  .sg-work-status{margin-top:5px}
- .sg-work-arrow{margin:3px 0 0 auto}
  .sg-work-item-main b{font-size:14px}
  .sg-work-item-main p{font-size:13px}
  .sg-work-tabs{gap:3px}

@@ -99,10 +99,10 @@ def page(product_id: UUID, tab: str = "inbox", platform: str = "all", status: st
             badge = "Подключено · " + channel.account_name if channel else ("Можно подключить" if item["live"] else "Ручные черновики")
             steps = ''
             for index, step in enumerate(item["steps"]):
-                links = ''.join(f'<a href="{esc(url)}" target="_blank" rel="noopener noreferrer">{esc(label)} ↗</a>'
+                links = ''.join(f'<a href="{esc(url)}" target="_blank" rel="noopener noreferrer">{esc(label)}</a>'
                     for label, url in item.get("links", {}).get(index, []))
                 steps += f'<li>{esc(step)}<div class="c-step-links">{links}</div></li>' if links else f'<li>{esc(step)}</li>'
-            docs = f'<a class="c-docs" href="{esc(item["docs"])}" target="_blank" rel="noopener noreferrer">Официальная документация ↗</a>' if item["docs"] else ''
+            docs = f'<a class="c-docs" href="{esc(item["docs"])}" target="_blank" rel="noopener noreferrer">Официальная документация</a>' if item["docs"] else ''
             help_text = esc(item.get("help", ""))
             poll_state = (channel.cursor or {}).get("_poll", {}) if channel else {}
             poll_status = ""

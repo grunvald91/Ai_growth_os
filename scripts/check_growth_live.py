@@ -208,7 +208,7 @@ def main():
                 page.on('pageerror', lambda e: errors.append(page.url.split('?')[0]+': '+str(e)))
                 base = origin+f'/studio/products/{product.id}'
                 page.goto(base)
-                page.get_by_text('Новый дизайн →', exact=True).click()
+                page.get_by_text('Новый дизайн', exact=True).click()
                 expect(page.locator('.topbar')).to_be_visible()
                 # Responsive floating-header smoke on real Studio routes:
                 # mobile, tablet, desktop, both themes, no full-width strip.
@@ -1293,7 +1293,7 @@ def main():
                 assert page.locator('#openSearch').count() == 0
                 page.goto(base+'?design=classic')
                 expect(page.locator('[data-growth-design]')).to_have_count(0)
-                expect(page.get_by_text('Новый дизайн →', exact=True)).to_be_visible()
+                expect(page.get_by_text('Новый дизайн', exact=True)).to_be_visible()
                 # A populated paid-video approval, without running any provider.
                 from app.content.whiteboard.contracts import WhiteboardRequest
                 from app.content.whiteboard.runtime import configured_models

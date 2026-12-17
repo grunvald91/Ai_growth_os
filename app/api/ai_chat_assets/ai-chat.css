@@ -1617,7 +1617,7 @@ textarea {
   font-weight: 600;
   padding: 0 4px;
   cursor: pointer;
-  text-decoration: underline;
+  text-decoration: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

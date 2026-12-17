@@ -54,6 +54,10 @@ def main():
         for seq in range(1, 9):
             text = f'Сообщение {seq}. Команда готовит материалы для бизнеса.'
             blocks = [{'type':'text','text':text}]
+            if seq == 7:
+                blocks.append({'type':'resource_list','items':[
+                    {'kind':'task','title':'Проверка ссылки на задание','href':base+'/work',
+                     'status':'Готово'}]})
             if seq == 8:
                 text = 'Запустил простое видео. Оно появится в ленте, когда будет готово.'
                 blocks = [{'type':'text','text':text}, {'type':'links','items':[
@@ -130,6 +134,15 @@ def main():
                 expect(page.locator('.dp-msg--progress .dp-text')).to_have_text('Видео создаётся')
                 assert page.get_by_role('link',name='Ход создания',exact=True).get_attribute('href') == base+'/work'
                 expect(page.locator('.dp-video-preview img')).to_be_visible()
+                expect(page.locator('.dp-material--video .dp-link')).to_have_text('Посмотреть видео')
+                resource = page.locator('.dp-resource').filter(has_text='Проверка ссылки на задание')
+                expect(resource).to_have_count(1)
+                expect(resource).to_have_attribute('href', base+'/work')
+                expect(resource.locator('.dp-resource-arrow')).to_have_count(0)
+                for control in (page.locator('.dp-material--video .dp-link'),
+                                page.get_by_role('link', name='Ход создания', exact=True)):
+                    assert control.evaluate("e=>['none','normal','\"\"'].includes(getComputedStyle(e,'::after').content)")
+                    assert control.evaluate("e=>getComputedStyle(e).textDecorationLine") == 'none'
                 for mode in ('dark','light'):
                     page.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)', mode)
                     for width in (320,390,430,1440):
@@ -158,6 +171,9 @@ def main():
                         assert bounds['tab'] < bounds['card'], (mode,width,bounds)
                         assert page.locator('.dp-material--video').get_attribute('href') == video
                         assert page.locator('.dp-material--video a').count() == 0
+                        expect(page.locator('.dp-material--video .dp-link')).to_have_text('Посмотреть видео')
+                        assert page.locator('.dp-material--video .dp-link').evaluate(
+                            "e=>getComputedStyle(e).textDecorationLine") == 'none'
                         thumb=page.locator('.dp-video-preview').bounding_box()
                         assert abs(thumb['width']/thumb['height']-9/16)<.01, thumb
                         assert page.locator('#dp-send').evaluate('(el)=>getComputedStyle(el).borderRadius') == '12px'

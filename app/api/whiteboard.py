@@ -274,7 +274,7 @@ def approval_card(state, product_id, error=None):
             f'<span>Разрешаю платную генерацию этого видео: до {state["max_api_calls"]} API-вызовов.{recovery}</span></label>'
             '<button class="btn primary" type="submit">Подтвердить и сгенерировать</button></form>'
             f'<form method="post" action="{base}/cancel"><button class="btn secondary" type="submit">Остановить задание</button></form>'
-            f'<a class="wb-back" href="/studio/products/{product_id}/whiteboard">К простым видео →</a></footer></section>')
+            f'<a class="wb-back" href="/studio/products/{product_id}/whiteboard">К простым видео</a></footer></section>')
 
 
 def job_html(state, product_id, *, error=None):

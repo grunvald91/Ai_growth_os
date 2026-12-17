@@ -340,9 +340,6 @@
       if (item.detail) content.appendChild(el('span', 'dp-resource-detail', item.detail));
       if (item.link_label) content.appendChild(el('span', 'dp-resource-link-label', item.link_label));
       card.appendChild(content);
-      var arrow = el('span', 'dp-resource-arrow', '→');
-      arrow.setAttribute('aria-hidden', 'true');
-      card.appendChild(arrow);
       list.appendChild(card);
       entries.push({card: card, search: [item.title, content.textContent, item.status, item.detail].join(' ').toLocaleLowerCase('ru-RU')});
     });
@@ -1289,7 +1286,7 @@
       play.setAttribute('aria-hidden','true'); play.appendChild(el('span', '', '▶'));
       preview.appendChild(image); preview.appendChild(play); card.appendChild(preview);
     }
-    var open = el(isVideo ? 'span' : 'a', 'dp-link', isVideo ? 'Посмотреть видео →' :
+    var open = el(isVideo ? 'span' : 'a', 'dp-link', isVideo ? 'Посмотреть видео' :
       block.truncated ? 'Проверить полный текст на странице материала' : 'Открыть полностью');
     if (!isVideo) open.href = block.href;
     card.appendChild(open);

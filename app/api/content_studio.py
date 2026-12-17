@@ -533,7 +533,7 @@ def material_card(product_id: UUID, record: Artifact) -> str:
         f'<div class="material-cover {esc(record.kind)}"><span class="material-kind">{label}</span></div>'
         '<div class="material-body">'
         f'<h4>{title}</h4><p>{esc(meta)}</p>'
-        f'<div class="package-foot"><span>{esc(created)}</span><span>Открыть →</span></div>'
+        f'<div class="package-foot"><span>{esc(created)}</span><span>Открыть</span></div>'
         '</div></a>'
     )
     return resource_widget(
@@ -651,7 +651,7 @@ def mobile_calendar_html(product_id: UUID, slots: list[dict]) -> str:
         f'<div class="m-section-head"><div><span class="m-section-icon">▱</span><b>Контент-календарь</b></div><a href="/studio/products/{product_id}/calendar" aria-label="Открыть календарь">›</a></div>'
         f'<div class="m-days">{"".join(days)}</div>'
         f'<div class="m-timeline">{timeline_html}</div>'
-        f'<a class="m-calendar-open" href="/studio/products/{product_id}/calendar"><span>□</span> Открыть календарь <b>→</b></a>'
+        f'<a class="m-calendar-open" href="/studio/products/{product_id}/calendar"><span>□</span> Открыть календарь</a>'
         '</section>'
     )
 
@@ -890,7 +890,7 @@ def product_dashboard(db: Session, product: Product) -> str:
     <section class="panel" id="calendar">
       <div class="panel-head">
         <div class="panel-title"><span class="ico">□</span><div><h2>Контент-календарь</h2><div class="panel-sub">Публикации и дедлайны текущего цикла</div></div></div>
-        <a class="btn secondary small" href="/studio/products/{product.id}/plan">К плану →</a>
+        <a class="btn secondary small" href="/studio/products/{product.id}/plan">К плану</a>
       </div>
       <div class="calendar-scroll"><div class="calendar-grid" style="--days:{max(1, len(day_cards))}">{"".join(day_cards) or '<div class="empty">План пока не содержит публикаций.</div>'}</div></div>
     </section>
@@ -968,7 +968,7 @@ def product_dashboard(db: Session, product: Product) -> str:
         'пока вы не утвердите новый.</p>'
         '</div>'
         f'<a class="btn primary sg-draft-alert-action" href="/studio/products/{product.id}/plan?view=draft">'
-        'Посмотреть план <span aria-hidden="true">→</span></a>'
+        'Посмотреть план</a>'
         '</section>'
         if draft_row and draft_row != plan_row and plan_state == "active" else ""
     )
@@ -994,18 +994,18 @@ def product_dashboard(db: Session, product: Product) -> str:
       </div>
       <div class="sg-hero-actions">
         <a class="btn primary" href="/studio/products/{product.id}/create">＋ Создать материал</a>
-        <a class="btn secondary" href="/studio/products/{product.id}/work">Мои задания →</a>
+        <a class="btn secondary" href="/studio/products/{product.id}/work">Мои задания</a>
       </div>
     </section>
     """
     overview_extra = f"""
     <div class="sg-priority-strip">
       <a class="sg-priority-item" href="/studio/products/{product.id}/review">
-        <strong>{review_count}</strong><span>Ждут проверки</span><em>Открыть →</em></a>
+        <strong>{review_count}</strong><span>Ждут проверки</span><em>Открыть</em></a>
       <a class="sg-priority-item" href="/studio/products/{product.id}/channels">
-        <strong>{scheduled_count}</strong><span>В расписании Telegram</span><em>Публикации →</em></a>
+        <strong>{scheduled_count}</strong><span>В расписании Telegram</span><em>Публикации</em></a>
       <a class="sg-priority-item" href="/studio/products/{product.id}/channels">
-        <strong>{unsafe_count}</strong><span>Отправку нужно проверить</span><em>Статусы →</em></a>
+        <strong>{unsafe_count}</strong><span>Отправку нужно проверить</span><em>Статусы</em></a>
     </div>
     <nav class="sg-quick-links" aria-label="Дополнительные инструменты">
       <a href="/studio/products/{product.id}/plan">Контент-план</a>
@@ -1033,7 +1033,7 @@ def product_dashboard(db: Session, product: Product) -> str:
             f'<div><b>{esc(slot.get("topic") or "Материал")}</b>'
             f'<small>{esc(platform_label(slot.get("platform")))} · '
             f'{esc(status_label(slot.get("state")))}</small></div>'
-            '<span aria-hidden="true">↗</span></a>'
+            '</a>'
         )
     recent_cards = []
     for material in material_records[:4]:
@@ -1043,18 +1043,18 @@ def product_dashboard(db: Session, product: Product) -> str:
             f'<span class="sg-mini-kind">▤</span><div><b>{esc(display_material_title(material, meta)[:75])}</b>'
             f'<small>{esc(artifact_kind_label(material, meta))} · '
             f'{esc(status_label(getattr(material.status, "value", material.status)))}</small></div>'
-            '<span aria-hidden="true">↗</span></a>'
+            '</a>'
         )
     quick_feed = f"""
     <div class="sg-dashboard-feed">
       <section class="sg-surface"><div class="sg-section-head"><div><h2>Ближайшее по плану</h2>
         <p>Когда и какой материал готовим к публикации.</p></div>
-        <a class="sg-mini-link" href="/studio/products/{product.id}/calendar">Календарь →</a></div>
+        <a class="sg-mini-link" href="/studio/products/{product.id}/calendar">Календарь</a></div>
         <div class="sg-mini-list">{"".join(upcoming_cards) or '<div class="sg-muted">Слотов пока нет. Начните с контент-плана.</div>'}</div>
       </section>
       <section class="sg-surface"><div class="sg-section-head"><div><h2>Последние материалы</h2>
         <p>Новые статьи, посты и сценарии вашей команды.</p></div>
-        <a class="sg-mini-link" href="/studio/products/{product.id}/materials">Библиотека →</a></div>
+        <a class="sg-mini-link" href="/studio/products/{product.id}/materials">Библиотека</a></div>
         <div class="sg-mini-list">{"".join(recent_cards) or '<div class="sg-muted">Начните с создания первого материала.</div>'}</div>
       </section>
     </div>
@@ -1393,7 +1393,7 @@ def plan_page(db: Session, product: Product, status: str = "all", view: str = "c
     if view == "draft" and active_plan and active_plan.get("approval_state") == "active":
         switcher = f'<a class="btn secondary small" href="/studio/products/{product.id}/plan">← Действующий план</a>'
     elif draft_row and draft_row != plan_row:
-        switcher = f'<a class="btn secondary small" href="/studio/products/{product.id}/plan?view=draft">Новый черновик →</a>'
+        switcher = f'<a class="btn secondary small" href="/studio/products/{product.id}/plan?view=draft">Новый черновик</a>'
     view_q = "&view=draft" if view == "draft" else ""
     plan_q = "?view=draft" if view == "draft" else ""
     planner_notice = planner_notice_html(db, product.id)
@@ -1590,13 +1590,13 @@ def materials_page(db: Session, product: Product, kind: str = "all", q: str = ""
     if page > 1:
         nav += (
             f'<a class="btn secondary" href="/studio/products/{product.id}/materials'
-            f'?kind={kind}&page={page-1}{query_url}">← Назад</a>'
+            f'?kind={kind}&page={page-1}{query_url}">Назад</a>'
         )
     nav += f'<span>Страница {page}</span>'
     if more:
         nav += (
             f'<a class="btn secondary" href="/studio/products/{product.id}/materials'
-            f'?kind={kind}&page={page+1}{query_url}">Следующая →</a>'
+            f'?kind={kind}&page={page+1}{query_url}">Следующая</a>'
         )
     nav += '</div>'
     body = f"""
@@ -1985,7 +1985,7 @@ def material_detail_page(db: Session, product: Product, record: Artifact, *, roo
             form_actions += (
                 f'<div class="sg-inline-form"><a class="btn secondary" '
                 f'href="/studio/products/{product.id}/channels?post_id={record.id}">'
-                '↗ Запланировать публикацию в Telegram</a></div>'
+                'Запланировать публикацию в Telegram</a></div>'
             )
         status_text = {
             ArtifactStatus.APPROVED: "Согласован",
@@ -2564,7 +2564,7 @@ def studio_create_page(product_id: UUID, created: bool = False, db: Session = De
     # Tasks have a dedicated persistent workspace; never duplicate a raw
     # technical job log below the creative form.
     html_body += ('<p class="sg-create-work-link"><a href="/studio/products/'
-                  f'{product.id}/work">Посмотреть все запущенные задания →</a></p>')
+                  f'{product.id}/work">Посмотреть все запущенные задания</a></p>')
     response = HTMLResponse(studio_page_shell(
         product, active="create", title="Создать материал",
         subtitle="Одна задача, одна площадка и понятный результат — без лишних настроек.",

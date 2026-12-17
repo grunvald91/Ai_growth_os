@@ -341,8 +341,7 @@ h1{font-size:31px;line-height:1.06;margin:5px 0 4px;letter-spacing:-1.1px;color:
   .m-event-copy small{display:block;font-size:9px;color:#8998b1;margin-top:3px}
   .m-more{color:#7f90ab;font-size:18px}
   .m-calendar-open{height:51px;border-radius:15px;background:#edf6ff;color:#0b75f4;margin-top:14px;display:flex;align-items:center;gap:10px;padding:0 14px;font-size:12px;font-weight:900}
-  .m-calendar-open b{margin-left:auto;font-size:17px}
-  .m-all-pill{padding:5px 10px;border-radius:999px;background:#ecf5ff;color:#087cff!important}
+    .m-all-pill{padding:5px 10px;border-radius:999px;background:#ecf5ff;color:#087cff!important}
   .m-package-actions{margin:-2px 0 10px}
   .m-package-actions form{display:inline-block}
   .m-package-actions .btn{height:37px;border-radius:11px}
@@ -726,7 +725,7 @@ STUDIO_CSS += """
 .seo-board-date{font-size:12px;color:var(--sg-muted);font-variant-numeric:tabular-nums;padding-top:3px}
 .seo-board-copy{min-width:0;display:grid;gap:5px}
 .seo-board-copy>a{font-size:13px;font-weight:700;color:var(--sg-text);overflow-wrap:anywhere}
-.seo-board-copy>a:hover{text-decoration:underline}
+.seo-board-copy>a:hover{color:var(--s-accent,var(--sg-blue))}
 .seo-board-copy small{font-size:11px;line-height:1.4;color:var(--sg-muted);overflow-wrap:anywhere}
 .seo-board-dates{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;line-height:1.45;color:var(--sg-muted)}
 .seo-board-state{border-radius:8px;border:1px solid var(--sg-line);font-size:11px;padding:5px 8px;line-height:1.3;max-width:140px;text-align:center}

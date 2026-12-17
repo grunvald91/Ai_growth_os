@@ -103,7 +103,7 @@ textarea:focus-visible,select:focus-visible{outline:3px solid #83b8d8;outline-of
 .sg-steps b{color:#263d56;font-weight:720}
 .sg-steps span{font-size:12px;color:#76869b;line-height:1.4;margin-top:3px}
 .sg-notice{padding:13px 15px;border:1px solid #cce9dc;background:#f0faf5;color:#2b6554;border-radius:11px;margin:0 0 17px!important}
-.sg-notice a{text-decoration:underline;color:#165c4d;font-weight:800}
+.sg-notice a{text-decoration:none;color:#165c4d;font-weight:800}
 .sg-filter{min-height:39px;padding:8px 14px;display:inline-flex;align-items:center;border-radius:9px;color:#63798e;border:1px solid transparent;font-weight:700;font-size:12px}
 .sg-filter.is-active{background:#eaf2f8;color:#235479;border-color:#d6e7ef}
 .sg-filters{display:flex;gap:5px;border-bottom:1px solid #e6edf2;padding-bottom:15px;overflow:auto;margin-bottom:12px}
@@ -212,7 +212,6 @@ textarea:focus-visible,select:focus-visible{outline:3px solid #83b8d8;outline-of
 .sg-mini-row>div{display:grid;gap:4px;min-width:0;flex:1}
 .sg-mini-row b{font-size:12px;color:#2f4560;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sg-mini-row small{color:#7a8c9f;font-size:10px}
-.sg-mini-row>span:last-child{color:#7f98aa;font-size:15px}
 .sg-mini-date{color:#2e627e;font-size:11px;font-weight:770;background:#eaf3f9;border-radius:9px;padding:8px 9px;min-width:79px;text-align:center}
 .sg-mini-kind{width:32px;height:32px;display:grid;place-items:center;background:#eff5f9;color:#3f7792;border-radius:9px}
 .sg-legacy-details{border:1px solid var(--sg-line);border-radius:14px;padding:13px 17px;background:#fff;margin:0 0 32px}
@@ -313,7 +312,7 @@ JS = r"""
       wrapper.hidden=full;
       select.required=!full;
       const button=form.querySelector('button[type=submit]');
-      if(button)button.textContent=full?'Создать полный пакет →':'Создать материал →';
+      if(button)button.textContent=full?'Создать полный пакет':'Создать материал';
     };
     form.querySelectorAll('input[name=format]').forEach(x=>x.addEventListener('change',rerender));
     rerender();
