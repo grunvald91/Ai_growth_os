@@ -147,7 +147,8 @@ def main():
                 assert page.locator('#dp-mic').count() == 0
                 assert page.locator('#vgKnob').count() == 1
                 dispatcher_src = page.locator('script[src*="/studio/assets/dispatcher.js?v="]').get_attribute('src')
-                assert dispatcher_src.endswith('soft-p2-review'), dispatcher_src
+                from app.api.growth_v4 import DISPATCHER_ASSET_URL
+                assert dispatcher_src == DISPATCHER_ASSET_URL, dispatcher_src
                 assert page.locator('.dp-material--video').count() == 2
                 simple_card = page.locator('.dp-material--video').filter(has_text=subject)
                 motion_card = page.locator('.dp-material--video').filter(has_text=motion_subject)

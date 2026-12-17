@@ -16,6 +16,8 @@ from app.content.whiteboard.image_models import image_model_options
 
 
 ASSETS = Path(__file__).parent / 'assets'
+DISPATCHER_ASSET_VERSION = 'decorative-links-20261217-r14-video-cards-soft-p2-review'
+DISPATCHER_ASSET_URL = f'/studio/assets/dispatcher.js?v={DISPATCHER_ASSET_VERSION}'
 
 
 class Document(HTMLParser):
@@ -721,10 +723,9 @@ def render_v4(page, request, pid, switch):
     extras += ''.join(original.outer(e) for e in original.elements if e[0]=='dialog' and not main[3] <= e[2] < main[4])
     extras += original.outer(original.find(ident='authOverlay'))
     # Home and Create share the same dispatcher asset; invalidate both caches.
-    dispatcher_version = 'decorative-links-20261217-r14-video-cards-soft-p2-review'
     if home:
         extras = re.sub(r'(/studio/assets/dispatcher\.js\?v=)[^"&]+',
-                        lambda match: match.group(1) + dispatcher_version, extras)
+                        lambda match: match.group(1) + DISPATCHER_ASSET_VERSION, extras)
     create_init = ''
     if pid and current == base+'/create':
         # The server's post form is a usable default, but a remembered format
@@ -751,7 +752,7 @@ def render_v4(page, request, pid, switch):
             f'<script src="{create_asset}"></script>'
             '<script>delete document.documentElement.dataset.sgCreateBoot;</script>'
         )
-        extras += f'<script src="/studio/assets/dispatcher.js?v={dispatcher_version}"></script>'
+        extras += f'<script src="{DISPATCHER_ASSET_URL}"></script>'
     if pid and (home or current == base+'/create'):
         if '/studio/assets/resource-widgets.js' not in extras:
             extras += '<script src="/studio/assets/resource-widgets.js?v=2"></script>'
