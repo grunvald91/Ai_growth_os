@@ -28,9 +28,15 @@ def _task_block(message: DispatcherMessage, task: Task) -> dict | None:
 
 
 def _result(ctx: Context, task: Task) -> Artifact | None:
-    return ctx.db.scalar(select(Artifact).where(
-        Artifact.product_id == ctx.product.id, Artifact.task_id == task.id, Artifact.kind.in_(RESULT_KINDS),
-        Artifact.status.in_(READY)).order_by(Artifact.created_at.desc(), Artifact.id.desc()).limit(1))
+    query = select(Artifact).where(
+        Artifact.product_id == ctx.product.id, Artifact.task_id == task.id)
+    if task.assigned_agent == "whiteboard_renderer":
+        # A video may already have been reviewed elsewhere before the chat
+        # receives its completion. Its own saved status remains authoritative.
+        query = query.where(Artifact.kind == "whiteboard_video")
+    else:
+        query = query.where(Artifact.kind.in_(RESULT_KINDS), Artifact.status.in_(READY))
+    return ctx.db.scalar(query.order_by(Artifact.created_at.desc(), Artifact.id.desc()).limit(1))
 
 
 DECISION_LABELS = {"KEEP": "Оставить", "STOP": "Остановить", "SCALE": "Усилить", "TEST": "Проверить"}
