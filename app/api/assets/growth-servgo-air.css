@@ -1538,30 +1538,30 @@ body[data-growth-design="v4"] .sg-review-page .sg-review-item {
 /* Secondary information remains expandable, but isn't another boxed card.
  * Apply only to review/library/overview routes, never the Create screen. */
 body[data-growth-design="v4"]:where(:not(:has(.sg-create-screen))) .route-content
-  :is(.sg-review-list,.material-grid,.sg-overview-work)>.sg-resource-widget>:is(.sg-resource-details,.sg-resource-sdk) {
+  :is(.sg-review-list,.material-grid,.materials-grid,.sg-overview-work)>.sg-resource-widget>:is(.sg-resource-details,.sg-resource-sdk) {
   margin:var(--sg-soft-space-sm) 0 0;min-width:0;
 }
 body[data-growth-design="v4"]:where(:not(:has(.sg-create-screen))) .route-content
-  :is(.sg-review-list,.material-grid,.sg-overview-work)>.sg-resource-widget :is(.sg-resource-details>summary,.sg-resource-trigger) {
+  :is(.sg-review-list,.material-grid,.materials-grid,.sg-overview-work)>.sg-resource-widget :is(.sg-resource-details>summary,.sg-resource-trigger) {
   min-height:var(--sg-soft-touch);padding:var(--sg-soft-space-sm) 0;
   border:0;border-radius:var(--r-xs);background:transparent;
   color:var(--s-text);font-weight:550;box-shadow:none;
 }
 body[data-growth-design="v4"]:where(:not(:has(.sg-create-screen))) .route-content
-  :is(.sg-review-list,.material-grid,.sg-overview-work)>.sg-resource-widget
+  :is(.sg-review-list,.material-grid,.materials-grid,.sg-overview-work)>.sg-resource-widget
   :is(.sg-resource-details>summary,.sg-resource-trigger):focus-visible {
   outline:2px solid var(--s-accent);outline-offset:2px;
 }
 body[data-growth-design="v4"]:where(:not(:has(.sg-create-screen))) .route-content
-  :is(.sg-review-list,.material-grid,.sg-overview-work)>.sg-resource-widget .sg-resource-details-body {
+  :is(.sg-review-list,.material-grid,.materials-grid,.sg-overview-work)>.sg-resource-widget .sg-resource-details-body {
   padding:0 0 var(--sg-soft-space-sm);border:0;border-radius:0;background:transparent;
 }
 body[data-growth-design="v4"]:where(:not(:has(.sg-create-screen))) .route-content
-  :is(.sg-review-list,.material-grid,.sg-overview-work)>.sg-resource-widget .sg-resource-description {
+  :is(.sg-review-list,.material-grid,.materials-grid,.sg-overview-work)>.sg-resource-widget .sg-resource-description {
   color:var(--s-text);
 }
 body[data-growth-design="v4"]:where(:not(:has(.sg-create-screen))) .route-content
-  :is(.sg-review-list,.material-grid,.sg-overview-work)>.sg-resource-widget .sg-resource-note {
+  :is(.sg-review-list,.material-grid,.materials-grid,.sg-overview-work)>.sg-resource-widget .sg-resource-note {
   color:var(--s-muted);
 }
 body[data-growth-design="v4"] .sg-review-page .sg-review-top { gap:6px;margin-bottom:10px; }

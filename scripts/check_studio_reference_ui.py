@@ -146,6 +146,8 @@ def main():
                 assert page.get_by_text('Старый дизайн',exact=True).count() == 0
                 assert page.locator('#dp-mic').count() == 0
                 assert page.locator('#vgKnob').count() == 1
+                dispatcher_src = page.locator('script[src*="/studio/assets/dispatcher.js?v="]').get_attribute('src')
+                assert dispatcher_src.endswith('soft-p2-review'), dispatcher_src
                 assert page.locator('.dp-material--video').count() == 2
                 simple_card = page.locator('.dp-material--video').filter(has_text=subject)
                 motion_card = page.locator('.dp-material--video').filter(has_text=motion_subject)
@@ -476,6 +478,17 @@ def main():
                     response = page.goto(origin + base + suffix)
                     assert response.status == 200, suffix
                     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), suffix
+                    if suffix == '/create':
+                        expect(page.locator('script[src*="/studio/assets/dispatcher.js?v="]')).to_have_attribute('src', dispatcher_src)
+                    if suffix == '/materials':
+                        library = page.locator('.materials-grid > .sg-resource-widget').first
+                        trigger = library.locator('.sg-resource-details>summary,.sg-resource-trigger')
+                        expect(trigger).to_have_css('border-top-width','0px')
+                        expect(trigger).to_have_css('background-color','rgba(0, 0, 0, 0)')
+                        trigger.click()
+                        expect(library.locator('.sg-resource-note')).to_be_visible()
+                        trigger.click()
+                        expect(library.locator('.sg-resource-note')).to_be_hidden()
                 response=page.goto(origin + '/studio/new')
                 assert response.status==200
                 page.locator('#bizBtn').click()

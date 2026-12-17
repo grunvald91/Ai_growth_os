@@ -720,9 +720,11 @@ def render_v4(page, request, pid, switch):
                      e[0]=='script' and (not main or not main[3] <= e[2] < main[4]))
     extras += ''.join(original.outer(e) for e in original.elements if e[0]=='dialog' and not main[3] <= e[2] < main[4])
     extras += original.outer(original.find(ident='authOverlay'))
-    # Bust the voice controller cache only in v4; the classic Studio UX is unchanged.
+    # Home and Create share the same dispatcher asset; invalidate both caches.
+    dispatcher_version = 'decorative-links-20261217-r14-video-cards-soft-p2-review'
     if home:
-        extras = re.sub(r'(/studio/assets/dispatcher\.js\?v=)[^"&]+', r'\g<1>motion-lite-20261214-r4', extras)
+        extras = re.sub(r'(/studio/assets/dispatcher\.js\?v=)[^"&]+',
+                        lambda match: match.group(1) + dispatcher_version, extras)
     create_init = ''
     if pid and current == base+'/create':
         # The server's post form is a usable default, but a remembered format
@@ -749,7 +751,7 @@ def render_v4(page, request, pid, switch):
             f'<script src="{create_asset}"></script>'
             '<script>delete document.documentElement.dataset.sgCreateBoot;</script>'
         )
-        extras += '<script src="/studio/assets/dispatcher.js?v=decorative-links-20261217-r14-video-cards-soft-p2"></script>'
+        extras += f'<script src="/studio/assets/dispatcher.js?v={dispatcher_version}"></script>'
     if pid and (home or current == base+'/create'):
         if '/studio/assets/resource-widgets.js' not in extras:
             extras += '<script src="/studio/assets/resource-widgets.js?v=2"></script>'
@@ -795,7 +797,7 @@ def render_v4(page, request, pid, switch):
         '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=38-decorative-links">'
         '<link rel="stylesheet" href="/studio/assets/servgo-air-tokens.css?v=1">'
         '<style>html[data-theme]{background:var(--s-bg)}</style>'
-        '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=35-decorative-links-video-cards-soft-p2">'
+        '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=35-decorative-links-video-cards-soft-p2-review">'
         '</head>'
     ))
     # Inline the small shared read transport before consumers, with no extra
