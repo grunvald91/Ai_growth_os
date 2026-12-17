@@ -492,6 +492,16 @@ def main():
                         for theme in ('light','dark'):
                             page.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)',theme)
                             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width,destination,theme,'overflow')
+                            if destination=='/studio/team':
+                                bg='rgb(16, 22, 32)' if theme=='dark' else 'rgb(242, 242, 247)'
+                                surface='rgb(34, 43, 57)' if theme=='dark' else 'rgb(255, 255, 255)'
+                                text='rgb(247, 247, 250)' if theme=='dark' else 'rgb(25, 27, 34)'
+                                primary='rgb(68, 139, 245)' if theme=='dark' else 'rgb(23, 100, 213)'
+                                expect(page.locator('body')).to_have_css('background-color',bg)
+                                expect(page.locator('.top-settings')).to_have_css('background-color',surface)
+                                expect(page.locator('#budget')).to_have_css('color',text)
+                                expect(page.locator('#saveButton')).to_have_css('background-color',primary)
+                                assert page.locator('#saveButton').bounding_box()['height']>=43.5
                             if theme == 'dark' and destination.startswith('/intelligence?'):
                                 assert page.locator('.intel-card').first.evaluate("(el)=>getComputedStyle(el).backgroundColor") == 'rgb(34, 43, 57)'
                                 assert page.locator('.intel-card label').first.evaluate("(el)=>getComputedStyle(el).color") == 'rgb(247, 247, 250)'

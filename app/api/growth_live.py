@@ -174,6 +174,13 @@ def air_tokens():
     return response
 
 
+@router.get('/studio/assets/servgo-soft-tokens.css', include_in_schema=False)
+def soft_tokens():
+    return Response((ASSETS/'servgo-soft-tokens.css').read_text(), media_type='text/css',
+                    headers={'Cache-Control': 'public, max-age=300',
+                             'X-Content-Type-Options': 'nosniff'})
+
+
 @router.get('/studio/assets/growth-servgo-air.css', include_in_schema=False)
 def air_adapter():
     response = Response((ASSETS/'growth-servgo-air.css').read_text(), media_type='text/css')

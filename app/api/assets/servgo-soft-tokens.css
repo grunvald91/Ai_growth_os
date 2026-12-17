@@ -1,0 +1,65 @@
+/* Shared ServGo Soft palette and dimensions. Opt-in only: live Studio V4
+ * and standalone workspaces marked data-servgo-soft. Load after Air tokens.
+ * Keep neutral values aligned with BookingBot admin/client Soft. */
+html[data-theme]:has(body[data-growth-design="v4"]),
+html[data-theme][data-servgo-soft] {
+  --s-bg: #f2f2f7;
+  --s-surface: #ffffff;
+  --s-surface-2: #e9e9ef;
+  --s-surface-3: #e0e2e9;
+  --s-text: #191b22;
+  --s-text-2: #424854;
+  --s-muted: #565d6b;
+  --s-muted-2: #5b6270;
+  --s-line: #e5e5ec;
+  --s-line-2: #d7d9e2;
+  --s-accent: #1764d5;
+  --s-accent-press: #1255bb;
+  --s-accent-ink: #ffffff;
+  --s-accent-soft: #e4edfc;
+  --sg-soft-primary: #1764d5;
+  --s-accent-grad: linear-gradient(0deg,var(--sg-soft-primary),var(--sg-soft-primary));
+  --sg-soft-segment-selected: #ffffff;
+  --sg-soft-segment-shadow: 0 1px 3px rgba(20,25,40,.12);
+  --sg-chevron-ink: #343a45;
+  --sg-chevron-size: 14px;
+  --sg-chevron-opacity: .65;
+  --sg-chevron-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 5L7 9L11 5' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --sg-chevron-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 5L7 9L11 5' fill='none' stroke='%23343a45' stroke-opacity='.65' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --sg-chevron-open-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 9L7 5L11 9' fill='none' stroke='%23343a45' stroke-opacity='.65' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --r-xs: 8px; --r-sm: 10px; --r-md: 12px; --r-lg: 14px; --r-xl: 18px;
+  --sg-soft-space-xs: 4px;
+  --sg-soft-space-sm: 8px;
+  --sg-soft-space-md: 12px;
+  --sg-soft-space-lg: 16px;
+  --sg-soft-panel-inset: 20px;
+  --sg-soft-touch: 44px;
+  --sh-2: 0 2px 8px rgba(20,25,40,.035);
+  --sh-pop: 0 12px 32px rgba(20,25,40,.14);
+}
+html[data-theme="dark"]:has(body[data-growth-design="v4"]),
+html[data-theme="dark"][data-servgo-soft] {
+  --s-bg: #101620;
+  --s-surface: #222b39;
+  --s-surface-2: #293342;
+  --s-surface-3: #364253;
+  --s-text: #f7f7fa;
+  --s-text-2: #d3dce9;
+  --s-muted: #aeb9ca;
+  --s-muted-2: #9aa8bd;
+  --s-line: #303b4b;
+  --s-line-2: #3c485b;
+  --s-accent: #91bfff;
+  --s-accent-press: #a2c6ff;
+  --s-accent-ink: #101620;
+  --s-accent-soft: #344a68;
+  --sg-soft-primary: #448bf5;
+  --s-accent-grad: linear-gradient(0deg,var(--sg-soft-primary),var(--sg-soft-primary));
+  --sg-soft-segment-selected: #3b485d;
+  --sg-soft-segment-shadow: 0 1px 3px rgba(0,0,0,.18);
+  --sg-chevron-ink: #c6d0e0;
+  --sg-chevron-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 5L7 9L11 5' fill='none' stroke='%23c6d0e0' stroke-opacity='.65' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --sg-chevron-open-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 9L7 5L11 9' fill='none' stroke='%23c6d0e0' stroke-opacity='.65' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --sh-2: 0 2px 8px rgba(0,0,0,.08);
+  --sh-pop: 0 12px 32px rgba(0,0,0,.3);
+}
