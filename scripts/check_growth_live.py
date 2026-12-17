@@ -214,7 +214,7 @@ def main():
                 # mobile, tablet, desktop, both themes, no full-width strip.
                 screenshot_dir=Path('/tmp/servgo-growth-voice-ui')
                 screenshot_dir.mkdir(parents=True,exist_ok=True)
-                for width in (320, 360, 390, 768, 781, 1024, 1440):
+                for width in (320, 360, 390, 412, 768, 781, 1024, 1440):
                     page.set_viewport_size({'width':width,'height':844})
                     for suffix in ('', '/create', '/work', '/seo', '/materials'):
                         page.goto(base+suffix)
@@ -239,9 +239,17 @@ def main():
                                        const pad=parseFloat(getComputedStyle(main).paddingTop);
                                        const liveChat=!document.body.classList.contains('home-empty') &&
                                          !!document.querySelector('.dp-home.has-feed');
-                                       if (liveChat) return main.getBoundingClientRect().top<=3 &&
-                                         pad<2 &&
-                                         parseFloat(getComputedStyle(document.querySelector('.dp-feed')).paddingTop)>=70;
+                                       if (liveChat) {
+                                         const feed=document.querySelector('.dp-feed');
+                                         const viewport=feed.getBoundingClientRect();
+                                         const dock=document.querySelector('.command-dock').getBoundingClientRect();
+                                         if (innerWidth<=780) return main.getBoundingClientRect().top<=3 &&
+                                           viewport.top>=Math.max(left.bottom,right.bottom)-1 &&
+                                           viewport.bottom<=dock.top+1 && viewport.height>0 &&
+                                           ['auto','scroll'].includes(getComputedStyle(feed).overflowY);
+                                         return main.getBoundingClientRect().top<=3 && pad<2 &&
+                                           parseFloat(getComputedStyle(feed).paddingTop)>=70;
+                                       }
                                        if (create) return main.getBoundingClientRect().top<=3 &&
                                          pad<2 &&
                                          document.querySelector('.sg-create-scroll').getBoundingClientRect().top>=Math.max(left.bottom,right.bottom)-1;
@@ -315,15 +323,27 @@ def main():
                                   const feed=document.querySelector('#dp-feed');
                                   const box=feed.getBoundingClientRect();
                                   const controls=document.querySelector('.topbar .top-actions').getBoundingClientRect();
+                                  const crumbs=document.querySelector('.topbar .crumbs').getBoundingClientRect();
+                                  const dock=document.querySelector('.command-dock').getBoundingClientRect();
+                                  const controlsBottom=Math.max(controls.bottom,crumbs.bottom);
                                   // The dispatcher may auto-scroll on a pending frame.
                                   // Measure both positions synchronously after resetting scroll.
                                   feed.scrollTop=0;
-                                  const first=feed.querySelector('.dp-msg').getBoundingClientRect();
-                                  const initial=first.top;
+                                  const first=feed.querySelector('.dp-msg');
+                                  const initial=first.getBoundingClientRect().top;
                                   feed.scrollTop=70;
-                                  const scrolled=feed.querySelector('.dp-msg').getBoundingClientRect();
+                                  const scrolled=first.getBoundingClientRect();
+                                  // A scrolled child's DOM bounds may extend above the scrollport.
+                                  // Probe that section to ensure it is actually clipped, not painted/hittable.
+                                  const probeTop=Math.max(0,scrolled.top);
+                                  const probeBottom=Math.min(box.top,scrolled.bottom);
+                                  const x=(scrolled.left+scrolled.right)/2;
+                                  const y=(probeTop+probeBottom)/2;
+                                  const clipped=probeBottom>probeTop+1 &&
+                                    !first.contains(document.elementFromPoint(x,y));
                                   const output={
-                                    feedTop:box.top,controlsBottom:controls.bottom,
+                                    feedTop:box.top,feedBottom:box.bottom,dockTop:dock.top,
+                                    controlsBottom,clipped,
                                     initial,scrollTop:feed.scrollTop,
                                     scrolledTop:scrolled.top,firstBottom:scrolled.bottom,
                                     fill: getComputedStyle(feed).paddingTop,
@@ -332,14 +352,22 @@ def main():
                                     rootClass:document.querySelector('.dp-home').className,
                                     headerBg:getComputedStyle(document.querySelector('.topbar')).backgroundColor
                                   };
-                                  output.passes=box.top<5 && box.top<controls.bottom &&
-                                    feed.scrollTop>=65 && initial>=controls.bottom-1 &&
-                                    scrolled.top<controls.bottom-20 &&
-                                    scrolled.top>=box.top-5 &&
-                                    output.headerBg==='rgba(0, 0, 0, 0)';
+                                  const moved=feed.scrollTop>=65 &&
+                                    Math.abs(initial-scrolled.top-feed.scrollTop)<=2;
+                                  if (innerWidth<=780) {
+                                    output.passes=box.top>=controlsBottom-1 &&
+                                      box.bottom<=dock.top+1 && box.height>0 &&
+                                      initial>=box.top-1 && moved && clipped &&
+                                      ['auto','scroll'].includes(getComputedStyle(feed).overflowY);
+                                  } else {
+                                    output.passes=box.top<5 && box.top<controls.bottom &&
+                                      moved && initial>=controls.bottom-1 &&
+                                      scrolled.top<controls.bottom-20 && scrolled.top>=box.top-5;
+                                  }
+                                  output.passes=output.passes && output.headerBg==='rgba(0, 0, 0, 0)';
                                   return output;
                                 }""")
-                                assert underlay['passes'], (width,theme,'chat-text-must-scroll-behind-floating-controls',underlay)
+                                assert underlay['passes'], (width,theme,'mobile-chat-clipped-scrollport' if width<=780 else 'desktop-chat-scroll-underlay',underlay)
                             if width in (320,390,781,1440) and suffix in ('','/create'):
                                 shot=suffix.removeprefix('/') or 'home'
                                 page.screenshot(path=str(screenshot_dir/f'floating-header-{shot}-{theme}-{width}.png'),animations='disabled')
