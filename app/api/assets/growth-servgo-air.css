@@ -2642,3 +2642,13 @@ body[data-growth-design="v4"] .route-content .library-controls > .tabs {
     line-height:1.35;
   }
 }
+
+/* P6: old Classic refresh rules forced a light-theme muted ink and counter
+ * background on Live routes. Use the existing Soft semantic tokens instead. */
+body[data-growth-design="v4"] .route-content .sg-muted {
+  color:var(--s-muted)!important;
+}
+body[data-growth-design="v4"] .route-content .sg-count {
+  background:var(--s-surface-2);
+  color:var(--s-muted);
+}

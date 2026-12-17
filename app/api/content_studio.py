@@ -40,6 +40,7 @@ from app.api.content_studio_ui import (
     review_history_html, seo_progress_html,
 )
 from app.content.durations import call_speed, duration_notice, task_durations
+from app.content.whiteboard.presentation import video_format, video_label, video_topic
 from app.content.notice_reads import mark_read, read_ids
 from app.api.content_studio_auth import require_studio_auth, require_studio_csrf
 from app.content.calendar import (PLATFORMS, approve_plan, pause_plan,
@@ -288,7 +289,7 @@ def artifact_kind_label(record: Artifact, value: dict | None = None) -> str:
     if record.kind == "video_render":
         return "Готовый видеоролик MP4"
     if record.kind == "whiteboard_video":
-        return "Простое видео с озвучкой"
+        return video_label(video_format(record.title))
     if record.kind == "channel_text":
         return platform_label(value.get("channel", "")) or "Пост"
     if record.kind in {"video_script", "short_video_brief"}:
@@ -312,6 +313,8 @@ def display_material_title(record: Artifact, value: dict | None = None) -> str:
     """Show business-facing labels without modifying the original artifact title."""
     value = value or parse_json(record)
     raw = (record.title or "").strip()
+    if record.kind == "whiteboard_video":
+        return video_topic(raw)
     normalized = raw.casefold().replace("_", " ").replace("-", " ")
     aliases = {
         "telegram derivative brief": "Бриф для Telegram",
@@ -331,12 +334,12 @@ def display_material_title(record: Artifact, value: dict | None = None) -> str:
 
 def artifact_text(record: Artifact, value: dict | None = None) -> str:
     value = value or parse_json(record)
+    if record.kind == "whiteboard_video":
+        return "Готовый MP4 — просмотр и скачивание."
     if not value:
         return record.content
     if record.kind == "video_render":
         return "Готовый видеофайл MP4 — откройте для просмотра или скачивания."
-    if record.kind == "whiteboard_video":
-        return "Простое видео MP4 — нажмите, чтобы посмотреть и скачать."
     if record.kind == "article":
         return str(value.get("full_article") or value.get("reader_article") or value.get("body") or record.content)
     if record.kind == "channel_text":

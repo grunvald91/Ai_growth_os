@@ -450,6 +450,13 @@ def main():
                                 expect(nav).to_have_css('color', 'rgb(145, 191, 255)')
                                 page.mouse.move(width-2, 1)
                                 expect(nav).to_have_css('color', 'rgb(174, 185, 202)')
+                            if suffix == '/channels':
+                                muted = 'rgb(174, 185, 202)' if theme == 'dark' else 'rgb(86, 93, 107)'
+                                neutral = 'rgb(41, 51, 66)' if theme == 'dark' else 'rgb(233, 233, 239)'
+                                expect(page.locator('.sg-channel-list .sg-muted')).to_have_css('color',muted)
+                                count = page.locator('.sg-layout-two .sg-section-head .sg-count').first
+                                expect(count).to_have_css('color',muted)
+                                expect(count).to_have_css('background-color',neutral)
                             if theme == 'dark' and suffix in ('/analytics','/comments'):
                                 selectors = ('.analytics-grid .kpi', '.analytics-statuses .empty') if suffix == '/analytics' else ('#comments-app .c-tabs','#comments-app .c-notice','#comments-app .c-filters select')
                                 for selector in selectors:
@@ -571,6 +578,38 @@ def main():
                 expect(page).to_have_url(__import__('re').compile(r'/materials\?kind=article&q=unique-query$'))
                 expect(page.locator('.materials-grid .material-card')).to_have_count(1)
                 expect(page.locator('.materials-grid')).to_contain_text('ARTICLE_FIXTURE')
+                # Visual acceptance needs actual video cards, not only the empty library.
+                videos = [
+                    Artifact(product_id=product.id, kind='whiteboard_video',
+                             title='Рисованное видео: Тест простого ролика', content='{}'),
+                    Artifact(product_id=product.id, kind='whiteboard_video',
+                             title='Анимационное видео: Тест анимации', content='{}'),
+                    Artifact(product_id=product.id, kind='whiteboard_video',
+                             title='Старый ролик без типа', content='{}'),
+                ]
+                db.add_all(videos)
+                db.commit()
+                try:
+                    page.set_viewport_size({'width':390,'height':844})
+                    page.goto(base+'/materials?kind=video')
+                    expect(page.locator('.materials-grid .material-card')).to_have_count(3)
+                    for theme in ('light','dark'):
+                        page.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)',theme)
+                        for topic, label in (('Тест простого ролика','Простое видео'),
+                                             ('Тест анимации','Анимационное видео'),
+                                             ('Старый ролик без типа','Видео')):
+                            card = page.locator('.materials-grid .material-card').filter(
+                                has=page.get_by_role('heading',name=topic,exact=True))
+                            expect(card.locator('.material-kind')).to_have_text(label)
+                            expect(card.locator('.material-body p')).to_have_text(
+                                'Готовый MP4 — просмотр и скачивание.')
+                        page.screenshot(path=str(screenshot_dir/f'soft-audit-materials-populated-{theme}-390.png'),
+                                        animations='disabled',full_page=True)
+                finally:
+                    for video in videos:
+                        db.delete(video)
+                    db.commit()
+                page.evaluate("()=>window.ServGoTheme.setPreference('light')")
                 page.goto(origin+'/studio/tune/work')
                 expect(page.get_by_role('link',name='Промпты агентов',exact=True)).to_be_visible()
                 page.set_viewport_size({'width':390,'height':844})
