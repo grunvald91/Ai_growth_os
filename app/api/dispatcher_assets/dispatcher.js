@@ -412,8 +412,13 @@
     var wrapper = el('article', 'sg-resource-widget');
     wrapper.setAttribute('data-sg-resource-widget', kind);
     wrapper.appendChild(primary);
-    wrapper.appendChild(resourceDetails(label, description, note));
+    if (label) wrapper.appendChild(resourceDetails(label, description, note));
     return wrapper;
+  }
+
+  function compactSoftResources() {
+    return document.body.getAttribute('data-growth-design') === 'v4' &&
+      !document.querySelector('.sg-create-screen');
   }
 
   // Shared workflow disclosure: pure reads stay static; durable workflows
@@ -1143,8 +1148,10 @@
     var card = el('a', 'dp-task');
     card.href = block.href;
     card.appendChild(el('span', 'dp-task-title', voiceHoldEnabled ? friendlyTitle(block.title) : block.title));
-    card.appendChild(el('span', 'dp-task-status', statusWord(status)));
-    var wrapper = wrapResourceCard('task', card, 'Сведения о задании',
+    var compact = compactSoftResources();
+    card.appendChild(el('span', 'dp-task-status',
+      (compact && !result ? 'При создании: ' : '') + statusWord(status)));
+    var wrapper = wrapResourceCard('task', card, compact ? null : 'Сведения о задании',
       (result ? 'Последний результат: ' : 'Статус при создании: ') + statusWord(status) + '.',
       'Актуальный ход работы и повторные запуски проверяйте на странице задания.');
     wrapper.dataset.taskId = taskId;
@@ -1163,7 +1170,9 @@
     var top = el('div', 'dp-material-top');
     var kindLabel = isVideo ? videoFormatLabel(block.video_format, block.title, block.kind)
       : voiceHoldEnabled ? friendlyKind(block.kind) : block.kind;
-    top.appendChild(el('span', 'dp-material-kind', kindLabel));
+    var compact = compactSoftResources();
+    var versionLabel = compact && Number(block.version) > 1 ? ' · версия ' + String(block.version) : '';
+    top.appendChild(el('span', 'dp-material-kind', kindLabel + versionLabel));
     var status = el('span', 'dp-material-status',
       isVideo ? videoStatus(block.status) :
       voiceHoldEnabled && block.status === 'Ждёт вашего решения' ? 'На проверке' : block.status);
@@ -1320,7 +1329,7 @@
       card.__sgPostReview = { version: block.version || 1 };
       document.dispatchEvent(new CustomEvent('sg:dispatcher:post-ready', { detail: { card: card } }));
     }
-    return wrapResourceCard('material', card, 'Сведения о материале',
+    return wrapResourceCard('material', card, compact ? null : 'Сведения о материале',
       'Тип: ' + kindLabel +
         '. Состояние: ' + status.textContent + '.',
       'Версия ' + String(block.version || 1) +

@@ -749,7 +749,7 @@ def render_v4(page, request, pid, switch):
             f'<script src="{create_asset}"></script>'
             '<script>delete document.documentElement.dataset.sgCreateBoot;</script>'
         )
-        extras += '<script src="/studio/assets/dispatcher.js?v=decorative-links-20261217-r14-video-cards"></script>'
+        extras += '<script src="/studio/assets/dispatcher.js?v=decorative-links-20261217-r14-video-cards-soft-p2"></script>'
     if pid and (home or current == base+'/create'):
         if '/studio/assets/resource-widgets.js' not in extras:
             extras += '<script src="/studio/assets/resource-widgets.js?v=2"></script>'
@@ -795,7 +795,7 @@ def render_v4(page, request, pid, switch):
         '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=38-decorative-links">'
         '<link rel="stylesheet" href="/studio/assets/servgo-air-tokens.css?v=1">'
         '<style>html[data-theme]{background:var(--s-bg)}</style>'
-        '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=35-decorative-links-video-cards">'
+        '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=35-decorative-links-video-cards-soft-p2">'
         '</head>'
     ))
     # Inline the small shared read transport before consumers, with no extra

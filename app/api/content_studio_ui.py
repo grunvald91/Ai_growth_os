@@ -331,7 +331,7 @@ def review_html(product_id, records, *, filter_name="all", counts=None,
                         "Утвердить можно только после проверки полной версии материала.")
         cards.append(resource_widget(
             kind="material", primary_html=primary,
-            description=f"{kind} · {channel}. Предпросмотр сокращён; полную версию проверьте перед решением.",
+            description="Предпросмотр сокращён; полную версию проверьте перед решением.",
             note=warning_note, detail_label="Что проверить",
         ))
     empty_title = "В этой категории нет материалов" if filter_name != "all" else "Материалы проверены"
