@@ -2625,3 +2625,34 @@ body[data-growth-design="v4"] .rail .assistant-box .btn:not(.blue) {
     min-width: 520px;
   }
 }
+
+/* P3: on phones the message history has its own real viewport. Floating
+ * controls keep their Soft appearance, but no chat content scrolls behind
+ * the header or composer. Desktop and Create retain their existing layouts. */
+@media(max-width:780px) {
+  body.home-page:not(.home-empty)[data-growth-design="v4"] .workspace > #main {
+    padding-top:calc(64px + env(safe-area-inset-top,0px)) !important;
+  }
+  body.home-page:not(.home-empty)[data-growth-design="v4"] .dp-home.has-feed {
+    gap:6px;min-width:0;
+  }
+  body.home-page:not(.home-empty)[data-growth-design="v4"] .dp-home.has-feed .dp-feed {
+    padding:6px 8px 8px 30px !important;
+    scroll-padding-block:6px 8px;
+    min-width:0;min-height:0;
+  }
+  body.home-page:not(.home-empty)[data-growth-design="v4"] .dp-home.has-feed .command-dock {
+    position:relative;inset:auto;flex:0 0 auto;min-width:0;
+  }
+  body.home-page[data-growth-design="v4"] .dp-home .command-tools,
+  body.home-page[data-growth-design="v4"] .dp-home .command-hints {
+    min-width:0;max-width:100%;
+  }
+  body.home-page.sg-keyboard-open[data-growth-design="v4"] .workspace > #main {
+    min-height:0 !important;
+    padding-top:calc(64px + env(safe-area-inset-top,0px)) !important;
+  }
+  body.home-page.sg-keyboard-open[data-growth-design="v4"] .dp-home:not(.has-feed) {
+    justify-content:flex-end;
+  }
+}
