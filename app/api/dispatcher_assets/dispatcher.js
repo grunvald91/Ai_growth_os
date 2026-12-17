@@ -90,12 +90,33 @@
 
   // Older conversations store review videos as ordinary link blocks.
   // Keep those messages readable after deployment without changing history.
+  function technicalVideoTitle(text) {
+    return /^(?:WHITEBOARD-(?:JOB|VISUAL-REPAIR):\s*)?[0-9a-f-]{20,}$/i.test(
+      String(text || '').replace(/[.!\s]+$/, '').trim());
+  }
+
   function legacyVideoTitle(label) {
-    var title = String(label || '')
-      .replace(/^(?:(?:Рисованное|Простое) видео готово:\s*)+/i, '')
-      .replace(/^(?:(?:Рисованное|Простое) видео:\s*)+/i, '')
-      .trim();
-    return title || 'Видео без названия';
+    var title = String(label || '').trim();
+    var prefix = /^(?:(?:(?:Рисованное|Простое|Анимационное)\s+)?видео(?:\s+готово)?|Готов\s+MP4)\s*:\s*/i;
+    while (prefix.test(title)) title = title.replace(prefix, '').trim();
+    return !title || technicalVideoTitle(title) ? 'Видео без названия' : title;
+  }
+
+  function videoFormatLabel(format, title, kind) {
+    if (format === 'motion_lite') return 'Анимационное видео';
+    if (format === 'whiteboard_marker') return 'Простое видео';
+    // Saved legacy cards sometimes have an incorrect generic/simple kind.
+    // The title was written by the video worker and retains the actual format.
+    var raw = String(title || '').trim();
+    if (/^Анимационное видео(?:\s+готово)?(?:\s*:|$)/i.test(raw)) return 'Анимационное видео';
+    if (/^(?:Рисованное|Простое) видео(?:\s+готово)?(?:\s*:|$)/i.test(raw)) return 'Простое видео';
+    if (kind === 'Анимационное видео') return kind;
+    if (kind === 'Рисованное видео') return 'Простое видео';
+    return 'Видео';
+  }
+
+  function videoStatus(status) {
+    return /^(?:Готово · проверить|Ждёт вашего решения)$/.test(status) ? 'На проверке' : status;
   }
 
   function renderLinks(items) {
@@ -109,10 +130,9 @@
     // Chronology is decided by the executor. Do not invent missing previews.
     items.forEach(function (item) {
       var raw = String(item.label || '');
-      if (/^(?:(?:Рисованное|Простое) видео готово:|Готов MP4:)/i.test(raw)) {
-        var topic = /^Готов MP4:/i.test(raw)
-          ? raw.replace(/^Готов MP4:\s*/i, '').trim() : legacyVideoTitle(raw);
-        videoCards.push({ kind: 'video', title: topic || 'Видео без названия',
+      if (/^(?:(?:(?:Рисованное|Простое|Анимационное) )?видео готово:|Готов MP4:)/i.test(raw)) {
+        // Keep the prefixed legacy title until the resource card extracts the format.
+        videoCards.push({ kind: 'video', title: raw,
                           status: 'Готово · проверить', href: item.href });
         return;
       }
@@ -137,7 +157,8 @@
 
   function friendlyTitle(title) {
     var value = String(title || '');
-    if (/^WHITEBOARD-JOB:\s*[a-f0-9-]{6,}$/i.test(value)) return 'Создание простого видео';
+    if (/^WHITEBOARD-JOB:\s*[a-f0-9-]{6,}$/i.test(value)) return 'Создание видео';
+    if (/^WHITEBOARD-VISUAL-REPAIR:\s*[a-f0-9-]{6,}$/i.test(value)) return 'Перерисовка изображений';
     if (/^Request approval to publish own-site SEO article/i.test(value)) return 'Подтвердить публикацию статьи';
     return value.replace(/^Рисованное видео:/i, 'Простое видео:')
       .replace(/рисованное видео/gi, 'простое видео');
@@ -332,11 +353,13 @@
       visual.setAttribute('aria-hidden', 'true');
       card.appendChild(visual);
       var content = el('span', 'dp-resource-copy');
-      content.appendChild(el('span', 'dp-resource-kind', meta.label));
+      content.appendChild(el('span', 'dp-resource-kind',
+        kind === 'video' ? videoFormatLabel(item.video_format, item.title) : meta.label));
       content.appendChild(el('strong', 'dp-resource-title',
         kind === 'video' ? legacyVideoTitle(item.title)
           : voiceHoldEnabled ? friendlyTitle(item.title) : item.title));
-      if (item.status) content.appendChild(el('span', 'dp-resource-status', item.status));
+      if (item.status) content.appendChild(el('span', 'dp-resource-status',
+        kind === 'video' ? videoStatus(item.status) : item.status));
       if (item.detail) content.appendChild(el('span', 'dp-resource-detail', item.detail));
       if (item.link_label) content.appendChild(el('span', 'dp-resource-link-label', item.link_label));
       card.appendChild(content);
@@ -1138,16 +1161,19 @@
     card.dataset.artifactId = String(block.artifact_id || "");
     if (isVideo) card.href = block.href;
     var top = el('div', 'dp-material-top');
-    top.appendChild(el('span', 'dp-material-kind', voiceHoldEnabled ? friendlyKind(block.kind) : block.kind));
+    var kindLabel = isVideo ? videoFormatLabel(block.video_format, block.title, block.kind)
+      : voiceHoldEnabled ? friendlyKind(block.kind) : block.kind;
+    top.appendChild(el('span', 'dp-material-kind', kindLabel));
     var status = el('span', 'dp-material-status',
+      isVideo ? videoStatus(block.status) :
       voiceHoldEnabled && block.status === 'Ждёт вашего решения' ? 'На проверке' : block.status);
     status.dataset.state = ({'Утверждён':'approved','Опубликован':'published',
-      'Ждёт вашего решения':'review','Отклонён':'rejected'})[block.status] || 'draft';
+      'Ждёт вашего решения':'review','На проверке':'review','Готово · проверить':'review','Отклонён':'rejected'})[block.status] || 'draft';
     top.appendChild(status);
     card.appendChild(top);
     var title = voiceHoldEnabled ? friendlyTitle(block.title) : block.title;
-    if (voiceHoldEnabled && /^(Простое видео|Видео)$/.test(friendlyKind(block.kind)))
-      title = legacyVideoTitle(title).replace(/^Видео:\s*/i, '');
+    if (isVideo || (voiceHoldEnabled && /^(Простое видео|Анимационное видео|Видео)$/.test(friendlyKind(block.kind))))
+      title = legacyVideoTitle(title);
     card.appendChild(el('strong', 'dp-material-title', title));
     if (!block.body && block.excerpt && !(isVideo && block.excerpt === 'Видео готово к просмотру.'))
       card.appendChild(el('p', 'dp-material-text', block.excerpt));
@@ -1295,8 +1321,8 @@
       document.dispatchEvent(new CustomEvent('sg:dispatcher:post-ready', { detail: { card: card } }));
     }
     return wrapResourceCard('material', card, 'Сведения о материале',
-      'Тип: ' + (voiceHoldEnabled ? friendlyKind(block.kind) : block.kind) +
-        '. Состояние: ' + block.status + '.',
+      'Тип: ' + kindLabel +
+        '. Состояние: ' + status.textContent + '.',
       'Версия ' + String(block.version || 1) +
         (block.truncated ? '. Перед утверждением проверьте полный текст на странице.' :
           '. Окончательное решение принимается отдельно.'));
@@ -1674,26 +1700,33 @@
       return bubble;
     }
     var blocks = message.blocks || [];
+    var progressPattern = /^Запустил (рисованное|простое|анимационное) видео\. Оно появится в ленте, когда будет готово\.$/;
     var shortProgress = voiceHoldEnabled && blocks.some(function (block) {
-      return block.type === 'text' && /^Запустил (?:рисованное|простое) видео\. Оно появится в ленте, когда будет готово\.$/.test(block.text);
+      return block.type === 'text' && progressPattern.test(block.text);
     }) && blocks.some(function (block) {
       return block.type === 'links' && block.items.some(function (item) { return item.label === 'Ход создания'; });
     });
     if (shortProgress) bubble.classList.add('dp-msg--progress');
     var materials = blocks.filter(function (block) { return block.type === 'material'; });
     function topic(text) {
-      return friendlyTitle(text).replace(/^Готово:\s*/i, '')
-        .replace(/^(?:Простое видео|Видео|Пост|Статья):\s*/i, '')
-        .replace(/[.!\s]+$/, '').trim();
+      var value = friendlyTitle(text).replace(/^Готово:\s*/i, '')
+        .replace(/^(?:Пост|Статья):\s*/i, '');
+      return legacyVideoTitle(value).replace(/[.!\s]+$/, '').trim();
     }
     blocks.forEach(function (block) {
       if (block.type === 'text') {
         // Suppress only an exact redundant completion caption. Keep instructions,
         // warnings and any other text, including messages from saved conversations.
         var duplicate = voiceHoldEnabled && /^Готово:\s*/i.test(block.text) &&
-          materials.some(function (item) { return topic(block.text) === topic(item.title); });
-        var started = /^Запустил (?:рисованное|простое) видео\. Оно появится в ленте, когда будет готово\.$/.test(block.text);
-        if (!duplicate) bubble.appendChild(el('p', 'dp-text', shortProgress && started ? 'Видео создаётся' : voiceHoldEnabled ?
+          materials.some(function (item) {
+            var raw = String(block.text).replace(/^Готово:\s*/i, '');
+            return topic(block.text) === topic(item.title) ||
+              (/\/whiteboard\/[0-9a-f-]{36}$/i.test(String(item.href || '')) && technicalVideoTitle(raw));
+          });
+        var started = progressPattern.exec(block.text);
+        var progressLabel = started && started[1] === 'анимационное'
+          ? 'Анимационное видео создаётся' : 'Простое видео создаётся';
+        if (!duplicate) bubble.appendChild(el('p', 'dp-text', shortProgress && started ? progressLabel : voiceHoldEnabled ?
           String(block.text).replace(/^Запустил рисованное видео\./, 'Запустил простое видео.') : block.text));
       }
       else if (block.type === 'new_booking_contact') bubble.appendChild(renderNewBookingContact());
