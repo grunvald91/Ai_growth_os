@@ -596,7 +596,9 @@ def test_v4_reuses_reviewed_css_and_keeps_team_access_overlay(live):
         assert 'script-src \'self\'' in team.headers['content-security-policy']
         assert '/studio/assets/servgo-air-tokens.css?v=1' in team.text
         assert '/studio/assets/servgo-air-theme.js?v=1' in team.text
-        assert '/studio/team/assets/team.css?v=20261130-layout' in team.text
+        assert '/studio/team/assets/team.css?v=20261217-soft-p4' in team.text
+        assert 'data-servgo-soft' in team.text
+        assert team.text.index('servgo-air-tokens.css?v=1') < team.text.index('servgo-soft-tokens.css?v=1') < team.text.index('/studio/team/assets/team.css')
         assert '/studio/team/assets/team.js?v=20261130-layout' in team.text
     # The explicitly isolated route must not change the workspace preference.
     assert 'data-growth-design="v4"' in client.get(f'/studio/products/{product.id}').text

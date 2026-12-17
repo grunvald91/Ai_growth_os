@@ -133,3 +133,19 @@ input::placeholder{color:var(--s-muted)}
 .primary{background:#0869e4;color:#fff}
 @media(min-width:1141px){.main{margin:0 auto}.top-settings{grid-template-columns:minmax(0,1fr) auto minmax(0,315px)}}
 @media(max-width:700px){.top-actions{position:fixed;background:var(--s-surface);border-color:var(--s-line-2)}.card-grid{grid-template-columns:minmax(0,1fr)}.stat strong{overflow-wrap:anywhere}.top-actions .button{white-space:normal}}
+
+/* Soft settings surfaces and shared button semantics. The owner access
+   overlay, settings form, state colors and save workflow remain intact. */
+.top-settings{background:var(--s-surface);color:var(--s-text);border:1px solid var(--s-line);border-radius:var(--r-xl)}
+.top-settings p,.budget,.budget small{color:var(--s-muted)}
+.budget input{background:var(--s-surface-2);color:var(--s-text);border-color:var(--s-line-2)}
+.budget input::placeholder{color:var(--s-muted)}
+.switch{background:var(--s-muted)}
+.primary{background:var(--sg-soft-primary);color:var(--s-accent-ink);box-shadow:none;border-radius:var(--r-lg)}
+.light{background:var(--s-surface-2);color:var(--s-text);border-radius:var(--r-md)}
+.light:hover{border-color:var(--s-accent)}
+.button,.tab,.reserve summary{min-height:var(--sg-soft-touch)}
+.tab.selected{color:var(--s-accent)}
+.stat,.card,.model-row,.auth-card{border-radius:var(--r-xl);box-shadow:var(--sh-2)}
+input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible,summary:focus-visible,.toggle-line input:focus-visible+.switch{outline:2px solid var(--s-accent);outline-offset:2px}
+@media(prefers-reduced-motion:reduce){.switch,.switch:before{transition:none}}

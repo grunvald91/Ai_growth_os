@@ -2255,3 +2255,40 @@ textarea {
     height:var(--ai-keyboard-height,100dvh);
   }
 }
+
+/* Shared Soft controls: keep the independent chat layout and navigation,
+   with the same palette, disclosure strength and touch targets as Studio. */
+body {
+  --ds-font: 'ServGo Onest', 'Onest Variable', 'Onest', ui-sans-serif, system-ui, sans-serif;
+}
+.ai-app :is(.ai-primary-btn,.ai-model-tab,.ai-model-option) {
+  min-height:var(--sg-soft-touch);
+}
+.ai-topbar .ai-model-trigger {
+  min-height:var(--sg-soft-touch);
+  min-width:var(--sg-soft-touch);
+}
+.ai-topbar .ai-model-trigger > svg {
+  width:var(--sg-chevron-size); height:var(--sg-chevron-size);
+  stroke-width:1.5;
+  opacity:var(--sg-chevron-opacity); flex:none;
+  transition:transform 200ms ease;
+}
+.ai-topbar .ai-model-trigger[aria-expanded="true"] > svg { transform:rotate(180deg); }
+.ai-app :is(.ai-primary-btn,.ai-model-option,.ai-model-tab):focus-visible {
+  outline:2px solid var(--s-accent); outline-offset:-2px;
+}
+@media (max-width:860px) {
+  .ai-topbar .ai-open-sidebar-btn {
+    min-width:var(--sg-soft-touch); min-height:var(--sg-soft-touch);
+  }
+  .ai-sidebar-top .ai-icon-btn {
+    min-width:var(--sg-soft-touch); min-height:var(--sg-soft-touch);
+  }
+}
+@media (prefers-reduced-motion:reduce) {
+  .ai-topbar .ai-model-trigger > svg { transition:none; }
+}
+@media (forced-colors:active) {
+  .ai-topbar .ai-model-trigger > svg { opacity:1; }
+}

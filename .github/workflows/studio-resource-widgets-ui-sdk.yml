@@ -26,6 +26,7 @@ on:
       - "app/api/growth_v4.py"
       - "app/api/assets/growth-servgo-air.css"
       - "app/api/assets/servgo-air-tokens.css"
+      - "app/api/assets/servgo-soft-tokens.css"
       - "app/api/dispatcher.py"
       - "app/api/dispatcher_assets/**"
       - "studio_ui_sdk/resource-widgets-smoke.mjs"

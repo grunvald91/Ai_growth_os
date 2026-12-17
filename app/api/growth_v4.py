@@ -797,8 +797,9 @@ def render_v4(page, request, pid, switch):
     template = template.replace('</head>', (
         '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=38-decorative-links">'
         '<link rel="stylesheet" href="/studio/assets/servgo-air-tokens.css?v=1">'
+        '<link rel="stylesheet" href="/studio/assets/servgo-soft-tokens.css?v=1">'
         '<style>html[data-theme]{background:var(--s-bg)}</style>'
-        '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=35-decorative-links-video-cards-soft-p2-review-mobile-p3">'
+        '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=35-decorative-links-video-cards-soft-p2-review-mobile-p3-p4">'
         '</head>'
     ))
     # Inline the small shared read transport before consumers, with no extra
