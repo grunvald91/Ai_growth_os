@@ -58,7 +58,7 @@ from app.api.studio_mobile_nav import STUDIO_MOBILE_GROUPS
 from app.voice.dictionary import SLUG as VOICE_PROJECT_SLUG
 
 ASSETS = Path(__file__).parent / "ai_chat_assets"
-ASSET_VERSION = "18"
+ASSET_VERSION = "20-soft-p4"
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
 

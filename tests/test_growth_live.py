@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.main import app
+from app.api.growth_v4 import DISPATCHER_ASSET_URL
 from app.core.config import Settings, get_settings
 from app.db.models import Base
 from app.db.session import get_db
@@ -267,7 +268,7 @@ def test_create_has_bottom_dispatcher_and_real_voice_controls(live):
     assert page.text.count(init) == 1
     assert init + release in page.text
     assert page.text.index('root.ServGoNetwork = Object.freeze') < page.text.index(init)
-    assert page.text.index(init) < page.text.index('/studio/assets/dispatcher.js?v=create-network-20261214-r13')
+    assert page.text.index(init) < page.text.index(DISPATCHER_ASSET_URL)
     assert '/studio/assets/dispatcher-review.css?v=2' in page.text
     assert page.text.count('/studio/assets/dispatcher.js?v=') == 1
     assert page.text.count('href="/studio/assets/resource-widgets.css') == 1
@@ -368,8 +369,8 @@ def test_create_v4_layout_follows_visible_task_flow(live):
     assert 'id="sg-create-vk-image-slot"' in html
     assert 'id="sg-create-format-help"' in html
     assert 'data-sg-description="' in html
-    assert 'dispatcher.js?v=create-network-20261214-r13' in html
-    assert 'growth-live.css?v=37-create-final-polish' in html
+    assert DISPATCHER_ASSET_URL in html
+    assert 'growth-live.css?v=38-decorative-links' in html
     assert "vkImageSlot.appendChild(vkReviewTip)" not in js
     assert html.index('id="dp-input"') < html.index('id="sg-create-vk-image-slot"') < html.index('id="sg-create-vk-review-tip"') < html.index('id="dp-send"')
     assert "vkImageRow" not in js
@@ -442,9 +443,14 @@ def test_home_keeps_real_dispatcher_and_voice(live):
     assert page.text.count('id="dp-new"') == 1
     assert 'class="command-topicbar"' in page.text
     assert page.text.index('id="dp-feed"') < page.text.index('id="dp-new"')
-    assert '/studio/assets/growth-live.css?v=37-create-final-polish' in page.text
+    assert '/studio/assets/growth-live.css?v=38-decorative-links' in page.text
     assert '/studio/assets/dispatcher-review.css?v=2' in page.text
-    assert '/studio/assets/dispatcher.js?v=motion-lite-20261214-r4' in page.text
+    assert page.text.count('/studio/assets/dispatcher.js?v=') == 1
+    assert f'<script src="{DISPATCHER_ASSET_URL}"></script>' in page.text
+    create = client.get(f'/studio/products/{product.id}/create?design=v4')
+    assert create.status_code == 200
+    assert create.text.count('/studio/assets/dispatcher.js?v=') == 1
+    assert f'<script src="{DISPATCHER_ASSET_URL}"></script>' in create.text
     assert page.text.count('href="/studio/assets/resource-widgets.css') == 1
     assert page.text.count('src="/studio/assets/resource-widgets.js') == 1
     assert '/studio/assets/growth-live.js?v=16-task-board-authority' in page.text
@@ -590,7 +596,9 @@ def test_v4_reuses_reviewed_css_and_keeps_team_access_overlay(live):
         assert 'script-src \'self\'' in team.headers['content-security-policy']
         assert '/studio/assets/servgo-air-tokens.css?v=1' in team.text
         assert '/studio/assets/servgo-air-theme.js?v=1' in team.text
-        assert '/studio/team/assets/team.css?v=20261130-layout' in team.text
+        assert '/studio/team/assets/team.css?v=20261217-soft-p4' in team.text
+        assert 'data-servgo-soft' in team.text
+        assert team.text.index('servgo-air-tokens.css?v=1') < team.text.index('servgo-soft-tokens.css?v=1') < team.text.index('/studio/team/assets/team.css')
         assert '/studio/team/assets/team.js?v=20261130-layout' in team.text
     # The explicitly isolated route must not change the workspace preference.
     assert 'data-growth-design="v4"' in client.get(f'/studio/products/{product.id}').text
@@ -1392,6 +1400,14 @@ def test_owner_home_scrolls_behind_floating_command_dock():
     assert "background:var(--bg);" in rules
     assert "new ResizeObserver(syncDockSpace).observe(dock);" in js
     assert "--sg-chat-dock-height" in js
+    # The mobile override reserves actual layout space instead of overlaying text.
+    mobile = (ASSETS / "growth-servgo-air.css").read_text(encoding="utf-8").split("/* P3: on phones", 1)[1]
+    assert '@media(max-width:780px)' in mobile
+    assert 'body.home-page:not(.home-empty)[data-growth-design="v4"]' in mobile
+    assert 'padding-top:calc(64px + env(safe-area-inset-top,0px)) !important;' in mobile
+    assert 'position:relative;inset:auto;flex:0 0 auto' in mobile
+    assert 'padding:6px 8px 8px 30px !important;' in mobile
+    assert 'body.home-page.sg-keyboard-open[data-growth-design="v4"]' in mobile
 
 
 
@@ -1454,7 +1470,7 @@ def test_mobile_seo_dashboard_prioritizes_status_and_hides_process_details(live)
     assert 'Запусков пока нет.' in page.text
     assert 'Подключить SEO-завод' in page.text
     assert 'после отдельного серверного выпуска' not in page.text
-    assert '/studio/assets/growth-servgo-air.css?v=34-create-approved-layout' in page.text
+    assert '/studio/assets/growth-servgo-air.css?v=35-decorative-links' in page.text
 
 
 def test_notification_bell_is_real_svg_centered_on_every_v4_screen(live):
@@ -1610,7 +1626,7 @@ def test_owner_home_chat_canvas_overrides_later_air_surface_styles():
     assert 'outline:none;' in active
     assert 'outline:1px solid var(--s-accent);' not in active
     assert (ASSETS.parent / "growth_v4.py").read_text(encoding="utf-8").count(
-        "growth-servgo-air.css?v=34-create-approved-layout"
+        "growth-servgo-air.css?v=35-decorative-links"
     ) == 1
 
 
@@ -1618,7 +1634,7 @@ def test_v4_header_uses_transparent_shell_and_separate_opaque_controls(live):
     """Every Studio route shares the floating header, including mobile pages."""
     client, _, product = live
     base = f"/studio/products/{product.id}"
-    asset = "/studio/assets/growth-servgo-air.css?v=34-create-approved-layout"
+    asset = "/studio/assets/growth-servgo-air.css?v=35-decorative-links"
     for suffix in ("", "/create", "/work", "/materials", "/seo", "/calendar"):
         response = client.get(base + suffix + "?design=v4")
         assert response.status_code == 200, suffix

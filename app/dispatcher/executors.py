@@ -137,6 +137,7 @@ async def show_review(ctx: Context, params) -> Outcome:
     shown = candidates[-8:]  # the newest eight, oldest -> newest
     resources = [{
         "kind": note.get("resource_kind", "material"),
+        **({"video_format": note["video_format"]} if note.get("video_format") else {}),
         "title": str(note.get("resource_title") or note["text"]).strip()[:140],
         "status": str(note.get("resource_status") or "Требует внимания")[:80],
         "href": note["url"],

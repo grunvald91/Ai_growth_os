@@ -91,7 +91,7 @@ def create_content_html(product_id, *, created=False, fields=None, error=None,
         будут доступны в отдельном задании.</p>
         <small>Платные API-вызовы — только после вашего подтверждения.</small>
       </div>
-      <a class="btn primary" href="{base}/whiteboard">Создать простое видео →</a>
+      <a class="btn primary" href="{base}/whiteboard">Создать простое видео</a>
     </section>
     <div class="sg-layout-two">
       <section class="sg-surface sg-create-form">
@@ -143,15 +143,15 @@ def create_content_html(product_id, *, created=False, fields=None, error=None,
             <div class="sg-form-hint sg-duration-note" role="note"><span aria-hidden="true">⏱</span>
             <div>Сколько ждать результат:<ul>{timing}</ul>ИИ-модели отвечают небыстро. Страницу можно закрыть —
             задание продолжится, статус виден в разделе <a href="{base}/work">«Задания»</a>.
-            <a href="{base}/speed">Скорость моделей →</a></div></div>
-            <button class="btn primary sg-primary-action" type="submit">Создать материал <span aria-hidden="true">→</span></button>
+            <a href="{base}/speed">Скорость моделей</a></div></div>
+            <button class="btn primary sg-primary-action" type="submit">Создать материал</button>
           </div>
         </form>
       </section>
       <aside class="sg-aside-stack">
         <section class="sg-surface sg-guide"><h3>Простое видео с озвучкой</h3>
           <p>Готовый вертикальный MP4 на 30 секунд или минуту: русская озвучка, рисование, субтитры и призыв в конце. Платные модели запускаются после отдельного подтверждения.</p>
-          <a class="btn secondary" href="{base}/whiteboard">Создать простое видео →</a>
+          <a class="btn secondary" href="{base}/whiteboard">Создать простое видео</a>
         </section>
         <section class="sg-surface sg-guide"><div class="sg-guide-icon">✦</div>
           <h2>Как работает ИИ-команда</h2>
@@ -162,7 +162,7 @@ def create_content_html(product_id, *, created=False, fields=None, error=None,
         </section>
         <section class="sg-surface sg-guide"><h3>Нужен план на неделю или месяц?</h3>
           <p>Для работы по расписанию используйте действующий контент-план.</p>
-          <a class="btn secondary" href="{base}/plan">Открыть контент-план →</a>
+          <a class="btn secondary" href="{base}/plan">Открыть контент-план</a>
         </section>
       </aside>
     </div>"""
@@ -331,7 +331,7 @@ def review_html(product_id, records, *, filter_name="all", counts=None,
                         "Утвердить можно только после проверки полной версии материала.")
         cards.append(resource_widget(
             kind="material", primary_html=primary,
-            description=f"{kind} · {channel}. Предпросмотр сокращён; полную версию проверьте перед решением.",
+            description="Предпросмотр сокращён; полную версию проверьте перед решением.",
             note=warning_note, detail_label="Что проверить",
         ))
     empty_title = "В этой категории нет материалов" if filter_name != "all" else "Материалы проверены"
@@ -339,16 +339,16 @@ def review_html(product_id, records, *, filter_name="all", counts=None,
                   else "Сейчас ничего не требует согласования.")
     empty = (
         f'<div class="sg-empty"><div>✓</div><h3>{empty_title}</h3><p>{empty_note}</p>'
-        f'<a class="btn primary" href="{base}/create">Создать материал →</a></div>'
+        f'<a class="btn primary" href="{base}/create">Создать материал</a></div>'
     )
     paging = ""
     if page_count > 1:
         links = []
         if page > 1:
-            links.append(f'<a class="btn secondary" href="{base}/review?kind={filter_name}&page={page - 1}">← Назад</a>')
+            links.append(f'<a class="btn secondary" href="{base}/review?kind={filter_name}&page={page - 1}">Назад</a>')
         links.append(f'<span aria-current="page">Страница {page} из {page_count}</span>')
         if page < page_count:
-            links.append(f'<a class="btn secondary" href="{base}/review?kind={filter_name}&page={page + 1}">Дальше →</a>')
+            links.append(f'<a class="btn secondary" href="{base}/review?kind={filter_name}&page={page + 1}">Дальше</a>')
         paging = '<nav class="sg-review-pagination" aria-label="Страницы согласования">' + "".join(links) + '</nav>'
     return (
         '<section class="sg-surface sg-review-page">'
@@ -374,10 +374,10 @@ def channels_html(product_id, connections, publications, approved_posts, *, adde
     pages = max(1, (publication_total + 29) // 30)
     pagination = '<nav class="preview-actions" aria-label="История отправок">'
     if publication_page > 1:
-        pagination += f'<a class="btn ghost" href="{base}/channels?page={publication_page - 1}">← Новее</a>'
+        pagination += f'<a class="btn ghost" href="{base}/channels?page={publication_page - 1}">Новее</a>'
     pagination += f'<span>Страница {publication_page} из {pages} · Всего {publication_total}</span>'
     if publication_page < pages:
-        pagination += f'<a class="btn ghost" href="{base}/channels?page={publication_page + 1}">Ранее →</a>'
+        pagination += f'<a class="btn ghost" href="{base}/channels?page={publication_page + 1}">Ранее</a>'
     pagination += '</nav>'
     feedback = ("<p class='sg-notice' role='status'>✓ Настройки обновлены.</p>"
                 if added or scheduled else "")
@@ -430,7 +430,7 @@ def channels_html(product_id, connections, publications, approved_posts, *, adde
           <form method="post" action="{base}/channels/connect" class="sg-fields sg-compact-form">
             <label class="sg-field"><span>Имя канала или ID</span>
               <input id="telegram-channel-name" name="channel" required maxlength="40" placeholder="@my_channel" autocomplete="off"></label>
-            <button class="btn secondary" type="submit">Проверить и подключить →</button>
+            <button class="btn secondary" type="submit">Проверить и подключить</button>
           </form>
           <p class="sg-footnote">Перед подключением добавьте управляющего бота администратором с правом публикации.</p>
         </section>
@@ -484,9 +484,9 @@ def _review_paging(product_id, section: str, page: int, page_count: int, *, view
         return ""
     view_query = "&view=issues" if section == "seo" and view == "issues" else ""
     base = f"/studio/products/{product_id}/review?section={section}{view_query}&page="
-    previous = (f'<a class="btn secondary" href="{base}{page-1}">← Назад</a>'
+    previous = (f'<a class="btn secondary" href="{base}{page-1}">Назад</a>'
                 if page > 1 else "")
-    following = (f'<a class="btn secondary" href="{base}{page+1}">Дальше →</a>'
+    following = (f'<a class="btn secondary" href="{base}{page+1}">Дальше</a>'
                  if page < page_count else "")
     return (
         '<nav class="sg-review-pagination" aria-label="Страницы раздела">'

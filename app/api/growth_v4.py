@@ -16,6 +16,8 @@ from app.content.whiteboard.image_models import image_model_options
 
 
 ASSETS = Path(__file__).parent / 'assets'
+DISPATCHER_ASSET_VERSION = 'decorative-links-20261217-r14-video-cards-soft-p2-review'
+DISPATCHER_ASSET_URL = f'/studio/assets/dispatcher.js?v={DISPATCHER_ASSET_VERSION}'
 
 
 class Document(HTMLParser):
@@ -209,7 +211,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
                   <select id="sg-create-video-logo-position"><option value="off">Без логотипа</option><option value="start">В начале</option><option value="end">В конце</option><option value="throughout">Весь ролик</option><option value="end_card">Финальная заставка</option></select>
                 </label>
                 <p>Логотип накладывается на готовое видео без генерации ИИ. Заставка — отдельный финальный экран после озвучки, если позволяет длительность.</p>
-                <a id="sg-create-brand-link">Загрузить или изменить логотип в фирменном стиле →</a>
+                <a id="sg-create-brand-link">Загрузить или изменить логотип в фирменном стиле</a>
               </div>
               <footer class="sg-create-sheet-footer"><button type="button" id="sg-create-sheet-done">Готово</button></footer>
             </dialog>
@@ -302,7 +304,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
                 <p class="sg-create-format-help" id="sg-create-format-help">{html.escape(formats[0][2])}</p>
               </details>
               <div class="sg-create-seo-link sg-create-seo-link-main">
-                <a href="{base}/seo" aria-label="Нужна SEO-статья? Открыть SEO-завод">SEO-статья →</a>
+                <a href="{base}/seo" aria-label="Нужна SEO-статья? Открыть SEO-завод">SEO-статья</a>
               </div>
             </div>
             </div>
@@ -387,7 +389,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
               </div>
               <div class="sg-create-review-summary" id="sg-create-review-summary" role="note">Пост · Telegram</div>
               <button class="dp-send command-go" id="dp-send" type="submit"
-                aria-label="Проверить задание">Проверить задание <span aria-hidden="true">→</span></button>
+                aria-label="Проверить задание">Проверить задание</button>
             </form>
             <div class="command-tools"><div class="command-hints" id="dp-chips"
               aria-label="Подсказки"></div></div>
@@ -401,7 +403,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
             <div class="sg-create-result-guide">
               <strong>Что дальше?</strong>
               <p>Видео запускается кнопкой создания; для других материалов и увеличенного лимита может потребоваться подтверждение. Публикация выполняется отдельно.</p>
-              <a class="sg-create-work-link" href="{base}/work">Открыть задания →</a>
+              <a class="sg-create-work-link" href="{base}/work">Открыть задания</a>
             </div>
         <details class="sg-create-timing" id="sg-create-timing">
           <summary>Сколько занимает создание?</summary>
@@ -720,9 +722,10 @@ def render_v4(page, request, pid, switch):
                      e[0]=='script' and (not main or not main[3] <= e[2] < main[4]))
     extras += ''.join(original.outer(e) for e in original.elements if e[0]=='dialog' and not main[3] <= e[2] < main[4])
     extras += original.outer(original.find(ident='authOverlay'))
-    # Bust the voice controller cache only in v4; the classic Studio UX is unchanged.
+    # Home and Create share the same dispatcher asset; invalidate both caches.
     if home:
-        extras = re.sub(r'(/studio/assets/dispatcher\.js\?v=)[^"&]+', r'\g<1>motion-lite-20261214-r4', extras)
+        extras = re.sub(r'(/studio/assets/dispatcher\.js\?v=)[^"&]+',
+                        lambda match: match.group(1) + DISPATCHER_ASSET_VERSION, extras)
     create_init = ''
     if pid and current == base+'/create':
         # The server's post form is a usable default, but a remembered format
@@ -749,7 +752,7 @@ def render_v4(page, request, pid, switch):
             f'<script src="{create_asset}"></script>'
             '<script>delete document.documentElement.dataset.sgCreateBoot;</script>'
         )
-        extras += '<script src="/studio/assets/dispatcher.js?v=create-network-20261214-r13"></script>'
+        extras += f'<script src="{DISPATCHER_ASSET_URL}"></script>'
     if pid and (home or current == base+'/create'):
         if '/studio/assets/resource-widgets.js' not in extras:
             extras += '<script src="/studio/assets/resource-widgets.js?v=2"></script>'
@@ -792,10 +795,11 @@ def render_v4(page, request, pid, switch):
     extras += '<script src="/studio/assets/servgo-organisations.js?v=3"></script>'
     extras += '<script src="/studio/assets/growth-daily.js?v=5"></script>'
     template = template.replace('</head>', (
-        '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=37-create-final-polish">'
+        '<link rel="stylesheet" href="/studio/assets/growth-live.css?v=38-decorative-links">'
         '<link rel="stylesheet" href="/studio/assets/servgo-air-tokens.css?v=1">'
+        '<link rel="stylesheet" href="/studio/assets/servgo-soft-tokens.css?v=1">'
         '<style>html[data-theme]{background:var(--s-bg)}</style>'
-        '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=34-create-approved-layout">'
+        '<link rel="stylesheet" href="/studio/assets/growth-servgo-air.css?v=35-decorative-links-video-cards-soft-p2-review-mobile-p3-p4-p5-p6-release">'
         '</head>'
     ))
     # Inline the small shared read transport before consumers, with no extra

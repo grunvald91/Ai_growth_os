@@ -209,10 +209,10 @@ def brand_asset_library(product_id: UUID, page: int = Query(0, ge=0, le=4),
     total_pages = max(1, (max(background_count, render_count) + page_size - 1) // page_size)
     pagination = (
         '<nav aria-label="Страницы материалов">'
-        + (f'<a class="btn secondary" href="{root}/library?page={page-1}">← Предыдущие</a>'
+        + (f'<a class="btn secondary" href="{root}/library?page={page-1}">Предыдущие</a>'
            if page > 0 else '')
         + f'<span> Страница {page + 1} из {total_pages} </span>'
-        + (f'<a class="btn secondary" href="{root}/library?page={page+1}">Следующие →</a>'
+        + (f'<a class="btn secondary" href="{root}/library?page={page+1}">Следующие</a>'
            if page + 1 < total_pages else '') + '</nav>'
     )
     body = (

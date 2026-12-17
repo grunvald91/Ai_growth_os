@@ -24,7 +24,8 @@ def test_growth_v4_loads_canonical_css_and_theme_script():
         "/studio/team?design=classic",
     )
     assert "/studio/assets/servgo-air-tokens.css?v=1" in html
-    assert "/studio/assets/growth-servgo-air.css?v=34-create-approved-layout" in html
+    assert "/studio/assets/growth-servgo-air.css?v=35-decorative-links" in html
+    assert html.index("/studio/assets/servgo-air-tokens.css?v=1") < html.index("/studio/assets/servgo-soft-tokens.css?v=1") < html.index("/studio/assets/growth-servgo-air.css?v=35-decorative-links")
     assert "/studio/assets/servgo-air-theme.js?v=1" in html
     assert html.count('/studio/assets/servgo-air-theme.js?v=1') == 1
     assert html.index('/studio/assets/servgo-air-theme.js?v=1') < html.index('<style>')
@@ -61,11 +62,12 @@ def test_growth_theme_keeps_old_value_as_fallback_only():
 
 
 def test_new_growth_theme_assets_have_registered_routes_and_serve_successfully():
-    from app.api.growth_live import air_tokens, air_adapter, air_theme_script, router
+    from app.api.growth_live import air_tokens, soft_tokens, air_adapter, air_theme_script, router
 
     registered = {route.path for route in router.routes}
     for uri in (
         "/studio/assets/servgo-air-tokens.css",
+        "/studio/assets/servgo-soft-tokens.css",
         "/studio/assets/growth-servgo-air.css",
         "/studio/assets/servgo-air-theme.js",
     ):
@@ -73,6 +75,7 @@ def test_new_growth_theme_assets_have_registered_routes_and_serve_successfully()
 
     for handler, mime in (
         (air_tokens, "text/css"),
+        (soft_tokens, "text/css"),
         (air_adapter, "text/css"),
         (air_theme_script, "application/javascript"),
     ):
@@ -147,8 +150,8 @@ def test_growth_profile_adapter_is_after_legacy_studio_css_in_html_head():
     result = render_v4(legacy, request, None, "/studio?design=classic")
     assert "Материалы · 1" in result
     assert "ServGo: данные заведения" in result
-    assert result.index("/studio/assets/studio.css?v=14") < result.index("/studio/assets/growth-servgo-air.css?v=34-create-approved-layout")
-    assert result.count("/studio/assets/growth-servgo-air.css?v=34-create-approved-layout") == 1
+    assert result.index("/studio/assets/studio.css?v=14") < result.index("/studio/assets/growth-servgo-air.css?v=35-decorative-links")
+    assert result.count("/studio/assets/growth-servgo-air.css?v=35-decorative-links") == 1
 
 
 
@@ -237,7 +240,7 @@ def test_dispatcher_review_cards_keep_video_subjects_and_material_status_separat
         '-webkit-line-clamp: 5',
     ):
         assert fragment in adapter, fragment
-    assert 'growth-servgo-air.css?v=34-create-approved-layout' in v4
+    assert 'growth-servgo-air.css?v=35-decorative-links' in v4
     assert 'create-studio.js?v=create-network-20261214-r2' in v4
 
 
@@ -282,19 +285,45 @@ def test_daily_drawer_closed_state_has_no_outer_shadow_and_focus_is_inset():
 
 def test_soft_studio_theme_is_scoped_and_keeps_canonical_air_tokens():
     adapter = (ASSETS / "growth-servgo-air.css").read_text(encoding="utf-8")
-    assert 'html[data-theme]:has(body[data-growth-design="v4"])' in adapter
-    assert 'html[data-theme="dark"]:has(body[data-growth-design="v4"])' in adapter
-    assert '--s-bg: #f2f2f7' in adapter
-    assert '--s-bg: #101620' in adapter
-    assert '--sg-chevron-size: 14px' in adapter
-    assert '--sg-chevron-opacity: .65' in adapter
-    assert 'stroke-width=\'1.5\'' in adapter
+    tokens = (ASSETS / "servgo-soft-tokens.css").read_text(encoding="utf-8")
+    air = (ASSETS / "servgo-air-tokens.css").read_text(encoding="utf-8")
+    assert 'html[data-theme]:has(body[data-growth-design="v4"])' in tokens
+    assert 'html[data-theme="dark"]:has(body[data-growth-design="v4"])' in tokens
+    assert 'html[data-theme][data-servgo-soft]' in tokens
+    assert 'html[data-theme="dark"][data-servgo-soft]' in tokens
+    assert '--s-bg: #f2f2f7' in tokens
+    assert '--s-bg: #101620' in tokens
+    assert '--sg-chevron-size: 14px' in tokens
+    assert '--sg-chevron-opacity: .65' in tokens
+    assert "stroke-width='1.5'" in tokens
+    assert '--s-bg: #f2f2f7' not in adapter and '--s-bg: #f2f2f7' not in air
+    assert '--s-bg: #ffffff' in air and '--s-bg: #111a29' in air
     assert '@media (forced-colors:active)' in adapter
     assert 'appearance: auto' in adapter
 
 
+def test_soft_palette_matches_bookingbot_admin_and_client_contract():
+    """Neutral/accent contract compared with BookingBot main 6324dc5 (both PWA portals)."""
+    import re
+    css = (ASSETS / "servgo-soft-tokens.css").read_text(encoding="utf-8")
+    keys = ('s-bg','s-surface','s-surface-2','s-surface-3','s-text','s-text-2',
+            's-muted','s-muted-2','s-line','s-line-2','s-accent','s-accent-press',
+            's-accent-ink','s-accent-soft','sg-soft-primary')
+    expected = (
+        ('#f2f2f7','#ffffff','#e9e9ef','#e0e2e9','#191b22','#424854',
+         '#565d6b','#5b6270','#e5e5ec','#d7d9e2','#1764d5','#1255bb',
+         '#ffffff','#e4edfc','#1764d5'),
+        ('#101620','#222b39','#293342','#364253','#f7f7fa','#d3dce9',
+         '#aeb9ca','#9aa8bd','#303b4b','#3c485b','#91bfff','#a2c6ff',
+         '#101620','#344a68','#448bf5'),
+    )
+    for block, palette in zip(css.split('}')[:2], expected, strict=True):
+        colors = dict(re.findall(r'--([\w-]+):\s*(#[0-9a-f]{6})\s*;', block))
+        assert tuple(colors[key] for key in keys) == palette
+
+
 def test_soft_shared_route_geometry_uses_spacing_tokens_and_scoped_controls():
-    css = (ASSETS / "growth-servgo-air.css").read_text(encoding="utf-8")
+    css = (ASSETS / "servgo-soft-tokens.css").read_text(encoding="utf-8") + (ASSETS / "growth-servgo-air.css").read_text(encoding="utf-8")
     for fragment in (
         '--sg-soft-space-xs: 4px', '--sg-soft-space-sm: 8px',
         '--sg-soft-space-md: 12px', '--sg-soft-space-lg: 16px',

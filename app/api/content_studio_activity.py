@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, defer, load_only
 
 from app.models.domain import AgentRun, Artifact, ArtifactStatus, Task, TaskStatus
 from app.api.studio_resource_widgets import resource_widget
+from app.content.whiteboard.presentation import video_format, video_label, video_topic
 
 # Only explicitly mapped, owner-visible jobs. Do not expose every internal Task.
 WORK_AGENTS = ("content_factory", "content_creative", "content_editor", "content_renderer",
@@ -88,10 +89,7 @@ def readable_artifact_title(artifact: Artifact) -> str:
     """Never show internal derivative-brief names to the business owner."""
     raw = str(artifact.title or "").strip()
     if artifact.kind == "whiteboard_video":
-        # The kind already identifies the video. Don't repeat a pipeline prefix
-        # like "Рисованное видео готово: Рисованное видео: <topic>" in the UI.
-        raw = re.sub(r"^(?:(?:рисованное|простое) видео\s*:\s*)+", "", raw,
-                     flags=re.IGNORECASE).strip() or "Видео без названия"
+        raw = video_topic(raw)
     normalized = raw.casefold().replace("_", " ").replace("-", " ")
     labels = {
         "telegram derivative brief": "Задание для Telegram",
@@ -138,7 +136,11 @@ def task_title(task: Task, request: Artifact | None = None) -> str:
     if (task.title or "").startswith("SEO-ARTICLE:"):
         return f"SEO-статья: {topic}" if topic else "SEO-статья по контент-плану"
     if task.assigned_agent == "whiteboard_renderer":
-        return re.sub(r'^Рисованное видео:', 'Простое видео:', task.description or 'Простое видео', flags=re.I)
+        description = (task.description or "").strip()
+        format_key = video_format(description)
+        if format_key:
+            return f"{video_label(format_key)}: {video_topic(description)}"
+        return (video_topic(description) if description else "Создание видео")
     if task.assigned_agent == "editorial_planner":
         return "Новый контент-план"
     if task.assigned_agent == "content_renderer":
@@ -365,8 +367,11 @@ def _work_items_for_tasks(db: Session, product_id: UUID, tasks: list[Task]) -> l
             "whiteboard_renderer": "Видео", "seo_factory": "SEO-завод",
             "business_insights": "Бизнес-анализ",
         }.get(task.assigned_agent, "Задание")
-        if task.assigned_agent == 'whiteboard_renderer' and (task.title or '').startswith('WHITEBOARD-VISUAL-REPAIR:'):
-            kind_name = 'Перерисовка'
+        if task.assigned_agent == "whiteboard_renderer":
+            if (task.title or "").startswith("WHITEBOARD-VISUAL-REPAIR:"):
+                kind_name = "Перерисовка"
+            else:
+                kind_name = video_label(video_format(task.description, *(art.title for art in items if art.kind == "whiteboard_video")))
         special_summary = None
         display_label = "Нужно решение" if needs_decision else title
         if task.assigned_agent == "seo_factory":
@@ -695,16 +700,18 @@ def notice_items(db: Session, product_id: UUID, limit: int = 8) -> list[dict]:
      .order_by(Artifact.created_at.desc(), Artifact.id.desc()).limit(limit)))
     for row in candidates:
         is_animator = row.kind == "whiteboard_video"
+        format_key = video_format(row.title) if is_animator else None
         readable_title = readable_artifact_title(row)
         resource_kind = ("video" if row.kind in {"whiteboard_video", "video_render"}
                          else "post" if row.kind == "channel_text" else "material")
         notes.append({
             "kind": "review", "text": (
-                "Простое видео готово: " if is_animator else
+                f"{video_label(format_key)} готово: " if is_animator else
                 "Готов MP4: " if row.kind == "video_render" else
                 "Материал готов к проверке: "
             ) + readable_title[:95],
             "resource_kind": resource_kind,
+            **({"video_format": format_key} if format_key else {}),
             "resource_title": readable_title,
             "resource_status": "Готово · проверить",
             "url": (f"/studio/products/{product_id}/whiteboard/{row.task_id}"
@@ -724,14 +731,18 @@ def notice_items(db: Session, product_id: UUID, limit: int = 8) -> list[dict]:
     known = {note["id"] for note in notes}
     for draft in recent_drafts:
         if str(draft.id) not in known:
+            is_animator = draft.kind == "whiteboard_video"
+            format_key = video_format(draft.title) if is_animator else None
             notes.append({
                 "kind": "review",
                 "text": "Материал подготовлен: " + readable_artifact_title(draft)[:95],
                 "resource_kind": ("video" if draft.kind in {"whiteboard_video", "video_render"}
                                   else "post" if draft.kind == "channel_text" else "material"),
+                **({"video_format": format_key} if format_key else {}),
                 "resource_title": readable_artifact_title(draft),
                 "resource_status": "Черновик",
-                "url": f"/studio/products/{product_id}/materials/{draft.id}",
+                "url": (f"/studio/products/{product_id}/whiteboard/{draft.task_id}"
+                        if is_animator and draft.task_id else f"/studio/products/{product_id}/materials/{draft.id}"),
                 "id": str(draft.id), "created_at": created_stamp(draft),
             })
     plans = list(db.scalars(select(Artifact).where(
@@ -761,12 +772,16 @@ def notice_items(db: Session, product_id: UUID, limit: int = 8) -> list[dict]:
     ).order_by(Task.created_at.desc()).limit(5)))
     for task in awaiting:
         is_repair = (task.title or '').startswith('WHITEBOARD-VISUAL-REPAIR:')
+        format_key = None if is_repair else video_format(task.description)
+        label = {"whiteboard_marker": "простого видео", "motion_lite": "анимационного видео"}.get(format_key, "видео")
         notes.append({
             "kind": "review",
             "text": ('Подтвердите перерисовку изображений (без новой озвучки)'
-                     if is_repair else 'Подтвердите создание простого видео (платные API)'),
+                     if is_repair else f'Подтвердите создание {label} (платные API)'),
             "resource_kind": "video",
-            "resource_title": 'Перерисовка рисунков' if is_repair else 'Создание простого видео',
+            **({"video_format": format_key} if format_key else {}),
+            "resource_title": ('Перерисовка рисунков' if is_repair else
+                               video_topic(task.description) if format_key else f'Создание {label}'),
             "resource_status": "Требует подтверждения",
             "url": f"/studio/products/{product_id}/whiteboard/{task.id}",
             "id": str(task.id), "created_at": created_stamp(task),
@@ -816,7 +831,7 @@ def notice_html(product_id: UUID) -> str:
           <button type="button" class="sg-notify-read" data-sg-read-all
                   data-read-url="/studio/products/{product_id}/notifications/read-all" hidden>Прочитать все</button></div>
         <div data-sg-notify-list role="status" aria-live="polite">Загрузка уведомлений…</div>
-        <a class="sg-notify-all" href="/studio/products/{product_id}/work">Все задания →</a>
+        <a class="sg-notify-all" href="/studio/products/{product_id}/work">Все задания</a>
       </div>
     </details>"""
 
@@ -941,6 +956,9 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
                 if created else "")
         icon_key = "cancelled" if item["state"] == "cancelled" else item["tone"]
         icon_markup = status_icons.get(icon_key, status_icons["queued"])
+        card_title = item["title"]
+        if item.get("agent") == "whiteboard_renderer" and video_format(card_title):
+            card_title = video_topic(card_title)
         primary = (
             f'<a class="sg-work-item sg-work-{safe(item["tone"])}"'
             f' href="{work_url(product_id, item)}">'
@@ -950,7 +968,7 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
             '<span class="sg-work-item-head">'
             f'<span class="sg-work-kind">{safe(item.get("kind_label") or "Задание")}</span>'
             f'<span class="sg-work-item-foot">{meta}</span></span>'
-            f'<span class="sg-work-item-main"><b>{safe(item["title"])}</b>'
+            f'<span class="sg-work-item-main"><b>{safe(card_title)}</b>'
             f'<span class="sg-work-status sg-task-a11y-status sg-work-{safe(item["tone"])}">'
             f'{safe(item["label"])}</span>'
             f'<span class="sg-work-summary">{safe(summary)}</span></span></a>'
@@ -1044,10 +1062,10 @@ def activity_html(product_id: UUID, items: list[dict], tab: str = "all", *,
     if paged:
         links = ""
         if page > 1:
-            links += f'<a rel="prev" href="{href(tab, page - 1)}">← Назад</a>'
+            links += f'<a rel="prev" href="{href(tab, page - 1)}">Назад</a>'
         links += f'<span>Страница {page} из {page_count}</span>'
         if page < page_count:
-            links += f'<a rel="next" href="{href(tab, page + 1)}">Вперёд →</a>'
+            links += f'<a rel="next" href="{href(tab, page + 1)}">Вперёд</a>'
         pagination = (
             '<nav class="sg-work-pagination" aria-label="Страницы заданий">'
             f'<span class="sg-work-page-summary">Показано {start_at}–{end_at} из {total}</span>'
@@ -1093,7 +1111,7 @@ def activity_overview(product_id: UUID, items: list[dict]) -> str:
             f'<div class="sg-work-item-main"><b>{safe(item["title"])}</b>'
             f'<p>{safe(item.get("display_summary") or item.get("current_stage") or (ANIMATOR_PHASES.get(str(item.get("animator_stage")), item["description"]) if item.get("agent") == "whiteboard_renderer" else item["description"]))}</p></div>'
             f'<span class="sg-work-status sg-work-{item["tone"]}">{safe(item["label"])}</span>'
-            '<span class="sg-work-arrow" aria-hidden="true">→</span></a>'
+            '</a>'
         )
         cards.append(resource_widget(
             kind="task", primary_html=primary,
@@ -1105,7 +1123,7 @@ def activity_overview(product_id: UUID, items: list[dict]) -> str:
         '<div class="sg-section-head"><div><h2>' +
         ("Сейчас создаётся" if working else "Последние задания") +
         '</h2><p>Задания не пропадут: вернуться можно в любой момент.</p></div>'
-        f'<a class="sg-mini-link" href="{base}/work">Все задания →</a></div>'
+        f'<a class="sg-mini-link" href="{base}/work">Все задания</a></div>'
         + "".join(cards) + '</section>'
     )
 
@@ -1266,7 +1284,7 @@ def task_detail_html(product_id: UUID, task: Task, runs: list[AgentRun],
             f'<div><span>{safe(label)}</span><b>{safe(title)}</b>'
             + ('<small>Это сценарий и кадры. MP4 создаётся отдельным заданием.</small>'
                if result.kind == "creative_brief" else '') + '</div>'
-            '<span aria-hidden="true">Открыть →</span></a>'
+            '<span aria-hidden="true">Открыть</span></a>'
         )
     if key == "completed" and not count:
         explanation = ('Обработка отмечена как завершённая, но готовый материал '

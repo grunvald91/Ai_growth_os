@@ -1127,7 +1127,10 @@ async def test_bad_video_length_or_call_asks_to_clarify_and_creates_nothing(db, 
 
 
 @pytest.mark.asyncio
-async def test_review_shows_typed_video_resource_not_truncated_duplicate_links(db, product):
+@pytest.mark.parametrize("prefix,format_key", [
+    ("Рисованное видео", "whiteboard_marker"), ("Анимационное видео", "motion_lite"),
+])
+async def test_review_shows_typed_video_resource_not_truncated_duplicate_links(db, product, prefix, format_key):
     from app.models.domain import ArtifactStatus
     task = Task(product_id=product.id, title="WHITEBOARD",
                 assigned_agent="whiteboard_renderer", status=TaskStatus.COMPLETED)
@@ -1136,7 +1139,7 @@ async def test_review_shows_typed_video_resource_not_truncated_duplicate_links(d
     topic = "Горячий предмет тяжелее холодного — полное научное объяснение"
     video = Artifact(
         product_id=product.id, task_id=task.id, kind="whiteboard_video",
-        title="Рисованное видео: " + topic,
+        title=prefix + ": " + topic,
         status=ArtifactStatus.AWAITING_APPROVAL, content="{}",
     )
     post = Artifact(
@@ -1153,6 +1156,7 @@ async def test_review_shows_typed_video_resource_not_truncated_duplicate_links(d
     assert len(resources) == 1
     card = resources[0]["items"][0]
     assert card["kind"] == "video"
+    assert card["video_format"] == format_key
     assert card["title"] == topic
     assert card["status"] == "Готово · проверить"
     assert card["href"] == f"/studio/products/{product.id}/whiteboard/{task.id}"
@@ -1161,6 +1165,68 @@ async def test_review_shows_typed_video_resource_not_truncated_duplicate_links(d
     assert any(chip["capability"] == "approve_material"
                for block in answer["blocks"] if block["type"] == "chips"
                for chip in block["items"])
+
+
+@pytest.mark.parametrize("prefix,label", [
+    ("Рисованное видео", "Простое видео"), ("Анимационное видео", "Анимационное видео"),
+])
+def test_finished_video_card_keeps_actual_format_and_readable_title(db, product, prefix, label):
+    from app.dispatcher.updates import _completed
+    from app.models.domain import ArtifactStatus
+    task = Task(product_id=product.id, title="WHITEBOARD-JOB: 0123456789abcdef01234567",
+                description=f"{prefix}: Тема ролика", assigned_agent="whiteboard_renderer",
+                status=TaskStatus.COMPLETED)
+    db.add(task)
+    db.flush()
+    db.add(Artifact(product_id=product.id, task_id=task.id, kind="whiteboard_video",
+                    title=f"{prefix}: {prefix}: Тема ролика",
+                    status=ArtifactStatus.AWAITING_APPROVAL, content="{}"))
+    db.commit()
+    href = f"/studio/products/{product.id}/whiteboard/{task.id}"
+    caption, blocks = _completed(context(db, product), task, task.title, href)
+    card = clean_blocks(blocks)[0]
+    assert card["kind"] == label
+    assert card["video_format"] == ("motion_lite" if label == "Анимационное видео" else "whiteboard_marker")
+    assert card["title"] == "Тема ролика"
+    assert card["status"] == "Ждёт вашего решения"
+    assert card["href"] == href
+    assert caption == "Готово: Тема ролика."
+    assert not any(block["type"] == "chips" for block in blocks)
+
+
+@pytest.mark.parametrize("saved_status,expected_label", [
+    ("approved", "Утверждён"), ("published", "Опубликован"), ("rejected", "Отклонён"),
+])
+def test_finished_video_keeps_status_when_reviewed_before_chat_update(db, product, saved_status, expected_label):
+    from app.dispatcher.updates import _completed
+    from app.models.domain import ArtifactStatus
+    task = Task(product_id=product.id, title="WHITEBOARD-JOB: 0123456789abcdef01234567",
+                assigned_agent="whiteboard_renderer", status=TaskStatus.COMPLETED)
+    db.add(task)
+    db.flush()
+    db.add(Artifact(product_id=product.id, task_id=task.id, kind="whiteboard_video",
+                    title="Анимационное видео: Тема ролика",
+                    status=ArtifactStatus(saved_status), content="{}"))
+    db.commit()
+    href = f"/studio/products/{product.id}/whiteboard/{task.id}"
+    _, blocks = _completed(context(db, product), task, task.title, href)
+    card = clean_blocks(blocks)[0]
+    assert card["kind"] == "Анимационное видео"
+    assert card["status"] == expected_label
+    assert card["href"] == href
+    assert not any(block["type"] == "chips" for block in blocks)
+
+
+def test_finished_video_without_artifact_is_not_shown_as_ready(db, product):
+    from app.dispatcher.updates import _completed
+    task = Task(product_id=product.id, title="WHITEBOARD-JOB: 0123456789abcdef01234567",
+                assigned_agent="whiteboard_renderer", status=TaskStatus.COMPLETED)
+    db.add(task)
+    db.commit()
+    href = f"/studio/products/{product.id}/whiteboard/{task.id}"
+    caption, blocks = _completed(context(db, product), task, task.title, href)
+    assert "видео не найдено" in caption
+    assert blocks[0]["items"][0]["href"] == href
 
 
 @pytest.mark.asyncio

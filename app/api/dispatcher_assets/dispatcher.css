@@ -93,7 +93,6 @@
 .dp-links{display:flex;flex-direction:column;gap:6px}
 .dp-link{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;padding:0 14px;
   border-radius:14px;background:#fff;color:var(--dp-accent);font-weight:600;font-size:14px;text-decoration:none}
-.dp-link::after{content:"→";color:var(--dp-muted)}
 .dp-link:hover{background:var(--dp-light)}
 
 .dp-task{display:flex;flex-direction:column;gap:2px;padding:10px 14px;border-radius:14px;background:#fff;
@@ -207,7 +206,6 @@
 .dp-resource-copy{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}
 .dp-resource-title{font-size:14px;line-height:1.4;overflow-wrap:anywhere}
 .dp-resource-status{font-size:12px;color:var(--dp-muted)}
-.dp-resource-arrow{color:var(--dp-accent);font-size:18px;flex:none}
 
 
 /* In-place edit of an AI creation request, shared by main dispatcher and Create. */
@@ -231,7 +229,7 @@
 .dp-confirm:has(.dp-create-details) .dp-confirm-actions{display:grid;grid-template-columns:1fr 1fr;gap:7px}
 .dp-confirm:has(.dp-create-details) .dp-confirm-actions .dp-btn{min-height:40px;font-size:12.5px;margin:0}
 .dp-confirm:has(.dp-create-details) .dp-confirm-actions .dp-btn:last-child{grid-column:1/-1;
-  background:transparent;border:0;min-height:32px;font-weight:500;text-decoration:underline}
+  background:transparent;border:0;min-height:32px;font-weight:500;text-decoration:none}
 .dp-confirm:has(.dp-create-details) .dp-confirm-actions[hidden]{display:none!important}
 
 /* Experimental UI SDK Web Component: created only in ?ui_sdk=1 mode. */

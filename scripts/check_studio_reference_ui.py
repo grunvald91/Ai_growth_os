@@ -51,9 +51,23 @@ def main():
         db.add(conversation)
         db.flush()
         base = f'/studio/products/{product.id}'
+        task_id = str(uuid4())
+        edited_id = str(uuid4())
         for seq in range(1, 9):
             text = f'Сообщение {seq}. Команда готовит материалы для бизнеса.'
             blocks = [{'type':'text','text':text}]
+            if seq == 7:
+                blocks.append({'type':'resource_list','items':[
+                    {'kind':'task','title':'Проверка ссылки на задание','href':base+'/work',
+                     'status':'Готово'}]})
+                blocks.extend([
+                    {'type':'task','task_id':task_id,'title':'Подготовить публикацию',
+                     'status':'running','href':base+'/tasks/'+task_id},
+                    {'type':'material','artifact_id':edited_id,'kind':'Пост','version':2,
+                     'title':'Отредактированный пост','status':'Ждёт вашего решения',
+                     'body':'Начало полной версии публикации.','truncated':True,
+                     'href':base+'/materials/'+edited_id},
+                ])
             if seq == 8:
                 text = 'Запустил простое видео. Оно появится в ленте, когда будет готово.'
                 blocks = [{'type':'text','text':text}, {'type':'links','items':[
@@ -69,6 +83,17 @@ def main():
             seq=9, role='assistant', text='Готово: Видео: '+subject+'.', blocks=[
                 {'type':'text','text':'Готово: Видео: '+subject+'.'}, material,
                 {'type':'links','items':[{'label':'Открыть полностью','href':video}]}]))
+        motion_subject = 'Как движется планета вокруг Солнца'
+        motion_video = base + '/whiteboard/' + str(uuid4())
+        # Older completion cards could store the simple kind even for motion videos.
+        motion_material = {'type':'material','artifact_id':str(uuid4()),'kind':'Простое видео',
+            'title':'Анимационное видео: Анимационное видео: '+motion_subject,
+            'status':'Ждёт вашего решения','excerpt':'','href':motion_video}
+        db.add(DispatcherMessage(conversation_id=conversation.id, product_id=product.id,
+            seq=10, role='assistant', text='Готово: 0123456789abcdef01234567.', blocks=[
+                {'type':'text','text':'Готово: 0123456789abcdef01234567.'}, motion_material,
+                {'type':'resource_list','items':[{'kind':'video','video_format':'motion_lite',
+                    'title':motion_subject,'status':'Готово · проверить','href':motion_video}]}]))
         title = 'ИИ для продвижения бизнеса: задачи, ограничения и критерии выбора'
         for kind, channel in [('article','own_site'), ('channel_text','telegram')]:
             db.add(Artifact(product_id=product.id, kind=kind, title=title,
@@ -121,18 +146,51 @@ def main():
                 assert page.get_by_text('Старый дизайн',exact=True).count() == 0
                 assert page.locator('#dp-mic').count() == 0
                 assert page.locator('#vgKnob').count() == 1
-                assert page.locator('.dp-material').count() == 1
-                assert page.locator('.dp-material-kind').inner_text() == 'Простое видео'
-                assert page.locator('.dp-material-status').inner_text() == 'На проверке'
-                assert page.locator('.dp-material-title').inner_text() == subject
+                dispatcher_src = page.locator('script[src*="/studio/assets/dispatcher.js?v="]').get_attribute('src')
+                from app.api.growth_v4 import DISPATCHER_ASSET_URL
+                assert dispatcher_src == DISPATCHER_ASSET_URL, dispatcher_src
+                assert page.locator('.dp-material--video').count() == 2
+                simple_card = page.locator('.dp-material--video').filter(has_text=subject)
+                motion_card = page.locator('.dp-material--video').filter(has_text=motion_subject)
+                for card, label, title_text in ((simple_card,'Простое видео',subject),
+                                                (motion_card,'Анимационное видео',motion_subject)):
+                    expect(card.locator('.dp-material-kind')).to_have_text(label)
+                    expect(card.locator('.dp-material-status')).to_have_text('На проверке')
+                    expect(card.locator('.dp-material-title')).to_have_text(title_text)
+                    expect(card.locator('.dp-material-status')).to_have_attribute('data-state','review')
+                    expect(card.locator('..').locator('.sg-resource-details,.sg-resource-sdk')).to_have_count(0)
+                task = page.locator(f'[data-task-id="{task_id}"]')
+                expect(task.locator('.dp-task-status')).to_have_text('При создании: Готовится')
+                expect(task.locator('.dp-task')).to_have_attribute('href',base+'/tasks/'+task_id)
+                expect(task.locator('.sg-resource-details,.sg-resource-sdk')).to_have_count(0)
+                edited = page.locator(f'.dp-material[data-artifact-id="{edited_id}"]')
+                expect(edited.locator('.dp-material-kind')).to_have_text('Пост · версия 2')
+                expect(edited.locator('.dp-post-preview-hint')).to_contain_text('Перед утверждением')
+                expect(edited.locator('.dp-link')).to_have_attribute('href',base+'/materials/'+edited_id)
+                expect(edited.locator('..').locator('.sg-resource-details,.sg-resource-sdk')).to_have_count(0)
+                assert page.get_by_text('Готово: 0123456789abcdef01234567.',exact=True).count() == 0
+                motion_resource = page.locator('.dp-resource--video').filter(has_text=motion_subject)
+                expect(motion_resource.locator('.dp-resource-kind')).to_have_text('Анимационное видео')
+                expect(motion_resource.locator('.dp-resource-status')).to_have_text('На проверке')
                 assert page.get_by_text('Готово: Видео: '+subject+'.',exact=True).count() == 0
                 assert page.get_by_text('Открыть полностью',exact=True).count() == 0
-                expect(page.locator('.dp-msg--progress .dp-text')).to_have_text('Видео создаётся')
+                expect(page.locator('.dp-msg--progress .dp-text')).to_have_text('Простое видео создаётся')
                 assert page.get_by_role('link',name='Ход создания',exact=True).get_attribute('href') == base+'/work'
-                expect(page.locator('.dp-video-preview img')).to_be_visible()
+                expect(simple_card.locator('.dp-video-preview img')).to_be_visible()
+                expect(motion_card.locator('.dp-video-preview img')).to_be_visible()
+                expect(simple_card.locator('.dp-link')).to_have_text('Посмотреть видео')
+                expect(motion_card.locator('.dp-link')).to_have_text('Посмотреть видео')
+                resource = page.locator('.dp-resource').filter(has_text='Проверка ссылки на задание')
+                expect(resource).to_have_count(1)
+                expect(resource).to_have_attribute('href', base+'/work')
+                expect(resource.locator('.dp-resource-arrow')).to_have_count(0)
+                for control in (simple_card.locator('.dp-link'), motion_card.locator('.dp-link'),
+                                page.get_by_role('link', name='Ход создания', exact=True)):
+                    assert control.evaluate("e=>['none','normal','\"\"'].includes(getComputedStyle(e,'::after').content)")
+                    assert control.evaluate("e=>getComputedStyle(e).textDecorationLine") == 'none'
                 for mode in ('dark','light'):
                     page.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)', mode)
-                    for width in (320,390,430,1440):
+                    for width in (320,360,390,412,430,1440):
                         page.set_viewport_size({'width':width,'height':844})
                         page.locator('#dp-feed').evaluate('(el)=>el.scrollTop=el.scrollHeight')
                         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), (mode,width,'overflow')
@@ -149,17 +207,41 @@ def main():
                             expect(page.locator('#crumbTitle')).to_be_hidden()
                         bounds = page.evaluate("""() => ({
                           feed:document.querySelector('#dp-feed').getBoundingClientRect().bottom,
+                          feedTop:document.querySelector('#dp-feed').getBoundingClientRect().top,
+                          headerBottom:Math.max(...Array.from(document.querySelectorAll('.topbar .crumbs,.topbar .top-actions'),e=>e.getBoundingClientRect().bottom)),
+                          navTop:document.querySelector('#mobileNav').getBoundingClientRect().top,
+                          last:document.querySelector('#dp-feed').lastElementChild.getBoundingClientRect().bottom,
                           dock:document.querySelector('.command-dock').getBoundingClientRect().top,
                           dockBottom:document.querySelector('.command-dock').getBoundingClientRect().bottom,
                           tab:document.querySelector('.sg-daily-tab').getBoundingClientRect().right,
                           card:document.querySelector('.dp-material').getBoundingClientRect().left
                         })""")
-                        assert bounds['feed'] >= bounds['dockBottom'] - 1, (mode,width,bounds)
+                        if width <= 780:
+                            assert bounds['feedTop'] >= bounds['headerBottom']-1, (mode,width,bounds)
+                            assert bounds['feed'] <= bounds['dock']+1, (mode,width,bounds)
+                            assert bounds['last'] <= bounds['feed']+1, (mode,width,bounds)
+                            assert bounds['dockBottom'] <= bounds['navTop']+1, (mode,width,bounds)
+                            page.locator('#dp-feed').evaluate('(el)=>el.scrollTop=0')
+                            assert page.locator('#dp-feed').evaluate('e=>e.firstElementChild.getBoundingClientRect().top>=e.getBoundingClientRect().top-1')
+                            page.locator('#dp-feed').evaluate('(el)=>el.scrollTop=el.scrollHeight')
+                        else:
+                            assert bounds['feed'] >= bounds['dockBottom']-1, (mode,width,bounds)
                         assert bounds['tab'] < bounds['card'], (mode,width,bounds)
-                        assert page.locator('.dp-material--video').get_attribute('href') == video
-                        assert page.locator('.dp-material--video a').count() == 0
-                        thumb=page.locator('.dp-video-preview').bounding_box()
-                        assert abs(thumb['width']/thumb['height']-9/16)<.01, thumb
+                        for card, target in ((simple_card,video),(motion_card,motion_video)):
+                            assert card.get_attribute('href') == target
+                            assert card.locator('a').count() == 0
+                            expect(card.locator('.dp-link')).to_have_text('Посмотреть видео')
+                            assert card.locator('.dp-link').evaluate(
+                                "e=>getComputedStyle(e).textDecorationLine") == 'none'
+                            thumb=card.locator('.dp-video-preview').bounding_box()
+                            assert abs(thumb['width']/thumb['height']-9/16)<.01, thumb
+                            assert card.evaluate("""e => {
+                              const b=e.getBoundingClientRect();
+                              return ['.dp-material-kind','.dp-material-status','.dp-material-title'].every(sel=>{
+                                const r=e.querySelector(sel).getBoundingClientRect();
+                                return r.left>=b.left-.5 && r.right<=b.right+.5;
+                              });
+                            }"""), (mode,width,'video meta overflow')
                         assert page.locator('#dp-send').evaluate('(el)=>getComputedStyle(el).borderRadius') == '12px'
                         assert page.locator('#dp-new').bounding_box()['y'] < bar.bounding_box()['y']
                         assert page.locator('#dp-chips').bounding_box()['y'] >= bar.bounding_box()['y'] + bar.bounding_box()['height']
@@ -185,12 +267,15 @@ def main():
                     bounds=page.evaluate("""() => {
                       const box=s=>document.querySelector(s).getBoundingClientRect().toJSON();
                       return {dock:box('.command-dock'),form:box('#dp-form'),input:box('#dp-input'),
-                        chips:box('#dp-chips'),feed:box('#dp-feed'),header:box('.topbar'),height:innerHeight};
+                        chips:box('#dp-chips'),feed:box('#dp-feed'),header:box('.topbar'),height:innerHeight,
+                        headerBottom:Math.max(box('.topbar .crumbs').bottom,box('.topbar .top-actions').bottom)};
                     }""")
                     assert bounds['height']==844, bounds
                     assert bounds['header']['width']==390, bounds
                     assert 410+offset-14 <= bounds['dock']['bottom'] <= 410+offset, bounds
-                    assert bounds['feed']['bottom'] >= bounds['dock']['bottom']-1, bounds
+                    assert bounds['feed']['top'] >= bounds['headerBottom']-1, bounds
+                    assert bounds['feed']['bottom'] <= bounds['dock']['top']+1, bounds
+                    assert bounds['feed']['height'] > 0, bounds
                     assert bounds['form']['x']>=12 and bounds['form']['right']<=378, bounds
                     assert bounds['input']['x']-bounds['form']['x']>=10, bounds
                     assert bounds['input']['top']-bounds['form']['top']>=5, bounds
@@ -335,7 +420,24 @@ def main():
                         # The former two-button layout is no longer rendered here.
                         actions=item.locator('.sg-inline-actions .btn')
                         assert actions.count() == 1
+                        wrapper=item.locator('..')
+                        expect(wrapper).to_have_css('border-top-width','0px')
+                        expect(wrapper).to_have_css('padding-top','12px')
+                        expect(item).to_have_css('background-color','rgba(0, 0, 0, 0)')
+                        expect(item).to_have_css('padding-top','0px')
+                        trigger=wrapper.locator('.sg-resource-details>summary,.sg-resource-trigger')
+                        expect(trigger).to_have_text('Что проверить')
+                        expect(trigger).to_have_css('border-top-width','0px')
+                        expect(trigger).to_have_css('background-color','rgba(0, 0, 0, 0)')
+                        assert trigger.bounding_box()['height']>=44
+                        trigger.click()
+                        expect(wrapper.locator('.sg-resource-note')).to_be_visible()
+                        expect(wrapper.locator('.sg-resource-note')).to_contain_text('провер')
+                        expect(wrapper.locator('.sg-resource-details-body')).to_have_css('border-top-width','0px')
+                        trigger.click()
+                        expect(wrapper.locator('.sg-resource-note')).to_be_hidden()
                         action=actions.first.bounding_box()
+                        assert abs(action['width']-item.locator('.sg-inline-actions').bounding_box()['width'])<=1
                         assert 44<=action['height']<=64,(width,action)  # Text may wrap at 320px; min touch target stays 44px
                         assert action['x']>=0 and action['x']+action['width']<=width,(width,action)
                         assert item.locator('p').bounding_box()['height']<=130, (width, item.locator('p').bounding_box())
@@ -355,10 +457,13 @@ def main():
                 page.unroute('**/files/video.png')
                 page.route('**/files/video.png', lambda route: route.fulfill(status=404))
                 page.reload()
-                expect(page.locator('.dp-material--no-preview')).to_be_visible()
-                assert page.locator('.dp-video-preview').count() == 0
-                assert page.locator('.dp-material--video').get_attribute('href') == video
-                expect(page.locator('.dp-material-title')).to_have_text(subject)
+                for card,target,title_text in ((simple_card,video,subject),
+                                               (motion_card,motion_video,motion_subject)):
+                    card.scroll_into_view_if_needed()
+                    expect(card.locator('.dp-video-preview')).to_have_count(0)
+                    assert 'dp-material--no-preview' in card.get_attribute('class')
+                    assert card.get_attribute('href') == target
+                    expect(card.locator('.dp-material-title')).to_have_text(title_text)
                 # Canonical dropdown expands the list through the existing
                 # JWT/ticket contract, including a company not yet connected.
                 page.route('**/organizations.json', lambda route: route.fulfill(json={
@@ -390,6 +495,17 @@ def main():
                     response = page.goto(origin + base + suffix)
                     assert response.status == 200, suffix
                     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), suffix
+                    if suffix == '/create':
+                        expect(page.locator('script[src*="/studio/assets/dispatcher.js?v="]')).to_have_attribute('src', dispatcher_src)
+                    if suffix == '/materials':
+                        library = page.locator('.materials-grid > .sg-resource-widget').first
+                        trigger = library.locator('.sg-resource-details>summary,.sg-resource-trigger')
+                        expect(trigger).to_have_css('border-top-width','0px')
+                        expect(trigger).to_have_css('background-color','rgba(0, 0, 0, 0)')
+                        trigger.click()
+                        expect(library.locator('.sg-resource-note')).to_be_visible()
+                        trigger.click()
+                        expect(library.locator('.sg-resource-note')).to_be_hidden()
                 response=page.goto(origin + '/studio/new')
                 assert response.status==200
                 page.locator('#bizBtn').click()

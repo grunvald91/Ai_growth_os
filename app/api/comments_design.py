@@ -52,8 +52,8 @@ COMMENTS_CSS = """
 .c-platform ol{margin:16px 0 24px;padding-left:24px}
 .c-platform li{padding-left:6px;margin-bottom:18px;line-height:1.7}
 .c-step-links{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
-.c-step-links a{display:inline-flex;align-items:center;min-height:36px;text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
-.c-platform .c-docs{display:inline-flex;min-height:40px;align-items:center;text-decoration:underline;text-underline-offset:4px}
+.c-step-links a{display:inline-flex;align-items:center;min-height:36px;color:var(--s-accent,var(--sg-blue));text-decoration:none;font-weight:600;overflow-wrap:anywhere}
+.c-platform .c-docs{display:inline-flex;min-height:40px;align-items:center;color:var(--s-accent,var(--sg-blue));text-decoration:none;font-weight:600}
 .c-platform .c-meta{margin-bottom:16px!important}
 .c-guide{border:1px solid var(--sg-line);border-radius:12px;padding:14px 16px;margin:18px 0}
 #comments-app .c-guide summary{font-weight:650;line-height:1.6;min-height:28px}

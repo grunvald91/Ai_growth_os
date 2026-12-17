@@ -208,13 +208,13 @@ def main():
                 page.on('pageerror', lambda e: errors.append(page.url.split('?')[0]+': '+str(e)))
                 base = origin+f'/studio/products/{product.id}'
                 page.goto(base)
-                page.get_by_text('Новый дизайн →', exact=True).click()
+                page.get_by_text('Новый дизайн', exact=True).click()
                 expect(page.locator('.topbar')).to_be_visible()
                 # Responsive floating-header smoke on real Studio routes:
                 # mobile, tablet, desktop, both themes, no full-width strip.
                 screenshot_dir=Path('/tmp/servgo-growth-voice-ui')
                 screenshot_dir.mkdir(parents=True,exist_ok=True)
-                for width in (320, 360, 390, 768, 781, 1024, 1440):
+                for width in (320, 360, 390, 412, 768, 781, 1024, 1440):
                     page.set_viewport_size({'width':width,'height':844})
                     for suffix in ('', '/create', '/work', '/seo', '/materials'):
                         page.goto(base+suffix)
@@ -239,9 +239,17 @@ def main():
                                        const pad=parseFloat(getComputedStyle(main).paddingTop);
                                        const liveChat=!document.body.classList.contains('home-empty') &&
                                          !!document.querySelector('.dp-home.has-feed');
-                                       if (liveChat) return main.getBoundingClientRect().top<=3 &&
-                                         pad<2 &&
-                                         parseFloat(getComputedStyle(document.querySelector('.dp-feed')).paddingTop)>=70;
+                                       if (liveChat) {
+                                         const feed=document.querySelector('.dp-feed');
+                                         const viewport=feed.getBoundingClientRect();
+                                         const dock=document.querySelector('.command-dock').getBoundingClientRect();
+                                         if (innerWidth<=780) return main.getBoundingClientRect().top<=3 &&
+                                           viewport.top>=Math.max(left.bottom,right.bottom)-1 &&
+                                           viewport.bottom<=dock.top+1 && viewport.height>0 &&
+                                           ['auto','scroll'].includes(getComputedStyle(feed).overflowY);
+                                         return main.getBoundingClientRect().top<=3 && pad<2 &&
+                                           parseFloat(getComputedStyle(feed).paddingTop)>=70;
+                                       }
                                        if (create) return main.getBoundingClientRect().top<=3 &&
                                          pad<2 &&
                                          document.querySelector('.sg-create-scroll').getBoundingClientRect().top>=Math.max(left.bottom,right.bottom)-1;
@@ -315,15 +323,27 @@ def main():
                                   const feed=document.querySelector('#dp-feed');
                                   const box=feed.getBoundingClientRect();
                                   const controls=document.querySelector('.topbar .top-actions').getBoundingClientRect();
+                                  const crumbs=document.querySelector('.topbar .crumbs').getBoundingClientRect();
+                                  const dock=document.querySelector('.command-dock').getBoundingClientRect();
+                                  const controlsBottom=Math.max(controls.bottom,crumbs.bottom);
                                   // The dispatcher may auto-scroll on a pending frame.
                                   // Measure both positions synchronously after resetting scroll.
                                   feed.scrollTop=0;
-                                  const first=feed.querySelector('.dp-msg').getBoundingClientRect();
-                                  const initial=first.top;
+                                  const first=feed.querySelector('.dp-msg');
+                                  const initial=first.getBoundingClientRect().top;
                                   feed.scrollTop=70;
-                                  const scrolled=feed.querySelector('.dp-msg').getBoundingClientRect();
+                                  const scrolled=first.getBoundingClientRect();
+                                  // A scrolled child's DOM bounds may extend above the scrollport.
+                                  // Probe that section to ensure it is actually clipped, not painted/hittable.
+                                  const probeTop=Math.max(0,scrolled.top);
+                                  const probeBottom=Math.min(box.top,scrolled.bottom);
+                                  const x=(scrolled.left+scrolled.right)/2;
+                                  const y=(probeTop+probeBottom)/2;
+                                  const clipped=probeBottom>probeTop+1 &&
+                                    !first.contains(document.elementFromPoint(x,y));
                                   const output={
-                                    feedTop:box.top,controlsBottom:controls.bottom,
+                                    feedTop:box.top,feedBottom:box.bottom,dockTop:dock.top,
+                                    controlsBottom,clipped,
                                     initial,scrollTop:feed.scrollTop,
                                     scrolledTop:scrolled.top,firstBottom:scrolled.bottom,
                                     fill: getComputedStyle(feed).paddingTop,
@@ -332,14 +352,22 @@ def main():
                                     rootClass:document.querySelector('.dp-home').className,
                                     headerBg:getComputedStyle(document.querySelector('.topbar')).backgroundColor
                                   };
-                                  output.passes=box.top<5 && box.top<controls.bottom &&
-                                    feed.scrollTop>=65 && initial>=controls.bottom-1 &&
-                                    scrolled.top<controls.bottom-20 &&
-                                    scrolled.top>=box.top-5 &&
-                                    output.headerBg==='rgba(0, 0, 0, 0)';
+                                  const moved=feed.scrollTop>=65 &&
+                                    Math.abs(initial-scrolled.top-feed.scrollTop)<=2;
+                                  if (innerWidth<=780) {
+                                    output.passes=box.top>=controlsBottom-1 &&
+                                      box.bottom<=dock.top+1 && box.height>0 &&
+                                      initial>=box.top-1 && moved && clipped &&
+                                      ['auto','scroll'].includes(getComputedStyle(feed).overflowY);
+                                  } else {
+                                    output.passes=box.top<5 && box.top<controls.bottom &&
+                                      moved && initial>=controls.bottom-1 &&
+                                      scrolled.top<controls.bottom-20 && scrolled.top>=box.top-5;
+                                  }
+                                  output.passes=output.passes && output.headerBg==='rgba(0, 0, 0, 0)';
                                   return output;
                                 }""")
-                                assert underlay['passes'], (width,theme,'chat-text-must-scroll-behind-floating-controls',underlay)
+                                assert underlay['passes'], (width,theme,'mobile-chat-clipped-scrollport' if width<=780 else 'desktop-chat-scroll-underlay',underlay)
                             if width in (320,390,781,1440) and suffix in ('','/create'):
                                 shot=suffix.removeprefix('/') or 'home'
                                 page.screenshot(path=str(screenshot_dir/f'floating-header-{shot}-{theme}-{width}.png'),animations='disabled')
@@ -367,6 +395,50 @@ def main():
                             assert all(b['left']>=-1 and b['right']<=width+1 for b in route_geometry['buttons']), (width,suffix,theme,route_geometry)
                             if width<=780:
                                 assert all(b['height']>=43.5 and b['width']>=43.5 for b in route_geometry['buttons']), (width,suffix,theme,route_geometry)
+                            if suffix == '/materials':
+                                search_geometry = page.evaluate("""() => {
+                                  const form=document.querySelector('.library-controls');
+                                  const field=form.querySelector('input[type="search"]');
+                                  const label=field.parentElement;
+                                  const button=form.querySelector('button[type="submit"]');
+                                  const tabs=form.querySelector('.tabs');
+                                  const r=field.getBoundingClientRect(),b=button.getBoundingClientRect();
+                                  const t=tabs.getBoundingClientRect(),s=getComputedStyle(field);
+                                  const glyph=getComputedStyle(label,'::before');
+                                  return {fieldHeight:r.height,buttonHeight:b.height,
+                                    separated:r.right<=b.left && Math.abs(r.top-b.top)<=4,
+                                    tabsBelow:t.top>=Math.max(r.bottom,b.bottom),
+                                    tabsInside:t.right<=innerWidth+1,
+                                    iconSpace:parseFloat(s.paddingLeft)-parseFloat(glyph.left)-parseFloat(glyph.width),
+                                    iconPassive:glyph.pointerEvents==='none'};
+                                }""")
+                                assert search_geometry['fieldHeight']>=44 and search_geometry['buttonHeight']>=44, (width,theme,search_geometry)
+                                assert search_geometry['separated'] and search_geometry['tabsBelow'] and search_geometry['tabsInside'], (width,theme,search_geometry)
+                                assert search_geometry['iconSpace']>=6 and search_geometry['iconPassive'], (width,theme,search_geometry)
+                            if suffix == '' and width <= 780:
+                                hint_geometry = page.evaluate("""() => {
+                                  const field=document.querySelector('#dp-input');
+                                  const form=document.querySelector('#dp-form');
+                                  if (!field.matches(':placeholder-shown') || form.classList.contains('voice-unavailable')) return null;
+                                  const style=getComputedStyle(field),hint=getComputedStyle(field,'::placeholder');
+                                  const probe=document.createElement('div');
+                                  const pad=parseFloat(style.paddingTop)+parseFloat(style.paddingBottom);
+                                  Object.assign(probe.style,{position:'fixed',visibility:'hidden',
+                                    pointerEvents:'none',boxSizing:'content-box',padding:'0',border:'0',
+                                    width:(field.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight))+'px',
+                                    fontFamily:hint.fontFamily,fontSize:hint.fontSize,fontWeight:hint.fontWeight,
+                                    letterSpacing:hint.letterSpacing,lineHeight:style.lineHeight,
+                                    whiteSpace:'pre-wrap',overflowWrap:'break-word'});
+                                  probe.textContent=field.placeholder;
+                                  document.body.appendChild(probe);
+                                  const required=probe.getBoundingClientRect().height;
+                                  probe.remove();
+                                  return {required,available:field.clientHeight-pad,
+                                    composerHeight:form.getBoundingClientRect().height};
+                                }""")
+                                if hint_geometry is not None:
+                                    assert hint_geometry['required']<=hint_geometry['available']+1, (width,theme,hint_geometry)
+                                    assert hint_geometry['composerHeight']<=70, (width,theme,hint_geometry)
                             if theme == 'dark' and width >= 1280 and suffix == '/analytics':
                                 # Clear hover inherited from earlier interactions.
                                 page.mouse.move(width-2, 1)
@@ -378,6 +450,13 @@ def main():
                                 expect(nav).to_have_css('color', 'rgb(145, 191, 255)')
                                 page.mouse.move(width-2, 1)
                                 expect(nav).to_have_css('color', 'rgb(174, 185, 202)')
+                            if suffix == '/channels':
+                                muted = 'rgb(174, 185, 202)' if theme == 'dark' else 'rgb(86, 93, 107)'
+                                neutral = 'rgb(41, 51, 66)' if theme == 'dark' else 'rgb(233, 233, 239)'
+                                expect(page.locator('.sg-channel-list .sg-muted')).to_have_css('color',muted)
+                                count = page.locator('.sg-layout-two .sg-section-head .sg-count').first
+                                expect(count).to_have_css('color',muted)
+                                expect(count).to_have_css('background-color',neutral)
                             if theme == 'dark' and suffix in ('/analytics','/comments'):
                                 selectors = ('.analytics-grid .kpi', '.analytics-statuses .empty') if suffix == '/analytics' else ('#comments-app .c-tabs','#comments-app .c-notice','#comments-app .c-filters select')
                                 for selector in selectors:
@@ -464,6 +543,16 @@ def main():
                         for theme in ('light','dark'):
                             page.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)',theme)
                             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width,destination,theme,'overflow')
+                            if destination=='/studio/team':
+                                bg='rgb(16, 22, 32)' if theme=='dark' else 'rgb(242, 242, 247)'
+                                surface='rgb(34, 43, 57)' if theme=='dark' else 'rgb(255, 255, 255)'
+                                text='rgb(247, 247, 250)' if theme=='dark' else 'rgb(25, 27, 34)'
+                                primary='rgb(68, 139, 245)' if theme=='dark' else 'rgb(23, 100, 213)'
+                                expect(page.locator('body')).to_have_css('background-color',bg)
+                                expect(page.locator('.top-settings')).to_have_css('background-color',surface)
+                                expect(page.locator('#budget')).to_have_css('color',text)
+                                expect(page.locator('#saveButton')).to_have_css('background-color',primary)
+                                assert page.locator('#saveButton').bounding_box()['height']>=43.5
                             if theme == 'dark' and destination.startswith('/intelligence?'):
                                 assert page.locator('.intel-card').first.evaluate("(el)=>getComputedStyle(el).backgroundColor") == 'rgb(34, 43, 57)'
                                 assert page.locator('.intel-card label').first.evaluate("(el)=>getComputedStyle(el).color") == 'rgb(247, 247, 250)'
@@ -482,9 +571,56 @@ def main():
                 from app.models.domain import Artifact
                 db.add_all([Artifact(product_id=product.id,kind='article',title='ARTICLE_FIXTURE',content='unique-query'),Artifact(product_id=product.id,kind='channel_text',title='POST_FIXTURE',content='other')])
                 db.commit()
-                page.goto(base+'/materials?kind=article&q=unique-query')
+                page.set_viewport_size({'width':320,'height':844})
+                page.goto(base+'/materials?kind=article')
+                page.get_by_role('searchbox',name='Поиск материалов').fill('unique-query')
+                page.locator('.library-controls button[type="submit"]').click()
+                expect(page).to_have_url(__import__('re').compile(r'/materials\?kind=article&q=unique-query$'))
                 expect(page.locator('.materials-grid .material-card')).to_have_count(1)
                 expect(page.locator('.materials-grid')).to_contain_text('ARTICLE_FIXTURE')
+                # Visual acceptance needs actual video cards, not only the empty library.
+                videos = [
+                    Artifact(product_id=product.id, kind='whiteboard_video',
+                             title='Рисованное видео: Тест простого ролика', content='{}'),
+                    Artifact(product_id=product.id, kind='whiteboard_video',
+                             title='Анимационное видео: Тест анимации', content='{}'),
+                    Artifact(product_id=product.id, kind='whiteboard_video',
+                             title='Старый ролик без типа', content='{}'),
+                ]
+                db.add_all(videos)
+                db.commit()
+                try:
+                    page.set_viewport_size({'width':390,'height':844})
+                    page.goto(base+'/materials?kind=video')
+                    expect(page.locator('.materials-grid .material-card')).to_have_count(3)
+                    expect(page.locator('.library-controls .tab.active')).to_have_text('Видео и сценарии')
+                    for theme in ('light','dark'):
+                        page.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)',theme)
+                        muted = 'rgb(174, 185, 202)' if theme=='dark' else 'rgb(86, 93, 107)'
+                        accent = 'rgb(145, 191, 255)' if theme=='dark' else 'rgb(23, 100, 213)'
+                        text_color = 'rgb(247, 247, 250)' if theme=='dark' else 'rgb(25, 27, 34)'
+                        surface = 'rgb(41, 51, 66)' if theme=='dark' else 'rgb(233, 233, 239)'
+                        line = 'rgb(48, 59, 75)' if theme=='dark' else 'rgb(229, 229, 236)'
+                        for topic, label in (('Тест простого ролика','Простое видео'),
+                                             ('Тест анимации','Анимационное видео'),
+                                             ('Старый ролик без типа','Видео')):
+                            card = page.locator('.materials-grid .material-card').filter(
+                                has=page.get_by_role('heading',name=topic,exact=True))
+                            expect(card.locator('.material-kind')).to_have_text(label)
+                            expect(card.locator('.material-kind')).to_have_css('color',text_color)
+                            expect(card.locator('.material-kind')).to_have_css('background-color',surface)
+                            expect(card.locator('.package-foot')).to_have_css('border-top-color',line)
+                            expect(card.locator('.package-foot span').first).to_have_css('color',muted)
+                            expect(card.locator('.package-foot span').last).to_have_css('color',accent)
+                            expect(card.locator('.material-body p')).to_have_text(
+                                'Готовый MP4 — просмотр и скачивание.')
+                        page.screenshot(path=str(screenshot_dir/f'soft-audit-materials-populated-{theme}-390.png'),
+                                        animations='disabled',full_page=True)
+                finally:
+                    for video in videos:
+                        db.delete(video)
+                    db.commit()
+                page.evaluate("()=>window.ServGoTheme.setPreference('light')")
                 page.goto(origin+'/studio/tune/work')
                 expect(page.get_by_role('link',name='Промпты агентов',exact=True)).to_be_visible()
                 page.set_viewport_size({'width':390,'height':844})
@@ -1293,7 +1429,7 @@ def main():
                 assert page.locator('#openSearch').count() == 0
                 page.goto(base+'?design=classic')
                 expect(page.locator('[data-growth-design]')).to_have_count(0)
-                expect(page.get_by_text('Новый дизайн →', exact=True)).to_be_visible()
+                expect(page.get_by_text('Новый дизайн', exact=True)).to_be_visible()
                 # A populated paid-video approval, without running any provider.
                 from app.content.whiteboard.contracts import WhiteboardRequest
                 from app.content.whiteboard.runtime import configured_models
@@ -1431,7 +1567,7 @@ def main():
                         {'type':'links','items':[{'label':'Не удалось подготовить материал — проверьте задание','href':f'/studio/products/{product.id}/work'} for _ in range(5)]}])
                 db.commit()
                 page.evaluate("localStorage.setItem('servgo-desktop-theme','light')")
-                for width,height in [(360,740),(390,780),(412,820),(390,400),(1440,900)]:
+                for width,height in [(320,640),(360,740),(390,780),(412,820),(390,400),(1440,900)]:
                     page.set_viewport_size({'width':width,'height':height})
                     page.goto(base+'?design=v4')
                     expect(page.locator('.dp-msg').last).to_be_visible()
@@ -1446,11 +1582,13 @@ def main():
                         mainStyle:getComputedStyle(document.querySelector('#main')).padding,rootStyle:getComputedStyle(document.querySelector('.dp-home')).padding,rootMargin:getComputedStyle(document.querySelector('.dp-home')).margin,headerBottom:top.bottom,floatingBottom:Math.max(crumbs.bottom,actions.bottom),overflow:document.documentElement.scrollWidth>innerWidth,scrollable:el.scrollHeight>el.clientHeight};
                     }""")
                     assert metrics['scrollable'] and not metrics['overflow'],metrics
-                    assert 0<=metrics['feedTop']<=metrics['floatingBottom']-32,metrics
-                    # The transparent floating composer intentionally overlaps
-                    # the scroll region; the dedicated voice UI smoke checks
-                    # that the latest message stays readable above it.
-                    assert metrics['feedBottom']<=metrics['dockBottom']+1,metrics
+                    if width <= 780:
+                        assert metrics['feedTop']>=metrics['floatingBottom']-1,metrics
+                        assert metrics['feedBottom']<=metrics['formTop']+1,metrics
+                        assert metrics['feedBottom']>metrics['feedTop'],metrics
+                    else:
+                        assert 0<=metrics['feedTop']<=metrics['floatingBottom']-32,metrics
+                        assert metrics['feedBottom']<=metrics['dockBottom']+1,metrics
                     assert metrics['formTop']>=metrics['feedTop'],metrics
                     assert metrics['dockBottom']<=metrics['navTop']+1,metrics
                     page.locator('#dp-feed').evaluate('e=>e.scrollTop=0')
@@ -1460,7 +1598,7 @@ def main():
                 check_create_permission_hint(browser, base)
                 check_studio_polling_keeps_mobile_menus(browser, origin, db, Path(database_dir.name))
                 browser.close()
-                print('PASS: 32 live page layouts + 3 global pages, queue creation, real dispatcher, theme persistence, legacy entry and new UI without migration/search controls, 30-message history at 5 viewport sizes; no JS errors')
+                print('PASS: 32 live page layouts + 3 global pages, queue creation, real dispatcher, theme persistence, legacy entry and new UI without migration/search controls, 30-message history at 6 viewport sizes; no JS errors')
         finally:
             server.should_exit = True
             thread.join(timeout=10)

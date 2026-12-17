@@ -395,7 +395,7 @@ body[data-growth-design="v4"] .dp-resource-list {
 }
 body[data-growth-design="v4"] .dp-resource {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 16px;
+  grid-template-columns: 44px minmax(0, 1fr);
   align-items: center;
   gap: 12px;
   min-width: 0;
@@ -467,15 +467,9 @@ body[data-growth-design="v4"] .dp-resource-status {
   font-size: 11.5px;
   line-height: 1.3;
 }
-body[data-growth-design="v4"] .dp-resource-arrow {
-  color: var(--s-accent);
-  font-size: 18px;
-  font-weight: 500;
-  align-self: center;
-}
 @media (max-width: 380px) {
   body[data-growth-design="v4"] .dp-resource {
-    grid-template-columns: 38px minmax(0, 1fr) 14px;
+    grid-template-columns: 38px minmax(0, 1fr);
     gap: 9px;
     padding: 11px;
   }
@@ -1440,7 +1434,16 @@ body[data-growth-design="v4"] .dp-home .dp-material--video {
   gap:6px 14px;align-items:start;padding:14px;
   text-decoration:none;color:var(--s-text);
 }
-body[data-growth-design="v4"] .dp-material--video>.dp-material-top { grid-area:meta;gap:6px; }
+body[data-growth-design="v4"] .dp-material--video>.dp-material-top {
+  grid-area:meta;gap:5px 8px;align-items:flex-start;
+  text-transform:none;letter-spacing:normal;min-width:0;
+}
+body[data-growth-design="v4"] .dp-material--video .dp-material-kind {
+  font-weight:550;min-width:0;max-width:100%;overflow-wrap:anywhere;
+}
+body[data-growth-design="v4"] .dp-material--video .dp-material-status {
+  min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;
+}
 body[data-growth-design="v4"] .dp-material--video>.dp-material-title { grid-area:title; }
 body[data-growth-design="v4"] .dp-material--video>.dp-material-text { grid-area:excerpt; }
 body[data-growth-design="v4"] .dp-material--video>.dp-video-preview {
@@ -1518,9 +1521,48 @@ body[data-growth-design="v4"] .sg-review-page .sg-filter {
   font-size:12px;font-weight:500;white-space:nowrap;background:var(--s-surface-2);color:var(--s-muted);
 }
 body[data-growth-design="v4"] .sg-review-page .sg-filter.is-active { background:var(--s-accent-soft);color:var(--s-accent); }
-body[data-growth-design="v4"] .sg-review-page .sg-review-list { display:grid;gap:14px; }
+body[data-growth-design="v4"] .sg-review-page .sg-review-list { display:grid;gap:var(--sg-soft-space-md); }
+/* Only the outer resource is a card; its content and disclosure share the surface. */
+body[data-growth-design="v4"] .sg-review-page .sg-review-list>.sg-resource-widget {
+  padding:var(--sg-soft-space-lg);border:0;border-radius:var(--r-lg);
+  background:var(--s-surface-2);box-shadow:none;
+}
 body[data-growth-design="v4"] .sg-review-page .sg-review-item {
-  padding:16px;border:0;border-radius:var(--r-lg);background:var(--s-surface-2);min-width:0;
+  padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;min-width:0;
+}
+@media(max-width:640px) {
+  body[data-growth-design="v4"] .sg-review-page .sg-review-list>.sg-resource-widget {
+    padding:var(--sg-soft-space-md);
+  }
+}
+/* Secondary information remains expandable, but isn't another boxed card.
+ * Apply only to review/library/overview routes, never the Create screen. */
+body[data-growth-design="v4"]:where(:not(:has(.sg-create-screen))) .route-content
+  :is(.sg-review-list,.material-grid,.materials-grid,.sg-overview-work)>.sg-resource-widget>:is(.sg-resource-details,.sg-resource-sdk) {
+  margin:var(--sg-soft-space-sm) 0 0;min-width:0;
+}
+body[data-growth-design="v4"]:where(:not(:has(.sg-create-screen))) .route-content
+  :is(.sg-review-list,.material-grid,.materials-grid,.sg-overview-work)>.sg-resource-widget :is(.sg-resource-details>summary,.sg-resource-trigger) {
+  min-height:var(--sg-soft-touch);padding:var(--sg-soft-space-sm) 0;
+  border:0;border-radius:var(--r-xs);background:transparent;
+  color:var(--s-text);font-weight:550;box-shadow:none;
+}
+body[data-growth-design="v4"]:where(:not(:has(.sg-create-screen))) .route-content
+  :is(.sg-review-list,.material-grid,.materials-grid,.sg-overview-work)>.sg-resource-widget
+  :is(.sg-resource-details>summary,.sg-resource-trigger):focus-visible {
+  outline:2px solid var(--s-accent);outline-offset:2px;
+}
+body[data-growth-design="v4"]:where(:not(:has(.sg-create-screen))) .route-content
+  :is(.sg-review-list,.material-grid,.materials-grid,.sg-overview-work)>.sg-resource-widget .sg-resource-details-body {
+  padding:0 0 var(--sg-soft-space-sm);border:0;border-radius:0;background:transparent;
+}
+body[data-growth-design="v4"]:where(:not(:has(.sg-create-screen))) .route-content
+  :is(.sg-review-list,.material-grid,.materials-grid,.sg-overview-work)>.sg-resource-widget .sg-resource-description {
+  color:var(--s-text);
+}
+body[data-growth-design="v4"]:where(:not(:has(.sg-create-screen))) .route-content
+  :is(.sg-review-list,.material-grid,.materials-grid,.sg-overview-work)>.sg-resource-widget .sg-resource-note {
+  color:var(--s-muted);
 }
 body[data-growth-design="v4"] .sg-review-page .sg-review-top { gap:6px;margin-bottom:10px; }
 body[data-growth-design="v4"] .sg-review-page :is(.sg-tag,.sg-channel) {
@@ -1537,6 +1579,7 @@ body[data-growth-design="v4"] .sg-review-page .sg-review-footer>span { font-size
 body[data-growth-design="v4"] .sg-review-page .sg-inline-actions {
   display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;width:100%;align-items:stretch;
 }
+body[data-growth-design="v4"] .sg-review-page .sg-inline-actions:has(>a.btn:only-child) { grid-template-columns:minmax(0,1fr); }
 body[data-growth-design="v4"] .sg-review-page .sg-inline-actions form { display:flex;min-width:0;margin:0; }
 body[data-growth-design="v4"] .sg-review-page .sg-inline-actions .btn {
   display:flex;align-items:center;justify-content:center;width:100%;min-width:0;min-height:44px;
@@ -1966,7 +2009,8 @@ body[data-growth-design="v4"] .route-content :is(p,div,section,aside,article):is
 }
 body[data-growth-design="v4"] .route-content :is(p,div,section,aside,article):is(.sg-warning,.sg-notice,.sg-intake-notice,.sg-form-error,.sg-vk-image-verdict,.sg-seo-task-error) a {
   color: var(--s-accent);
-  text-decoration: underline;
+  text-decoration: none;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 body[data-growth-design="v4"] .route-content .wb-create .sg-warning {
@@ -2013,72 +2057,6 @@ body[data-growth-design="v4"] .sg-review-page .sg-review-footer > .btn.secondary
 .sg-seo-review-dates dt { font-size: 11px; color: var(--s-muted, #56697e); }
 .sg-seo-review-dates dd { margin: 2px 0 0; font-size: 13px; color: var(--s-text, #21354a); overflow-wrap: anywhere; }
 
-
-/* ServGo Soft — the approved Apple-inspired Studio presentation.
- * Scoped to live V4, leaving canonical BookingBot tokens and legacy routes
- * untouched. The only reduced-opacity elements are disclosure chevrons.
- * Keep actual form geometry, keyboard focus, touch targets and workflow
- * semantics; neutral grouped surfaces replace heavy outlines. */
-html[data-theme]:has(body[data-growth-design="v4"]) {
-  --s-bg: #f2f2f7;
-  --s-surface: #ffffff;
-  --s-surface-2: #e9e9ef;
-  --s-surface-3: #e0e2e9;
-  --s-text: #191b22;
-  --s-text-2: #424854;
-  --s-muted: #565d6b;
-  --s-muted-2: #5b6270;
-  --s-line: #e5e5ec;
-  --s-line-2: #d7d9e2;
-  --s-accent: #1764d5;
-  --s-accent-press: #1255bb;
-  --s-accent-ink: #ffffff;
-  --s-accent-soft: #e4edfc;
-  --sg-soft-primary: #1764d5;
-  --s-accent-grad: linear-gradient(0deg,var(--sg-soft-primary),var(--sg-soft-primary));
-  --sg-soft-segment-selected: #ffffff;
-  --sg-soft-segment-shadow: 0 1px 3px rgba(20,25,40,.12);
-  --sg-chevron-ink: #343a45;
-  --sg-chevron-size: 14px;
-  --sg-chevron-opacity: .65;
-  --sg-chevron-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 5L7 9L11 5' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  --sg-chevron-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 5L7 9L11 5' fill='none' stroke='%23343a45' stroke-opacity='.65' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  --sg-chevron-open-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 9L7 5L11 9' fill='none' stroke='%23343a45' stroke-opacity='.65' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  --r-xs: 8px; --r-sm: 10px; --r-md: 12px; --r-lg: 14px; --r-xl: 18px;
-  --sg-soft-space-xs: 4px;
-  --sg-soft-space-sm: 8px;
-  --sg-soft-space-md: 12px;
-  --sg-soft-space-lg: 16px;
-  --sg-soft-panel-inset: 20px;
-  --sg-soft-touch: 44px;
-  --sh-2: 0 2px 8px rgba(20,25,40,.035);
-  --sh-pop: 0 12px 32px rgba(20,25,40,.14);
-}
-html[data-theme="dark"]:has(body[data-growth-design="v4"]) {
-  --s-bg: #101620;
-  --s-surface: #222b39;
-  --s-surface-2: #293342;
-  --s-surface-3: #364253;
-  --s-text: #f7f7fa;
-  --s-text-2: #d3dce9;
-  --s-muted: #aeb9ca;
-  --s-muted-2: #9aa8bd;
-  --s-line: #303b4b;
-  --s-line-2: #3c485b;
-  --s-accent: #91bfff;
-  --s-accent-press: #a2c6ff;
-  --s-accent-ink: #101620;
-  --s-accent-soft: #344a68;
-  --sg-soft-primary: #448bf5;
-  --s-accent-grad: linear-gradient(0deg,var(--sg-soft-primary),var(--sg-soft-primary));
-  --sg-soft-segment-selected: #3b485d;
-  --sg-soft-segment-shadow: 0 1px 3px rgba(0,0,0,.18);
-  --sg-chevron-ink: #c6d0e0;
-  --sg-chevron-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 5L7 9L11 5' fill='none' stroke='%23c6d0e0' stroke-opacity='.65' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  --sg-chevron-open-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 9L7 5L11 9' fill='none' stroke='%23c6d0e0' stroke-opacity='.65' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  --sh-2: 0 2px 8px rgba(0,0,0,.08);
-  --sh-pop: 0 12px 32px rgba(0,0,0,.3);
-}
 
 /* Shared surface and action geometry; preserve status colors and disabled
  * treatment. No blanket opacity, backdrop filters, or layout rewrites. */
@@ -2580,4 +2558,111 @@ body[data-growth-design="v4"] .rail .assistant-box .btn:not(.blue) {
   body[data-growth-design="v4"] #main:has(> header > nav a[href="/studio/tune"]) table {
     min-width: 520px;
   }
+}
+
+/* P3: on phones the message history has its own real viewport. Floating
+ * controls keep their Soft appearance, but no chat content scrolls behind
+ * the header or composer. Desktop and Create retain their existing layouts. */
+@media(max-width:780px) {
+  body.home-page:not(.home-empty)[data-growth-design="v4"] .workspace > #main {
+    padding-top:calc(64px + env(safe-area-inset-top,0px)) !important;
+  }
+  body.home-page:not(.home-empty)[data-growth-design="v4"] .dp-home.has-feed {
+    gap:6px;min-width:0;
+  }
+  body.home-page:not(.home-empty)[data-growth-design="v4"] .dp-home.has-feed .dp-feed {
+    padding:6px 8px 8px 30px !important;
+    scroll-padding-block:6px 8px;
+    min-width:0;min-height:0;
+  }
+  body.home-page:not(.home-empty)[data-growth-design="v4"] .dp-home.has-feed .command-dock {
+    position:relative;inset:auto;flex:0 0 auto;min-width:0;
+  }
+  body.home-page[data-growth-design="v4"] .dp-home .command-tools,
+  body.home-page[data-growth-design="v4"] .dp-home .command-hints {
+    min-width:0;max-width:100%;
+  }
+  body.home-page.sg-keyboard-open[data-growth-design="v4"] .workspace > #main {
+    min-height:0 !important;
+    padding-top:calc(64px + env(safe-area-inset-top,0px)) !important;
+  }
+  body.home-page.sg-keyboard-open[data-growth-design="v4"] .dp-home:not(.has-feed) {
+    justify-content:flex-end;
+  }
+}
+
+/* P5: visual acceptance of the actual mobile library and home composer.
+ * Keep the search glyph out of the text area, and the submit next to its field.
+ * The tabs remain independently scrollable, after the search in keyboard order. */
+body[data-growth-design="v4"] .route-content .library-controls {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:8px;
+}
+body[data-growth-design="v4"] .route-content .library-controls .search {
+  order:0;
+  min-width:0;
+  width:100%;
+}
+body[data-growth-design="v4"] .route-content .library-controls .search::before {
+  left:12px;
+  top:50%;
+  transform:translateY(-50%);
+  line-height:1;
+  width:16px;
+  text-align:center;
+  color:var(--s-muted);
+  pointer-events:none;
+}
+body[data-growth-design="v4"] .route-content .library-controls .search input[type="search"] {
+  box-sizing:border-box;
+  width:100%;
+  min-width:0;
+  min-height:44px;
+  padding-inline:36px 10px;
+}
+body[data-growth-design="v4"] .route-content .library-controls > .btn {
+  min-height:44px;
+  white-space:nowrap;
+}
+body[data-growth-design="v4"] .route-content .library-controls > .tabs {
+  grid-column:1/-1;
+  min-width:0;
+  max-width:100%;
+}
+
+/* The Russian hold-to-talk instruction may wrap at phone widths. Reserve two
+ * real text lines within the existing compact composer, including at 320px.
+ * Editing, recording, and the approved Create field keep their own geometry. */
+@media(max-width:780px) {
+  body.home-page[data-growth-design="v4"] .dp-home .command-bar:not(.voice-text-editing):not(.voice-unavailable) textarea:placeholder-shown {
+    min-height:48px;
+    padding-block:4px;
+    line-height:1.35;
+  }
+}
+
+/* P6: old Classic refresh rules forced a light-theme muted ink and counter
+ * background on Live routes. Use the existing Soft semantic tokens instead. */
+body[data-growth-design="v4"] .route-content .sg-muted {
+  color:var(--s-muted)!important;
+}
+body[data-growth-design="v4"] .route-content .sg-count {
+  background:var(--s-surface-2);
+  color:var(--s-muted);
+}
+
+/* Release acceptance: populated library cards must stay legible in both
+ * themes, including their metadata and action, without changing navigation. */
+body[data-growth-design="v4"] .route-content .materials-grid .material-card .material-kind {
+  background:var(--s-surface-2);
+  color:var(--s-text);
+}
+body[data-growth-design="v4"] .route-content .materials-grid .material-card .package-foot {
+  border-color:var(--s-line);
+  color:var(--s-muted);
+}
+body[data-growth-design="v4"] .route-content .materials-grid .material-card .package-foot>span:last-child {
+  color:var(--s-accent);
 }

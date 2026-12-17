@@ -5,6 +5,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api import dispatcher
+from app.api.growth_v4 import DISPATCHER_ASSET_URL, DISPATCHER_ASSET_VERSION
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,7 +38,10 @@ def test_pilot_is_default_on_with_legacy_query_override_and_only_changes_existin
     assert "/studio/assets/ui-sdk-pilot.bundle.js?v=3" in js
     assert "?ui_sdk=0" in js
     growth = (ROOT / "app/api/growth_v4.py").read_text(encoding="utf-8")
-    assert "dispatcher.js?v=create-network-20261214-r13" in growth
+    assert DISPATCHER_ASSET_URL == f"/studio/assets/dispatcher.js?v={DISPATCHER_ASSET_VERSION}"
+    assert DISPATCHER_ASSET_VERSION and DISPATCHER_ASSET_VERSION != "motion-lite-20261214-r4"
+    assert '{DISPATCHER_ASSET_URL}' in growth
+    assert "match.group(1) + DISPATCHER_ASSET_VERSION" in growth
     assert "sg:dispatcher:editor-ready" in js
     assert "sg:dispatcher:editor-ready" in pilot
     assert "data-ui-sdk-advanced" in js

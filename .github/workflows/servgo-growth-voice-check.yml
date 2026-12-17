@@ -5,6 +5,8 @@ on:
       - 'app/api/growth_v4.py'
       - 'app/api/whiteboard.py'
       - 'app/api/assets/growth-servgo-air.css'
+      - 'app/api/assets/servgo-soft-tokens.css'
+      - 'app/api/team_dashboard_assets/**'
       - 'app/api/ai_chat.py'
       - 'app/api/ai_chat_assets/**'
       - 'scripts/check_ai_chat_floating_header.py'

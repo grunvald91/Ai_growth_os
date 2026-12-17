@@ -301,6 +301,42 @@ def test_studio_calendar_date_filter_and_material_search_work(studio_db):
         app.dependency_overrides.clear()
 
 
+@pytest.mark.parametrize("title,topic,label", [
+    ("Рисованное видео: Проверка простого формата", "Проверка простого формата", "Простое видео"),
+    ("Анимационное видео: Проверка динамики", "Проверка динамики", "Анимационное видео"),
+    ("Старый ролик без типа", "Старый ролик без типа", "Видео"),
+])
+def test_video_library_uses_saved_format_without_guessing(studio_db, title, topic, label):
+    db = studio_db
+    product = Product(name="ServGo", slug="video-library")
+    foreign = Product(name="Other", slug="foreign-video-library")
+    db.add_all([product, foreign]); db.flush()
+    task = Task(product_id=product.id, title="WHITEBOARD-JOB: fixture",
+                assigned_agent="whiteboard_renderer", status=TaskStatus.COMPLETED)
+    db.add(task); db.flush()
+    row = Artifact(product_id=product.id, task_id=task.id, kind="whiteboard_video",
+                   title=title, content="{}", status=ArtifactStatus.AWAITING_APPROVAL)
+    db.add_all([row, Artifact(product_id=foreign.id, kind="whiteboard_video",
+                              title="Анимационное видео: FOREIGN_ONLY", content="{}")])
+    db.commit()
+    client = client_for(db)
+    try:
+        base = f"/studio/products/{product.id}"
+        response = client.get(base + "/materials?kind=video")
+        assert response.status_code == 200
+        assert f'<span class="material-kind">{label}</span>' in response.text
+        assert f"<h4>{topic}</h4>" in response.text
+        assert "Готовый MP4 — просмотр и скачивание." in response.text
+        assert "Простое видео с озвучкой" not in response.text
+        assert "FOREIGN_ONLY" not in response.text
+        detail = client.get(base + f"/materials/{row.id}", follow_redirects=False)
+        assert detail.status_code == 303
+        assert detail.headers["location"] == base + f"/whiteboard/{task.id}"
+        assert row.title == title and row.kind == "whiteboard_video"
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_active_plan_is_stable_when_new_draft_is_generated(studio_db):
     db = studio_db
     product = Product(name="Пекарня", slug="bakery-plan")

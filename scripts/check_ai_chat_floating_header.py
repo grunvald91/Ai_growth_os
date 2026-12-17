@@ -16,6 +16,7 @@ TEMPLATE = ROOT / "app/api/ai_chat_assets/chat.html"
 STYLES = ROOT / "app/api/ai_chat_assets/ai-chat.css"
 SCRIPT = ROOT / "app/api/ai_chat_assets/ai-chat.js"
 TOKENS = ROOT / "app/api/assets/servgo-air-tokens.css"
+SOFT = ROOT / "app/api/assets/servgo-soft-tokens.css"
 CAPTURES = Path("/tmp/servgo-growth-voice-ui")
 
 
@@ -28,6 +29,7 @@ def _static_html() -> str:
     html = html.replace("__BOOT_CONFIG__", "{}").replace("__MOBILE_NAV__", _chat_mobile_nav(UUID(int=1)))
     return html.replace("</head>", (
         "<style>" + TOKENS.read_text(encoding="utf-8") + "</style>"
+        "<style>" + SOFT.read_text(encoding="utf-8") + "</style>"
         "<style>" + STYLES.read_text(encoding="utf-8") + "</style></head>"
     ), 1)
 
@@ -125,7 +127,7 @@ def main() -> None:
         page = browser.new_page(viewport={"width": 390, "height": 800})
         page.emulate_media(reduced_motion="reduce")
         html = _static_html()
-        for width in (320, 360, 390, 768, 860, 861, 1024, 1440):
+        for width in (320, 360, 390, 430, 768, 860, 861, 1024, 1440):
             page.set_viewport_size({"width": width, "height": 800})
             for mode in ("light", "dark"):
                 page.set_content(html, wait_until="domcontentloaded")
@@ -173,7 +175,15 @@ def main() -> None:
                     initial,moved,scrollTop:feed.scrollTop,underlay,
                     controlHit:control.contains(hit),contentWidth:document.documentElement.scrollWidth,
                     composeBottom:rect('.ai-composer-shell').bottom,
-                    viewportHeight:innerHeight};
+                    viewportHeight:innerHeight,
+                    palette:getComputedStyle(document.body).backgroundColor,
+                    text:getComputedStyle(document.body).color,
+                    modelHeight:controlRect.height,
+                    disclosureWidth:getComputedStyle(control.querySelector('svg')).width,
+                    disclosureStroke:getComputedStyle(control.querySelector('svg')).strokeWidth,
+                    disclosureOpacity:getComputedStyle(control.querySelector('svg')).opacity,
+                    sidebarHeight:rect('#sidebar-open-btn').height,
+                    cardRadius:getComputedStyle(document.documentElement).getPropertyValue('--r-xl').trim()};
                 }""")
                 assert result["headerHeight"]<=2,result
                 assert result["headerBackground"]=="rgba(0, 0, 0, 0)",result
@@ -184,6 +194,19 @@ def main() -> None:
                 assert result["contentWidth"]<=width,result
                 assert result["controlHit"],result
                 assert result["composeBottom"]<=801,result
+                assert result["palette"]==("rgb(242, 242, 247)" if mode=="light" else "rgb(16, 22, 32)"),result
+                assert result["text"]==("rgb(25, 27, 34)" if mode=="light" else "rgb(247, 247, 250)"),result
+                assert result["cardRadius"]=="18px" and result["modelHeight"]>=43.5,result
+                assert result["disclosureWidth"]=="14px" and result["disclosureStroke"]=="1.5px" and result["disclosureOpacity"]=="0.65",result
+                if width<=860:
+                    assert result["sidebarHeight"]>=43.5,result
+                page.locator('#model-picker-btn').evaluate("e=>e.setAttribute('aria-expanded','true')")
+                assert page.locator('#model-picker-btn svg').evaluate("e=>getComputedStyle(e).transform")=="matrix(-1, 0, 0, -1, 0, 0)"
+                page.locator('#model-picker-btn').evaluate("e=>e.setAttribute('aria-expanded','false')")
+                # The Soft file is explicit opt-in, not a mutation of Air pages.
+                page.evaluate("document.documentElement.removeAttribute('data-servgo-soft')")
+                assert page.locator('body').evaluate("e=>getComputedStyle(e).backgroundColor")==("rgb(255, 255, 255)" if mode=="light" else "rgb(17, 26, 41)")
+                page.evaluate("document.documentElement.setAttribute('data-servgo-soft','')")
                 # Exercise the actual catalog renderer with deterministic mixed access rows.
                 js = SCRIPT.read_text(encoding="utf-8")
                 renderer = js.split("  function renderCatalog() {", 1)[1].split("  function updateSelectedModelDisplay()", 1)[0]
@@ -238,7 +261,7 @@ def main() -> None:
         _check_mobile_keyboard(browser, html)
         browser.close()
     print("PASS standalone AI Chat: floating translucent controls and scroll-under on "
-          "8 phone/tablet/desktop widths, both themes; no horizontal overflow; keyboard viewport and dismissal")
+          "9 phone/tablet/desktop widths, both themes; Soft palette and disclosure controls; no horizontal overflow; keyboard viewport and dismissal")
 
 
 if __name__=="__main__":

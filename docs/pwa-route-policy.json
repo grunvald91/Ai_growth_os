@@ -1161,6 +1161,14 @@
     },
     {
       "source": "app/api/growth_live.py",
+      "path": "/studio/assets/servgo-soft-tokens.css",
+      "category": "network-resource",
+      "access": "review-resource-access",
+      "origin": "verify-rewrite",
+      "offline": "network-only"
+    },
+    {
+      "source": "app/api/growth_live.py",
       "path": "/studio/assets/growth-servgo-air.css",
       "category": "network-resource",
       "access": "review-resource-access",

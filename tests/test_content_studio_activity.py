@@ -264,7 +264,11 @@ def test_business_review_task_opens_its_own_page_not_an_empty_material_page(owne
 
 
 
-def test_video_review_notice_has_unrepeated_title_and_real_safe_destination(owner_studio):
+@pytest.mark.parametrize("prefix,format_key,label", [
+    ("Рисованное видео", "whiteboard_marker", "Простое видео"),
+    ("Анимационное видео", "motion_lite", "Анимационное видео"),
+])
+def test_video_review_notice_has_unrepeated_title_and_real_safe_destination(owner_studio, prefix, format_key, label):
     from app.api.content_studio_activity import notice_items, readable_artifact_title
     from app.models.domain import ArtifactStatus
     client, db, company, other = owner_studio
@@ -274,7 +278,7 @@ def test_video_review_notice_has_unrepeated_title_and_real_safe_destination(owne
     db.flush()
     video = Artifact(
         product_id=company.id, task_id=task.id, kind="whiteboard_video",
-        title="Рисованное видео: Рисованное видео: Горячий предмет тяжелее холодного",
+        title=f"{prefix}: {prefix}: Горячий предмет тяжелее холодного",
         status=ArtifactStatus.AWAITING_APPROVAL, content="{}",
     )
     db.add(video)
@@ -286,9 +290,30 @@ def test_video_review_notice_has_unrepeated_title_and_real_safe_destination(owne
     assert item["resource_kind"] == "video"
     assert item["resource_title"] == "Горячий предмет тяжелее холодного"
     assert item["resource_status"] == "Готово · проверить"
-    assert item["text"].count("Простое видео готово:") == 1
-    assert "Рисованное видео: Рисованное видео:" not in item["text"]
+    assert item["video_format"] == format_key
+    assert item["text"].count(f"{label} готово:") == 1
+    assert f"{prefix}: {prefix}:" not in item["text"]
     assert item["url"] == f"/studio/products/{company.id}/whiteboard/{task.id}"
+    assert notice_items(db, other.id) == []
+
+
+def test_waiting_animated_video_is_not_reported_as_simple(owner_studio):
+    from app.api.content_studio_activity import notice_items, work_items
+    _, db, company, other = owner_studio
+    task = Task(product_id=company.id, title="WHITEBOARD-JOB: 0123456789abcdef01234567",
+                description="Анимационное видео: Как работает запись",
+                assigned_agent="whiteboard_renderer", status=TaskStatus.WAITING_APPROVAL)
+    db.add(task)
+    db.commit()
+    notice = notice_items(db, company.id)[0]
+    assert notice["video_format"] == "motion_lite"
+    assert notice["resource_status"] == "Требует подтверждения"
+    assert notice["resource_title"] == "Как работает запись"
+    assert "анимационного видео" in notice["text"]
+    assert "простого видео" not in notice["text"]
+    job = work_items(db, company.id)[0]
+    assert job["kind_label"] == "Анимационное видео"
+    assert "0123456789abcdef" not in job["title"]
     assert notice_items(db, other.id) == []
 
 

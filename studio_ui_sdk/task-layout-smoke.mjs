@@ -13,6 +13,7 @@ const workJs=workSource.match(/JS = r"""([\s\S]*?)"""/)?.[1];
 assert.ok(workCss && workJs);
 const cssFiles={
   "/tokens.css":await readFile(resolve(base,"servgo-air-tokens.css"),"utf8"),
+  "/soft.css":await readFile(resolve(base,"servgo-soft-tokens.css"),"utf8"),
   "/adapter.css":await readFile(resolve(base,"growth-servgo-air.css"),"utf8"),
   "/work.css":workCss,
 };
@@ -93,6 +94,7 @@ function render(theme){
     ['Главная','Создать','Задания','SEO','Материалы'].map(t=>'<button>'+t+'</button>').join("")+'</nav>');
   h=h.replace('</head>','<link rel="stylesheet" href="/tokens.css">'+
     '<link rel="stylesheet" href="/work.css">'+
+    '<link rel="stylesheet" href="/soft.css">'+
     '<link rel="stylesheet" href="/adapter.css">'+
     '<style>@media(max-width:780px){.biz-switch{min-height:38px;max-width:min(33vw,165px)}'+
     '.biz-switch .avatar{display:none}.biz-switch>span:not(.avatar){display:block;min-width:0;max-width:100%}'+

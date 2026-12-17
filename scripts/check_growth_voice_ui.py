@@ -510,16 +510,16 @@ def run_fixture(db_path):
                     composer=document.querySelector('#dp-form').getBoundingClientRect(),
                     topic=document.querySelector('#dp-new').getBoundingClientRect(),
                     toolbar=document.querySelector('.command-tools').getBoundingClientRect();
-                  return {gap:feed.top-main.top,topicBottom:topic.bottom,
+                  return {gap:feed.top-Math.max(document.querySelector('.topbar .crumbs').getBoundingClientRect().bottom,
+                          document.querySelector('.topbar .top-actions').getBoundingClientRect().bottom),topicBottom:topic.bottom,
                           composerTop:composer.top,composerBottom:composer.bottom,
                           toolbarTop:toolbar.top,topicParent:document.querySelector('#dp-new').parentElement.className};
                 }""")
-                assert geometry['gap']<=45, f"Separate header band still visible: {geometry}"
+                assert -1<=geometry['gap']<=25, f"Separate header band still visible: {geometry}"
                 assert geometry['topicParent']=='command-topicbar', geometry
                 assert geometry['topicBottom']<=geometry['composerTop']+2, geometry
                 assert geometry['toolbarTop']>=geometry['composerBottom']-2, geometry
-                # The conversation extends behind the floating dock. Scroll padding
-                # keeps the last message above the composer as its height changes.
+                # Mobile history is a separate scrollport above the composer.
                 page.evaluate("""() => {
                   const feed=document.querySelector('#dp-feed');
                   for(let i=0;i<14;i++){
@@ -531,7 +531,7 @@ def run_fixture(db_path):
                 page.wait_for_function("""() => {
                   const dock=document.querySelector('.command-dock');
                   return document.querySelector('#dp-feed').getBoundingClientRect().bottom
-                    >=dock.getBoundingClientRect().bottom-1;
+                    <=dock.getBoundingClientRect().top+1;
                 }""")
                 overlay=page.evaluate("""() => {
                   const feed=document.querySelector('#dp-feed'),
@@ -564,12 +564,12 @@ def run_fixture(db_path):
                 assert overlay['toolsBg']=='rgba(0, 0, 0, 0)',overlay
                 assert overlay['hintsBg']=='rgba(0, 0, 0, 0)',overlay
                 assert overlay['composerBg']==overlay['mainBg'],overlay
-                assert overlay['dockPosition']=='absolute',overlay
+                assert overlay['dockPosition']=='relative',overlay
                 assert overlay['headerBorder']=='0px',overlay
                 assert overlay['mainBg']==overlay['workspaceBg'],overlay
-                assert overlay['feedBottom']>=overlay['dockBottom']-1,overlay
+                assert overlay['feedBottom']<=overlay['dockTop']+1,overlay
                 assert overlay['dockBottom']>overlay['dockTop'],overlay
-                assert overlay['reserved']>=overlay['dockHeight']+8,overlay
+                assert 4<=overlay['reserved']<=24,overlay
                 assert overlay['feedScrollHeight']>overlay['feedClientHeight'],overlay
                 assert overlay['lastBottom']<=overlay['dockTop']+3,overlay
                 assert overlay['composerWidth']>=overlay['homeWidth']-4,overlay
@@ -578,7 +578,7 @@ def run_fixture(db_path):
                 assert overlay['screenOverflow']<=2,overlay
                 page.screenshot(path=str(OUT/'transparent-floating-composer-390.png'),animations='disabled')
                 result['checks'].append({'page':'transparent-floating-composer-390',
-                    'dock_transparent':True,'feed_scrolls_behind_dock':True,
+                    'dock_transparent':True,'feed_separate_from_dock':True,
                     'latest_message_readable':True,'no_header_strip':True,
                     'placeholder_integrated':True})
                 page.route('**/studio/products/*/dispatch/new',
