@@ -395,6 +395,50 @@ def main():
                             assert all(b['left']>=-1 and b['right']<=width+1 for b in route_geometry['buttons']), (width,suffix,theme,route_geometry)
                             if width<=780:
                                 assert all(b['height']>=43.5 and b['width']>=43.5 for b in route_geometry['buttons']), (width,suffix,theme,route_geometry)
+                            if suffix == '/materials':
+                                search_geometry = page.evaluate("""() => {
+                                  const form=document.querySelector('.library-controls');
+                                  const field=form.querySelector('input[type="search"]');
+                                  const label=field.parentElement;
+                                  const button=form.querySelector('button[type="submit"]');
+                                  const tabs=form.querySelector('.tabs');
+                                  const r=field.getBoundingClientRect(),b=button.getBoundingClientRect();
+                                  const t=tabs.getBoundingClientRect(),s=getComputedStyle(field);
+                                  const glyph=getComputedStyle(label,'::before');
+                                  return {fieldHeight:r.height,buttonHeight:b.height,
+                                    separated:r.right<=b.left && Math.abs(r.top-b.top)<=4,
+                                    tabsBelow:t.top>=Math.max(r.bottom,b.bottom),
+                                    tabsInside:t.right<=innerWidth+1,
+                                    iconSpace:parseFloat(s.paddingLeft)-parseFloat(glyph.left)-parseFloat(glyph.width),
+                                    iconPassive:glyph.pointerEvents==='none'};
+                                }""")
+                                assert search_geometry['fieldHeight']>=44 and search_geometry['buttonHeight']>=44, (width,theme,search_geometry)
+                                assert search_geometry['separated'] and search_geometry['tabsBelow'] and search_geometry['tabsInside'], (width,theme,search_geometry)
+                                assert search_geometry['iconSpace']>=6 and search_geometry['iconPassive'], (width,theme,search_geometry)
+                            if suffix == '' and width <= 780:
+                                hint_geometry = page.evaluate("""() => {
+                                  const field=document.querySelector('#dp-input');
+                                  const form=document.querySelector('#dp-form');
+                                  if (!field.matches(':placeholder-shown') || form.classList.contains('voice-unavailable')) return null;
+                                  const style=getComputedStyle(field),hint=getComputedStyle(field,'::placeholder');
+                                  const probe=document.createElement('div');
+                                  const pad=parseFloat(style.paddingTop)+parseFloat(style.paddingBottom);
+                                  Object.assign(probe.style,{position:'fixed',visibility:'hidden',
+                                    pointerEvents:'none',boxSizing:'content-box',padding:'0',border:'0',
+                                    width:(field.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight))+'px',
+                                    fontFamily:hint.fontFamily,fontSize:hint.fontSize,fontWeight:hint.fontWeight,
+                                    letterSpacing:hint.letterSpacing,lineHeight:style.lineHeight,
+                                    whiteSpace:'pre-wrap',overflowWrap:'break-word'});
+                                  probe.textContent=field.placeholder;
+                                  document.body.appendChild(probe);
+                                  const required=probe.getBoundingClientRect().height;
+                                  probe.remove();
+                                  return {required,available:field.clientHeight-pad,
+                                    composerHeight:form.getBoundingClientRect().height};
+                                }""")
+                                if hint_geometry is not None:
+                                    assert hint_geometry['required']<=hint_geometry['available']+1, (width,theme,hint_geometry)
+                                    assert hint_geometry['composerHeight']<=70, (width,theme,hint_geometry)
                             if theme == 'dark' and width >= 1280 and suffix == '/analytics':
                                 # Clear hover inherited from earlier interactions.
                                 page.mouse.move(width-2, 1)
@@ -520,7 +564,11 @@ def main():
                 from app.models.domain import Artifact
                 db.add_all([Artifact(product_id=product.id,kind='article',title='ARTICLE_FIXTURE',content='unique-query'),Artifact(product_id=product.id,kind='channel_text',title='POST_FIXTURE',content='other')])
                 db.commit()
-                page.goto(base+'/materials?kind=article&q=unique-query')
+                page.set_viewport_size({'width':320,'height':844})
+                page.goto(base+'/materials?kind=article')
+                page.get_by_role('searchbox',name='Поиск материалов').fill('unique-query')
+                page.locator('.library-controls button[type="submit"]').click()
+                expect(page).to_have_url(__import__('re').compile(r'/materials\?kind=article&q=unique-query$'))
                 expect(page.locator('.materials-grid .material-card')).to_have_count(1)
                 expect(page.locator('.materials-grid')).to_contain_text('ARTICLE_FIXTURE')
                 page.goto(origin+'/studio/tune/work')

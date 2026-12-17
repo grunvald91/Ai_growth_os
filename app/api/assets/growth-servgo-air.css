@@ -2590,3 +2590,55 @@ body[data-growth-design="v4"] .rail .assistant-box .btn:not(.blue) {
     justify-content:flex-end;
   }
 }
+
+/* P5: visual acceptance of the actual mobile library and home composer.
+ * Keep the search glyph out of the text area, and the submit next to its field.
+ * The tabs remain independently scrollable, after the search in keyboard order. */
+body[data-growth-design="v4"] .route-content .library-controls {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:8px;
+}
+body[data-growth-design="v4"] .route-content .library-controls .search {
+  order:0;
+  min-width:0;
+  width:100%;
+}
+body[data-growth-design="v4"] .route-content .library-controls .search::before {
+  left:12px;
+  top:50%;
+  transform:translateY(-50%);
+  line-height:1;
+  width:16px;
+  text-align:center;
+  color:var(--s-muted);
+  pointer-events:none;
+}
+body[data-growth-design="v4"] .route-content .library-controls .search input[type="search"] {
+  box-sizing:border-box;
+  width:100%;
+  min-width:0;
+  min-height:44px;
+  padding-inline:36px 10px;
+}
+body[data-growth-design="v4"] .route-content .library-controls > .btn {
+  min-height:44px;
+  white-space:nowrap;
+}
+body[data-growth-design="v4"] .route-content .library-controls > .tabs {
+  grid-column:1/-1;
+  min-width:0;
+  max-width:100%;
+}
+
+/* The Russian hold-to-talk instruction may wrap at phone widths. Reserve two
+ * real text lines within the existing compact composer, including at 320px.
+ * Editing, recording, and the approved Create field keep their own geometry. */
+@media(max-width:780px) {
+  body.home-page[data-growth-design="v4"] .dp-home .command-bar:not(.voice-text-editing):not(.voice-unavailable) textarea:placeholder-shown {
+    min-height:48px;
+    padding-block:4px;
+    line-height:1.35;
+  }
+}
