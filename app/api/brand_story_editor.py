@@ -198,7 +198,7 @@ def _page(product, task_id, artifact_id, *, style, frame, metadata,
     .brand-story-editor input,.brand-story-editor select,.brand-story-editor textarea{{max-width:100%;width:100%}}
     @media(max-width:720px){{.brand-story-editor{{grid-template-columns:minmax(0,1fr)}}.brand-story-editor img{{max-height:55dvh}}}}
     </style>
-    <p><a class="btn secondary" href="{base}">← К результатам задания</a></p>
+    <p><a class="btn secondary" href="{base}">К результатам задания</a></p>
     {'<p role="alert" class="sg-warning">' + esc(error) + '</p>' if error else ''}
     <div class="brand-story-editor">
       <section class="sg-surface"><img src="{base}/images/{artifact_id}"
@@ -321,7 +321,7 @@ def confirm_background(product_id: UUID, task_id: UUID, artifact_id: UUID,
     product, _, metadata, _ = _source(
         db, settings.products_root, product_id, task_id, artifact_id)
     uri = f"/studio/products/{product_id}/tasks/{task_id}/stories/{artifact_id}/regenerate-background"
-    body = (f'<p><a class="btn secondary" href="{uri[:-len("/regenerate-background")]}/edit">← Редактор</a></p>'
+    body = (f'<p><a class="btn secondary" href="{uri[:-len("/regenerate-background")]}/edit">Редактор</a></p>'
             '<section class="sg-surface"><h2>Подтвердить платный запрос</h2>'
             '<p>Фон будет создан заново выбранной ИИ-моделью. '
             'Логотип и текст останутся оригинальными и будут наложены локально. '

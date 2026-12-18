@@ -134,7 +134,7 @@ def _new_company_page(fields: dict | None = None, error: str | None = None, *, r
     <textarea name="about" required minlength="30" maxlength="12000" rows="8"
       placeholder="Чем занимается, какие услуги и цены, для кого, город, чем отличается, чего нельзя обещать.">{esc(fields.get('about', ''))}</textarea></label>
   {_file_field()}
-  <div class="sg-intake-actions"><a href="/studio?choose=1">← К компаниям</a>
+  <div class="sg-intake-actions"><a href="/studio?choose=1">К компаниям</a>
   <button class="btn primary" type="submit">Собрать профиль</button></div>
 </form>{ONCE_SCRIPT}<script src="/studio/assets/yandex-company.js" defer></script></main></body></html>"""
 

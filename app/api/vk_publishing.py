@@ -895,7 +895,7 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
         product, active="channels", title="Настройки ВКонтакте",
         subtitle="Разовое подключение и проверка доступа к фотографиям.",
         body=body,
-        actions=f'<a class="btn ghost" href="{main_url}">← К публикациям VK</a>',
+        actions=f'<a class="btn ghost" href="{main_url}">К публикациям VK</a>',
     ))
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "same-origin"
@@ -1214,7 +1214,7 @@ async def vk_combined_inbox_page(product_id: UUID, request: Request, group_offse
     body += '</section>'
     return HTMLResponse(studio_page_shell(product, active="channels", title="Все обращения VK",
                         subtitle="Единая лента личных диалогов подключённых сообществ", body=body,
-                        actions=f'<a class="btn ghost" href="{base}">← ВКонтакте</a>'),
+                        actions=f'<a class="btn ghost" href="{base}">ВКонтакте</a>'),
                         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
 
 
@@ -1283,7 +1283,7 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
                      f'<label class="sg-field">Утверждённые FAQ<textarea name="faq" maxlength="8000" rows="6">{esc(raw_faq)}</textarea></label>'
                      '<button class="btn primary" type="submit">Сохранить</button></form></details>')
         if peer_id is not None:
-            body += f'<p><a class="btn ghost" href="{here}">← Все диалоги</a></p>'
+            body += f'<p><a class="btn ghost" href="{here}">Все диалоги</a></p>'
             review = dialog_review(db, settings, product_id, selected.id, peer_id)
             if review in {"human_review", "delivery_unknown", "claimed"} and get_state(db, settings, product_id, selected.id, peer_id)["mode"] != "auto":
                 body += '<p role="status">Автоответ требует проверки администратором. Проверьте последнее сообщение и не повторяйте неизвестную отправку.</p>'
@@ -1389,7 +1389,7 @@ async def vk_inbox_page(product_id: UUID, request: Request, connection_id: UUID 
     body += '</section>'
     return HTMLResponse(studio_page_shell(product, active="channels", title="Сообщения ВКонтакте",
                         subtitle="Входящие диалоги выбранного сообщества", body=body,
-                        actions=f'<a class="btn ghost" href="{base}">← ВКонтакте</a>'),
+                        actions=f'<a class="btn ghost" href="{base}">ВКонтакте</a>'),
                         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
 
 
@@ -1752,7 +1752,7 @@ async def vk_wall_page(product_id: UUID, request: Request, offset: int = 0, resu
     body += '</section>'
     return HTMLResponse(studio_page_shell(product, active="channels", title="Стена ВКонтакте",
         subtitle="Публикации подключённого сообщества", body=body,
-        actions=f'<a class="btn ghost" href="{main_url}">← К публикациям VK</a>'),
+        actions=f'<a class="btn ghost" href="{main_url}">К публикациям VK</a>'),
         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "same-origin"})
 
 

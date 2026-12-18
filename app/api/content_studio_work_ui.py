@@ -363,7 +363,6 @@ body[data-growth-design="v4"] .sg-task-compact.sg-work-board .sg-work-tabs a.act
 .sg-task-filter-close{display:flex;align-items:center;justify-content:center;min-height:44px;width:100%;border:0;border-radius:12px;background:var(--s-surface-2,#F4F7FB);color:var(--s-text,#263D56);font:inherit;font-weight:600;cursor:pointer;touch-action:none}
 .sg-task-filter-close:focus-visible,.sg-task-return:focus-visible{outline:2px solid var(--s-accent,#2F5BEB);outline-offset:2px}
 .sg-task-return{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:8px 12px;margin:0 0 8px;border-radius:12px;color:var(--s-accent-press,var(--s-accent,#2F5BEB));font-weight:600;text-decoration:none}
-.sg-task-return span{font-size:20px;line-height:1}
 @media(max-width:780px){
  .sg-task-return{margin:0 0 8px;padding-inline:0}
  .sg-work-detail{min-width:0}

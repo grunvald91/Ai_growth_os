@@ -118,12 +118,14 @@ def test_simple_video_creation_uses_servgo_ui_without_changing_payload_contract(
     assert 'value="robust"' in html and 'Автозавершение' in html
 
 
-def test_simple_video_result_prioritizes_player_and_preserves_downloads():
+@pytest.mark.parametrize(('style', 'label'), [('whiteboard_marker', 'Простое видео'),
+                                           ('motion_lite', 'Анимационное видео')])
+def test_video_result_prioritizes_player_and_preserves_downloads(style, label):
     task_id = uuid4()
     product_id = uuid4()
     state = {
         'task_id': str(task_id), 'status': 'completed',
-        'request': {'topic': 'Физика в жизни', 'scenes': 3}, 'calls': 14,
+        'request': {'topic': 'Физика в жизни', 'scenes': 3, 'visual_style': style}, 'calls': 14,
         'max_api_calls': 19, 'progress_total': 14, 'progress_done': 14,
         'stage': 'completed',
     }
@@ -135,6 +137,8 @@ def test_simple_video_result_prioritizes_player_and_preserves_downloads():
     assert f'{base}/files/video.vtt' in html
     assert html.index('wb-result-player') < html.index('wb-result-technical')
     assert 'class="wb-downloads"' in html
+    assert f'<p class="wb-eyebrow">{label}</p>' in html
+    assert f'href="{base}/files/video.mp4?download=true" download>Скачать MP4</a>' in html
     assert 'class="wb-result-meta"' in html
     assert html.index('wb-result-meta') < html.index('wb-result-player')
     for name in ('video.mp4', 'video.srt', 'video.png', 'video.json'):

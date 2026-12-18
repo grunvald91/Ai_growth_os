@@ -365,7 +365,7 @@ def visual_class(index: int) -> str:
 
 
 def brand_html() -> str:
-    return servgo_brand_html() + '<a class="back-admin" href="https://servgo.ru/admin">← Вернуться в админку ServGo</a>'
+    return servgo_brand_html() + '<a class="back-admin" href="https://servgo.ru/admin">Вернуться в админку ServGo</a>'
 
 
 def sidebar_html(product_id: UUID, active: str = "overview") -> str:
@@ -377,7 +377,7 @@ def sidebar_html(product_id: UUID, active: str = "overview") -> str:
     return f"""
     <aside class="sidebar">
       {servgo_brand_html(href=base)}
-      <a class="back-admin" href="https://servgo.ru/admin">← Вернуться в админку ServGo</a>
+      <a class="back-admin" href="https://servgo.ru/admin">Вернуться в админку ServGo</a>
       <div class="nav-label">МОЯ РАБОТА</div>
       <nav class="nav" aria-label="Основная навигация">
         {item("overview", base, "⌂", "Главная")}
@@ -421,7 +421,7 @@ def more_links(product_id: UUID) -> list[tuple[str, str, str, str]]:
         ("tune", "/studio/tune", "⚙", "Настройка агентов"),
         ("accounts", base + "/accounts", "☺", "Аккаунты"),
         ("switch", "/studio?choose=1", "⇄", "Другая компания"),
-        ("servgo", "https://servgo.ru/admin", "←", "В админку ServGo"),
+        ("servgo", "https://servgo.ru/admin", "⌂", "В админку ServGo"),
         ("logout", "/studio/logout", "⎋", "Выйти"),
     ]
 
@@ -613,7 +613,7 @@ def mobile_logo_html(product_id: UUID) -> str:
     <div class="m-brand sg-mobile-brand">
       {servgo_brand_html(compact=True, href=base)}
       <div class="m-logo-actions">
-        <a class="m-back-admin" href="https://servgo.ru/admin" aria-label="Вернуться в админку ServGo">← Админка</a>
+        <a class="m-back-admin" href="https://servgo.ru/admin" aria-label="Вернуться в админку ServGo">Админка</a>
         <a class="m-bell" href="{base}/review" aria-label="Материалы на проверке">✓</a>
         <a class="m-avatar" href="/studio?choose=1" aria-label="Сменить компанию">⇄</a>
       </div>
@@ -1238,7 +1238,7 @@ def studio_page_shell(
     <div class="route-mobile-brand">{mobile_logo_html(product.id)}</div>
     <header class="route-page-head">
       <div>
-        <a class="back-link" href="/studio/products/{product.id}">← Обзор</a>
+        <a class="back-link" href="/studio/products/{product.id}">Обзор</a>
         <div class="eyebrow">GROWTH STUDIO <span class="beta">BETA</span></div>
         <h1>{esc(title)}</h1>
         <p class="subtitle">{esc(subtitle)}</p>
@@ -1394,7 +1394,7 @@ def plan_page(db: Session, product: Product, status: str = "all", view: str = "c
     _, active_plan = latest_plan(db, product.id)
     switcher = ""
     if view == "draft" and active_plan and active_plan.get("approval_state") == "active":
-        switcher = f'<a class="btn secondary small" href="/studio/products/{product.id}/plan">← Действующий план</a>'
+        switcher = f'<a class="btn secondary small" href="/studio/products/{product.id}/plan">Действующий план</a>'
     elif draft_row and draft_row != plan_row:
         switcher = f'<a class="btn secondary small" href="/studio/products/{product.id}/plan?view=draft">Новый черновик</a>'
     view_q = "&view=draft" if view == "draft" else ""
@@ -1851,7 +1851,7 @@ def material_detail_page(db: Session, product: Product, record: Artifact, *, roo
             end = content.index('\n            </div>', start) + len('\n            </div>')
             content = content[:start] + '<div class="sg-rendered-article">' + article_preview_html(text) + '</div><textarea id="material-copy" hidden>' + esc(text) + '</textarea>' + content[end:]
     actions = (
-        f'<a class="btn ghost" href="/studio/products/{product.id}/materials">← К материалам</a>'
+        f'<a class="btn ghost" href="/studio/products/{product.id}/materials">К материалам</a>'
         '<button class="btn primary" type="button" data-copy="material-copy">Копировать текст</button>'
     )
     if generic_warnings and record.kind != "channel_text":
