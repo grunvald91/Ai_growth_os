@@ -10,7 +10,7 @@ import html
 import json
 import re
 from datetime import datetime, timedelta, timezone
-from uuid import UUID
+from uuid import UUID, uuid5, NAMESPACE_URL
 from zoneinfo import ZoneInfo
 from urllib.parse import urlencode
 import hashlib
@@ -18,7 +18,7 @@ import hashlib
 from sqlalchemy import and_, case, exists, func, literal, or_, select, true
 from sqlalchemy.orm import Session, defer, load_only
 
-from app.models.domain import AgentRun, Artifact, ArtifactStatus, Task, TaskStatus
+from app.models.domain import AgentRun, Artifact, ArtifactStatus, Publication, Task, TaskStatus
 from app.api.studio_resource_widgets import resource_widget
 from app.content.whiteboard.presentation import video_format, video_label, video_topic
 
@@ -810,6 +810,45 @@ def notice_items(db: Session, product_id: UUID, limit: int = 8) -> list[dict]:
                      else f"/studio/products/{product_id}/tasks/{task.id}"),
             "id": str(task.id), "created_at": created_stamp(task),
         })
+    # Publication rows, not enqueue acknowledgement or generated materials,
+    # are the authority. Stable IDs per outcome allow a subsequent verified
+    # success to be visible even when the previous processing notice was read.
+    vk_results = db.execute(select(Publication, Artifact.title).outerjoin(
+        Artifact, and_(Artifact.id == Publication.artifact_id,
+                       Artifact.product_id == Publication.product_id),
+    ).where(Publication.product_id == product_id, Publication.channel == "vk",
+            Publication.status.in_(("published", "processing", "failed_before_send", "delivery_unknown")),
+            Publication.updated_at >= recent,
+    ).order_by(Publication.updated_at.desc(), Publication.id.desc()).limit(limit)).all()
+    issue_titles = ["VK upload " + str(row.id) for row, _ in vk_results if row.status == "failed_before_send"]
+    issues = {}
+    if issue_titles:
+        for issue in db.scalars(select(Artifact).where(Artifact.product_id == product_id,
+                Artifact.kind == "vk_publish_issue", Artifact.title.in_(issue_titles))
+                .order_by(Artifact.created_at.desc(), Artifact.id.desc())):
+            try:
+                reason = json.loads(issue.content).get("reason")
+                if isinstance(reason, str) and reason:
+                    issues.setdefault(issue.title, reason[:240])
+            except (ValueError, TypeError, AttributeError):
+                continue
+    for row, title in vk_results:
+        status = row.status
+        label, message, kind = {
+            "published": ("Опубликовано", "ВКонтакте: публикация подтверждена", "success"),
+            "processing": ("Обработка VK", "ВКонтакте принял видео — проверьте завершение обработки", "review"),
+            "failed_before_send": ("Не отправлено", "ВКонтакте: " + issues.get("VK upload " + str(row.id),
+                                "не удалось отправить материал. Проверьте историю VK."), "error"),
+            "delivery_unknown": ("Требует проверки", "ВКонтакте: результат отправки не подтверждён. Не повторяйте её без проверки.", "error"),
+        }[status]
+        updated = row.updated_at or row.created_at
+        if updated.tzinfo is not None:
+            updated = updated.astimezone(timezone.utc).replace(tzinfo=None)
+        notes.append({"kind": kind, "text": message + (": " + title[:95] if title else ""),
+                      "resource_kind": "publication", "resource_title": title or "Публикация ВКонтакте",
+                      "resource_status": label, "url": f"/studio/products/{product_id}/vk",
+                      "id": str(uuid5(NAMESPACE_URL, f"servgo:vk-publication:{row.id}:{status}")),
+                      "created_at": updated.isoformat()})
     # Mixed materials, draft plans and failed jobs must be ordered by real
     # creation time, not by which database query produced them.
     notes.sort(key=lambda item: (item["created_at"], item["id"]), reverse=True)
