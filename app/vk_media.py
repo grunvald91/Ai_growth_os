@@ -19,6 +19,7 @@ from app.services.campaign_lifecycle import closing_campaign_for_material
 
 IMAGE_KINDS = {"generated_image", "creative_story_render"}
 VIDEO_KINDS = {"video_render", "whiteboard_video"}
+_NO_GRANT_CHECK = object()
 MAX_VIDEO = 100 * 1024 * 1024  # local worker safety limit, not a VK limit
 
 
@@ -81,7 +82,7 @@ def file_hash(path, *, video):
 
 
 def schedule_media(db, settings, product_id, source_id, connection_id, mode, when, text,
-                   expected_digest, expected_file_hash):
+                   expected_digest, expected_file_hash, *, expected_video_grant=_NO_GRANT_CHECK):
     from app.social_vk import already_scheduled, connected, schedule
     from app.content.vk_photo_upload import prepared_image
     now = datetime.now(timezone.utc)
@@ -132,8 +133,10 @@ def schedule_media(db, settings, product_id, source_id, connection_id, mode, whe
             raise ValueError("Срок ключа истечёт до отправки")
     if mode == "video":
         # Repeat the local check under the same company lock as queue insertion.
-        from app.vk_wall import require_stored_video_access
-        require_stored_video_access(db, settings, channel, when=when)
+        from app.vk_wall import require_stored_video_access, VKVideoAccessError
+        grant = require_stored_video_access(db, settings, channel, when=when)
+        if expected_video_grant is not _NO_GRANT_CHECK and grant != expected_video_grant:
+            raise VKVideoAccessError("video_grant_changed")
     # Same artifact, destination and format must not be published twice.
     if already_scheduled(db, product_id, source.id, channel.account_id, mode):
         raise ValueError("Материал уже поставлен в очередь или опубликован")
