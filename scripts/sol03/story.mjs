@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {actor} from './actor.mjs';
-import {from, lerpV, smooth, vec} from './geometry.mjs';
+import {from, lerpV, mix, smooth, vec} from './geometry.mjs';
 import {actionPosition, boarding, gait, hipHeight, progress, relative, sides, stance, windowed} from './motion.mjs';
 import {lighting, street, townhouse, vehicle} from './sets.mjs';
 
@@ -93,8 +93,8 @@ export function notToday(project) {
     const cp=from(frame.objects.car.position);
     switch(s.id){
       case 'wide':
-        eye=lerpV(vec(-.18,3.94,-9.78),vec(-.96,3.24,-8.86),u);
-        target=lerpV(vec(-.66,1.04,-.08),vec(-1.00,1.06,-.10),u);fov=71;break;
+        eye=lerpV(vec(-.18,3.67,-9.64),vec(-.84,2.42,-5.31),u);
+        target=lerpV(vec(-.63,1.19,-.08),vec(-2.39,1.11,-.89),u);fov=mix(74,58,u);break;
       case 'wrist-close':
         eye=marks.watch.clone().add(lerpV(vec(.77,.49,-.46),vec(.61,.39,-.365),u));
         target=marks.watch.clone().add(vec(-.025,.01,.025));fov=32;break;

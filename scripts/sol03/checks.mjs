@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export const keyframes=[24,66,85,104,144,177,200,215,225,236,255,281,307,331,359];
+export const keyframes=[24,66,85,104,144,177,194,215,225,236,255,281,307,331,359];
 const distance=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
 
 export function validateTrace(traces, rig, repeat) {
