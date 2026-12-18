@@ -76,11 +76,11 @@ jobs:
               report["latest_has_external_reference"] = bool(latest and latest.external_reference)
               report["latest_upload_issue"] = False
               report["latest_mode"] = None
-          report["destination_connected"] = None
-          report["community_key"] = None
-          report["user_grant_present"] = None
-          report["user_grant_expired"] = None
-          report["user_grant_token_compatible"] = None
+              report["destination_connected"] = None
+              report["community_key"] = None
+              report["user_grant_present"] = None
+              report["user_grant_expired"] = None
+              report["user_grant_token_compatible"] = None
               if latest:
                   intent = db.scalar(select(Artifact).where(Artifact.product_id==latest.product_id,Artifact.kind=="vk_publish_intent",Artifact.title=="VK schedule "+str(latest.id)).limit(1))
                   report["latest_upload_issue"] = bool(db.scalar(select(Artifact.id).where(Artifact.product_id==latest.product_id,Artifact.kind=="vk_publish_issue",Artifact.title=="VK upload "+str(latest.id)).limit(1)))
