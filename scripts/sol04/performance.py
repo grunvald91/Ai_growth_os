@@ -88,13 +88,20 @@ def write_wav(path, samples):
 
 
 def ff_samples(path, rate=None):
-    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-i", str(path)]
-    if rate is not None:
-        cmd += ["-af", f"atempo={rate:.7f}"]
-    p = subprocess.run(cmd + ["-map", "0:a:0", "-ar", str(SR), "-ac", "1", "-f", "s16le", "-"],
-                       capture_output=True, timeout=30, check=True)
+    raw = None
+    if rate is None:
+        # Native mono PCM needs no subprocess; keeps fixtures fully autonomous.
+        with wave.open(str(path), "rb") as fd:
+            if (fd.getnchannels(), fd.getsampwidth(), fd.getframerate(), fd.getcomptype()) == (1, 2, SR, "NONE"):
+                raw = fd.readframes(fd.getnframes())
+    if raw is None:
+        cmd = ["ffmpeg", "-nostdin", "-v", "error", "-i", str(path)]
+        if rate is not None:
+            cmd += ["-af", f"atempo={rate:.7f}"]
+        raw = subprocess.run(cmd + ["-map", "0:a:0", "-ar", str(SR), "-ac", "1", "-f", "s16le", "-"],
+                             capture_output=True, timeout=30, check=True).stdout
     data = array("h")
-    data.frombytes(p.stdout)
+    data.frombytes(raw)
     if sys.byteorder != "little":
         data.byteswap()
     return data
