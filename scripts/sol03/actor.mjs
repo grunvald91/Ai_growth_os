@@ -1,5 +1,5 @@
 import {box, limb, root, solve, vec, worldPoint} from './geometry.mjs';
-import {relative,sides} from './motion.mjs';
+import {relative,sides,skeleton} from './motion.mjs';
 
 const skin=0xca8865, lightSkin=0xe6a57b, hair=0x332b37, jacket=0xc44945, collar=0xf49b74, shirt=0xf6d8b2;
 const cloth=0x293d53, boot=0x374850, sole=0xc8b59d, dark=0x211c28;
@@ -72,7 +72,7 @@ export function actor(parent, id) {
   function setPose(p){
     pelvis.position.copy(p.hips); pelvis.rotation.y=p.heading;
     torso.position.copy(relative(p.hips,p.heading,p.lean,.266,0));
-    torso.rotation.set(p.roll??0,p.heading,p.leanAngle??.0,'YXZ');
+    torso.rotation.set(p.roll??0,p.heading+(p.twist??0),p.leanAngle??.0,'YXZ');
     head.rotation.set(0,p.headYaw??0,p.headTilt??0,'YXZ');
     for(let i=0;i<2;i++){
       const side=sides[i];
@@ -84,13 +84,18 @@ export function actor(parent, id) {
     }
     mouth.scale.y=.022+p.emotion*.022;
     mouth.scale.z=.081+p.emotion*.012;
-    const handPoints=[],legErrors=[];
+    const handPoints=[],legJoints=[];
     for(const [i,s] of sides.entries()){
       const ankle=p.feet[i].at;
-      const hip=relative(p.hips,p.heading,0,.0,s*.138);
+      const hip=relative(p.hips,p.heading,0,.0,s*skeleton.hipOffset);
       const fwd=relative(vec(),p.heading,1,0,s*.12);
-      const leg=legs[i](hip,ankle,.496,.499,fwd,true);
-      legErrors.push(leg.error);
+      const leg=legs[i](hip,ankle,skeleton.thigh,skeleton.shin,fwd);
+      const thigh=leg.joint.clone().sub(hip), shin=leg.end.clone().sub(leg.joint);
+      const axis=leg.end.clone().sub(hip).normalize();
+      const perpendicular=thigh.clone().addScaledVector(axis,-thigh.dot(axis));
+      legJoints.push({hip,knee:leg.joint,ankle:leg.end,error:leg.error,
+        kneeDeg:thigh.angleTo(shin)*180/Math.PI,forwardBend:perpendicular.dot(fwd),
+        lengths:[thigh.length(),shin.length()]});
       shoes[i].position.copy(ankle);shoes[i].rotation.y=p.heading;
       const shoulder=worldPoint(torso,.016,.126,s*.228);
       const pole=relative(vec(),p.heading,-.22,-.28,s*.96);
@@ -100,7 +105,7 @@ export function actor(parent, id) {
         let contact=point.clone();
         // Subtract modeled fingertip offset from the requested surface point, not just wrist distance.
         for(let n=0;n<10;n++){
-          const guess=solve(shoulder,contact,.308,.297,pole);
+          const guess=solve(shoulder,contact,skeleton.upperArm,skeleton.forearm,pole);
           const dir=guess.end.clone().sub(guess.joint).normalize();
           const offset=vec(.007,-.103,0).applyQuaternion(hands[i].h.quaternion
             .clone().setFromUnitVectors(vec(0,-1,0),dir));
@@ -108,12 +113,12 @@ export function actor(parent, id) {
         }
         target=p.wrists[i].clone().lerp(contact,weight);
       }
-      const result=arms[i](shoulder,target,.308,.297,pole);
+      const result=arms[i](shoulder,target,skeleton.upperArm,skeleton.forearm,pole);
       hands[i].h.position.copy(result.end);
       const direction=result.end.clone().sub(result.joint).normalize();
       hands[i].h.quaternion.setFromUnitVectors(vec(0,-1,0),direction);
       hands[i].digits.rotation.z=p.grip?.[i]??0;
-      handPoints.push({wrist:result.end,tip:worldPoint(hands[i].h,.007,-.103,0),error:result.error});
+      handPoints.push({wrist:result.end,tip:worldPoint(hands[i].h,.007,-.103,0),error:result.error,lengths:[shoulder.distanceTo(result.joint),result.joint.distanceTo(result.end)]});
     }
     watch.position.copy(handPoints[0].wrist).add(vec(0,.036,0));
     watch.quaternion.copy(hands[0].h.quaternion);
@@ -121,7 +126,7 @@ export function actor(parent, id) {
     const presentation=watch.quaternion.clone()
       .setFromUnitVectors(rigUp,vec(.83,.46,-.32).normalize());
     watch.quaternion.slerp(presentation,p.presentWatch);
-    return {face:worldPoint(head,.195,.015,0),head:worldPoint(head,0,.01,0),watch:watch.position.clone(),hands:handPoints,feet:p.feet,legErrors};
+    return {face:worldPoint(head,.195,.015,0),head:worldPoint(head,0,.01,0),torso:worldPoint(torso,.125,.01,0),watch:watch.position.clone(),hands:handPoints,feet:p.feet,legJoints};
   }
   return {setPose,root:g,watch};
 }

@@ -6,7 +6,7 @@ import {createRequire} from 'node:module';
 import {copyFile, mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
-import {keyframes,validateTrace} from './checks.mjs';
+import {compareKnees,keyframes,validateTrace} from './checks.mjs';
 
 const require=createRequire(new URL('../sol01/package.json',import.meta.url));
 const {chromium}=require('playwright');
@@ -63,6 +63,16 @@ try {
   const repeat=await page.evaluate(()=>window.traceFrame(217));
   const rig=await page.evaluate(()=>window.rigDiagnostics());
   await write('frame-trace.json',traces);
+  if(process.env.SOL03_BASELINE_TRACE){
+    const baseline=JSON.parse(await readFile(process.env.SOL03_BASELINE_TRACE,'utf8'));
+    const a=baseline[120].hero,b=baseline[192].hero;
+    const knee=compareKnees(baseline,traces,Math.atan2(a[2]-b[2],b[0]-a[0]));
+    await write('knee-comparison.json',knee);
+    const cols=['frame','leg','mode','before_deg','after_deg','before_ground','after_ground'];
+    await writeFile(join(out,'knee-comparison.csv'),[cols.join(','),...knee.records.map(row=>
+      cols.map(k=>typeof row[k]==='number'?Number(row[k].toFixed(4)):row[k]??'').join(','))].join('\n')+'\n');
+    report.knee_angle_comparison=knee.summary;
+  } else if(process.env.GITHUB_ACTIONS==='true') throw new Error('Exact reviewed baseline trace must be supplied in CI');
   report.timings.trace=(performance.now()-startTrace)/1000;
   // Save review frames even when an automatic check fails.
   const keyStart=performance.now();
@@ -76,7 +86,7 @@ try {
   }
   report.timings.keyframes=(performance.now()-keyStart)/1000;
   const sheet=(prefix)=>ff('ffmpeg',['-nostdin','-v','error','-y','-pattern_type','glob',
-    '-i',join(out,`${prefix}-*.png`),'-vf','scale=162:288,tile=5x3:padding=5:margin=6:color=0x202c37',
+    '-i',join(out,`${prefix}-*.png`),'-vf','scale=162:288,tile=4x4:padding=5:margin=6:color=0x202c37',
     '-frames:v','1','-threads','1',join(out,'contact-sheet.png')]);
   sheet('frame');
   const validation=validateTrace(traces,rig,repeat);
@@ -94,6 +104,27 @@ try {
     const last=await page.evaluate(f=>window.renderFrame(f),225);
     assert.deepEqual(Buffer.from(last.png,'base64'),rawKeys.get(225),'Repeated source frame differs after out-of-order seek');
     report.timings.capture_360=(performance.now()-startRender)/1000;
+    const startProfile=performance.now();
+    const gaitFrames=traces.filter(t=>t.gait).map(t=>t.frame);
+    for(const [i,f] of gaitFrames.entries()){
+      const png=Buffer.from(await page.evaluate(frame=>window.renderProfile(frame),f),'base64');
+      await writeFile(join(tmp,`profile-${label(i)}.png`),png);
+    }
+    const walkSeconds=traces.filter(t=>t.gait==='walk').length/24;
+    for(const [speed,label] of [[1,'normal'],[.5,'slow']]){
+      const target=join(out,`ServGo-SOL-03-profile-${label}.mp4`);
+      const transition=walkSeconds/speed;
+      const font='fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf';
+      const text=(caption,when)=>`drawtext=${font}:text='${caption}  •  ${speed}x':fontsize=19:`+
+        `fontcolor=white:x=20:y=20:box=1:boxborderw=9:boxcolor=black@0.52:enable='${when}'`;
+      ff('ffmpeg',['-nostdin','-v','error','-y','-framerate',String(24*speed),'-i',join(tmp,'profile-%03d.png'),
+        '-vf',`fps=24,${text('WALK',`lt(t,${transition})`)},${text('RUN',`gte(t,${transition})`)}`,
+        '-c:v','libx264','-preset','fast','-crf','17','-pix_fmt','yuv420p','-movflags','+faststart',target]);
+      const probe=JSON.parse(ff('ffprobe',['-v','error','-count_frames','-show_streams','-of','json',target])).streams[0];
+      assert.deepEqual([probe.width,probe.height,probe.avg_frame_rate,+probe.nb_read_frames],
+        [640,360,'24/1',gaitFrames.length/speed]);
+    }
+    report.timings.profile_capture_and_encode=(performance.now()-startProfile)/1000;
     await browser.close();browser=undefined;
     const mp4=join(out,'ServGo-SOL-03.mp4');
     const startEncode=performance.now();

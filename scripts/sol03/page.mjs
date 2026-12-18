@@ -38,10 +38,17 @@ window.rigDiagnostics=()=>{
   panel.set(1);
   const marker=panel.point([0,0,1]).toArray();
   const a=vec(),b=vec(0,0,-2),move={id:'turned-walk',start:0,end:48,gait:'walk'};
-  const planted=gait(a,b,move,48);
+  const planted=gait(a,b,move,48,{startHeading:Math.PI/2,endHeading:Math.PI/2});
   const stanceDelta=Math.max(...planted.feet.map((foot,i)=>
     foot.at.distanceTo(stance(b,Math.PI/2,i===0?-1:1))));
   return {before,rotated,after:staging.car.wheels.map(w=>w.rotation.z),
     hingeMarker:marker.map(x=>+x.toFixed(7)),rotatedGaitError:stanceDelta};
 };
 window.traceFrame=f=>staging.setFrame(f);
+
+window.renderProfile=f=>{
+  if(renderer.domElement.width!==640) renderer.setSize(640,360);
+  staging.setProfileFrame(f);
+  renderer.render(staging.profileScene,staging.profileCamera);
+  return renderer.domElement.toDataURL('image/png').split(',')[1];
+};

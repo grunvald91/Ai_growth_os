@@ -40,7 +40,7 @@ export function street(scene) {
       box(g,n%3===0?0xdead76:0x758289,x+px,n*.75+.55,z+1.304,.37,.31,.02);
     }
   }
-  lamp(g,-.85,-2.0);lamp(g,7.7,-2.02);
+  lamp(g,-5.30,-2.0);lamp(g,7.7,-2.02);
   const post=root(g,-2.83,0,-2.49);
   box(post,0x294746,0,.485,0,.11,.97,.12);
   box(post,0xc16447,0,1.01,0,.37,.27,.39);

@@ -39,11 +39,11 @@ export function notToday(project) {
   const layout=(f,frame)=>{
     const anchor=from(frame.objects.hero.position);
     const moving=movePlan.find(m=>isScene(f,m.a));
-    const gaitPose=moving?gait(...moving.endpoints,moving.a,f):null;
+    const gaitPose=moving?gait(...moving.endpoints,moving.a,f,{fps:24}):null;
     const boarded=f>=entry.end;
     const gettingIn=isScene(f,entry);
     const board=gettingIn||boarded?boarding(approach,seated,progress(f,entry)):null;
-    const hips=board?.hips??anchor.clone().setY(gaitPose?.hip??hipHeight);
+    const hips=board?.hips??gaitPose?.hips??anchor.clone().setY(hipHeight);
     const heading=board?.heading??gaitPose?.heading??0;
     const feet=board?.feet??gaitPose?.feet??sides.map(s=>({at:stance(anchor,heading,s),plant:'idle:'+s}));
     const gesture=windowed(f,reaction.start,reaction.start+13,reaction.end-16,reaction.end+5);
@@ -54,7 +54,7 @@ export function notToday(project) {
     const anticipation=windowed(f,openHouse.start-5,interact.houseHandle,interact.houseHandle+1,openHouse.start+8);
     const handle=windowed(f,openCar.start-3,interact.carHandle,interact.carHandle+1,openCar.start+9);
     const close=windowed(f,closeCar.start-1,interact.carPull,closeCar.end-3,closeCar.end);
-    const lean=(gaitPose?.fade??0)*(moving?.a.gait==='run'?.135:.049)+anticipation*.055+handle*.045
+    const lean=(gaitPose?.lean??0)*.35+anticipation*.055+handle*.045
       +effort*.05+gesture*.04;
     const feetStr=Math.sin((f*.22)+.1), runStride=gaitPose?.stride??0;
     const seatWeight=boarded?1:gettingIn?smooth((progress(f,entry)-.34)/.58):0;
@@ -74,11 +74,15 @@ export function notToday(project) {
     if(anticipation>0) touch[1]={point:house.door.point(house.door.inside),weight:anticipation};
     if(handle>0) touch[1]={point:car.doors.get(-1).point(car.doors.get(-1).outer),weight:handle};
     if(close>0) touch[0]={point:car.doors.get(-1).point(car.doors.get(-1).inner),weight:close};
-    if(effort>0) touch[1]={point:car.ignition(),weight:effort};
+    if(effort>0){
+      touch[1]={point:car.ignition(),weight:effort};
+      touch[0]={point:car.steeringPoint(),weight:effort};
+    }
     const blink=Math.max(0,...[29,111,200,272,312,353].map(n=>1-Math.abs(f-n)/2));
-    return {hips,feet,heading,wrists,touch,lean,
-      leanAngle:-.25*(gaitPose?.fade??0)-effort*.08-.12*crouch,
-      roll:(gaitPose?.stride??0)*.035+gesture*.07,
+    return {hips,feet,heading,wrists,touch,lean,gaitPose,gaitMode:moving?.a.gait??null,
+      leanAngle:-(gaitPose?.lean??0)-effort*.08-.12*crouch,
+      twist:(gaitPose?.stride??0)*-.11,
+      roll:(gaitPose?.sway??0)*.035+gesture*.07,
       headYaw:wrist*.09-gesture*.32,
       headTilt:-wrist*.38+surprise*.17+effort*.06+gesture*.18-.19*crouch,
       blink,look:wrist,emotion:Math.max(surprise,gesture*.83,effort*.24),
@@ -131,20 +135,25 @@ export function notToday(project) {
     cameraAt(frame.shot,marks,f,frame,pose);
     scene.updateMatrixWorld(true);camera.updateMatrixWorld(true);
     const faceNDC=marks.face.clone().project(camera);
-    const line=marks.face.clone().sub(camera.position);
+    function clear(point){
+    const line=point.clone().sub(camera.position);
     ray.set(camera.position,line.clone().normalize());
     ray.far=line.length()-.017;
-    const faceBlocker=ray.intersectObjects(scene.children,true).find(hit=>{
+    return !ray.intersectObjects(scene.children,true).find(hit=>{
       if(!hit.object.isMesh||hit.object.material.transparent)return false;
       for(let node=hit.object;node;node=node.parent) if(node===hero.root)return false;
       return true;
     });
+    }
+    const faceClear=clear(marks.face);
+    const torsoClear=pose.gaitMode?clear(marks.torso):null;
     const events=[];
     for(const [name,index,target,hand,object] of [
       ['house-latch',interact.houseHandle,()=>house.door.point(house.door.inside),1,'front-door'],
       ['car-latch',interact.carHandle,()=>car.doors.get(-1).point(car.doors.get(-1).outer),1,'car-door'],
       ['car-handle-pull',interact.carPull,()=>car.doors.get(-1).point(car.doors.get(-1).inner),0,'car-door'],
       ['ignition-turn',interact.ignition,()=>car.ignition(),1,'car'],
+      ['steering-touch',interact.ignition,()=>car.steeringPoint(),0,'car'],
     ]) if(f===index){
       const point=target(), tip=marks.hands[hand].tip;
       events.push({kind:name,object,actor:'hero',distance:point.distanceTo(tip),location:arr(point)});
@@ -158,13 +167,34 @@ export function notToday(project) {
       feet:marks.feet.map((p,i)=>{
         const zs=[-.0815,.1935].flatMap(x=>[-.086,.086].map(z=>
           relative(p.at,pose.heading,x,0,z).z));
-        return {point:arr(p.at),plant:p.plant,ikError:marks.legErrors[i],
+        const j=marks.legJoints[i];
+        return {point:arr(p.at),plant:p.plant,ikError:j.error,
+          kneeDeg:j.kneeDeg,forwardBend:j.forwardBend,lengths:j.lengths,contactAge:p.contactAge??null,
+          joints:[j.hip,j.knee,j.ankle].map(arr),
           zBounds:[Math.min(...zs),Math.max(...zs)],sole:p.at.y-.107};
       }),
       wrists:marks.hands.map(h=>arr(h.wrist)),face:arr(faceNDC),head:arr(marks.head),
-      faceClear:!faceBlocker,
+      faceClear,torsoClear,torsoNDC:arr(marks.torso.clone().project(camera)),
+      gait:pose.gaitMode,flight:pose.gaitPose?.flight??false,speed:pose.gaitPose?.speed??0,
+      acceleration:pose.gaitPose?.acceleration??0,leanAngle:pose.leanAngle,
+      armLengths:marks.hands.map(h=>h.lengths),watch:arr(marks.watch),watchNDC:arr(marks.watch.clone().project(camera)),
       seat:frame.objects.hero.seat,wheelAngles:car.wheels.map(w=>w.rotation.z),events,
     };
   }
-  return {scene,camera,car,hero,setFrame};
+  // Profile camera: same production gait/rig and frame clock without occluding scenery.
+  const profileScene=new T.Scene();
+  lighting(profileScene);
+  const profileActor=actor(profileScene,'profile');
+  const floor=new T.Mesh(new T.PlaneGeometry(34,8),new T.MeshStandardMaterial({color:0x7d8f8c}));
+  floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;profileScene.add(floor);
+  const grid=new T.GridHelper(32,64,0x809692,0x728683);
+  grid.position.y=.002;profileScene.add(grid);
+  const profileCamera=new T.OrthographicCamera(-2.20,2.20,1.2375,-1.2375,.035,56);
+  function setProfileFrame(f){
+    const pose=layout(f,project.frameAt(f));
+    profileActor.setPose(pose);
+    profileCamera.position.copy(relative(pose.hips,pose.heading,0,1.35-pose.hips.y,-7));
+    profileCamera.lookAt(relative(pose.hips,pose.heading,0,1.04-pose.hips.y,0));
+  }
+  return {scene,camera,car,hero,setFrame,profileScene,profileCamera,setProfileFrame};
 }

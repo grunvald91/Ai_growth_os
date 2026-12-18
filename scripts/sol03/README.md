@@ -32,3 +32,20 @@ from the actual MP4 (failed runs may include source preview PNGs instead). The e
 also contains the trace, event journal, ffprobe and the run reports. Wall time excludes
 dependency installation. Linux `/proc` RSS is the sum of sampled process-tree resident
 memory, potentially double-counting shared pages. Runner figures are not VPS benchmarks.
+
+### Biomechanics review evidence
+
+The pelvis starts from the rig's measured thigh/shin lengths and standing stance (6° knee flexion).
+A continuous travel clock, stance/swing phases, fixed world-space foot anchors and a reach-aware
+pelvis give distinct walking and running cycles. During run flight both soles leave the ground.
+The shoulders counter the legs; running lean depends on actual speed and acceleration.
+The main film still uses the original SOL-02 scenes, camera cuts and action timing.
+
+The GitHub workflow reruns the exact pre-review commit to capture its trace. It reconstructs the
+old knee angles from original hip/ankle geometry and the original bone lengths; new angles are
+measured from the actual articulated joints. Comparison CSV/JSON cover every film frame, with
+no reconstructed baseline angles for seating (old trace does not include pelvis heading there).
+Profile videos are the main film's exact walking and running frames rendered with an
+orthographic side camera, in normal speed and half speed. Automated checks also measure bone
+lengths, run flight and push-off, foot drift, side-follow visibility, door/ignition/steering
+contacts, watch placement and framing, and clearance during seating.

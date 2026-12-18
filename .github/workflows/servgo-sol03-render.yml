@@ -50,7 +50,24 @@ jobs:
             ./node_modules/.bin/playwright install --only-shell chromium
             if ! command -v ffmpeg || ! command -v ffprobe; then bash ../ci/install_media_tools.sh; fi
           } 2>&1 | tee "$SOL03_OUTPUT/bootstrap.log"
+      - name: Check out the exact pre-review SOL-03 commit for comparison
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: f0ff70e9b8d1be85672e400e93faa23ad2bed628
+          path: .sol03-baseline
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/sol01
+            scripts/sol02
+            scripts/sol03
+      - name: Measure original gait from pre-review source
+        run: |
+          ln -s "$GITHUB_WORKSPACE/scripts/sol01/node_modules" .sol03-baseline/scripts/sol01/node_modules
+          cd .sol03-baseline/scripts/sol03
+          SOL03_PREFLIGHT=1 SOL03_OUTPUT="$RUNNER_TEMP/sol03-baseline" SOL03_SOURCE_SHA=$(git rev-parse HEAD) node render.mjs
       - name: Render, measure and verify decoded video and contacts
+        env:
+          SOL03_BASELINE_TRACE: ${{ runner.temp }}/sol03-baseline/frame-trace.json
         working-directory: scripts/sol03
         run: python3 measure.py 2>&1 | tee "$SOL03_OUTPUT/runner.log"
       - name: Upload video and evidence
