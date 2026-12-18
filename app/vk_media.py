@@ -130,6 +130,10 @@ def schedule_media(db, settings, product_id, source_id, connection_id, mode, whe
         deadline = datetime.fromisoformat(channel.expires_at)
         if not deadline.tzinfo or deadline <= when:
             raise ValueError("Срок ключа истечёт до отправки")
+    if mode == "video":
+        # Repeat the local check under the same company lock as queue insertion.
+        from app.vk_wall import require_stored_video_access
+        require_stored_video_access(db, settings, channel, when=when)
     # Same artifact, destination and format must not be published twice.
     if already_scheduled(db, product_id, source.id, channel.account_id, mode):
         raise ValueError("Материал уже поставлен в очередь или опубликован")
