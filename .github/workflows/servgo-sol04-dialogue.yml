@@ -1,0 +1,107 @@
+name: ServGo SOL-04 Russian dialogue
+
+on:
+  pull_request:
+    paths:
+      - "scripts/sol04/**"
+      - "scripts/sol03/**"
+      - "scripts/sol02/**"
+      - ".github/workflows/servgo-sol04-dialogue.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sol04-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    name: Autonomous speech and face fixtures
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22.16.0"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+      - name: Run inherited scene, voice planning and face tests without model or secrets
+        run: |
+          mkdir -p "$RUNNER_TEMP/sol04-contracts"
+          {
+            node --test --test-reporter=spec scripts/sol02/tests.mjs scripts/sol04/face-tests.mjs
+            python -m unittest discover -s scripts/sol04 -p 'test_*.py' -v
+          } 2>&1 | tee "$RUNNER_TEMP/sol04-contracts/contracts.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: sol04-offline-contracts
+          path: ${{ runner.temp }}/sol04-contracts
+          if-no-files-found: warn
+          retention-days: 30
+  film:
+    name: Synthesize Russian voices and verify final MP4
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: contracts
+    runs-on: ubuntu-22.04
+    timeout-minutes: 24
+    defaults:
+      run:
+        shell: bash
+    env:
+      SOL03_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      SOL03_OUTPUT: ${{ github.workspace }}/scripts/sol04/artifacts
+      SOL04_SPEECH_DIR: ${{ github.workspace }}/scripts/sol04/artifacts/dialogue
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22.16.0"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+      - name: Install pinned local renderer and local Torch CPU runtime
+        run: |
+          mkdir -p "$SOL04_SPEECH_DIR"
+          {
+            git rev-parse HEAD
+            printf 'Runner: %s %s; %s %s\n' "$RUNNER_OS" "$RUNNER_ARCH" "$ImageOS" "$ImageVersion"
+            lscpu | grep -E '^CPU\(s\):|^Model name:'
+            (cd scripts/sol01 && npm ci --ignore-scripts --no-audit --no-fund && ./node_modules/.bin/playwright install --only-shell chromium)
+            python -m pip --disable-pip-version-check install 'numpy==1.26.4'
+            python -m pip --disable-pip-version-check install --index-url https://download.pytorch.org/whl/cpu 'torch==2.6.0'
+            if ! command -v ffmpeg || ! command -v ffprobe; then bash scripts/ci/install_media_tools.sh; fi
+          } 2>&1 | tee "$SOL03_OUTPUT/bootstrap.log"
+      - name: Generate the approved three Russian voice phrases on runner CPU
+        run: |
+          curl -4 --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 120 \
+            https://models.silero.ai/models/tts/ru/v5_cis_base_nostress.pt -o "$RUNNER_TEMP/sol04-silero.pt"
+          python scripts/sol04/performance.py --script-only --out "$SOL04_SPEECH_DIR"
+          mkdir -p "$RUNNER_TEMP/sol04-raw"
+          /usr/bin/time -v -o "$SOL03_OUTPUT/synthesis-resources.txt" python scripts/sol04/voice.py \
+            --model "$RUNNER_TEMP/sol04-silero.pt" --script "$SOL04_SPEECH_DIR/voice-script.json" --out "$RUNNER_TEMP/sol04-raw"
+          cp "$RUNNER_TEMP/sol04-raw"/voices.json "$SOL04_SPEECH_DIR/"
+          cp "$RUNNER_TEMP/sol04-raw"/*.wav "$SOL04_SPEECH_DIR/"
+          python scripts/sol04/performance.py --voice-dir "$RUNNER_TEMP/sol04-raw" --out "$SOL04_SPEECH_DIR"
+      - name: Render 360 frames and verify final dialogue and close-ups
+        run: python scripts/sol03/measure.py 2>&1 | tee "$SOL03_OUTPUT/runner.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: servgo-sol04-real-russian-dialogue
+          path: ${{ github.workspace }}/scripts/sol04/artifacts
+          if-no-files-found: warn
+          retention-days: 30

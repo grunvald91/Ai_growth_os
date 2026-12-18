@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "voices": {
+    "opening-line": {"window": [1, 72], "emotion": "neutral", "style": "narrate"},
+    "clock-line": {"window": [80, 120], "emotion": "afraid", "style": "alert"},
+    "closing-line": {"window": [299, 360], "emotion": "disappointed", "style": "sigh"}
+  },
+  "expressions": {
+    "hero": [
+      {"anchor": 27, "offset": 0, "duration": 5, "emotion": "neutral", "intensity": 1, "gaze": [0.09, 0.04], "blink": true},
+      {"anchor": 72, "offset": 0, "duration": 17, "emotion": "neutral", "intensity": 0.35, "gaze": [-0.24, -0.83], "blink": false},
+      {"anchor": "clock-line", "offset": -7, "duration": 12, "emotion": "surprised", "intensity": 1, "gaze": [-0.16, -0.34], "blink": false},
+      {"anchor": "clock-line", "offset": -2, "duration": 31, "emotion": "afraid", "intensity": 0.96, "gaze": [0.22, 0.18], "blink": false},
+      {"anchor": 185, "offset": 0, "duration": 5, "emotion": "neutral", "intensity": 1, "gaze": [0.12, -0.22], "blink": true},
+      {"anchor": 241, "offset": 0, "duration": 28, "emotion": "neutral", "intensity": 0.41, "gaze": [0.34, -0.56], "blink": false},
+      {"anchor": 273, "offset": 0, "duration": 6, "emotion": "neutral", "intensity": 0.83, "gaze": [0.04, -0.22], "blink": true},
+      {"anchor": "closing-line", "offset": -12, "duration": 63, "emotion": "disappointed", "intensity": 1, "gaze": [-0.22, -0.63], "blink": false},
+      {"anchor": "closing-line", "offset": 13, "duration": 8, "emotion": "disappointed", "intensity": 0.72, "gaze": [-0.11, -0.18], "blink": true}
+    ]
+  }
+}
