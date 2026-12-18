@@ -1,0 +1,15 @@
+{
+  "name": "servgo-sol01-render-probe",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "render": "python3 measure.py"
+  },
+  "engines": { "node": "22.16.0" },
+  "dependencies": {
+    "playwright": "1.58.2",
+    "pngjs": "7.0.0",
+    "three": "0.183.2"
+  }
+}
