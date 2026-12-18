@@ -168,6 +168,121 @@ def check_create_permission_hint(browser, base):
         phone.close()
 
 
+
+def check_reported_mobile_layouts(browser, origin, db, screenshot_dir):
+    """Real connected VK state and both video formats; no tokens or publishing."""
+    import json
+    from app.models.domain import Artifact, ArtifactStatus
+
+    company = Product(name='Визуальная проверка', slug='mobile-layout-fixture')
+    db.add(company)
+    db.flush()
+    connection = Artifact(product_id=company.id, kind='vk_publish_connection',
+        title='Проверка сообщества', status=ArtifactStatus.APPROVED,
+        content=json.dumps({'group_id': '123456789', 'auth_type': 'community_token'}))
+    post = Artifact(product_id=company.id, kind='channel_text',
+        title='Что важно уточнить перед выбором подходящей услуги',
+        status=ArtifactStatus.APPROVED,
+        content=json.dumps({'channel': 'vk', 'body': 'Вымышленный пост для проверки интерфейса.'}))
+    db.add_all([connection, post])
+    db.commit()
+    base = origin + f'/studio/products/{company.id}'
+    phone = browser.new_page(viewport={'width':390,'height':844}, is_mobile=True, has_touch=True)
+    try:
+        # A mobile layout viewport can expand to fit overflow, even if its own
+        # scrollWidth looks valid. Compare with the requested device width.
+        for mode in ('whiteboard', 'motion_lite'):
+            for width in (320, 360, 390, 430):
+                phone.set_viewport_size({'width':width,'height':844})
+                phone.goto(base+'/create?design=v4')
+                expect(phone.locator('#dp-send')).to_be_visible()
+                target=phone.locator(f'[data-sg-format="{mode}"]')
+                if not target.is_visible():
+                    phone.locator('#sg-create-all-formats').click()
+                target.click()
+                expect(target).to_have_attribute('aria-pressed','true')
+                expect(phone.locator('#sg-create-duration-switch')).to_be_visible()
+                phone.locator('[data-video-length="60"]').click()
+                expect(phone.locator('#sg-create-video-length')).to_have_value('60')
+                phone.locator('#sg-create-video-image').select_option('gpt-image-2.6')
+                for theme in ('light','dark'):
+                    phone.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)',theme)
+                    metrics=phone.evaluate("""() => {
+                      const group=document.querySelector('#sg-create-video-settings').getBoundingClientRect();
+                      const duration=document.querySelector('.sg-create-duration-label');
+                      const model=document.querySelector('.sg-create-model-line>span');
+                      const toggle=document.querySelector('#sg-create-duration-switch');
+                      const select=document.querySelector('#sg-create-video-image');
+                      const a=duration.getBoundingClientRect(), b=model.getBoundingClientRect();
+                      const c=toggle.getBoundingClientRect(), d=select.getBoundingClientRect();
+                      const style=getComputedStyle(select), canvas=document.createElement('canvas').getContext('2d');
+                      canvas.font=style.font;
+                      const available=select.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+                      return {width:innerWidth, scroll:document.documentElement.scrollWidth,
+                        left:[a.left-group.left,b.left-group.left],
+                        right:[group.right-c.right,group.right-d.right],
+                        top:c.top-group.top,bottom:group.bottom-d.bottom,
+                        durationCenter:Math.abs((a.top+a.bottom-c.top-c.bottom)/2),
+                        modelCenter:Math.abs((b.top+b.bottom-d.top-d.bottom)/2),
+                        equalTypography:['fontSize','fontWeight','lineHeight'].every(k=>getComputedStyle(duration)[k]===getComputedStyle(model)[k]),
+                        fullNames:[...select.options].every(o=>canvas.measureText(o.text).width<=available+1),
+                        height:d.height};
+                    }""")
+                    assert metrics['width']<=width+1 and metrics['scroll']<=width+1, (width,mode,theme,metrics)
+                    assert all(abs(n-12)<=1 for n in metrics['left']+metrics['right']), (width,mode,theme,metrics)
+                    assert metrics['top']>=3 and metrics['bottom']>=3, (width,mode,theme,metrics)
+                    assert metrics['durationCenter']<=1 and (width<=340 or metrics['modelCenter']<=1), (width,mode,theme,metrics)
+                    assert metrics['equalTypography'] and metrics['fullNames'] and metrics['height']>=44, (width,mode,theme,metrics)
+                    if width==390:
+                        phone.screenshot(path=str(screenshot_dir/f'reported-create-{mode}-{theme}.png'),animations='disabled')
+
+        for name in (None, 'ДлинноеНазваниеБезПробелов' * 4):
+            connection.content=json.dumps({'group_id':'123456789','auth_type':'community_token','name':name})
+            db.commit()
+            for width in ((320,360,390,430,768,1280) if name is None else (320,390)):
+                phone.set_viewport_size({'width':width,'height':844})
+                response=phone.goto(base+'/vk?design=v4&done=scheduled')
+                assert response.status==200, response.status
+                expect(phone.locator('.sg-channel-line')).to_be_visible()
+                expect(phone.locator('.sg-channel-status')).to_have_text('Ключ сообщества · можно проверить текстовую публикацию')
+                expect(phone.get_by_text('Публикация поставлена в очередь.', exact=True)).to_be_visible()
+                for theme in ('light','dark'):
+                    phone.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)',theme)
+                    metrics=phone.evaluate("""() => {
+                      const row=document.querySelector('.sg-channel-line');
+                      const card=row.closest('.sg-surface'), rect=card.getBoundingClientRect();
+                      const info=row.querySelector('div').getBoundingClientRect();
+                      const status=row.querySelector('.sg-channel-status');
+                      const line=status.getBoundingClientRect();
+                      const luminance=color=>{
+                        const values=color.match(/[0-9.]+/g).slice(0,3).map(n=>Number(n)/255);
+                        return values.map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4)
+                          .reduce((sum,n,i)=>sum+n*[.2126,.7152,.0722][i],0);
+                      };
+                      const bg=luminance(getComputedStyle(card).backgroundColor);
+                      const elements=[row,row.querySelector('b'),row.querySelector('small'),status];
+                      return {width:innerWidth,scroll:document.documentElement.scrollWidth,
+                        cardRight:rect.right,cardLeft:rect.left,
+                        statusBelow:line.top>=info.bottom-1,
+                        statusAligned:Math.abs(line.left-info.left)<=1,
+                        inside:elements.every(e=>{
+                          const r=e.getBoundingClientRect();
+                          return r.left>=rect.left-1 && r.right<=rect.right+1 && e.scrollWidth<=e.clientWidth+1;
+                        }),
+                        contrast:elements.slice(1).map(e=>{
+                          const fg=luminance(getComputedStyle(e).color);
+                          return (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
+                        })};
+                    }""")
+                    assert metrics['width']<=width+1 and metrics['scroll']<=width+1 and metrics['cardRight']<=width+1 and metrics['cardLeft']>=-1, (width,theme,metrics)
+                    assert metrics['inside'] and metrics['statusBelow'] and metrics['statusAligned'], (width,theme,metrics)
+                    assert min(metrics['contrast'])>=4.5, (width,theme,metrics)
+                    if width==390 and name is None:
+                        phone.screenshot(path=str(screenshot_dir/f'reported-vk-connected-{theme}.png'),animations='disabled',full_page=True)
+    finally:
+        phone.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--browser')
@@ -1226,7 +1341,7 @@ def main():
                           const group=document.querySelector('#sg-create-video-settings').getBoundingClientRect();
                           return [...document.querySelectorAll('.sg-create-duration-label,.sg-create-model-line>span')].map(e=>e.getBoundingClientRect().left-group.left);
                         }""")
-                        approved_inset = 4 if width<=380 else 8
+                        approved_inset = 12
                         assert len(insets)==2 and all(abs(v-approved_inset)<=1 for v in insets), (width,theme,insets)
                         # Generic route card and button polish must not alter
                         # the owner-approved Create geometry in either theme.
@@ -1637,6 +1752,7 @@ def main():
                     assert page.locator('#dp-feed').evaluate('e=>e.scrollTop')==0
                     expect(page.locator('#dp-input')).to_have_value('Черновик сохраняется при изменении окна')
                 assert not errors, errors
+                check_reported_mobile_layouts(browser, origin, db, screenshot_dir)
                 check_create_permission_hint(browser, base)
                 check_studio_polling_keeps_mobile_menus(browser, origin, db, Path(database_dir.name))
                 browser.close()
