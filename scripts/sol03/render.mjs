@@ -104,6 +104,7 @@ try {
   if(voiced){
     const original=await page.evaluate(()=>Array.from({length:360},(_,i)=>window.traceOriginal(i)));
     report.voice=voiceHook.checkFaces(traces,original,speech);
+    await voiceHook.preflightCloseups(page,speech);
   }
 
   if(!preflight){

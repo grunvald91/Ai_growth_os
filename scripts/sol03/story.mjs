@@ -192,7 +192,7 @@ export function notToday(project,{performance=null}={}) {
     if(f===closeHouse.end)events.push({kind:'door-jamb-close',object:'front-door',location:arr(house.door.point(house.door.inside))});
     if(f===interact.seat)events.push({kind:'seat-contact',object:'driver-seat',actor:'hero',location:[seated.x,.695,seated.z],gap:Math.abs(pose.hips.y-.76)});
     return {
-      frame:f,shot:frame.shot.id,actions:frame.actions,hero:arr(pose.hips),car:arr(car.root.position),power:frame.objects.car.power,
+      frame:f,shot:performance?viewed.id:frame.shot.id,actions:frame.actions,hero:arr(pose.hips),car:arr(car.root.position),power:frame.objects.car.power,
       doors:[house.door.node.rotation.y,car.doors.get(-1).node.rotation.y],
       feet:marks.feet.map((p,i)=>{
         const zs=[-.0815,.1935].flatMap(x=>[-.086,.086].map(z=>

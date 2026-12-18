@@ -1,7 +1,13 @@
 name: ServGo SOL-04 Russian dialogue
 
 on:
-  workflow_call:
+  pull_request:
+    paths:
+      - "scripts/sol04/**"
+      - "scripts/sol03/**"
+      - "scripts/sol02/**"
+      - ".github/workflows/servgo-sol04-dialogue.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -54,8 +60,8 @@ jobs:
         shell: bash
     env:
       SOL03_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      SOL03_OUTPUT: ${{ runner.temp }}/sol04-final
-      SOL04_SPEECH_DIR: ${{ runner.temp }}/sol04-final/dialogue
+      SOL03_OUTPUT: ${{ github.workspace }}/scripts/sol04/artifacts
+      SOL04_SPEECH_DIR: ${{ github.workspace }}/scripts/sol04/artifacts/dialogue
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -96,6 +102,6 @@ jobs:
         if: always()
         with:
           name: servgo-sol04-real-russian-dialogue
-          path: ${{ runner.temp }}/sol04-final
+          path: ${{ github.workspace }}/scripts/sol04/artifacts
           if-no-files-found: warn
           retention-days: 30

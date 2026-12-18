@@ -5,8 +5,6 @@ on:
     paths:
       - "scripts/sol03/**"
       - "scripts/sol02/**"
-      - "scripts/sol04/**"
-      - ".github/workflows/servgo-sol04-dialogue.yml"
       - ".github/workflows/servgo-sol03-render.yml"
   workflow_dispatch:
 
@@ -80,8 +78,3 @@ jobs:
           path: ${{ env.SOL03_OUTPUT }}
           if-no-files-found: warn
           retention-days: 30
-
-  sol04:
-    name: SOL-04 dialogue acceptance
-    if: github.event.pull_request.head.ref == 'codex/servgo-sol-04' || github.ref_name == 'codex/servgo-sol-04'
-    uses: ./.github/workflows/servgo-sol04-dialogue.yml

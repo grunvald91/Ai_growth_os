@@ -31,6 +31,17 @@ export function checkFaces(traces, original, speech){
     actor_open_mouth_frames:traces.filter(t=>t.facial.mouth!=='closed').length};
 }
 
+const speechVisible=t=>t.faceClear&&t.mouthClear===true&&
+  [t.face,t.mouthNDC].every(p=>Math.abs(p[0])<.9&&Math.abs(p[1])<.9);
+export async function preflightCloseups(page,speech){
+  for(const line of speech.lines.filter(l=>l.actor!==null)){
+    const failures=await page.evaluate(l=>Array.from({length:l.endFrameExclusive-l.startFrame},(_,i)=>
+      window.renderCloseup(l.startFrame+i,false).trace),line)
+      .then(rows=>rows.filter(t=>!speechVisible(t)).map(t=>t.frame));
+    assert.deepEqual(failures,[],`Closeup mouth occlusion in ${line.lineId}`);
+  }
+}
+
 export async function renderCloseups({page,out,tmp,ff,speech,speechDir,writeFile}){
   const result=[];
   const profile=speech.lines.filter(x=>x.actor!==null);
@@ -44,7 +55,7 @@ export async function renderCloseups({page,out,tmp,ff,speech,speechDir,writeFile
       const png=Buffer.from(sample.png,'base64');
       await writeFile(`${prefix}-${String(f-start).padStart(3,'0')}.png`,png);
       if(f>=line.startFrame&&f<line.endFrameExclusive)
-        if(sample.trace.faceClear&&Math.abs(sample.trace.face[0])<.85&&Math.abs(sample.trace.face[1])<.85)focus++;
+        if(speechVisible(sample.trace))focus++;
     }
     assert.equal(focus,line.endFrameExclusive-line.startFrame,`Face occlusion in ${line.lineId} closeup`);
     const mp4=pathJoin(out,`closeup-${line.lineId}.mp4`);
