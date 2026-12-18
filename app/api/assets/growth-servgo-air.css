@@ -2184,13 +2184,18 @@ body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-crea
 body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] #sg-create-video-settings {
   background: var(--s-surface);
   border-radius: var(--r-xl);
-  padding-inline: 8px;
+  padding: var(--sg-soft-space-xs) var(--sg-soft-space-md);
 }
 body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-create-duration-row {
   border-bottom-color: var(--s-line);
 }
 body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-create-video-fields .sg-create-model-line:not([hidden]) {
   border-bottom: 0;
+}
+body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] :is(.sg-create-duration-label,.sg-create-model-line>span) {
+  font-size: .875rem;
+  font-weight: 500;
+  line-height: 1.45;
 }
 body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-create-video-quick-actions {
   background: var(--s-surface);
@@ -2202,9 +2207,6 @@ body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] .sg-crea
 body[data-growth-design="v4"] .sg-create-screen .sg-create-video-sheet {
   background: var(--s-surface);
   border-radius: var(--r-xl) var(--r-xl) 0 0;
-}
-@media(max-width:380px) {
-  body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] #sg-create-video-settings {padding-inline: 4px}
 }
 @media(min-width:781px) {
   body[data-growth-design="v4"] .sg-create-screen[data-video-mode="true"] :is(#sg-create-video-settings,.sg-create-video-quick-actions) {
@@ -2665,4 +2667,50 @@ body[data-growth-design="v4"] .route-content .materials-grid .material-card .pac
 }
 body[data-growth-design="v4"] .route-content .materials-grid .material-card .package-foot>span:last-child {
   color:var(--s-accent);
+}
+
+/* Connected channel rows may contain long account names and permission
+ * notices. Keep the notice within the text column, rather than allowing
+ * legacy nowrap to widen the entire mobile viewport. Do not equate saved
+ * access with successful publication: the explanatory status is neutral. */
+body[data-growth-design="v4"] .route-content .sg-channel-line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--sg-soft-space-xs) var(--sg-soft-space-sm);
+  min-width: 0;
+  max-width: 100%;
+  border-color: var(--s-line);
+}
+body[data-growth-design="v4"] .route-content .sg-channel-line > .sg-link-dot {
+  grid-column: 1;
+  grid-row: 1;
+  background: var(--st-completed-bg);
+  color: var(--st-completed);
+}
+body[data-growth-design="v4"] .route-content .sg-channel-line > div {
+  grid-column: 2;
+  min-width: 0;
+}
+body[data-growth-design="v4"] .route-content .sg-channel-line :is(b, small, .sg-channel-status) {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+body[data-growth-design="v4"] .route-content .sg-channel-line b {
+  color: var(--s-text);
+}
+body[data-growth-design="v4"] .route-content .sg-channel-line small {
+  color: var(--s-muted);
+}
+body[data-growth-design="v4"] .route-content .sg-channel-status {
+  grid-column: 2;
+  color: var(--s-text-2);
+  font-size: .8125rem;
+  font-weight: 500;
+  line-height: 1.45;
+}
+body[data-growth-design="v4"] .route-content .sg-surface:has(.sg-channel-line) > p {
+  overflow-wrap: anywhere;
 }

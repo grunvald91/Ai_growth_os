@@ -346,6 +346,8 @@ def test_soft_route_heading_actions_are_not_scoped_to_route_content():
 
 
 def test_create_keeps_approved_geometry_separate_from_generic_soft_polish():
+    import re
+
     css = (ASSETS / "growth-servgo-air.css").read_text(encoding="utf-8")
     scope = 'body[data-growth-design="v4"]:where(:not(:has(.sg-create-screen)))'
     shared = css.split("/* Shared route geometry.", 1)[1].split('body[data-growth-design="v4"] :is(.route-content,.sg-create-screen) :is(.btn,.sg-choice)', 1)[0]
@@ -353,6 +355,9 @@ def test_create_keeps_approved_geometry_separate_from_generic_soft_polish():
     for block in (shared, polish):
         assert scope in block
         assert 'body[data-growth-design="v4"] ' not in block
-    assert 'padding-inline: 8px;' in css
-    assert '#sg-create-video-settings {padding-inline: 4px}' in css
+    # The previously approved 4/8px inset crowded the labels on mobile.
+    # Keep one shared 12px horizontal inset instead of a narrow override.
+    video_settings = re.findall(r'#sg-create-video-settings\s*\{([^}]*)\}', css)
+    assert any('padding: var(--sg-soft-space-xs) var(--sg-soft-space-md);' in block for block in video_settings)
+    assert not any(re.search(r'padding-inline:\s*[48]px', block) for block in video_settings)
     assert '.sg-create-screen:not([data-video-mode="true"][data-formats-expanded="false"]) .sg-create-format small {display: none}' not in css
