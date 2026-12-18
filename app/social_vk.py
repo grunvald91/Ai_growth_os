@@ -1095,6 +1095,16 @@ def cancel(db, product_id, publication_id, *, commit=True):
     return pub
 
 
+def _record_publish_issue(db, publication, reason, *, code=None, stage="preflight"):
+    # Persist a bounded, safe reason in the same transaction as the outcome.
+    data = {"stage": stage, "publication_id": str(publication.id), "reason": reason}
+    if code:
+        data["code"] = code
+    db.add(Artifact(product_id=publication.product_id, kind="vk_publish_issue",
+                    title="VK upload " + str(publication.id), status=ArtifactStatus.APPROVED,
+                    content=json.dumps(data, ensure_ascii=False)))
+
+
 async def deliver_once(session_factory, settings, *, sender=None, now=None):
     """Claim, commit, send once; all uncertain outcomes require manual inspection."""
     now = now or datetime.now(timezone.utc)
@@ -1133,6 +1143,7 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
             # When publishing is enabled after an outage, old posts must not
             # flood the community. Do not call wall.post, or silently retry.
             pub.status = "failed_before_send"
+            _record_publish_issue(db, pub, "Срок отправки прошёл. Подтвердите публикацию заново.", code="late")
             db.commit()
             return 1
         intent = db.scalar(select(Artifact).where(
@@ -1168,6 +1179,7 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
                     raise ValueError("Изображение было изменено после согласования")
         except (ValueError, TypeError, KeyError, OSError, LookupError, RuntimeError, AttributeError):
             pub.status = "failed_before_send"
+            _record_publish_issue(db, pub, "Материал, файл или подключение изменились после подтверждения.", code="source_changed")
             db.commit()
             return 1
         if channel.is_community_token and channel.expires_at:
@@ -1177,10 +1189,12 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
                     deadline = deadline.replace(tzinfo=timezone.utc)
                 if deadline <= now:
                     pub.status = "failed_before_send"
+                    _record_publish_issue(db, pub, "Срок действия ключа сообщества VK истёк.", code="community_expired")
                     db.commit()
                     return 1
             except (ValueError, TypeError):
                 pub.status = "failed_before_send"
+                _record_publish_issue(db, pub, "Срок действия ключа сообщества VK не подтверждён.", code="community_expiry_unknown")
                 db.commit()
                 return 1
         pub.status = "sending"
@@ -1211,9 +1225,9 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
             if media_mode in {"video", "story"}:
                 from app.vk_media import upload
                 if media_mode == "video":
-                    from app.vk_wall import user_wall_token
+                    from app.vk_wall import video_publish_token
                     with session_factory() as db:
-                        token = await user_wall_token(db, settings, ch, adapter)
+                        token = await video_publish_token(db, settings, ch, adapter=adapter)
                 # video.save allocates a remote asset; stories.save publishes.
                 # Never retry automatically if any remote mutation is uncertain.
                 wall_post_started = True
@@ -1256,17 +1270,13 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
                 # No wall.post call means there cannot be a VK post to reconcile.
                 # A timed-out wall.post is ambiguous and must never be retried.
                 pub.status = "delivery_unknown" if wall_post_started else "failed_before_send"
-                if (photo_path is not None or media_mode) and not wall_post_started:
-                    db.add(Artifact(
-                        product_id=publication_product_id, kind="vk_publish_issue",
-                        title="VK upload " + str(publication_id),
-                        status=ArtifactStatus.APPROVED,
-                        content=json.dumps({
-                            "stage": media_mode or "photo_upload", "publication_id": str(publication_id),
-                            "reason": str(exc) if isinstance(exc, VKPhotoUploadError)
-                                        else "Не удалось подготовить материал или подтвердить доступ VK",
-                        }, ensure_ascii=False),
-                    ))
+                if not wall_post_started:
+                    from app.vk_wall import VKVideoAccessError
+                    reason = (str(exc) if isinstance(exc, (VKVideoAccessError, VKPhotoUploadError))
+                              else "Не удалось подготовить материал или подтвердить доступ VK")
+                    _record_publish_issue(db, pub, reason,
+                        code=exc.code if isinstance(exc, VKVideoAccessError) else "prepare_failed",
+                        stage=media_mode or ("photo_upload" if photo_path else "preflight"))
                 db.commit()
         return 1
     with session_factory() as db:

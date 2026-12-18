@@ -21,6 +21,7 @@ from app.core.config import get_settings
 from app.db.session import get_db
 from app.models.domain import Artifact, Product, Publication
 from app.vk_service import platform_service_token, group_app_verified
+from app.vk_wall import VKVideoAccessError, require_stored_video_access, video_publish_token
 from app.social_vk import (
     OAUTH_COOKIE, OAUTH_PATH, VKStore, approved_posts, begin_oauth,
     cancel, connected, connected_options, connect_community, connect_photo_user_key,
@@ -129,6 +130,7 @@ def esc(value):
 def feedback(key):
     return {"connected": "Сообщество VK подключено. Проверьте первую публикацию.",
             "scheduled": "Публикация поставлена в очередь.",
+            "video_access_checked": "VK подтвердил права пользователя на видео. Вернитесь к ролику и подтвердите отправку.",
             "photo_checked": "VK разрешил запрос сервера загрузки фото. Полная публикация с фотографией подтверждается только после отправки тестового поста.",
             "photo_connected": "Пользовательский доступ к фотографиям сохранён и проверен. Теперь можно отправить один утверждённый пост с изображением.",
             "cancelled": "Запланированная публикация отменена.",
@@ -188,6 +190,7 @@ def connection_error(key):
         "vk_not_configured": "VK ID пока не настроен на сервере ServGo. Нужны ID приложения VK и разрешённый HTTPS-адрес возврата.",
         "vk_id_input": "Проверьте ссылку на сообщество и настройки VK ID. Адрес вида vk.com/название подходит.",
         "comments_connect_failed": "Не удалось проверить чтение комментариев VK. Проверьте сервисный ключ, доступность стены и права сообщества.",
+        "video_access_unverified": "VK не подтвердил права на видео. Проверьте подключение и повторите проверку позже.",
         "photo_check_failed": "Подключение к VK активно, но право загрузки фото не подтверждено. Ключ сообщества может разрешать публикацию текста, но не фото. Для фото может понадобиться отдельный пользовательский доступ с правами photos и wall.",
         "photo_connect_failed": "Не удалось подтвердить пользовательский доступ к фото. Нужен ключ вашего собственного приложения VK API с правами photos и wall, принадлежащий администратору этого сообщества. Токен VK ID и ключ сообщества для этого не подходят.",
         "disconnect_not_confirmed": "Подтвердите отключение сообщества в настройках.",
@@ -728,12 +731,14 @@ async def vk_callback(request: Request, state: str = "", code: str = "", device_
 
 @router.get("/studio/products/{product_id}/vk/settings", response_class=HTMLResponse)
 def vk_photo_settings_page(product_id: UUID, request: Request,
-                           done: str = "", error: str = "",
+                           done: str = "", error: str = "", connection_id: str = "",
                            db: Session = Depends(get_db),
                            settings=Depends(get_settings)):
     """Separate, rarely used VK credential setup; ordinary publishing stays lean."""
     product = _owner_product(db, product_id)
-    channel = connected(db, product_id)
+    channel = connected(db, product_id, connection_id or None)
+    if connection_id and channel is None:
+        raise HTTPException(404, "Сообщество недоступно")
     note = ""
     if feedback(done):
         note += f'<p class="sg-notice" role="status">{esc(feedback(done))}</p>'
@@ -778,33 +783,36 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
             status_hint = "Сначала проверьте существующие разрешения. При временной ошибке повторите проверку."
         photo_oauth_form = (
             f'<form method="post" action="/studio/products/{product_id}/vk/photo-oauth">'
+            f'<input type="hidden" name="connection_id" value="{channel.id}">'
             '<button class="btn primary" type="submit">Завершить подключение VK</button></form>'
             '<p class="sg-footnote">Подтвердите права пользователя. ServGo проверит доступ без публикации. '
             'Если VK не выдаст совместимый ключ, сохранённый доступ останется прежним.</p>'
             if photo_state == "consent_required" and _can_begin_community_oauth(settings, request) else ""
         )
+        photo_check_form = (
+            f'<form method="post" action="/studio/products/{product_id}/vk/check-photo">'
+            '<button type="submit" class="btn secondary small">Проверить доступ VK</button></form>'
+            '<p class="sg-footnote">Проверка запрашивает адрес сервера загрузки, но не отправляет фото и не публикует пост.</p>'
+            if not connection_id else ""
+        )
         body = f"""
 <section class="sg-surface">
   <div class="sg-section-head"><div>
     <span class="sg-overline">НАСТРОЙКИ VK</span>
-    <h2>Доступ к фотографиям</h2>
+    <h2>Доступ к фотографиям и видео</h2>
     <p>{esc(channel.account_name)} · ID {esc(channel.account_id)}</p>
   </div></div>
   {note}
   <p role="status"><strong>{esc(state)}</strong></p>
   <p class="sg-footnote">{esc(status_hint)}</p>
   {photo_oauth_form}
-  <form method="post" action="/studio/products/{product_id}/vk/check-photo">
-    <button type="submit" class="btn secondary small">Проверить доступ VK</button>
-  </form>
-  <p class="sg-footnote">Проверка запрашивает адрес сервера загрузки, но не
-  отправляет фото и не публикует пост.</p>
+  {photo_check_form}
 </section>
 <section class="sg-surface">
   <details><summary>Резервный способ: ручной ключ пользователя</summary>
   <h2>Где получить ключ пользователя</h2>
   <p>Понадобится пользовательский доступ вашего VK-приложения с разрешениями
-  <code>photos</code> и <code>wall</code>. Это <strong>не</strong> ключ
+  <code>photos</code> и <code>wall</code> (для видео также <code>video</code>). Это <strong>не</strong> ключ
   сообщества из «Управление → Работа с API».</p>
   <ol class="sg-footnote">
     <li>Откройте <a href="https://dev.vk.ru/ru/admin/apps-list"
@@ -816,7 +824,7 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
         target="_blank" rel="noopener noreferrer">официальную инструкцию VK:
         ключ доступа пользователя</a>. Настройте разрешённую для
         вашего приложения авторизацию пользователя с правами
-        <code>photos</code> и <code>wall</code>.</li>
+        <code>photos</code>, <code>wall</code> и, для видео, <code>video</code>.</li>
     <li>Пройдите авторизацию от имени администратора указанного сообщества.
         Скопируйте полученный пользовательский ключ доступа и сохраните
         его в ServGo ниже. Пароль аккаунта и секрет приложения сюда вводить
@@ -833,6 +841,7 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
     <summary>{esc("Изменить сохранённый ключ" if record else "Ввести полученный ключ")}</summary>
     <form method="post" action="/studio/products/{product_id}/vk/photo-key"
           class="sg-fields sg-compact-form">
+      <input type="hidden" name="connection_id" value="{esc(connection_id)}">
       <label class="sg-field"><span>Ключ доступа пользователя VK</span>
         <input name="access_token" type="password" autocomplete="off"
                maxlength="8000" required
@@ -847,7 +856,7 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
   </details>
 </section>
 """
-    if channel is not None:
+    if channel is not None and not connection_id:
         reply_channel = CommentService(db, settings).channel(product_id, "vk")
         replies_ready = bool(
             reply_channel and reply_channel.status == "connected"
@@ -893,13 +902,25 @@ def vk_photo_settings_page(product_id: UUID, request: Request,
         )
     response = HTMLResponse(studio_page_shell(
         product, active="channels", title="Настройки ВКонтакте",
-        subtitle="Разовое подключение и проверка доступа к фотографиям.",
+        subtitle="Разовое подключение и проверка доступа к медиа.",
         body=body,
         actions=f'<a class="btn ghost" href="{main_url}">К публикациям VK</a>',
     ))
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "same-origin"
     return response
+
+
+@router.post("/studio/products/{product_id}/vk/video-settings")
+async def vk_video_settings(product_id: UUID, request: Request,
+                            db: Session = Depends(get_db)):
+    _owner_product(db, product_id)
+    fields = await _studio_form(request)
+    channel = connected(db, product_id, fields.get("connection_id"))
+    if channel is None:
+        raise HTTPException(404, "Сообщество недоступно")
+    return RedirectResponse(
+        f"/studio/products/{product_id}/vk/settings?connection_id={channel.id}", status_code=303)
 
 
 @router.post("/studio/products/{product_id}/vk/photo-oauth")
@@ -912,22 +933,21 @@ async def vk_photo_oauth_start(product_id: UUID, request: Request,
         return RedirectResponse(
             f"/studio/products/{product_id}/vk/settings?error=group_oauth_not_configured", status_code=303)
     selected_id = channel.id
-    access = await assess_photo_access(db, settings, product_id, connection_id=selected_id)
-    if fields.get("media_mode") == "video" and channel.is_community_token:
-        record = photo_upload_connection(db, product_id, channel.account_id)
-        # video.save requires a compatible user token. Ask for the combined
-        # media grant only when no verified user credential exists.
-        if record is None:
-            access = "consent_required"
-        else:
-            try:
-                deadline = json.loads(record.content).get("expires_at")
-                if deadline and datetime.fromisoformat(deadline) <= datetime.now(timezone.utc):
-                    access = "consent_required"
-            except (ValueError, TypeError):
-                pass
+    if fields.get("media_mode") == "video":
+        # Do not let a successful photo-only check hide missing video rights.
+        try:
+            await video_publish_token(db, settings, channel)
+            access = "user"
+        except VKVideoAccessError as exc:
+            access = ("unverified" if exc.code == "video_access_unverified"
+                      else "consent_required")
+    else:
+        access = await assess_photo_access(db, settings, product_id, connection_id=selected_id)
     if access != "consent_required":
-        result = "done=photo_checked" if access in {"community", "user"} else "error=photo_check_failed"
+        if fields.get("media_mode") == "video":
+            result = "done=video_access_checked" if access == "user" else "error=video_access_unverified"
+        else:
+            result = "done=photo_checked" if access in {"community", "user"} else "error=photo_check_failed"
         return RedirectResponse(f"/studio/products/{product_id}/vk/settings?{result}", status_code=303)
     channel = connected(db, product_id, selected_id)
     if channel is None:
@@ -952,18 +972,20 @@ async def vk_connect_photo_key(product_id: UUID, request: Request,
                                settings=Depends(get_settings)):
     _owner_product(db, product_id)
     fields = await _studio_form(request)
+    channel_id = fields.get("connection_id") or None
+    suffix = f"&connection_id={UUID(channel_id)}" if channel_id and connected(db, product_id, channel_id) else ""
     try:
         await connect_photo_user_key(
-            db, settings, product_id, fields.get("access_token", ""),
+            db, settings, product_id, fields.get("access_token", ""), expected_connection_id=channel_id,
         )
     except (ValueError, LookupError, OSError):
         db.rollback()
         return RedirectResponse(
-            f"/studio/products/{product_id}/vk/settings?error=photo_connect_failed",
+            f"/studio/products/{product_id}/vk/settings?error=photo_connect_failed{suffix}",
             status_code=303,
         )
     return RedirectResponse(
-        f"/studio/products/{product_id}/vk/settings?done=photo_connected", status_code=303,
+        f"/studio/products/{product_id}/vk/settings?done=photo_connected{suffix}", status_code=303,
     )
 
 
@@ -987,6 +1009,10 @@ async def vk_check_photo(product_id: UUID, db: Session = Depends(get_db),
 @router.get("/studio/products/{product_id}/vk/publish/{source_id}", response_class=HTMLResponse)
 def vk_publish_source(product_id: UUID, source_id: UUID, request: Request,
                       db: Session = Depends(get_db), settings=Depends(get_settings)):
+    return _render_vk_publish_source(product_id, source_id, request, db, settings)
+
+
+def _render_vk_publish_source(product_id, source_id, request, db, settings, *, fields=None, error=""):
     from app.vk_media import modes, media_path, file_hash
     from app.content.revisions import source_fingerprint
     from app.content.vk_photo_upload import prepared_image
@@ -996,7 +1022,10 @@ def vk_publish_source(product_id: UUID, source_id: UUID, request: Request,
         raise HTTPException(404, "Материал недоступен для публикации")
     base = f"/studio/products/{product_id}/vk"
     channel = connected(db, product_id)
+    fields = fields or {}
     body = f'<section class="sg-surface"><h2>{esc(source.title)}</h2>'
+    if error:
+        body += f'<p class="sg-notice" role="alert">{esc(error)}</p>'
     if not channel:
         body += f'<p>Сначала подключите ВКонтакте.</p><a class="btn primary" href="{base}">Подключить ВКонтакте</a>'
     elif not settings.content_vk_autopost_enabled:
@@ -1025,22 +1054,50 @@ def vk_publish_source(product_id: UUID, source_id: UUID, request: Request,
                     body += f'<video controls playsinline preload="metadata" style="max-width:100%;max-height:420px" src="{preview}"></video>'
                 else:
                     body += f'<img style="max-width:100%;max-height:420px" src="/studio/products/{product_id}/tasks/{source.task_id}/images/{source.id}" alt="Выбранный кадр">'
-                caption = '<label class="sg-field">Подпись (не используется в Stories)<textarea name="message" maxlength="15000"></textarea></label>'
+                caption = (f'<label class="sg-field">Подпись (не используется в Stories)'
+                           f'<textarea name="message" maxlength="15000">{esc(fields.get("message", ""))}</textarea></label>')
             labels = {"post": "Пост на стене", "image": "Изображение на стене",
                       "video": "Видео сообщества", "story": "История ВКонтакте"}
             options = "".join(f'<option value="{m}">{labels[m]}</option>' for m in choices)
+            destinations = connected_options(db, product_id)
+            selected = next((ch for ch in destinations if str(ch.id) == fields.get("connection_id")), channel)
+            video_only = choices == ("video",)
+            blocked = {}
+            if video_only:
+                for ch in destinations:
+                    try:
+                        require_stored_video_access(db, settings, ch)
+                    except VKVideoAccessError as exc:
+                        blocked[str(ch.id)] = str(exc)
+                if str(selected.id) in blocked and not error:
+                    body += f'<p class="sg-notice" role="status">{esc(blocked[str(selected.id)])}</p>'
+                body += '<p class="sg-footnote">Перед постановкой в очередь ServGo проверит разрешение на видеозаписи и права пользователя в выбранном сообществе.</p>'
+            disabled = ' disabled' if video_only and len(blocked) == len(destinations) else ''
+            connection_options = "".join(
+                f'<option value="{ch.id}"{" selected" if ch.id == selected.id else ""}>'
+                f'{esc(ch.account_name)} · ID {esc(ch.account_id)}'
+                f'{" · нужен доступ к видео" if str(ch.id) in blocked else ""}</option>' for ch in destinations)
+            media_access = ''
+            access_class = "primary" if disabled else "ghost"
+            if choices != ("post",) and _can_begin_community_oauth(settings, request):
+                access_label = 'Подключить или проверить доступ к видео' if video_only else 'Проверить доступ к медиа'
+                media_access = (f'<button type="submit" class="btn {access_class}" formaction="{base}/photo-oauth" '
+                                f'formnovalidate>{access_label}</button>')
+            elif video_only:
+                media_access = (f'<button type="submit" class="btn {access_class}" formaction="{base}/video-settings" '
+                                'formnovalidate>Настроить пользовательский доступ VK</button>')
             body += (f'<form method="post" action="{base}/publish/{source.id}" class="sg-fields">'
                      f'<label class="sg-field">Сообщество<select name="connection_id" required>'
-                     + "".join(f'<option value="{ch.id}">{esc(ch.account_name)} · ID {esc(ch.account_id)}</option>' for ch in connected_options(db, product_id))
+                     + connection_options
                      + '</select></label>'
                      f'<label class="sg-field">Формат<select name="media_mode">{options}</select></label>'
                      f'<input type="hidden" name="source_digest" value="{source_fingerprint(source)}">'
                      f'<input type="hidden" name="file_hash" value="{digest}">'
-                     + caption + '<label class="sg-field">Дата и время (МСК, для отложенной отправки)<input type="datetime-local" name="when"></label>'
+                     + caption + f'<label class="sg-field">Дата и время (МСК, для отложенной отправки)<input type="datetime-local" name="when" value="{esc(fields.get("when", ""))}"></label>'
                      '<label><input type="checkbox" name="confirmed" value="yes" required> Я просмотрел этот материал и разрешаю публикацию в выбранном сообществе</label>'
-                     '<button name="mode" value="now" class="btn primary" type="submit">Опубликовать сейчас</button> '
-                     '<button name="mode" value="scheduled" class="btn secondary" type="submit">Запланировать</button>'
-                     + (f' <button type="submit" class="btn ghost" formaction="{base}/photo-oauth" formnovalidate>Проверить доступ к медиа</button>' if choices != ("post",) and _can_begin_community_oauth(settings, request) else "")
+                     f'<button name="mode" value="now" class="btn primary" type="submit"{disabled}>Опубликовать сейчас</button> '
+                     f'<button name="mode" value="scheduled" class="btn secondary" type="submit"{disabled}>Запланировать</button>'
+                     + media_access
                      + '</form>'
                      '<p class="sg-footnote">Статус отправки появится в истории VK. Stories и видео зависят от разрешений VK; при отказе не заменяются публикацией текста.</p>')
         except (ValueError, LookupError, OSError, TypeError, KeyError, RuntimeError):
@@ -1055,7 +1112,7 @@ def vk_publish_source(product_id: UUID, source_id: UUID, request: Request,
 @router.post("/studio/products/{product_id}/vk/publish/{source_id}")
 async def vk_publish_source_submit(product_id: UUID, source_id: UUID, request: Request,
                                     db: Session = Depends(get_db), settings=Depends(get_settings)):
-    from app.vk_media import schedule_media
+    from app.vk_media import schedule_media, modes
     _owner_product(db, product_id)
     fields = await _studio_form(request)
     base = f"/studio/products/{product_id}/vk"
@@ -1068,9 +1125,25 @@ async def vk_publish_source_submit(product_id: UUID, source_id: UUID, request: R
             when = datetime.fromisoformat(fields.get("when", "")).replace(tzinfo=MOSCOW)
         else:
             raise ValueError("Некорректное время")
+        if fields.get("media_mode") == "video":
+            source = db.get(Artifact, source_id)
+            destination = connected(db, product_id, UUID(fields.get("connection_id", "")))
+            if (source is None or source.product_id != product_id or "video" not in modes(source)
+                    or destination is None):
+                raise ValueError("Материал или сообщество недоступны")
+            # Never enqueue until VK confirms the selected administrator's video scope.
+            await video_publish_token(db, settings, destination, when=when)
+            if fields.get("mode") == "now":
+                when = datetime.now(timezone.utc) + timedelta(seconds=1)
         schedule_media(db, settings, product_id, source_id, UUID(fields.get("connection_id", "")),
                        fields.get("media_mode", ""), when, fields.get("message", ""),
                        fields.get("source_digest", ""), fields.get("file_hash", ""))
+    except VKVideoAccessError as exc:
+        db.rollback()
+        response = _render_vk_publish_source(product_id, source_id, request, db, settings,
+                                             fields=fields, error=str(exc))
+        response.status_code = 422
+        return response
     except (ValueError, LookupError, OSError, TypeError, KeyError, RuntimeError):
         db.rollback()
         return RedirectResponse(base + "?error=media_publish_failed", status_code=303)

@@ -283,6 +283,67 @@ def check_reported_mobile_layouts(browser, origin, db, screenshot_dir):
         phone.close()
 
 
+def check_vk_video_access_screen(browser, origin, db, screenshot_dir):
+    """Missing grant is actionable before scheduling, including on mobile."""
+    import json
+    from app.models.domain import Artifact, ArtifactStatus, Publication
+    from app.content.render import asset_path
+
+    company = Product(name='Проверка прав VK', slug='vk-video-access-fixture')
+    db.add(company)
+    db.flush()
+    connection = Artifact(product_id=company.id, kind='vk_publish_connection',
+        title='Проверка сообщества', status=ArtifactStatus.APPROVED,
+        content=json.dumps({'group_id': '123456789', 'auth_type': 'community_token'}))
+    script = Artifact(product_id=company.id, kind='short_video_script',
+        title='Сценарий проверки', status=ArtifactStatus.APPROVED, content='{}')
+    db.add_all([connection, script]); db.flush()
+    video = Artifact(product_id=company.id, kind='video_render',
+        title='Видео для проверки', status=ArtifactStatus.APPROVED,
+        content=json.dumps({'script_id': str(script.id)}))
+    db.add(video); db.flush()
+    failed = Publication(product_id=company.id, artifact_id=video.id,
+        channel='vk', status='failed_before_send')
+    db.add(failed); db.flush()
+    db.add(Artifact(product_id=company.id, kind='vk_publish_issue', status=ArtifactStatus.APPROVED,
+        title='VK upload '+str(failed.id),
+        content=json.dumps({'publication_id': str(failed.id),
+                            'reason': 'Для видео подключите пользовательский доступ ВКонтакте.'})))
+    db.commit()
+    path = asset_path(Settings(app_env='development', _env_file=None).products_root,
+                      company.id, script.id, 'video.mp4')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(bytes.fromhex('000000186674797069736f6d') + b'fixture-video')
+    base = origin + f'/studio/products/{company.id}'
+    phone = browser.new_page(viewport={'width':390,'height':844}, is_mobile=True, has_touch=True)
+    try:
+        for width in (320, 390, 430, 768):
+            phone.set_viewport_size({'width':width,'height':844})
+            phone.goto(base+f'/vk/publish/{video.id}?design=v4')
+            expect(phone.get_by_role('status').filter(has_text='Для видео подключите пользовательский доступ')).to_be_visible()
+            expect(phone.get_by_role('button',name='Опубликовать сейчас')).to_be_disabled()
+            expect(phone.get_by_role('button',name='Запланировать')).to_be_disabled()
+            expect(phone.get_by_role('button',name='Настроить пользовательский доступ VK')).to_be_enabled()
+            for theme in ('light', 'dark'):
+                phone.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)',theme)
+                size = phone.evaluate('() => [innerWidth, document.documentElement.scrollWidth]')
+                assert max(size)<=width+1, (width,theme,size)
+                if width==390:
+                    phone.screenshot(path=str(screenshot_dir/f'reported-vk-video-access-{theme}.png'),
+                                     animations='disabled',full_page=True)
+        phone.set_viewport_size({'width':390,'height':844})
+        phone.locator('[data-sg-notifications] summary').click()
+        expect(phone.locator('[data-sg-notify-list]').get_by_text(
+            'ВКонтакте: Для видео подключите пользовательский доступ ВКонтакте.', exact=False)).to_be_visible()
+        phone.locator('[data-sg-notifications] summary').click()
+        phone.get_by_role('button',name='Настроить пользовательский доступ VK').click()
+        expect(phone.get_by_role('heading',name='Доступ к фотографиям и видео')).to_be_visible()
+        assert 'connection_id='+str(connection.id) in phone.url, phone.url
+    finally:
+        phone.close()
+        path.unlink(missing_ok=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--browser')
@@ -1753,6 +1814,7 @@ def main():
                     expect(page.locator('#dp-input')).to_have_value('Черновик сохраняется при изменении окна')
                 assert not errors, errors
                 check_reported_mobile_layouts(browser, origin, db, screenshot_dir)
+                check_vk_video_access_screen(browser, origin, db, screenshot_dir)
                 check_create_permission_hint(browser, base)
                 check_studio_polling_keeps_mobile_menus(browser, origin, db, Path(database_dir.name))
                 browser.close()
