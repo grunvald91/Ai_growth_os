@@ -126,8 +126,7 @@ function applySample(state, stage, frameIndex, entities) {
   const {item, def, before} = stage;
   const patches = def.sample(item, before, (frameIndex - item.start) / (item.end - item.start),
     entities);
-  if (!patches) return;
-  for (const [id, patch] of (def.multiple ? patches : [patches])) {
+  for (const [id, patch] of patches) {
     state.set(id, {...state.get(id), ...patch});
   }
 }

@@ -11,8 +11,8 @@ const open = (state, gate, path) =>
   requireThat(state.get(gate).openness === 'open', 'GATE_CLOSED', path);
 const movePatch = (action, state, p) => {
   const pos = state.get(action.actor).position;
-  return [action.actor, {position: pos.map((v, i) => v + (action.to[i] - v) * p),
-    pose: p === 1 ? 'stand' : action.gait}];
+  return [[action.actor, {position: pos.map((v, i) => v + (action.to[i] - v) * p),
+    pose: p === 1 ? 'stand' : action.gait}]];
 };
 const movement = {
   fields: {actor: id, to: point, gait: choice('walk', 'run')},
@@ -50,7 +50,7 @@ export const actions = Object.freeze({
     fields: {gate: id, to: choice('open', 'closed')},
     refs: {gate: 'gate'},
     claims: a => [write(a.gate, 'openness')],
-    sample: (a, _state, p) => p === 1 ? [a.gate, {openness: a.to}] : null,
+    sample: (a, _state, p) => p === 1 ? [[a.gate, {openness: a.to}]] : [],
   },
   pose: {
     fields: {actor: id, to: choice(...groundPoses, ...seatedPoses)},
@@ -60,7 +60,7 @@ export const actions = Object.freeze({
       const poses = state.get(a.actor).seat === null ? groundPoses : seatedPoses;
       requireThat(poses.includes(a.to), 'INCOMPATIBLE_POSE', path);
     },
-    sample: a => [a.actor, {pose: a.to}],
+    sample: a => [[a.actor, {pose: a.to}]],
   },
   board: {
     fields: seatFields, refs: seatRef, claims: seatClaims,
@@ -75,8 +75,7 @@ export const actions = Object.freeze({
     sample: (a, state, p, entities) => p === 1 ? [
       [a.actor, {pose: 'sit', seat: a.seat, position: seatWorldPosition(a, entities, state)}],
       [a.seat, {occupant: a.actor}],
-    ] : [a.actor, {pose: 'boarding'}],
-    multiple: true,
+    ] : [[a.actor, {pose: 'boarding'}]],
   },
   unboard: {
     fields: {...seatFields, to: point}, refs: seatRef, claims: seatClaims,
@@ -89,8 +88,7 @@ export const actions = Object.freeze({
     },
     sample: (a, _state, p) => p === 1 ? [
       [a.actor, {pose: 'stand', seat: null, position: a.to}], [a.seat, {occupant: null}],
-    ] : [a.actor, {pose: 'unboarding'}],
-    multiple: true,
+    ] : [[a.actor, {pose: 'unboarding'}]],
   },
   'attempt-start': {
     fields: {assembly: id, driver: id, outcome: choice('running', 'off')},
@@ -101,6 +99,6 @@ export const actions = Object.freeze({
       requireThat(seat?.assembly === a.assembly, 'DRIVER_NOT_SEATED', path);
       requireThat(state.get(a.assembly).power === 'off', 'ASSEMBLY_ALREADY_RUNNING', path);
     },
-    sample: (a, _state, p) => [a.assembly, {power: p === 1 ? a.outcome : 'starting'}],
+    sample: (a, _state, p) => [[a.assembly, {power: p === 1 ? a.outcome : 'starting'}]],
   },
 });

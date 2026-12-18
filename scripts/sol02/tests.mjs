@@ -45,6 +45,9 @@ test('same world persists on camera cuts; no motion after failed ignition', () =
   assert.equal(p.frameAt(72).objects['front-door'].openness, 'open');
   assert.equal(p.frameAt(91).objects['front-door'].openness, 'closed');
   assert.equal(p.frameAt(207).objects['car-door'].openness, 'open');
+  assert.equal(p.frameAt(225).objects.hero.pose, 'boarding');
+  assert.equal(p.frameAt(225).objects['driver-seat'].occupant, null);
+  assert.equal(p.frameAt(229).objects['driver-seat'].occupant, 'hero');
   const end = p.frameAt(359).objects;
   assert.equal(end['car-door'].openness, 'closed');
   assert.equal(end.hero.seat, 'driver-seat');
