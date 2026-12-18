@@ -28,7 +28,8 @@ is original geometry, with no external media, AI, TTS, queue, tenant data, or pr
 
 ## Run
 
-On Linux with Node 22.16.0, Python 3, Chromium runtime libraries, and FFmpeg/ffprobe:
+On Ubuntu 22.04 x64 with Node 22.16.0, Python 3, Chromium runtime libraries, and
+FFmpeg/ffprobe `4.4.2-0ubuntu0.22.04.1`:
 ```sh
 cd scripts/sol01
 npm ci --ignore-scripts
@@ -39,8 +40,8 @@ npm run render
 The acceptance run is the **ServGo SOL-01 software render** job in GitHub Actions CI on
 the PR head SHA, on the standard GitHub-hosted Ubuntu 22.04 x64 image. Node and
 all npm dependencies are pinned; the lockfile pins Playwright's browser revision
-transitively. Ubuntu's signed FFmpeg package and runner image revision are reported
-as environment inputs rather than assuming an immutable runner. No production secrets
+transitively. The probe refuses to render with a different FFmpeg/ffprobe build.
+The GitHub runner image revision is reported rather than assumed immutable. No production secrets
 or services are needed. All workflow Actions are pinned by commit.
 
 The stationary camera captures 72 frames at `index / 24` with SwiftShader.

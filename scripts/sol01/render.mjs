@@ -11,6 +11,7 @@ import { PNG } from 'pngjs';
 const out = process.env.SOL01_OUTPUT;
 const frames = 72, fps = 24;
 const selected = [0,36,71];
+const ffmpegBuild = '4.4.2-0ubuntu0.22.04.1';
 const label = i => String(i).padStart(3, '0');
 const files = new Map([
   ['/', ['index.html', 'text/html']],
@@ -58,6 +59,9 @@ let browser,page;
 try {
   report.versions.ffmpeg=run('ffmpeg',['-version']).split('\n')[0];
   report.versions.ffprobe=run('ffprobe',['-version']).split('\n')[0];
+  for (const tool of ['ffmpeg', 'ffprobe']) {
+    assert.equal(report.versions[tool].split(/\s+/)[2], ffmpegBuild, tool+' build must match the pinned Ubuntu version');
+  }
   await new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok));
   const origin='http://127.0.0.1:'+server.address().port;
   const start=performance.now();
