@@ -77,22 +77,24 @@ export function gait(fromPos,toPos,action,frame,{startHeading=0,endHeading=0,fps
   const sway=Math.sin(Math.PI*(u-(running?.27:0)))*blend;
   const hips=relative(lerpV(fromPos,toPos,travel),heading,0,hipHeight,sway*(running?.024:.036));
   hips.y+=blend*(running?.029-.068*load:.015-.030*load);
-  // Favor the planned swing flexion envelope instead of yanking the pelvis down
-  // to chase a trailing toe. Height correction vanishes smoothly at actual contacts.
-  function shapeSwing(){
-    for(const [i,p] of feet.entries()){
-      if(p.phase===undefined)continue;
-      const d=relative(hips,bodyHeading,0,0,sides[i]*skeleton.hipOffset).sub(p.at);
-      const horizontal2=d.x*d.x+d.z*d.z;
-      const maxFlex=21+(running?57:42)*Math.sin(Math.PI*p.phase)**1.25;
-      const maxY=hips.y-Math.sqrt(Math.max(0,reachAt(maxFlex)-horizontal2));
-      const minY=hips.y-Math.sqrt(Math.max(0,reachAt(running?17:12)-horizontal2));
-      const rising=smooth(p.phase/.23)*smooth((1-p.phase)/.23);
-      p.at.y+=(Math.min(Math.max(p.at.y,minY),Math.max(groundAnkle+.002*Math.sin(Math.PI*p.phase)**2,minY,maxY))-p.at.y)*rising;
-    }
+  // The stance feet drive pelvis height. The airborne foot instead follows
+  // a flexion envelope, so the torso doesn't suddenly drop to chase a toe.
+  hips.y=blend===0?hipHeight:pelvisWithinReach(hips,bodyHeading,feet.map(
+    p=>p.plant?p:{at:p.at.clone().setY(p.at.y+.25)}
+  ),3+blend*(running?8:5));
+  for(const [i,p] of feet.entries()){
+    if(p.phase===undefined)continue;
+    const d=relative(hips,bodyHeading,0,0,sides[i]*skeleton.hipOffset).sub(p.at);
+    const horizontal2=d.x*d.x+d.z*d.z;
+    const q=p.phase;
+    const curve=Math.sin(Math.PI*q);
+    const flex=(running?13:10)+(running?47:35)*curve**1.50;
+    const want=hips.y-Math.sqrt(Math.max(0,reachAt(flex)-horizontal2));
+    const required=hips.y-Math.sqrt(Math.max(0,reachAt(3)-horizontal2));
+    const inAir=smooth(q/.17)*smooth((1-q)/.17);
+    const clearance=groundAnkle+(running?.032:.019)*curve**1.5;
+    p.at.y=Math.max(required,clearance,want*inAir+groundAnkle*(1-inAir));
   }
-  shapeSwing();
-  hips.y=blend===0?hipHeight:pelvisWithinReach(hips,bodyHeading,feet,3+blend*(running?8:5));
   const stride=-Math.cos(Math.PI*(u-(running?.02:.05)));
   const seconds=(action.end-action.start)/fps;
   const speed=distance/seconds*rate, acceleration=distance/seconds**2*acc;
@@ -106,10 +108,10 @@ export function boarding(standing,seated,u,{sill=.415, side=-1}={}) {
   const riderFeet=sides.map(s=>relative(seated,0,.42,sill+groundAnkle,s*.135));
   const feet=standFeet.map((foot,i)=>{
     const early=sides[i]===-side;
-    const start=early?.06:.43,end=early?.58:.94, f=clamp((u-start)/(end-start));
+    const start=early?.012:.40,end=early?.61:.975, f=clamp((u-start)/(end-start));
     // Lift before crossing the sill; translate only once the toe is above it.
     const at=lerpV(foot,riderFeet[i],smooth((f-.20)/.80));
-    at.y+=Math.sin(Math.PI*f)*.54*smooth(f/.24)*smooth((1-f)/.22);
+    at.y+=Math.sin(Math.PI*f)**1.43*.54;
     return {at,yaw:0,plant:f===0?`entry-${i}`:f===1?`cabin-${i}`:null};
   });
   const hips=lerpV(standing,seated,travel);
