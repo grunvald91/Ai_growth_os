@@ -99,7 +99,9 @@ export function gait(fromPos,toPos,action,frame,{startHeading=0,endHeading=0,fps
     const curve=Math.sin(Math.PI*q);
     const flex=(running?18:13)+(running?42:32)*curve**1.42;
     const want=hips.y-Math.sqrt(Math.max(0,reachAt(flex)-horizontal2));
-    const required=hips.y-Math.sqrt(Math.max(0,reachAt(3)-horizontal2));
+    // Retain a little flexion in the airborne knee before the next contact.
+    // Avoid snapping the swinging leg to near full extension one frame early.
+    const required=hips.y-Math.sqrt(Math.max(0,reachAt(running?9:4)-horizontal2));
     const inAir=smooth(q/.075)*smooth((1-q)/.075);
     const clearance=groundAnkle+(running?.032:.019)*curve**1.5;
     p.at.y=Math.max(required,clearance,want*inAir+groundAnkle*(1-inAir));
