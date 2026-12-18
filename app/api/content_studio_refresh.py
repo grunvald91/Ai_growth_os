@@ -217,9 +217,9 @@ textarea:focus-visible,select:focus-visible{outline:3px solid #83b8d8;outline-of
 .sg-legacy-details{border:1px solid var(--sg-line);border-radius:14px;padding:13px 17px;background:#fff;margin:0 0 32px}
 .sg-legacy-details>summary{cursor:pointer;font-size:12px;font-weight:760;color:#57738d;list-style:none;padding:5px 2px}
 .sg-legacy-details>summary::-webkit-details-marker{display:none}
-.sg-legacy-details>summary:after{content:"  ↓";font-size:14px}
+.sg-legacy-details>summary:after{content:"";display:inline-block;width:8px;height:8px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 0 3px 8px;opacity:.65}
 .sg-legacy-details[open]>summary{margin-bottom:19px}
-.sg-legacy-details[open]>summary:after{content:"  ↑"}
+.sg-legacy-details[open]>summary:after{transform:rotate(225deg);margin-bottom:0}
 .sg-legacy-details .desktop-only-dashboard{display:block}
 .sg-legacy-details .desktop-only-dashboard>.kpis{margin-top:6px}
 .sg-calendar-entry{border-bottom:1px solid #e5edf2}

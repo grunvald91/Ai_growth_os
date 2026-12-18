@@ -782,7 +782,7 @@ async def seo_inspect_published_url(product_id: UUID, request: Request,
                  + html.escape(str(result[key])) + '</li>'
                  for key, label in names.items() if result.get(key) is not None) + '</ul>'
     body = ('<p><a href="/studio/products/' + str(product_id)
-            + '/seo/search-metrics">← К поисковой аналитике</a></p>'
+            + '/seo/search-metrics">К поисковой аналитике</a></p>'
             + '<p>Проверена только эта опубликованная страница: '
             + html.escape(url) + '</p>' + message
             + '<p>Это состояние версии в индексе Google, '
@@ -887,7 +887,7 @@ async def seo_search_metrics_page(product_id: UUID, days: int = 28,
                      + '.</p><p>Приём уведомления не доказывает индексацию '
                        'или цитирование в ответах ИИ.</p></section>')
     content = ('<p><a href="/studio/products/' + str(product_id)
-               + '/seo">← SEO-завод</a></p>'
+               + '/seo">SEO-завод</a></p>'
                + '<p>Опубликованных адресов: '
                + str(metrics['published_url_count']) + '.</p>'
                + '<nav class="seo-action-row" aria-label="Период отчёта">' + periods + '</nav>'

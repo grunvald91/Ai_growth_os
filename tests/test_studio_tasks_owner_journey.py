@@ -300,7 +300,7 @@ def test_v4_task_detail_has_native_return_and_active_mobile_navigation(owner_jou
     assert created.status_code == 303
     detail = client.get(created.headers["location"], params={"design": "v4"})
     assert detail.status_code == 200
-    assert f'class="sg-task-return" href="{base}/work"' in detail.text
+    assert f'class="sg-task-return" href="{base}/work">К заданиям</a>' in detail.text
     mobile = detail.text.split('<nav class="mobile-nav"', 1)[1].split('</nav>', 1)[0]
     assert f'href="{base}/work" aria-current="page"' in mobile
     assert client.get(base + "/create", params={"design": "v4"}).text.count(

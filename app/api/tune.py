@@ -116,7 +116,7 @@ def page(title: str, active: str, body: str) -> HTMLResponse:
     tabs = "".join(f'<a class="{"on" if key == active else ""}" href="{href}">{label}</a>' for key, href, label in (
         ("prompts", "/studio/tune", "Промпты агентов"), ("work", "/studio/tune/work", "Ход работы"),
         ("chat", "/studio/chat", "ИИ-чат"), ("models", "/studio/team", "Модели и критик"),
-        ("vk", "/studio/tune/vk", "VK API"), ("studio", "/studio", "← В Studio")))
+        ("vk", "/studio/tune/vk", "VK API"), ("studio", "/studio", "В Studio")))
     return HTMLResponse(f"""<!doctype html><html lang="ru"><head><link rel="icon" type="image/svg+xml" href="/studio/assets/servgo.svg"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)} · Настройка агентов</title>
 <style>{CSS}</style></head><body><header><b>Настройка агентов</b><nav>{tabs}</nav></header>

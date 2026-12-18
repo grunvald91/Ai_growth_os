@@ -599,7 +599,7 @@ def render_v4(page, request, pid, switch):
         # A regular link remains usable when JavaScript/storage is disabled.
         content = (
             f'<a class="sg-task-return" href="{base}/work">'
-            '<span aria-hidden="true">←</span> К заданиям</a>' + content
+            'К заданиям</a>' + content
         )
     # One real notification widget shared by mobile and desktop, before scripts run.
     from app.api.content_studio_activity import notice_html

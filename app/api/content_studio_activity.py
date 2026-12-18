@@ -1237,7 +1237,7 @@ def seo_factory_task_html(product_id: UUID, task: Task, report: dict) -> str:
         + current + error_note + completed
         + '<div class="sg-seo-task-actions">'
         + f'<a class="btn primary" href="{base}/seo">Открыть SEO-завод</a>'
-        + f'<a class="sg-mini-link" href="{base}/work">← Все задания</a>'
+        + f'<a class="sg-mini-link" href="{base}/work">Все задания</a>'
         + '</div></section>'
     )
 
@@ -1366,5 +1366,5 @@ def task_detail_html(product_id: UUID, task: Task, runs: list[AgentRun],
         f'<span class="sg-work-status sg-work-{tone}">'
         f'{safe(label)}</span><h2>{safe(task_title(task, request))}</h2><p>{safe(explanation)}</p>'
         + failure_note + fail + sections + refresh + next_action
-        + f'<p><a class="sg-mini-link" href="{base}/work">← Все задания</a></p></section>'
+        + f'<p><a class="sg-mini-link" href="{base}/work">Все задания</a></p></section>'
     )

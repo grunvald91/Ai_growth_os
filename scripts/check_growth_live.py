@@ -5,6 +5,7 @@ Requires playwright and Chromium. Run: python scripts/check_growth_live.py --bro
 from __future__ import annotations
 
 import argparse
+import re
 from pathlib import Path
 import socket
 import sys
@@ -1549,6 +1550,12 @@ def main():
                         expect(page.locator('.wb-result-player video')).to_be_visible()
                         expect(page.locator('.wb-downloads a')).to_have_count(4)
                         expect(page.locator('.wb-result-technical')).to_be_visible()
+                        expect(page.locator('.sg-task-return')).to_have_text('К заданиям')
+                        assert page.locator('.sg-task-return').evaluate('e=>e.href') == base+'/work'
+                        mp4=page.locator('.wb-downloads a.primary')
+                        expect(mp4).to_have_text('Скачать MP4')
+                        expect(mp4).to_have_attribute('download','')
+                        assert mp4.evaluate('e=>e.href') == base+'/whiteboard/'+str(video.id)+'/files/video.mp4?download=true'
                         player=page.locator('.wb-result-player').bounding_box()
                         downloads=page.locator('.wb-downloads').bounding_box()
                         nav=page.locator('#mobileNav').bounding_box()
@@ -1558,6 +1565,41 @@ def main():
                         page.screenshot(path='/tmp/v4-simple-video-result-390.png',
                                         full_page=True,animations='disabled')
                     page.screenshot(path=f'/tmp/v4-video-{status.value}.png',full_page=True,animations='disabled')
+                # Regression for the reported motion-video result, using an isolated
+                # completed fixture (no provider calls or paid generation).
+                motion=queue_job(db,WhiteboardRequest(product_id=product.id,
+                    topic='Почему на проводах есть ферритовый фильтр',
+                    duration_seconds=60,scenes=6,visual_style='motion_lite'),
+                    configured_models(Settings(_env_file=None,whiteboard_storyboard_model="fixture/story",whiteboard_image_model="gemini-3.1-flash-image",whiteboard_speech_model="fixture/speech",whiteboard_regions_model="fixture/regions")),max_api_calls=34,visual_review=True,image_provider='claudehub')
+                motion.status=TaskStatus.COMPLETED
+                db.commit()
+                motion_url=base+'/whiteboard/'+str(motion.id)
+                for mode in ('dark','light'):
+                    for width in (360,390,1440):
+                        page.set_viewport_size({'width':width,'height':844})
+                        page.goto(motion_url+'?design=v4')
+                        page.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)',mode)
+                        expect(page.locator('.wb-eyebrow')).to_have_text('Анимационное видео')
+                        back=page.locator('.sg-task-return')
+                        download=page.locator('.wb-downloads a.primary')
+                        expect(back).to_have_text('К заданиям')
+                        assert back.evaluate('e=>e.href') == base+'/work'
+                        expect(download).to_have_text('Скачать MP4')
+                        assert download.evaluate('e=>e.href') == motion_url+'/files/video.mp4?download=true'
+                        expect(download).to_have_attribute('download','')
+                        for control in (back,download):
+                            assert control.evaluate("e=>['none','normal','\"\"'].includes(getComputedStyle(e,'::after').content)")
+                            assert control.bounding_box()['height']>=44
+                        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+                        if width == 390:
+                            page.screenshot(path=f'/tmp/v4-video-motion-result-{mode}.png',full_page=True,animations='disabled')
+                        technical=page.locator('.wb-result-technical')
+                        technical.locator('summary').click()
+                        expect(technical).to_have_attribute('open','')
+                        technical.locator('summary').click()
+                        expect(technical).not_to_have_attribute('open','')
+                page.locator('.sg-task-return').click()
+                expect(page).to_have_url(re.compile(re.escape(base+'/work')+r'(?:\?.*)?$'))
                 # Persist a long history, matching the populated production screen.
                 from app.dispatcher import service
                 conversation=service.open_conversation(db,product.id,'local-owner')

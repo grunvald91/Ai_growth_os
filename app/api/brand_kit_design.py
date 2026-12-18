@@ -216,7 +216,7 @@ def brand_asset_library(product_id: UUID, page: int = Query(0, ge=0, le=4),
            if page + 1 < total_pages else '') + '</nav>'
     )
     body = (
-        f'<p><a class="btn secondary" href="{root}">← Настройки стиля</a></p>'
+        f'<p><a class="btn secondary" href="{root}">Настройки стиля</a></p>'
         '<p class="sg-muted">Место ограничено отдельно по логотипам, фонам и кадрам. '
         'Удаление необратимо. Фоны, используемые в готовых кадрах, защищены.</p>'
         '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px">'

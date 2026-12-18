@@ -128,7 +128,7 @@ def selector_html(products, *, can_add: bool = False, can_link: bool = False,
         '<a class="sg-official-brand" href="/studio" aria-label="ServGo">'
         '<img class="sg-official-brand-icon" src="/studio/assets/servgo.svg" width="42" height="42" alt="">'
         '<span class="sg-official-brand-name">Serv<span>Go</span></span></a>'
-        '<a class="sg-company-back" href="https://servgo.ru/admin">← В админку ServGo</a></div>'
+        '<a class="sg-company-back" href="https://servgo.ru/admin">В админку ServGo</a></div>'
         '<h1 class="sg-company-title">Ваши компании</h1>'
         '<p class="sg-company-caption">Выберите организацию для работы в Growth Studio.</p>'
         + chooser +

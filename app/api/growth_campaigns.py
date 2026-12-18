@@ -200,7 +200,7 @@ def form_page(product, values, error="", *, row=None):
         controls.append(f'<label class="field">{esc(label)}{control}</label>')
     warning = f'<p role="alert">{esc(error)}</p>' if error else ""
     page = (
-        f'<p><a href="{back}">← К кампаниям</a></p>{warning}'
+        f'<p><a href="{back}">К кампаниям</a></p>{warning}'
         f'<form class="surface form-card" action="{path}" method="post">'
         + "".join(controls) +
         '<p>Сохраняется только черновик — без расходов, рассылок и публикаций.</p>'
@@ -438,7 +438,7 @@ def campaign_page(product, row: Experiment, error: str = "", *,
     )
     warning = f'<p role="alert">{esc(error)}</p>' if error else ""
     page = (
-        f'<p><a href="{base}">← Все кампании</a></p>'
+        f'<p><a href="{base}">Все кампании</a></p>'
         f'<section class="surface form-card"><h2>{esc(row.name)}</h2>'
         f'<p><strong>{esc(campaign_status(row))}</strong></p>'
         + warning + campaign_facts(row)

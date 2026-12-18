@@ -1,7 +1,7 @@
 """Guard the UI-owned text, markup and styles against decorative action arrows.
 
-Real browser coverage of the completed video card and its sibling links is in
-scripts/check_studio_reference_ui.py. Content, directional controls and semantic
+Real browser coverage of chat video cards and the full completed video screen is in
+scripts/check_studio_reference_ui.py and scripts/check_growth_live.py. Content, directional controls and semantic
 change sequences must not be rewritten by a blanket arrow sanitizer.
 """
 from pathlib import Path
@@ -23,7 +23,10 @@ def test_action_arrows_do_not_return_in_studio_source():
         "ai_chat_assets/ai-chat.js": ("sales_manager: \"↗\"", "item.from} → ${item.to}"),
         "dispatcher_assets/dispatcher.js": ("было → станет", "item.from + ' → ' + item.to"),
     }
-    decorative = re.compile(r"[→↗➜➝➔]|&rarr;|&#(?:8594|x2192);|\\(?:u)?2192", re.IGNORECASE)
+    decorative = re.compile(
+        r"[←↑→↓↖↗↘↙➜➝➔]|&(?:larr|uarr|rarr|darr|nearr|nwarr|searr|swarr);"
+        r"|&#(?:859[2-9]|860[01]|x219[0-9]);|\\(?:u)?219[0-9]", re.IGNORECASE
+    )
     errors = []
     for path in API.rglob("*"):
         if path.suffix not in {".py", ".js", ".css", ".html"} or path.name.endswith(".bundle.js"):

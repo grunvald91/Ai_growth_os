@@ -310,7 +310,7 @@ def _identity_html(*, connected: bool = False, linked: bool = False, error: str 
                'После привязки права старого профиля будут доступны при входе через ServGo. '
                'Смена пароля Growth автоматически отменит привязку.</p>'
                + notice + alert + form +
-               '<p><a href="/studio?choose=1">← К компаниям</a></p>'
+               '<p><a href="/studio?choose=1">К компаниям</a></p>'
                '</main></body></html>')
     return HTMLResponse(content, status_code=status, headers={"Cache-Control": "private, no-store"})
 
