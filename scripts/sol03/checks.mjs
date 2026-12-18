@@ -39,7 +39,7 @@ export function validateTrace(traces, rig, repeat) {
   const verify=(condition,message)=>{if(!condition && issues.length<96) issues.push(message??'Invalid sample');};
   const footfalls=[], interiorChecks=[];
   let maxFootDrift=0, maxLegError=0, maxHipStep=0, maxWristStep=0;
-  let minSillSole=Infinity, crossingCount=0, maxBoneError=0, maxKneeDelta=0, maxShoeMismatch=0;
+  let minSillSole=Infinity, crossingCount=0, maxBoneError=0, maxKneeDelta=0, maxShoeMismatch=0,maxPlantedYawDrift=0;
   let flightFrames=0,flightBursts=0,walkNearStraight=0,runVisibleFrames=0;
   const walkContacts=new Map(),runContacts=new Map();
   for(let f=0;f<traces.length;f++){
@@ -97,7 +97,10 @@ export function validateTrace(traces, rig, repeat) {
       const old=previous?.feet[i];
       if(!old)continue;
       if(f<207)maxKneeDelta=Math.max(maxKneeDelta,Math.abs(old.kneeDeg-p.kneeDeg));
-      if(p.plant && old.plant===p.plant)maxFootDrift=Math.max(maxFootDrift,distance(p.point,old.point));
+      if(p.plant&&old.plant===p.plant){
+        maxFootDrift=Math.max(maxFootDrift,distance(p.point,old.point));
+        maxPlantedYawDrift=Math.max(maxPlantedYawDrift,Math.abs(p.yaw-old.yaw));
+      }
       const terminalStep=old.plant===null&&p.plant?.startsWith('idle:')&&
         previous.actions.some(a=>a==='walk-out'||a==='run-to-car');
       if(p.plant&&p.plant!==old.plant&&(/(?:^cabin-|:\d+$)/.test(p.plant)||terminalStep)) {
@@ -120,6 +123,7 @@ export function validateTrace(traces, rig, repeat) {
     }
   }
   verify(maxFootDrift<1e-6,`Planted foot drift ${maxFootDrift} m`);
+  verify(maxPlantedYawDrift<1e-8,`Planted shoe rotates: ${maxPlantedYawDrift} rad`);
   verify(maxBoneError<1e-8,`Bone stretch: ${maxBoneError} m`);
   verify(maxShoeMismatch<2e-6,`Detached ankle / shoe: ${maxShoeMismatch} m`);
   verify(maxKneeDelta<28,`Abrupt knee change: ${maxKneeDelta} degrees per frame`);
@@ -154,7 +158,7 @@ export function validateTrace(traces, rig, repeat) {
     .map(e=>({...e,seconds:e.frame/24}));
   return {events, issues, metrics:{max_planted_foot_drift_m:maxFootDrift,max_ik_reach_error_m:maxLegError,
     max_hip_step_m:maxHipStep,max_wrist_step_m:maxWristStep,min_sole_height_at_sill_m:minSillSole,foot_crossings:crossingCount,
-    max_bone_length_error_m:maxBoneError,max_shoe_ankle_gap_m:maxShoeMismatch,max_knee_change_deg_per_frame:maxKneeDelta,
+    max_planted_shoe_yaw_drift_rad:maxPlantedYawDrift,max_bone_length_error_m:maxBoneError,max_shoe_ankle_gap_m:maxShoeMismatch,max_knee_change_deg_per_frame:maxKneeDelta,
     walk_near_straight_samples:walkNearStraight,run_flight_frames:flightFrames,run_flight_bursts:flightBursts,
     run_rebound_contacts:runRebounds,run_visible_frames:runVisibleFrames,
     checked_face_visibility:interiorChecks,foot_plants:footfalls.length,contact_count:events.length}};

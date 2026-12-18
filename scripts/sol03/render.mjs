@@ -118,12 +118,15 @@ try {
       const text=(caption,when)=>`drawtext=${font}:text='${caption}  •  ${speed}x':fontsize=19:`+
         `fontcolor=white:x=20:y=20:box=1:boxborderw=9:boxcolor=black@0.52:enable='${when}'`;
       ff('ffmpeg',['-nostdin','-v','error','-y','-framerate',String(24*speed),'-i',join(tmp,'profile-%03d.png'),
-        '-vf',`fps=24,${text('WALK',`lt(t,${transition})`)},${text('RUN',`gte(t,${transition})`)}`,
+        '-vf',`fps=24,${text('ХОДЬБА',`lt(t,${transition})`)},${text('БЕГ',`gte(t,${transition})`)}`,
         '-c:v','libx264','-preset','fast','-crf','17','-pix_fmt','yuv420p','-movflags','+faststart',target]);
       const probe=JSON.parse(ff('ffprobe',['-v','error','-count_frames','-show_streams','-of','json',target])).streams[0];
       assert.deepEqual([probe.width,probe.height,probe.avg_frame_rate,+probe.nb_read_frames],
         [640,360,'24/1',gaitFrames.length/speed]);
     }
+    ff('ffmpeg',['-nostdin','-v','error','-y','-i',join(out,'ServGo-SOL-03-profile-normal.mp4'),
+      '-vf',"select='eq(n,16)+eq(n,28)+eq(n,45)+eq(n,70)+eq(n,91)+eq(n,106)',scale=320:180,tile=3x2:padding=6:margin=6:color=0x202c37",
+      '-frames:v','1','-threads','1',join(out,'profile-contact-sheet.png')]);
     report.timings.profile_capture_and_encode=(performance.now()-startProfile)/1000;
     await browser.close();browser=undefined;
     const mp4=join(out,'ServGo-SOL-03.mp4');

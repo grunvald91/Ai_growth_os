@@ -96,7 +96,7 @@ export function actor(parent, id) {
       legJoints.push({hip,knee:leg.joint,ankle:leg.end,error:leg.error,
         kneeDeg:thigh.angleTo(shin)*180/Math.PI,forwardBend:perpendicular.dot(fwd),
         lengths:[thigh.length(),shin.length()]});
-      shoes[i].position.copy(ankle);shoes[i].rotation.y=p.heading;
+      shoes[i].position.copy(ankle);shoes[i].rotation.y=p.feet[i].yaw??p.heading;
       const shoulder=worldPoint(torso,.016,.126,s*.228);
       const pole=relative(vec(),p.heading,-.22,-.28,s*.96);
       let target=p.wrists[i];

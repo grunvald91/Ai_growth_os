@@ -29,11 +29,11 @@ function travelClock(p,ramp){
   return [(p-ramp/2)/(1-ramp),1/(1-ramp),0];
 }
 
-export function pelvisWithinReach(hips,heading,feet) {
+export function pelvisWithinReach(hips,heading,feet,minimumFlex=3) {
   // Avoid stretching a shin to reach a planted world-space anchor.
   return feet.reduce((h,foot,i)=>{
     const d=relative(hips,heading,0,0,sides[i]*skeleton.hipOffset).sub(foot.at);
-    const vertical=Math.sqrt(Math.max(0,reachAt(3)-d.x*d.x-d.z*d.z));
+    const vertical=Math.sqrt(Math.max(0,reachAt(minimumFlex)-d.x*d.x-d.z*d.z));
     return smoothMin(h,foot.at.y+vertical);
   },hips.y);
 }
@@ -51,30 +51,49 @@ export function gait(fromPos,toPos,action,frame,{startHeading=0,endHeading=0,fps
   const bodyHeading=heading+headingDelta(heading,startHeading)*(1-ease(u/.62))
     +headingDelta(heading,endHeading)*(1-ease((steps-u)/.62));
   const feet=sides.map((side,i)=>{
-    let at=stance(fromPos,startHeading,side), plant=`${action.id}:${i}:start`, contactAge=1;
+    let at=stance(fromPos,startHeading,side), plant=`${action.id}:${i}:start`, contactAge=1, yaw=startHeading;
     for(let k=i;k<steps;k+=2) {
-      const start=k+(running?.10:.17), end=Math.min(steps,k+(running?1.27:1.00));
-      const next=k+2>=steps?stance(toPos,endHeading,side):
-        relative(lerpV(fromPos,toPos,(end+(running?.37:.43))/steps),heading,0,groundAnkle,side*skeleton.footWidth);
-      if(u<start) return {at,plant,contactAge};
+      const penultimate=k===steps-2, last=k===steps-1;
+      const start=last?steps-(running?.80:.59):k+(running?(k===0?.025:-.105):.12);
+      const end=last?steps:penultimate?steps-(running?.59:.70):k+(running?1.08:1.00);
+      const finalStep=k+2>=steps;
+      const nextYaw=finalStep?endHeading:heading;
+      const next=finalStep?stance(toPos,endHeading,side):
+        relative(lerpV(fromPos,toPos,(end+(running?.39:.44)+(k===steps-3?.24:0))/steps),heading,0,groundAnkle,side*skeleton.footWidth);
+      if(u<start) return {at,plant,contactAge,yaw};
       if(u<end){
         const q=(u-start)/(end-start);
-        const point=lerpV(at,next,ease(q));
-        point.y+=(running?.24:.12)*Math.sin(Math.PI*q)**2*(1+(running?.30:0)*Math.sin(2*Math.PI*q));
-        return {at:point,plant:null,contactAge:null};
+        const point=lerpV(at,next,.72*smooth(q)+.28*ease(q));
+        point.y+=(running?.188:.095)*Math.sin(Math.PI*q)**1.85*(1+(running?.16:0)*Math.sin(2*Math.PI*q));
+        return {at:point,plant:null,contactAge:null,phase:q,yaw:yaw+headingDelta(yaw,nextYaw)*ease(q)};
       }
-      at=next;plant=`${action.id}:${i}:${k+1}`;contactAge=u-end;
+      at=next;yaw=nextYaw;plant=`${action.id}:${i}:${k+1}`;contactAge=u-end;
     }
-    return {at,plant,contactAge};
+    return {at,plant,contactAge,yaw};
   });
   const phase=u%1;
-  const load=(Math.cos(Math.PI*2*(phase-(running?.46:.08)))+1)/2;
+  const load=(Math.cos(Math.PI*2*(phase-(running?.29:.05)))+1)/2;
   const flight=running&&feet.every(p=>!p.plant);
-  const sway=-Math.sin(Math.PI*(u-(running?.27:0)))*blend;
+  const sway=Math.sin(Math.PI*(u-(running?.27:0)))*blend;
   const hips=relative(lerpV(fromPos,toPos,travel),heading,0,hipHeight,sway*(running?.024:.036));
-  hips.y+=blend*(running?.036-.072*load:.012-.023*load);
-  hips.y=pelvisWithinReach(hips,bodyHeading,feet);
-  const stride=clamp((feet[0].at.clone().sub(feet[1].at).dot(relative(vec(),heading,1,0,0))+.62)/1.24)*2-1;
+  hips.y+=blend*(running?.029-.068*load:.015-.030*load);
+  // Favor the planned swing flexion envelope instead of yanking the pelvis down
+  // to chase a trailing toe. Height correction vanishes smoothly at actual contacts.
+  function shapeSwing(){
+    for(const [i,p] of feet.entries()){
+      if(p.phase===undefined)continue;
+      const d=relative(hips,bodyHeading,0,0,sides[i]*skeleton.hipOffset).sub(p.at);
+      const horizontal2=d.x*d.x+d.z*d.z;
+      const maxFlex=21+(running?57:42)*Math.sin(Math.PI*p.phase)**1.25;
+      const maxY=hips.y-Math.sqrt(Math.max(0,reachAt(maxFlex)-horizontal2));
+      const minY=hips.y-Math.sqrt(Math.max(0,reachAt(running?17:12)-horizontal2));
+      const rising=smooth(p.phase/.23)*smooth((1-p.phase)/.23);
+      p.at.y+=(Math.min(Math.max(p.at.y,minY),Math.max(groundAnkle+.002*Math.sin(Math.PI*p.phase)**2,minY,maxY))-p.at.y)*rising;
+    }
+  }
+  shapeSwing();
+  hips.y=blend===0?hipHeight:pelvisWithinReach(hips,bodyHeading,feet,3+blend*(running?8:5));
+  const stride=-Math.cos(Math.PI*(u-(running?.02:.05)));
   const seconds=(action.end-action.start)/fps;
   const speed=distance/seconds*rate, acceleration=distance/seconds**2*acc;
   const lean=running?Math.max(0,Math.min(.18,.044*speed+.012*acceleration)):.035*blend;
@@ -90,8 +109,8 @@ export function boarding(standing,seated,u,{sill=.415, side=-1}={}) {
     const start=early?.06:.43,end=early?.58:.94, f=clamp((u-start)/(end-start));
     // Lift before crossing the sill; translate only once the toe is above it.
     const at=lerpV(foot,riderFeet[i],smooth((f-.20)/.80));
-    at.y+=Math.sin(Math.PI*f)*.54;
-    return {at,plant:f===0?`entry-${i}`:f===1?`cabin-${i}`:null};
+    at.y+=Math.sin(Math.PI*f)*.54*smooth(f/.24)*smooth((1-f)/.22);
+    return {at,yaw:0,plant:f===0?`entry-${i}`:f===1?`cabin-${i}`:null};
   });
   const hips=lerpV(standing,seated,travel);
   hips.x+=-.075*Math.sin(Math.PI*u);

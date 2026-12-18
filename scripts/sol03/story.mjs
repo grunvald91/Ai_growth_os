@@ -60,8 +60,8 @@ export function notToday(project) {
     const seatWeight=boarded?1:gettingIn?smooth((progress(f,entry)-.34)/.58):0;
     const crouch=gettingIn?Math.sin(Math.PI*progress(f,entry)):0;
     const wrists=sides.map(side=>relative(hips,heading,
-      .075+side*runStride*(moving?.a.gait==='run'?.34:.24)+seatWeight*.25+gesture*.21,
-      -.23+Math.abs(runStride)*.10+seatWeight*.39+crouch*.18+gesture*.31,
+      .075+side*runStride*(moving?.a.gait==='run'?.255:.19)+seatWeight*.25+gesture*.21,
+      -.23+runStride**2*.075+seatWeight*.39+crouch*.18+gesture*.31,
       side*(.249+gesture*.15)*(1-.21*seatWeight),
     ));
     const leftWatch=relative(hips,heading,.408,.407,-.10);
@@ -166,9 +166,9 @@ export function notToday(project) {
       doors:[house.door.node.rotation.y,car.doors.get(-1).node.rotation.y],
       feet:marks.feet.map((p,i)=>{
         const zs=[-.0815,.1935].flatMap(x=>[-.086,.086].map(z=>
-          relative(p.at,pose.heading,x,0,z).z));
+          relative(p.at,p.yaw??pose.heading,x,0,z).z));
         const j=marks.legJoints[i];
-        return {point:arr(p.at),plant:p.plant,ikError:j.error,
+        return {point:arr(p.at),yaw:p.yaw??pose.heading,plant:p.plant,ikError:j.error,
           kneeDeg:j.kneeDeg,forwardBend:j.forwardBend,lengths:j.lengths,contactAge:p.contactAge??null,
           joints:[j.hip,j.knee,j.ankle].map(arr),
           zBounds:[Math.min(...zs),Math.max(...zs)],sole:p.at.y-.107};
