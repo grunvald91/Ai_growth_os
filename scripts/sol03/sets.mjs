@@ -26,7 +26,7 @@ export function street(scene) {
     const z=4.8 + (Math.round(x*x)%3)*.65;
     tree(g,x,z,1.05+(Math.round(x*x)%4)*.24);
   }
-  for(const [x,z,s] of [[-8.8,-3.3,1.4],[-7.2,-4.8,.85],[-1.9,-4.3,.9],[.75,-3.65,1.35],[8.25,-3.75,1.2],[11,-4,.95]]) tree(g,x,z,s);
+  for(const [x,z,s] of [[-8.8,-3.3,1.4],[-7.2,-4.8,.85],[-9.9,-5.7,.9],[10.5,-5.7,1.35],[8.25,-3.75,1.2],[11,-4,.95]]) tree(g,x,z,s);
   for(const x of [-7.4,-5.7,-2.5,-1.4,.15,6.45,7,9.3]) {
     for(let i=0;i<3;i++) box(g,[0x8c9870,0x596c51,0xa8a569][i],x+.23*i,.15+(i%2)*.10,-2.7+.05*i,.34,.30+i*.1,.32);
     for(let i=0;i<2;i++) box(g,i?0xf9bd79:0xce8071,x+.12*i,.31+i*.09,-2.56,.075,.075,.075);
@@ -200,7 +200,7 @@ export function vehicle(scene,position) {
   }
   return {id:g.uuid,root:g,doors,wheels,ignition:()=>worldPoint(g,...ignition),
     steeringPoint:()=>worldPoint(steering,0,.095,-.014),
-    setTravel(distance){for(const axle of wheels)axle.rotation.z=-distance/.314;},
+    setTravel(distance){for(const axle of wheels)axle.rotation.z=distance===0?0:-distance/.314;},
   };
 }
 

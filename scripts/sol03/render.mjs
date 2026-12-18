@@ -82,6 +82,7 @@ try {
   const validation=validateTrace(traces,rig,repeat);
   await write('events.json',{schema_version:1,fps:24,source_sha:report.source_sha,events:validation.events});
   report.checks=validation.metrics;
+  assert.deepEqual(validation.issues,[], 'Physical staging checks failed');
 
   if(!preflight){
     const startRender=performance.now();

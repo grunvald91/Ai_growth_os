@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {actor} from './actor.mjs';
-import {from, lerpV, mix, smooth, vec} from './geometry.mjs';
+import {from, lerpV, smooth, vec} from './geometry.mjs';
 import {actionPosition, boarding, gait, hipHeight, progress, relative, sides, stance, windowed} from './motion.mjs';
 import {lighting, street, townhouse, vehicle} from './sets.mjs';
 
@@ -57,10 +57,12 @@ export function notToday(project) {
     const lean=(gaitPose?.fade??0)*(moving?.a.gait==='run'?.135:.049)+anticipation*.055+handle*.045
       +effort*.05+gesture*.04;
     const feetStr=Math.sin((f*.22)+.1), runStride=gaitPose?.stride??0;
-    const wrists=sides.map((side,i)=>relative(hips,heading,
-      .075+side*runStride*(moving?.a.gait==='run'?.34:.24)+(boarded?.25:0)+gesture*.21,
-      -.23+Math.abs(runStride)*.10+(boarded?.39:0)+(gettingIn?.22*Math.sin(Math.PI*progress(f,entry)):0)+gesture*.31,
-      side*(.249+gesture*.15)*(boarded?.79:1),
+    const seatWeight=boarded?1:gettingIn?smooth((progress(f,entry)-.34)/.58):0;
+    const crouch=gettingIn?Math.sin(Math.PI*progress(f,entry)):0;
+    const wrists=sides.map(side=>relative(hips,heading,
+      .075+side*runStride*(moving?.a.gait==='run'?.34:.24)+seatWeight*.25+gesture*.21,
+      -.23+Math.abs(runStride)*.10+seatWeight*.39+crouch*.18+gesture*.31,
+      side*(.249+gesture*.15)*(1-.21*seatWeight),
     ));
     const leftWatch=relative(hips,heading,.408,.407,-.10);
     wrists[0]=lerpV(wrists[0],leftWatch,wrist);
@@ -75,13 +77,13 @@ export function notToday(project) {
     if(effort>0) touch[1]={point:car.ignition(),weight:effort};
     const blink=Math.max(0,...[29,111,200,272,312,353].map(n=>1-Math.abs(f-n)/2));
     return {hips,feet,heading,wrists,touch,lean,
-      leanAngle:-.25*(gaitPose?.fade??0)-effort*.08+(board?.dip??0)*(gettingIn?-.12:0),
+      leanAngle:-.25*(gaitPose?.fade??0)-effort*.08-.12*crouch,
       roll:(gaitPose?.stride??0)*.035+gesture*.07,
-      headYaw:wrist*.09+gesture*.12,
-      headTilt:-wrist*.38+surprise*.17+effort*.06+gesture*.18+(gettingIn?-board.dip*.19:0),
+      headYaw:wrist*.09-gesture*.32,
+      headTilt:-wrist*.38+surprise*.17+effort*.06+gesture*.18-.19*crouch,
       blink,look:wrist,emotion:Math.max(surprise,gesture*.83,effort*.24),
       grip:[close*.5+effort*.22,Math.max(anticipation,handle,effort)*.60],
-      presentWatch:wrist>.48,
+      presentWatch:wrist,
     };
   };
 
@@ -91,8 +93,8 @@ export function notToday(project) {
     const cp=from(frame.objects.car.position);
     switch(s.id){
       case 'wide':
-        eye=lerpV(vec(-.16,4.85,-10.15),vec(-.63,3.82,-8.70),u);
-        target=lerpV(vec(-.08,.87,-.08),vec(-.43,1.04,-.10),u);fov=62;break;
+        eye=lerpV(vec(-.18,3.94,-9.78),vec(-.96,3.24,-8.86),u);
+        target=lerpV(vec(-.66,1.04,-.08),vec(-1.00,1.06,-.10),u);fov=71;break;
       case 'wrist-close':
         eye=marks.watch.clone().add(lerpV(vec(.77,.49,-.46),vec(.61,.39,-.365),u));
         target=marks.watch.clone().add(vec(-.025,.01,.025));fov=32;break;
@@ -103,14 +105,14 @@ export function notToday(project) {
         eye=pose.hips.clone().add(lerpV(vec(.83,.63,-2.65),vec(1.49,.77,-2.80),u));
         target=pose.hips.clone().add(vec(.27,.075,.05));fov=54;break;
       case 'entry':
-        eye=cp.clone().add(lerpV(vec(1.40,2.09,-3.03),vec(1.16,1.96,-2.72),u));
+        eye=cp.clone().add(lerpV(vec(-1.68,2.09,-3.13),vec(-1.40,1.93,-2.72),u));
         target=vec(cp.x+.08,.89,-.735);fov=56;break;
       case 'interior-start':
-        eye=cp.clone().add(lerpV(vec(.804,1.388,.365),vec(.759,1.373,.27),u));
-        target=marks.face.clone().add(vec(.06,-.27,.016));fov=64;break;
+        eye=cp.clone().add(lerpV(vec(.566,1.395,.365),vec(.542,1.390,.30),u));
+        target=marks.face.clone().add(vec(.06,-.22,.016));fov=70;break;
       case 'interior-reaction':
-        eye=cp.clone().add(lerpV(vec(.80,1.489,.30),vec(.70,1.454,.215),u));
-        target=marks.face.clone().add(vec(-.05,-.10,.015));fov=57;break;
+        eye=cp.clone().add(lerpV(vec(.56,1.47,.31),vec(.50,1.447,.252),u));
+        target=marks.face.clone().add(vec(-.05,-.10,.015));fov=61;break;
       default:
         eye=from(s.cameraPosition);target=marks.head;fov=s.fov;
     }

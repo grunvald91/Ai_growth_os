@@ -116,12 +116,11 @@ export function actor(parent, id) {
       handPoints.push({wrist:result.end,tip:worldPoint(hands[i].h,.007,-.103,0),error:result.error});
     }
     watch.position.copy(handPoints[0].wrist).add(vec(0,.036,0));
-    if(p.presentWatch) {
-      watch.quaternion.setFromUnitVectors(rigUp,vec(.83,.46,-.32).normalize());
-    } else {
-      watch.quaternion.copy(hands[0].h.quaternion);
-      watch.rotateY(p.heading);
-    }
+    watch.quaternion.copy(hands[0].h.quaternion);
+    watch.rotateY(p.heading);
+    const presentation=watch.quaternion.clone()
+      .setFromUnitVectors(rigUp,vec(.83,.46,-.32).normalize());
+    watch.quaternion.slerp(presentation,p.presentWatch);
     return {face:worldPoint(head,.195,.015,0),head:worldPoint(head,0,.01,0),watch:watch.position.clone(),hands:handPoints,feet:p.feet,legErrors};
   }
   return {setPose,root:g,watch};
