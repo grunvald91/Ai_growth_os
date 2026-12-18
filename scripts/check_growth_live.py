@@ -288,6 +288,7 @@ def check_vk_video_access_screen(browser, origin, db, screenshot_dir):
     import json
     from app.models.domain import Artifact, ArtifactStatus, Publication
     from app.content.render import asset_path
+    from app.social_vk import connect_community, VKStore
 
     company = Product(name='Проверка прав VK', slug='vk-video-access-fixture')
     db.add(company)
@@ -310,7 +311,16 @@ def check_vk_video_access_screen(browser, origin, db, screenshot_dir):
         content=json.dumps({'publication_id': str(failed.id),
                             'reason': 'Для видео подключите пользовательский доступ ВКонтакте.'})))
     db.commit()
-    path = asset_path(Settings(app_env='development', _env_file=None).products_root,
+    settings = Settings(app_env='development', _env_file=None)
+    secondary = connect_community(db, settings, company.id, "987654321", "fixture-community",
+                                  additional=True)
+    grant = Artifact(product_id=company.id, kind='vk_photo_upload_connection', status=ArtifactStatus.APPROVED,
+        title='Проверка разрешения', content=json.dumps({'group_id': '987654321'}))
+    db.add(grant); db.flush()
+    store = VKStore(settings.products_root)
+    store.save_token(grant.id, "fixture-user")
+    db.commit()
+    path = asset_path(settings.products_root,
                       company.id, script.id, 'video.mp4')
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(bytes.fromhex('000000186674797069736f6d') + b'fixture-video')
@@ -329,19 +339,39 @@ def check_vk_video_access_screen(browser, origin, db, screenshot_dir):
                 size = phone.evaluate('() => [innerWidth, document.documentElement.scrollWidth]')
                 assert max(size)<=width+1, (width,theme,size)
                 if width==390:
+                    # CTA is next to the status, before caption/scheduling.
+                    bounds = phone.get_by_role('button',name='Настроить пользовательский доступ VK').bounding_box()
+                    assert bounds and bounds['y']+bounds['height'] <= 844-65, bounds
                     phone.screenshot(path=str(screenshot_dir/f'reported-vk-video-access-{theme}.png'),
                                      animations='disabled',full_page=True)
         phone.set_viewport_size({'width':390,'height':844})
+        destination = phone.locator('select[name="connection_id"]')
+        destination.select_option(str(secondary.id))
+        expect(phone.get_by_role('button',name='Опубликовать сейчас')).to_be_enabled()
+        expect(phone.locator('[data-sg-vk-video-status]')).to_be_hidden()
+        destination.select_option(str(connection.id))
+        expect(phone.get_by_role('button',name='Опубликовать сейчас')).to_be_disabled()
+        expect(phone.locator('[data-sg-vk-video-status]')).to_be_visible()
         phone.locator('[data-sg-notifications] summary').click()
         expect(phone.locator('[data-sg-notify-list]').get_by_text(
             'ВКонтакте: Для видео подключите пользовательский доступ ВКонтакте.', exact=False)).to_be_visible()
         phone.locator('[data-sg-notifications] summary').click()
+        phone.locator('textarea[name="message"]').fill('Подпись сохранена при подключении')
+        phone.locator('input[name="when"]').fill('2026-12-25T18:00')
+        phone.locator('input[name="confirmed"]').check()
         phone.get_by_role('button',name='Настроить пользовательский доступ VK').click()
         expect(phone.get_by_role('heading',name='Доступ к фотографиям и видео')).to_be_visible()
-        assert 'connection_id='+str(connection.id) in phone.url, phone.url
+        assert 'connection_id='+str(connection.id) in phone.url and 'source_id='+str(video.id) in phone.url, phone.url
+        phone.get_by_role('link',name='К видео',exact=True).click()
+        expect(phone.locator('select[name="connection_id"]')).to_have_value(str(connection.id))
+        expect(phone.locator('textarea[name="message"]')).to_have_value('Подпись сохранена при подключении')
+        expect(phone.locator('input[name="when"]')).to_have_value('2026-12-25T18:00')
+        expect(phone.locator('input[name="confirmed"]')).not_to_be_checked()
     finally:
         phone.close()
         path.unlink(missing_ok=True)
+        store.forget(grant.id)
+        store.forget(secondary.id)
 
 
 def main():

@@ -408,8 +408,10 @@ def run_fixture(db_path):
                 mx=mic_box['x']+mic_box['width']/2
                 my=mic_box['y']+mic_box['height']/2
                 cdp=context.new_cdp_session(page)
+                # Chromium validates physical CDP touch-point IDs. Keep them
+                # small, unique within a gesture, and reusable after touchEnd.
                 cdp.send('Input.dispatchTouchEvent',{'type':'touchStart',
-                         'touchPoints':[{'x':mx,'y':my,'id':40}]})
+                         'touchPoints':[{'x':mx,'y':my,'id':1}]})
                 cdp.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]})
                 page.wait_for_function("() => !document.querySelector('#dp-form').classList.contains('voice-text-editing')")
                 assert page.locator('#dp-mode-mic').is_hidden()
@@ -423,7 +425,7 @@ def run_fixture(db_path):
                 hit_y=guard_box['y']+guard_box['height']*.5
                 page.evaluate("() => { document.getSelection()?.removeAllRanges(); window.__voiceContextMenus=0; document.addEventListener('contextmenu', () => window.__voiceContextMenus++); }")
                 cdp.send('Input.dispatchTouchEvent',{'type':'touchStart',
-                         'touchPoints':[{'x':hit_x,'y':hit_y,'id':41}]})
+                         'touchPoints':[{'x':hit_x,'y':hit_y,'id':2}]})
                 page.wait_for_function("() => window.__mockMicStarts===3 && document.querySelector('#dp-form').classList.contains('voice-recording')")
                 page.wait_for_timeout(950)  # past Android's normal text-selection threshold
                 assert page.locator('#dp-form').evaluate("e=>e.classList.contains('voice-recording')"), 'Android long press cancelled recording'
