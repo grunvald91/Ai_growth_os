@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -265,7 +266,7 @@ async def begin_community_oauth(settings, product_id, reference, *, owner_login=
     return "https://oauth.vk.com/authorize?" + query, cookie
 
 
-def begin_photo_oauth(settings, channel, *, owner_login):
+def begin_photo_oauth(settings, channel, *, owner_login, video=False, source_id=None):
     """Classic user Authorization Code Flow; never replace the wall key."""
     if not owner_login:
         raise ValueError("Необходим вход в ServGo")
@@ -276,6 +277,10 @@ def begin_photo_oauth(settings, channel, *, owner_login):
                "group_id": group_id(channel.account_id), "owner_login": owner_login,
                "redirect_uri": community_oauth_redirect(settings),
                "app_fingerprint": hashlib.sha256((app_id + ":" + secret).encode()).hexdigest()}
+    if video:
+        payload["video"] = True
+        if source_id is not None:
+            payload["source_id"] = str(UUID(str(source_id)))
     query = urlencode({"client_id": app_id, "redirect_uri": payload["redirect_uri"],
                        "response_type": "code", "scope": "photos,video,wall,groups",
                        "display": "page", "v": "5.199", "state": state})
@@ -306,7 +311,8 @@ async def finish_photo_oauth(db, settings, payload, code):
     deadline = None if lifetime == 0 else expiry(lifetime)
     return await connect_photo_user_key(db, settings, product_id, token,
                                         auth_type="user_oauth", expires_at=deadline,
-                                        expected_connection_id=channel.id)
+                                        expected_connection_id=channel.id,
+                                        require_video=payload.get("video") is True)
 
 
 def read_community_oauth_cookie(settings, cookie, state):
@@ -624,7 +630,8 @@ def photo_upload_connection(db, product_id, group):
 
 
 async def connect_photo_user_key(db, settings, product_id, token, *, adapter=None,
-                                 auth_type="user_api_token", expires_at=None, expected_connection_id=None):
+                                 auth_type="user_api_token", expires_at=None, expected_connection_id=None,
+                                 require_video=False):
     """Verify actual USER admin and upload permission without publishing a post.
 
     Keep this credential separate from the community wall and comment tokens.
@@ -666,6 +673,11 @@ async def connect_photo_user_key(db, settings, product_id, token, *, adapter=Non
             "Нужен действующий ключ вашего VK-приложения с разрешениями photos и wall."
         ) from None
 
+    # Validate the new credential before replacing any existing working grant.
+    if require_video:
+        from app.vk_wall import require_video_scope
+        await require_video_scope(adapter, token)
+
     product = db.scalar(select(Product).where(
         Product.id == product_id).with_for_update())
     if product is None:
@@ -704,7 +716,12 @@ async def connect_photo_user_key(db, settings, product_id, token, *, adapter=Non
         old.status = ArtifactStatus.REJECTED
     db.commit()
     for old in previous:
-        store.forget(old.id)
+        try:
+            store.forget(old.id)
+        except OSError:
+            # The replacement has committed and this encrypted old grant is
+            # logically revoked. Do not report a misleading failed save.
+            logging.getLogger(__name__).warning("VK superseded credential cleanup failed")
     return row
 
 
@@ -1210,24 +1227,23 @@ async def deliver_once(session_factory, settings, *, sender=None, now=None):
     native_reference = None
     try:
         if sender is None:
+            adapter = VKAdapter(CommentGateway(), "vk")
             with session_factory() as db:
                 ch = connected(db, publication_product_id, channel_id)
                 if ch is None or ch.id != channel_id or ch.account_id != group:
                     raise ValueError("VK отключён или сменилось сообщество")
-                if ch.is_community_token:
+                if media_mode == "video":
+                    from app.vk_wall import video_publish_token
+                    token = await video_publish_token(db, settings, ch, adapter=adapter)
+                elif ch.is_community_token:
                     token = VKStore(settings.products_root).load_token(ch.id)
                 else:
                     token = await active_token(settings, ch)
-            adapter = VKAdapter(CommentGateway(), "vk")
-            if not ch.is_community_token:
+            if media_mode != "video" and not ch.is_community_token:
                 await adapter.manager(group, token)
             attachment = None
             if media_mode in {"video", "story"}:
                 from app.vk_media import upload
-                if media_mode == "video":
-                    from app.vk_wall import video_publish_token
-                    with session_factory() as db:
-                        token = await video_publish_token(db, settings, ch, adapter=adapter)
                 # video.save allocates a remote asset; stories.save publishes.
                 # Never retry automatically if any remote mutation is uncertain.
                 wall_post_started = True
