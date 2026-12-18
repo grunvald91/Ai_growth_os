@@ -1,0 +1,212 @@
+{
+  "version": 1,
+  "id": "backstage",
+  "fps": 24,
+  "frames": 120,
+  "viewport": {
+    "width": 720,
+    "height": 1280
+  },
+  "world": {
+    "objects": [
+      {
+        "id": "stage",
+        "kind": "prop",
+        "position": [
+          0,
+          -0.1,
+          0
+        ],
+        "size": [
+          10,
+          0.2,
+          10
+        ]
+      },
+      {
+        "id": "curtain",
+        "kind": "gate",
+        "position": [
+          0,
+          0,
+          -1
+        ],
+        "size": [
+          3,
+          4,
+          0.1
+        ],
+        "initialOpenness": "closed"
+      },
+      {
+        "id": "presenter",
+        "kind": "actor",
+        "position": [
+          0,
+          0,
+          -2
+        ],
+        "size": [
+          0.6,
+          1.8,
+          0.5
+        ],
+        "initialPose": "stand"
+      },
+      {
+        "id": "pianist",
+        "kind": "actor",
+        "position": [
+          2,
+          0,
+          1
+        ],
+        "size": [
+          0.6,
+          1.8,
+          0.5
+        ],
+        "initialPose": "stand"
+      }
+    ]
+  },
+  "staging": {
+    "actions": [
+      {
+        "id": "part-curtain",
+        "type": "set-gate",
+        "start": 0,
+        "end": 20,
+        "gate": "curtain",
+        "to": "open"
+      },
+      {
+        "id": "enter-stage",
+        "type": "pass",
+        "start": 20,
+        "end": 48,
+        "actor": "presenter",
+        "gate": "curtain",
+        "to": [
+          0,
+          0,
+          0
+        ],
+        "gait": "walk"
+      },
+      {
+        "id": "piano-greeting",
+        "type": "pose",
+        "start": 22,
+        "end": 50,
+        "actor": "pianist",
+        "to": "gesture"
+      },
+      {
+        "id": "stage-greeting",
+        "type": "pose",
+        "start": 50,
+        "end": 75,
+        "actor": "presenter",
+        "to": "gesture"
+      }
+    ]
+  },
+  "camera": {
+    "shots": [
+      {
+        "id": "wide-stage",
+        "start": 0,
+        "end": 30,
+        "subject": "curtain",
+        "fov": 54,
+        "focus": "center",
+        "mount": {
+          "kind": "fixed",
+          "position": [
+            0,
+            3,
+            6
+          ]
+        }
+      },
+      {
+        "id": "presenter-plan",
+        "start": 30,
+        "end": 120,
+        "subject": "presenter",
+        "fov": 46,
+        "focus": "center",
+        "mount": {
+          "kind": "fixed",
+          "position": [
+            0,
+            1.7,
+            4
+          ]
+        }
+      }
+    ]
+  },
+  "dialogue": {
+    "speakers": [
+      {
+        "id": "presenter-voice",
+        "kind": "actor",
+        "actor": "presenter",
+        "voice": "presenter-placeholder"
+      }
+    ],
+    "speech": [
+      {
+        "id": "welcome",
+        "start": 52,
+        "end": 80,
+        "speaker": "presenter-voice",
+        "text": "Добрый вечер!"
+      }
+    ]
+  },
+  "sound": {
+    "assets": [
+      {
+        "id": "curtain-rustle",
+        "layer": "effect"
+      },
+      {
+        "id": "applause",
+        "layer": "ambience"
+      }
+    ],
+    "cues": [
+      {
+        "id": "curtain-opening",
+        "asset": "curtain-rustle",
+        "duration": 20,
+        "start": {
+          "kind": "action",
+          "action": "part-curtain",
+          "edge": "start"
+        },
+        "source": {
+          "kind": "object",
+          "object": "curtain"
+        },
+        "gain": 0.6
+      },
+      {
+        "id": "audience-applause",
+        "asset": "applause",
+        "duration": 32,
+        "start": {
+          "kind": "absolute",
+          "frame": 80
+        },
+        "source": {
+          "kind": "global"
+        },
+        "gain": 0.4
+      }
+    ]
+  }
+}
