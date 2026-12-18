@@ -1,0 +1,128 @@
+import {box, limb, root, solve, vec, worldPoint} from './geometry.mjs';
+import {relative,sides} from './motion.mjs';
+
+const skin=0xca8865, lightSkin=0xe6a57b, hair=0x332b37, jacket=0xc44945, collar=0xf49b74, shirt=0xf6d8b2;
+const cloth=0x293d53, boot=0x374850, sole=0xc8b59d, dark=0x211c28;
+const rigUp=vec(0,1,0);
+
+/** Low-poly human with independently articulated shoulders, elbows, wrists, hips, knees and ankles. */
+export function actor(parent, id) {
+  const g=root(parent); g.name=id;
+  const pelvis=root(g), torso=root(g), head=root(torso,.012,.37,0);
+  box(pelvis,cloth,0,.033,0,.274,.197,.327);
+  box(torso,jacket,0,.011,0,.277,.391,.425);
+  box(torso,0xa6333d,-.086,.034,0,.119,.349,.383);
+  box(torso,shirt,.145,.058,0,.022,.338,.141);
+  box(torso,collar,.149,.153,-.086,.034,.127,.080).rotation.x=.20;
+  box(torso,collar,.149,.153,.086,.034,.127,.080).rotation.x=-.20;
+  for(let i=0;i<3;i++)box(torso,0xf5c17e,.164,.058-i*.07,.008,.017,.024,.021);
+  box(torso,0xe68c65,.149,.015,-.142,.022,.043,.097);
+  box(torso,skin,.010,.218,0,.139,.11,.136);
+  box(head,lightSkin,.007,.012,0,.362,.330,.341);
+  box(head,skin,-.040,-.058,0,.310,.198,.324);
+  box(head,lightSkin,.101,-.060,0,.201,.200,.260);
+  box(head,hair,-.026,.155,0,.397,.115,.370);
+  box(head,hair,-.168,.045,0,.093,.233,.357);
+  for(const [x,y,z,w,h,d] of [[.075,.209,-.111,.258,.063,.133],[-.016,.226,.007,.252,.070,.126],[-.073,.208,.135,.211,.065,.114],[.128,.175,-.159,.153,.074,.064]])
+    box(head,hair,x,y,z,w,h,d);
+  box(head,0x514050,.023,.255,.022,.159,.010,.058);
+  const eyes=[],brows=[], pupils=[];
+  for(const side of sides) {
+    box(head,skin,.016,.005,side*.178,.109,.13,.048);
+    box(head,lightSkin,.031,.011,side*.201,.063,.078,.018);
+    box(head,0xc97961,.192,-.043,side*.115,.014,.026,.057);
+    const eye=box(head,0xffe6c6,.192,.032,side*.084,.024,.054,.062);
+    const pupil=box(head,dark,.208,.029,side*.079,.021,.047,.029);
+    box(head,0xfbf0c4,.222,.045,side*.082,.011,.012,.011);
+    const brow=box(head,hair,.199,.085,side*.088,.026,.021,.085);
+    eyes.push(eye); pupils.push(pupil); brows.push(brow);
+  }
+  box(head,0xda9573,.209,-.019,0,.094,.063,.073);
+  const mouth=box(head,0x63373c,.209,-.083,0,.016,.022,.081);
+  box(head,0xf2ab85,.207,-.112,0,.015,.022,.095);
+  const arms=sides.map(()=>limb(g,jacket,0xd66a51,.119,.137));
+  const legs=sides.map(()=>limb(g,cloth,0x40566b,.155,.171));
+  const shoes=sides.map(()=>{
+    const s=root(g);
+    box(s,boot,.050,-.040,0,.261,.115,.166);
+    box(s,sole,.056,-.091,0,.275,.032,.172);
+    box(s,0x627281,.093,.018,0,.126,.024,.124);
+    for(let i=0;i<2;i++)box(s,0xbbac92,.061+i*.038,.034,0,.017,.012,.109);
+    return s;
+  });
+  const hands=sides.map(()=>{
+    const h=root(g);
+    box(h,skin,0,-.045,0,.092,.102,.101);
+    box(h,lightSkin,.009,-.058,0,.085,.081,.097);
+    const digits=root(h,0,-.086,0);
+    for(let i=0;i<4;i++) box(digits,lightSkin,.009,-.027,-.036+i*.024,.071,.061,.021);
+    const thumb=box(h,lightSkin,.035,-.056,-.056,.060,.065,.036);
+    thumb.rotation.z=.31;
+    return {h,digits};
+  });
+  const watch=root(g);
+  box(watch,0x443746,0,-.009,0,.143,.031,.126);
+  box(watch,0x292f39,0,-.025,0,.155,.074,.092);
+  box(watch,0xddb16b,0,.004,0,.131,.044,.123);
+  box(watch,0x374954,0,.029,0,.112,.010,.101);
+  box(watch,0xffe2a8,-.028,.037,.0,.049,.008,.011);
+  box(watch,0xffe2a8,0,.038,-.023,.010,.010,.058);
+  for(const [x,z] of [[.044,0],[-.044,0],[0,.041],[0,-.041]])box(watch,0xffe2a8,x,.036,z,.009,.006,.007);
+
+  function setPose(p){
+    pelvis.position.copy(p.hips); pelvis.rotation.y=p.heading;
+    torso.position.copy(relative(p.hips,p.heading,p.lean,.266,0));
+    torso.rotation.set(p.roll??0,p.heading,p.leanAngle??.0,'YXZ');
+    head.rotation.set(0,p.headYaw??0,p.headTilt??0,'YXZ');
+    for(let i=0;i<2;i++){
+      const side=sides[i];
+      eyes[i].scale.y=.054*(1-.89*p.blink);
+      pupils[i].scale.y=.047*(1-.91*p.blink);
+      pupils[i].position.y=.029-.007*(p.look??0);
+      brows[i].position.y=.085+p.emotion*.031;
+      brows[i].rotation.x=side*(-.09+p.emotion*.34);
+    }
+    mouth.scale.y=.022+p.emotion*.022;
+    mouth.scale.z=.081+p.emotion*.012;
+    const handPoints=[],legErrors=[];
+    for(const [i,s] of sides.entries()){
+      const ankle=p.feet[i].at;
+      const hip=relative(p.hips,p.heading,0,.0,s*.138);
+      const fwd=relative(vec(),p.heading,1,0,s*.12);
+      const leg=legs[i](hip,ankle,.496,.499,fwd,true);
+      legErrors.push(leg.error);
+      shoes[i].position.copy(ankle);shoes[i].rotation.y=p.heading;
+      const shoulder=worldPoint(torso,.016,.126,s*.228);
+      const pole=relative(vec(),p.heading,-.22,-.28,s*.96);
+      let target=p.wrists[i];
+      if(p.touch?.[i]) {
+        const {point,weight}=p.touch[i];
+        let contact=point.clone();
+        // Subtract modeled fingertip offset from the requested surface point, not just wrist distance.
+        for(let n=0;n<10;n++){
+          const guess=solve(shoulder,contact,.308,.297,pole);
+          const dir=guess.end.clone().sub(guess.joint).normalize();
+          const offset=vec(.007,-.103,0).applyQuaternion(hands[i].h.quaternion
+            .clone().setFromUnitVectors(vec(0,-1,0),dir));
+          contact=point.clone().sub(offset);
+        }
+        target=p.wrists[i].clone().lerp(contact,weight);
+      }
+      const result=arms[i](shoulder,target,.308,.297,pole);
+      hands[i].h.position.copy(result.end);
+      const direction=result.end.clone().sub(result.joint).normalize();
+      hands[i].h.quaternion.setFromUnitVectors(vec(0,-1,0),direction);
+      hands[i].digits.rotation.z=p.grip?.[i]??0;
+      handPoints.push({wrist:result.end,tip:worldPoint(hands[i].h,.007,-.103,0),error:result.error});
+    }
+    watch.position.copy(handPoints[0].wrist).add(vec(0,.036,0));
+    if(p.presentWatch) {
+      watch.quaternion.setFromUnitVectors(rigUp,vec(.83,.46,-.32).normalize());
+    } else {
+      watch.quaternion.copy(hands[0].h.quaternion);
+      watch.rotateY(p.heading);
+    }
+    return {face:worldPoint(head,.195,.015,0),head:worldPoint(head,0,.01,0),watch:watch.position.clone(),hands:handPoints,feet:p.feet,legErrors};
+  }
+  return {setPose,root:g,watch};
+}

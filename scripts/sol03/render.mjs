@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {createServer} from 'node:http';
+import {createRequire} from 'node:module';
+import {copyFile, mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {keyframes,validateTrace} from './checks.mjs';
+
+const require=createRequire(new URL('../sol01/package.json',import.meta.url));
+const {chromium}=require('playwright');
+const {PNG}=require('pngjs');
+const out=resolve(process.env.SOL03_OUTPUT??'artifacts');
+const preflight=process.env.SOL03_PREFLIGHT==='1';
+await mkdir(out,{recursive:true});
+const tmp=await mkdtemp(join(tmpdir(),'servgo-sol03-'));
+const ff= (tool,args)=>{
+  const p=spawnSync(tool,args,{encoding:'utf8',timeout:240000,maxBuffer:16*1024*1024});
+  if(p.error)throw p.error;
+  if(p.status!==0)throw new Error(`${tool} failed: ${p.stderr.slice(-5000)}`);
+  return p.stdout;
+};
+const types={mjs:'text/javascript',js:'text/javascript',html:'text/html',json:'application/json'};
+const files=new Map([['/',['./index.html','html']]]);
+for(const name of ['page','story','actor','geometry','sets','motion']) files.set(`/sol03/${name}.mjs`,[`./${name}.mjs`,'mjs']);
+for(const name of ['project','actions','schema']) files.set(`/sol02/${name}.mjs`,[`../sol02/${name}.mjs`,'mjs']);
+for(const name of ['three.module.js','three.core.js']) files.set(`/three/${name}`,[`../sol01/node_modules/three/build/${name}`,'js']);
+files.set('/sol02/fixtures/not-today.json',['../sol02/fixtures/not-today.json','json']);
+const payloads=new Map(await Promise.all([...files].map(async([url,[file,kind]])=>
+  [url,{mime:types[kind],body:await readFile(new URL(file,import.meta.url))}])));
+const server=createServer((req,res)=>{
+  const f=payloads.get(req.url);
+  if(!f){res.writeHead(404).end();return;}
+  res.writeHead(200,{'Content-Type':f.mime}).end(f.body);
+});
+const write=async(name,value)=>writeFile(join(out,name),JSON.stringify(value,null,2)+'\n');
+const label=i=>String(i).padStart(3,'0');
+const pngFile=i=>join(tmp,`source-${label(i)}.png`);
+const report={source_sha:process.env.SOL03_SOURCE_SHA??null,runner:{
+  os:process.env.RUNNER_OS,arch:process.env.RUNNER_ARCH,image:process.env.ImageVersion,
+},versions:{node:process.version},timings:{},preflight,errors:[]};
+let browser,page;
+const timer=performance.now();
+try {
+  report.versions.ffmpeg=ff('ffmpeg',['-version']).split('\n')[0];
+  report.versions.ffprobe=ff('ffprobe',['-version']).split('\n')[0];
+  await new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok));
+  const origin=`http://127.0.0.1:${server.address().port}`;
+  browser=await chromium.launch({headless:true,args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']});
+  report.versions.chromium=browser.version();
+  page=await browser.newPage({viewport:{width:720,height:1280},deviceScaleFactor:1});
+  await page.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort());
+  page.on('pageerror', e=>report.errors.push(String(e).slice(0,600)));
+  await page.goto(origin+'/',{timeout:20_000});
+  await page.waitForFunction(()=>typeof window.renderFrame==='function',{},{timeout:12_000});
+  report.webgl=await page.evaluate(()=>window.glInfo);
+  assert.match(report.webgl.renderer,/SwiftShader/i);
+  report.timings.browser_setup=(performance.now()-timer)/1000;
+
+  const startTrace=performance.now();
+  const traces=await page.evaluate(()=>Array.from({length:360},(_,i)=>window.traceFrame(i)));
+  const repeat=await page.evaluate(()=>window.traceFrame(217));
+  const rig=await page.evaluate(()=>window.rigDiagnostics());
+  await write('frame-trace.json',traces);
+  report.timings.trace=(performance.now()-startTrace)/1000;
+  // Save review frames even when an automatic check fails.
+  const keyStart=performance.now();
+  const rawKeys=new Map();
+  for(const i of keyframes){
+    const sample=await page.evaluate(f=>window.renderFrame(f),i);
+    const png=Buffer.from(sample.png,'base64');
+    await writeFile(join(out,`frame-${label(i)}.png`),png);
+    rawKeys.set(i,png);
+    report.draw_calls=sample.calls; report.triangles=sample.triangles;
+  }
+  report.timings.keyframes=(performance.now()-keyStart)/1000;
+  const sheet=(prefix)=>ff('ffmpeg',['-nostdin','-v','error','-y','-pattern_type','glob',
+    '-i',join(out,`${prefix}-*.png`),'-vf','scale=162:288,tile=5x3:padding=5:margin=6:color=0x202c37',
+    '-frames:v','1','-threads','1',join(out,'contact-sheet.png')]);
+  sheet('frame');
+  const validation=validateTrace(traces,rig,repeat);
+  await write('events.json',{schema_version:1,fps:24,source_sha:report.source_sha,events:validation.events});
+  report.checks=validation.metrics;
+
+  if(!preflight){
+    const startRender=performance.now();
+    for(let i=0;i<360;i++) {
+      const png=rawKeys.get(i)??Buffer.from((await page.evaluate(f=>window.renderFrame(f),i)).png,'base64');
+      await writeFile(pngFile(i),png);
+      if(i%60===59)console.log(`Captured ${i+1}/360 frames`);
+    }
+    const last=await page.evaluate(f=>window.renderFrame(f),225);
+    assert.deepEqual(Buffer.from(last.png,'base64'),rawKeys.get(225),'Repeated source frame differs after out-of-order seek');
+    report.timings.capture_360=(performance.now()-startRender)/1000;
+    await browser.close();browser=undefined;
+    const mp4=join(out,'ServGo-SOL-03.mp4');
+    const startEncode=performance.now();
+    ff('ffmpeg',['-nostdin','-v','error','-y','-framerate','24','-i',join(tmp,'source-%03d.png'),
+      '-f','lavfi','-i','anullsrc=r=48000:cl=mono','-map','0:v:0','-map','1:a:0','-t','15',
+      '-c:v','libx264','-preset','fast','-crf','18','-pix_fmt','yuv420p','-c:a','aac','-b:a','64k','-movflags','+faststart',mp4]);
+    report.timings.encode=(performance.now()-startEncode)/1000;
+    const probe=JSON.parse(ff('ffprobe',['-v','error','-count_frames','-show_streams','-show_format','-of','json',mp4]));
+    await write('ffprobe.json',probe);
+    const v=probe.streams.find(x=>x.codec_type==='video'),a=probe.streams.find(x=>x.codec_type==='audio');
+    assert.deepEqual([v.width,v.height,v.avg_frame_rate,+v.nb_read_frames,+v.duration,v.codec_name,v.pix_fmt,a?.codec_name],
+      [720,1280,'24/1',360,15,'h264','yuv420p','aac']);
+    const decoded=[];
+    for(const i of keyframes){
+      const name=join(out,`frame-${label(i)}.png`);
+      ff('ffmpeg',['-nostdin','-v','error','-y','-i',mp4,'-vf',`select=eq(n\\,${i})`,
+        '-frames:v','1','-threads','1',name]);
+      const buf=await readFile(name), {width,height,data}=PNG.sync.read(buf);
+      assert.deepEqual([width,height],[720,1280]);
+      const colors=new Set();
+      for(let n=0;n<data.length;n+=76)colors.add((data[n]>>4)*256+(data[n+1]>>4)*16+(data[n+2]>>4));
+      assert.ok(colors.size>18,`Decoded frame has little visible 3D detail: ${i}`);
+      decoded.push({i,colors:colors.size,sha256:createHash('sha256').update(buf).digest('hex')});
+    }
+    assert.equal(new Set(decoded.map(d=>d.sha256)).size,decoded.length);
+    sheet('frame');
+    report.decoded_keyframes=decoded;
+  }
+  assert.deepEqual(report.errors,[]);
+  report.pass=true;
+} catch(e) {
+  report.error=String(e.stack??e).slice(0,6000);
+  if(browser&&page)await page.screenshot({path:join(out,'failure.png'),timeout:3000}).catch(()=>{});
+  if(await readFile(pngFile(225)).then(()=>true).catch(()=>false))await copyFile(pngFile(225),join(out,'source-225.png'));
+  console.error(report.error);
+  process.exitCode=1;
+} finally {
+  if(browser) await browser.close().catch(()=>{});
+  server.close();
+  await rm(tmp,{recursive:true,force:true});
+  await write('render-report.json',report);
+  console.log(JSON.stringify(report));
+}
