@@ -72,6 +72,7 @@ VIDEO_ACCESS_MESSAGES = {
     "video_user_expired": "Пользовательский доступ VK истёк или истечёт до отправки видео. Подключите его заново.",
     "video_user_invalid": "Пользовательский ключ VK недоступен или несовместим. Подключите доступ к видео заново.",
     "video_scope_missing": "VK не предоставил разрешение на видеозаписи. Подключите доступ к видео заново.",
+    "video_grant_changed": "Подключение VK изменилось во время проверки. Повторите публикацию.",
     "video_access_unverified": "VK не подтвердил права на видео. Проверьте подключение и повторите проверку позже.",
 }
 
@@ -88,10 +89,10 @@ def require_stored_video_access(db, settings, channel, *, when=None):
     This is a local check, not evidence that VK currently accepts the token.
     Caller scopes channel to the selected company before entering here.
     """
-    if not channel.is_community_token:
-        return
     row = photo_upload_connection(db, channel.product_id, channel.account_id)
     if row is None:
+        if not channel.is_community_token:
+            return None  # legacy user connection, verified against VK below
         raise VKVideoAccessError("video_user_missing")
     try:
         info = json.loads(row.content)
@@ -102,24 +103,19 @@ def require_stored_video_access(db, settings, channel, *, when=None):
                 raise VKVideoAccessError("video_user_expired")
         store = VKStore(settings.products_root)
         token = store.load_token(row.id)
-        if not token or token.startswith("vk2.a.") or token == store.load_token(channel.id):
+        if (not token or token.startswith("vk2.a.")
+                or (channel.is_community_token and token == store.load_token(channel.id))):
             raise VKVideoAccessError("video_user_invalid")
     except VKVideoAccessError:
         raise
     except (ValueError, TypeError, OSError, AttributeError, KeyError):
         raise VKVideoAccessError("video_user_invalid") from None
+    return row.id
 
 
-async def video_publish_token(db, settings, channel, *, adapter=None, when=None):
-    """Read-only provider permission check, never video.save or upload.
-
-    VK API 5.199 account.getAppPermissions returns the user app permission mask;
-    bit 16 is the video scope. A valid grant still does not guarantee upload.
-    """
-    require_stored_video_access(db, settings, channel, when=when)
-    adapter = adapter or VKAdapter(CommentGateway(), "vk")
+async def require_video_scope(adapter, token):
+    """VK API 5.199 account.getAppPermissions returns a user scope bitmask."""
     try:
-        token = await user_wall_token(db, settings, channel, adapter)
         rights = await adapter.call("account.getAppPermissions", token)
     except (ValueError, OSError, RuntimeError, TypeError, KeyError, AttributeError):
         raise VKVideoAccessError("video_access_unverified") from None
@@ -127,7 +123,37 @@ async def video_publish_token(db, settings, channel, *, adapter=None, when=None)
         raise VKVideoAccessError("video_access_unverified")
     if not rights & 16:
         raise VKVideoAccessError("video_scope_missing")
+
+
+async def video_publish_token(db, settings, channel, *, adapter=None, when=None):
+    """Verify the exact user grant and explicit admin + video permissions.
+
+    Unlike the general wall adapter, this path never falls back to proving
+    community-key permissions. An independent grant also works for legacy
+    user connections; the old token is not used when a new one is connected.
+    """
+    grant_id = require_stored_video_access(db, settings, channel, when=when)
+    adapter = adapter or VKAdapter(CommentGateway(), "vk")
+    try:
+        token = (VKStore(settings.products_root).load_token(grant_id) if grant_id
+                 else await active_token(settings, channel))
+        if not token or token.startswith("vk2.a."):
+            raise VKVideoAccessError("video_user_invalid")
+        found = await adapter.call("groups.getById", token, group_id=channel.account_id,
+                                   fields="is_admin,admin_level")
+        groups = found.get("groups", []) if isinstance(found, dict) else found
+        if not isinstance(groups, list) or not any(
+                isinstance(group, dict) and str(group.get("id")) == channel.account_id
+                and group.get("is_admin") == 1 and int(group.get("admin_level") or 0) >= 2
+                for group in groups):
+            raise VKVideoAccessError("video_user_invalid")
+        await require_video_scope(adapter, token)
+    except VKVideoAccessError:
+        raise
+    except (ValueError, OSError, RuntimeError, TypeError, KeyError, AttributeError):
+        raise VKVideoAccessError("video_access_unverified") from None
     return token
+
 
 async def list_wall(db, settings, product_id, *, adapter=None, offset=0):
     channel = connected(db, product_id)
