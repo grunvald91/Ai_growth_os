@@ -1,0 +1,638 @@
+{
+  "version": 1,
+  "id": "not-today",
+  "fps": 24,
+  "frames": 360,
+  "viewport": {
+    "width": 720,
+    "height": 1280
+  },
+  "world": {
+    "objects": [
+      {
+        "id": "street",
+        "kind": "prop",
+        "position": [
+          0,
+          -0.1,
+          0
+        ],
+        "size": [
+          20,
+          0.2,
+          5
+        ]
+      },
+      {
+        "id": "house",
+        "kind": "prop",
+        "position": [
+          -5,
+          1.5,
+          -1
+        ],
+        "size": [
+          4,
+          3,
+          3
+        ]
+      },
+      {
+        "id": "front-door",
+        "kind": "gate",
+        "position": [
+          -3.4,
+          1,
+          -1
+        ],
+        "size": [
+          1,
+          2,
+          0.1
+        ],
+        "initialOpenness": "closed"
+      },
+      {
+        "id": "hero",
+        "kind": "actor",
+        "position": [
+          -4,
+          0,
+          -1
+        ],
+        "size": [
+          0.6,
+          1.8,
+          0.5
+        ],
+        "initialPose": "stand"
+      },
+      {
+        "id": "car",
+        "kind": "assembly",
+        "position": [
+          4,
+          0,
+          0
+        ],
+        "size": [
+          4,
+          1.6,
+          1.8
+        ],
+        "initialPower": "off"
+      },
+      {
+        "id": "car-door",
+        "kind": "gate",
+        "position": [
+          4,
+          0.8,
+          -0.95
+        ],
+        "size": [
+          1,
+          1.2,
+          0.1
+        ],
+        "initialOpenness": "closed"
+      },
+      {
+        "id": "driver-seat",
+        "kind": "seat",
+        "position": [
+          0.15,
+          0,
+          -0.45
+        ],
+        "size": [
+          0.5,
+          0.8,
+          0.5
+        ],
+        "assembly": "car",
+        "gate": "car-door"
+      },
+      {
+        "id": "wristwatch",
+        "kind": "wearable",
+        "position": [
+          0,
+          0.02,
+          0
+        ],
+        "size": [
+          0.06,
+          0.04,
+          0.01
+        ],
+        "actor": "hero",
+        "socket": "wrist"
+      }
+    ]
+  },
+  "staging": {
+    "actions": [
+      {
+        "id": "open-house",
+        "type": "set-gate",
+        "start": 4,
+        "end": 18,
+        "gate": "front-door",
+        "to": "open"
+      },
+      {
+        "id": "walk-out",
+        "type": "pass",
+        "start": 18,
+        "end": 72,
+        "actor": "hero",
+        "gate": "front-door",
+        "to": [
+          -2,
+          0,
+          -1
+        ],
+        "gait": "walk"
+      },
+      {
+        "id": "close-house",
+        "type": "set-gate",
+        "start": 72,
+        "end": 91,
+        "gate": "front-door",
+        "to": "closed"
+      },
+      {
+        "id": "check-wrist",
+        "type": "pose",
+        "start": 72,
+        "end": 120,
+        "actor": "hero",
+        "to": "look-at-wrist"
+      },
+      {
+        "id": "run-to-car",
+        "type": "move",
+        "start": 120,
+        "end": 192,
+        "actor": "hero",
+        "to": [
+          4.15,
+          0,
+          -1.2
+        ],
+        "gait": "run"
+      },
+      {
+        "id": "open-car",
+        "type": "set-gate",
+        "start": 193,
+        "end": 207,
+        "gate": "car-door",
+        "to": "open"
+      },
+      {
+        "id": "take-seat",
+        "type": "board",
+        "start": 207,
+        "end": 229,
+        "actor": "hero",
+        "seat": "driver-seat"
+      },
+      {
+        "id": "close-car",
+        "type": "set-gate",
+        "start": 229,
+        "end": 240,
+        "gate": "car-door",
+        "to": "closed"
+      },
+      {
+        "id": "start-car",
+        "type": "attempt-start",
+        "start": 240,
+        "end": 284,
+        "assembly": "car",
+        "driver": "hero",
+        "outcome": "off"
+      },
+      {
+        "id": "react",
+        "type": "pose",
+        "start": 293,
+        "end": 349,
+        "actor": "hero",
+        "to": "seated-gesture"
+      }
+    ]
+  },
+  "camera": {
+    "shots": [
+      {
+        "id": "wide",
+        "start": 0,
+        "end": 72,
+        "subject": "front-door",
+        "fov": 58,
+        "focus": "center",
+        "mount": {
+          "kind": "fixed",
+          "position": [
+            -0.5,
+            3,
+            -7
+          ]
+        }
+      },
+      {
+        "id": "wrist-close",
+        "start": 72,
+        "end": 96,
+        "subject": "hero",
+        "fov": 24,
+        "focus": "wrist",
+        "mount": {
+          "kind": "fixed",
+          "position": [
+            -2.8,
+            1.4,
+            -2.1
+          ]
+        }
+      },
+      {
+        "id": "face-close",
+        "start": 96,
+        "end": 120,
+        "subject": "hero",
+        "fov": 27,
+        "focus": "face",
+        "mount": {
+          "kind": "fixed",
+          "position": [
+            -2,
+            1.7,
+            -2.1
+          ]
+        }
+      },
+      {
+        "id": "side-follow",
+        "start": 120,
+        "end": 192,
+        "subject": "hero",
+        "fov": 50,
+        "focus": "center",
+        "mount": {
+          "kind": "follow",
+          "actor": "hero",
+          "offset": [
+            0,
+            1.4,
+            -4
+          ]
+        }
+      },
+      {
+        "id": "entry",
+        "start": 192,
+        "end": 240,
+        "subject": "car-door",
+        "fov": 47,
+        "focus": "center",
+        "mount": {
+          "kind": "fixed",
+          "position": [
+            3.2,
+            1.7,
+            -3.1
+          ]
+        }
+      },
+      {
+        "id": "interior-start",
+        "start": 240,
+        "end": 288,
+        "subject": "hero",
+        "fov": 60,
+        "focus": "center",
+        "mount": {
+          "kind": "fixed",
+          "position": [
+            4.7,
+            1,
+            -0.6
+          ]
+        }
+      },
+      {
+        "id": "interior-reaction",
+        "start": 288,
+        "end": 360,
+        "subject": "hero",
+        "fov": 43,
+        "focus": "face",
+        "mount": {
+          "kind": "fixed",
+          "position": [
+            4.8,
+            1.3,
+            -0.2
+          ]
+        }
+      }
+    ]
+  },
+  "dialogue": {
+    "speakers": [
+      {
+        "id": "narrator",
+        "kind": "narrator",
+        "voice": "narration-placeholder"
+      },
+      {
+        "id": "hero-voice",
+        "kind": "actor",
+        "actor": "hero",
+        "voice": "hero-placeholder"
+      }
+    ],
+    "speech": [
+      {
+        "id": "opening-line",
+        "start": 7,
+        "end": 70,
+        "speaker": "narrator",
+        "text": "В тот день он ещё не знал, что опоздает…"
+      },
+      {
+        "id": "clock-line",
+        "start": 89,
+        "end": 120,
+        "speaker": "hero-voice",
+        "text": "Чёрт, уже девять!"
+      },
+      {
+        "id": "closing-line",
+        "start": 307,
+        "end": 351,
+        "speaker": "hero-voice",
+        "text": "Ну только не сегодня…"
+      }
+    ]
+  },
+  "sound": {
+    "assets": [
+      {
+        "id": "street-bed",
+        "layer": "ambience"
+      },
+      {
+        "id": "lock-click",
+        "layer": "effect"
+      },
+      {
+        "id": "step",
+        "layer": "effect"
+      },
+      {
+        "id": "breathing",
+        "layer": "effect"
+      },
+      {
+        "id": "fabric",
+        "layer": "effect"
+      },
+      {
+        "id": "door-shut",
+        "layer": "effect"
+      },
+      {
+        "id": "starter",
+        "layer": "effect"
+      },
+      {
+        "id": "music-bed",
+        "layer": "music"
+      }
+    ],
+    "cues": [
+      {
+        "id": "street-tone",
+        "asset": "street-bed",
+        "duration": 360,
+        "start": {
+          "kind": "absolute",
+          "frame": 0
+        },
+        "source": {
+          "kind": "global"
+        },
+        "gain": 0.25
+      },
+      {
+        "id": "background-music",
+        "asset": "music-bed",
+        "duration": 333,
+        "start": {
+          "kind": "absolute",
+          "frame": 0
+        },
+        "source": {
+          "kind": "global"
+        },
+        "gain": 0.2
+      },
+      {
+        "id": "house-latch",
+        "asset": "lock-click",
+        "duration": 4,
+        "start": {
+          "kind": "action",
+          "action": "open-house",
+          "edge": "start"
+        },
+        "source": {
+          "kind": "object",
+          "object": "front-door"
+        },
+        "gain": 0.6
+      },
+      {
+        "id": "first-step",
+        "asset": "step",
+        "duration": 5,
+        "start": {
+          "kind": "action",
+          "action": "walk-out",
+          "edge": "start"
+        },
+        "source": {
+          "kind": "object",
+          "object": "hero"
+        },
+        "gain": 0.6
+      },
+      {
+        "id": "second-step",
+        "asset": "step",
+        "duration": 5,
+        "start": {
+          "kind": "absolute",
+          "frame": 35
+        },
+        "source": {
+          "kind": "object",
+          "object": "hero"
+        },
+        "gain": 0.6
+      },
+      {
+        "id": "third-step",
+        "asset": "step",
+        "duration": 5,
+        "start": {
+          "kind": "absolute",
+          "frame": 53
+        },
+        "source": {
+          "kind": "object",
+          "object": "hero"
+        },
+        "gain": 0.6
+      },
+      {
+        "id": "run-footfall-a",
+        "asset": "step",
+        "duration": 5,
+        "start": {
+          "kind": "action",
+          "action": "run-to-car",
+          "edge": "start"
+        },
+        "source": {
+          "kind": "object",
+          "object": "hero"
+        },
+        "gain": 0.6
+      },
+      {
+        "id": "run-footfall-b",
+        "asset": "step",
+        "duration": 5,
+        "start": {
+          "kind": "absolute",
+          "frame": 138
+        },
+        "source": {
+          "kind": "object",
+          "object": "hero"
+        },
+        "gain": 0.6
+      },
+      {
+        "id": "run-footfall-c",
+        "asset": "step",
+        "duration": 5,
+        "start": {
+          "kind": "absolute",
+          "frame": 156
+        },
+        "source": {
+          "kind": "object",
+          "object": "hero"
+        },
+        "gain": 0.6
+      },
+      {
+        "id": "run-footfall-d",
+        "asset": "step",
+        "duration": 5,
+        "start": {
+          "kind": "absolute",
+          "frame": 174
+        },
+        "source": {
+          "kind": "object",
+          "object": "hero"
+        },
+        "gain": 0.6
+      },
+      {
+        "id": "run-breath",
+        "asset": "breathing",
+        "duration": 65,
+        "start": {
+          "kind": "absolute",
+          "frame": 126
+        },
+        "source": {
+          "kind": "object",
+          "object": "hero"
+        },
+        "gain": 0.6
+      },
+      {
+        "id": "car-latch",
+        "asset": "lock-click",
+        "duration": 4,
+        "start": {
+          "kind": "action",
+          "action": "open-car",
+          "edge": "start"
+        },
+        "source": {
+          "kind": "object",
+          "object": "car-door"
+        },
+        "gain": 0.6
+      },
+      {
+        "id": "seat-rustle",
+        "asset": "fabric",
+        "duration": 18,
+        "start": {
+          "kind": "action",
+          "action": "take-seat",
+          "edge": "start"
+        },
+        "source": {
+          "kind": "object",
+          "object": "hero"
+        },
+        "gain": 0.6
+      },
+      {
+        "id": "car-slam",
+        "asset": "door-shut",
+        "duration": 6,
+        "start": {
+          "kind": "action",
+          "action": "close-car",
+          "edge": "end"
+        },
+        "source": {
+          "kind": "object",
+          "object": "car-door"
+        },
+        "gain": 0.6
+      },
+      {
+        "id": "starter-winds-down",
+        "asset": "starter",
+        "duration": 44,
+        "start": {
+          "kind": "action",
+          "action": "start-car",
+          "edge": "start"
+        },
+        "source": {
+          "kind": "object",
+          "object": "car"
+        },
+        "gain": 0.6
+      }
+    ]
+  }
+}
