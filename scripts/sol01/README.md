@@ -7,8 +7,9 @@ is original geometry, with no external media, AI, TTS, queue, tenant data, or pr
 
 1. `app/api/whiteboard.py`: Studio `studio_create` / API `api_create` call `_queue`.
    The chat path `app/dispatcher/executors.py:whiteboard_video` uses that same queue helper.
-2. `app/content/whiteboard/queue.py:queue_whiteboard` and `jobs.py:queue_job` /
-   `_persist_job` record the request and product-scoped task. `approve_job` confirms
+2. The live `_queue` calls `app/content/whiteboard/jobs.py:queue_job` /
+   `_persist_job` to record the request and product-scoped task. The earlier helper
+   `app/content/whiteboard/queue.py:queue_whiteboard` has no caller in the live API. `approve_job` confirms
    the saved digest before work is runnable. `app/team_worker.py` invokes
    `app/content/whiteboard/worker.py:run_whiteboard_once`, which claims the task,
    builds the provider pipeline and calls `produce` with checkpoints and a call ledger.
@@ -16,7 +17,8 @@ is original geometry, with no external media, AI, TTS, queue, tenant data, or pr
    generates images/regions and calls `self.speech.synthesize` per beat.
    Provider implementations are in `adapters.py`; the worker selects the configured adapter.
 4. `app/content/whiteboard/render.py:MarkerSweepRenderer.render_sync` synthesizes the
-   current visual timeline from stills, composes speech and encodes video with FFmpeg.
+   current whiteboard visual timeline from stills, composes speech and encodes video with FFmpeg.
+   For `motion_lite`, the worker instead selects `MotionStyledRenderer`.
    The worker writes `output/video.mp4` under `jobs.py:job_directory` in the
    product/task-scoped storage root. `app/api/whiteboard.py:studio_file` checks the job,
    completion and allowed filenames before returning the private output.
