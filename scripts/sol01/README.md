@@ -22,7 +22,7 @@ is original geometry, with no external media, AI, TTS, queue, tenant data, or pr
    completion and allowed filenames before returning the private output.
 5. Existing controls: `tests/test_whiteboard_jobs.py`, `test_whiteboard_render.py`,
    `test_whiteboard_fish_audio.py`, `test_whiteboard_checkpoints.py` and the standard
-   `.github/workflows/ci.yml`. None is modified by this probe.
+   `.github/workflows/ci.yml`. The usual test job is unchanged; the probe adds a separate job.
 
 ## Run
 
@@ -34,7 +34,7 @@ npm ci --ignore-scripts
 npm run render
 ```
 
-The acceptance run is the **ServGo SOL-01 software render** GitHub Actions workflow on
+The acceptance run is the **ServGo SOL-01 software render** job in GitHub Actions CI on
 the PR head SHA, on the standard GitHub-hosted Ubuntu 22.04 x64 image. Node and
 all npm dependencies are pinned; the lockfile pins Playwright's browser revision
 transitively. Ubuntu's signed FFmpeg package and runner image revision are reported
