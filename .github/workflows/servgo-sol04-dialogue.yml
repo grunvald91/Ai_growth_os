@@ -1,13 +1,7 @@
 name: ServGo SOL-04 Russian dialogue
 
 on:
-  pull_request:
-    paths:
-      - "scripts/sol04/**"
-      - "scripts/sol03/**"
-      - "scripts/sol02/**"
-      - ".github/workflows/servgo-sol04-dialogue.yml"
-  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
