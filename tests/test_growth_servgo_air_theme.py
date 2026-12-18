@@ -346,6 +346,8 @@ def test_soft_route_heading_actions_are_not_scoped_to_route_content():
 
 
 def test_create_keeps_approved_geometry_separate_from_generic_soft_polish():
+    import re
+
     css = (ASSETS / "growth-servgo-air.css").read_text(encoding="utf-8")
     scope = 'body[data-growth-design="v4"]:where(:not(:has(.sg-create-screen)))'
     shared = css.split("/* Shared route geometry.", 1)[1].split('body[data-growth-design="v4"] :is(.route-content,.sg-create-screen) :is(.btn,.sg-choice)', 1)[0]
