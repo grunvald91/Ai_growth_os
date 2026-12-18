@@ -121,8 +121,9 @@ export function actor(parent, id) {
       glints[i].position.set(.222,.040+gazeY,side*.085+gazeZ);
       glints[i].scale.y=.010*lid;
       glints[i].visible=f.blink<.75;
-      brows[i].position.y=.085+strength*(raised*.034-low*.009+side*fear*.003);
-      brows[i].rotation.x=side*(-.09+strength*(raised*.23-low*.29-fear*.37));
+      brows[i].position.y=.085+strength*(raised*.035-low*.012+side*fear*.005);
+      // Raise the inner brow on fear/disappointment; a V-shaped frown reads as anger.
+      brows[i].rotation.x=side*(-.09+strength*(raised*.16+low*.215+fear*.235));
     }
     const state=f.lineId===null?'closed':f.mouth;
     const flat=state==='closed', rounded=state==='round';

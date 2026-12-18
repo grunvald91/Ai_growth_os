@@ -156,7 +156,7 @@ export function notToday(project,{performance=null}={}) {
     const outside=(frame.shot.id==='face-close'||earlyCut||f<entry.start);
     const viewed=earlyCut?{id:'face-close',start:Math.max(cue.start,90),end:120}:frame.shot;
     if(faceCloseup){
-      const angle=outside?vec(1.40,.11,-.54)
+      const angle=outside?vec(1.40,.24,-.54)
         :from(frame.objects.car.position).add(vec(.56,1.46,.31)).sub(marks.face);
       const target=marks.face.clone().lerp(marks.mouth,.40);
       camera.position.copy(marks.face).add(angle);
