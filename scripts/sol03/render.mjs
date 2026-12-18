@@ -12,6 +12,10 @@ const require=createRequire(new URL('../sol01/package.json',import.meta.url));
 const {chromium}=require('playwright');
 const {PNG}=require('pngjs');
 const out=resolve(process.env.SOL03_OUTPUT??'artifacts');
+const speechDir=process.env.SOL04_SPEECH_DIR?resolve(process.env.SOL04_SPEECH_DIR):null;
+const voiced=Boolean(speechDir);
+const speech=voiced?JSON.parse(await readFile(join(speechDir,'speech-timeline.json'),'utf8')):null;
+const voiceHook=voiced?await import('../sol04/render-checks.mjs'):null;
 const preflight=process.env.SOL03_PREFLIGHT==='1';
 await mkdir(out,{recursive:true});
 const tmp=await mkdtemp(join(tmpdir(),'servgo-sol03-'));
@@ -22,13 +26,17 @@ const ff= (tool,args)=>{
   return p.stdout;
 };
 const types={mjs:'text/javascript',js:'text/javascript',html:'text/html',json:'application/json'};
-const files=new Map([['/',['./index.html','html']]]);
+const files=new Map([['/',['./index.html','html']],['/?dialogue',['./index.html','html']]]);
+if(voiced){
+  files.set('/sol04/face.mjs',['../sol04/face.mjs','mjs']);
+  files.set('/sol04/facial-performance.json',[join(speechDir,'facial-performance.json'),'json']);
+}
 for(const name of ['page','story','actor','geometry','sets','motion']) files.set(`/sol03/${name}.mjs`,[`./${name}.mjs`,'mjs']);
 for(const name of ['project','actions','schema']) files.set(`/sol02/${name}.mjs`,[`../sol02/${name}.mjs`,'mjs']);
 for(const name of ['three.module.js','three.core.js']) files.set(`/three/${name}`,[`../sol01/node_modules/three/build/${name}`,'js']);
 files.set('/sol02/fixtures/not-today.json',['../sol02/fixtures/not-today.json','json']);
 const payloads=new Map(await Promise.all([...files].map(async([url,[file,kind]])=>
-  [url,{mime:types[kind],body:await readFile(new URL(file,import.meta.url))}])));
+  [url,{mime:types[kind],body:await readFile(file.startsWith('/')?file:new URL(file,import.meta.url))}])));
 const server=createServer((req,res)=>{
   const f=payloads.get(req.url);
   if(!f){res.writeHead(404).end();return;}
@@ -39,7 +47,7 @@ const label=i=>String(i).padStart(3,'0');
 const pngFile=i=>join(tmp,`source-${label(i)}.png`);
 const report={source_sha:process.env.SOL03_SOURCE_SHA??null,runner:{
   os:process.env.RUNNER_OS,arch:process.env.RUNNER_ARCH,image:process.env.ImageVersion,
-},versions:{node:process.version},timings:{},preflight,errors:[]};
+},versions:{node:process.version},timings:{},preflight,voiced,errors:[]};
 let browser,page;
 const timer=performance.now();
 try {
@@ -52,7 +60,7 @@ try {
   page=await browser.newPage({viewport:{width:720,height:1280},deviceScaleFactor:1});
   await page.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort());
   page.on('pageerror', e=>report.errors.push(String(e).slice(0,600)));
-  await page.goto(origin+'/',{timeout:20_000});
+  await page.goto(origin+(voiced?'/?dialogue':'/'),{timeout:20_000});
   await page.waitForFunction(()=>typeof window.renderFrame==='function',{},{timeout:12_000});
   report.webgl=await page.evaluate(()=>window.glInfo);
   assert.match(report.webgl.renderer,/SwiftShader/i);
@@ -72,7 +80,7 @@ try {
     await writeFile(join(out,'knee-comparison.csv'),[cols.join(','),...knee.records.map(row=>
       cols.map(k=>typeof row[k]==='number'?Number(row[k].toFixed(4)):row[k]??'').join(','))].join('\n')+'\n');
     report.knee_angle_comparison=knee.summary;
-  } else if(process.env.GITHUB_ACTIONS==='true') throw new Error('Exact reviewed baseline trace must be supplied in CI');
+  } else if(process.env.GITHUB_ACTIONS==='true'&&!voiced) throw new Error('Exact reviewed baseline trace must be supplied in CI');
   report.timings.trace=(performance.now()-startTrace)/1000;
   // Save review frames even when an automatic check fails.
   const keyStart=performance.now();
@@ -93,6 +101,10 @@ try {
   await write('events.json',{schema_version:1,fps:24,source_sha:report.source_sha,events:validation.events});
   report.checks=validation.metrics;
   assert.deepEqual(validation.issues,[], 'Physical staging checks failed');
+  if(voiced){
+    const original=await page.evaluate(()=>Array.from({length:360},(_,i)=>window.traceOriginal(i)));
+    report.voice=voiceHook.checkFaces(traces,original,speech);
+  }
 
   if(!preflight){
     const startRender=performance.now();
@@ -104,6 +116,11 @@ try {
     const last=await page.evaluate(f=>window.renderFrame(f),225);
     assert.deepEqual(Buffer.from(last.png,'base64'),rawKeys.get(225),'Repeated source frame differs after out-of-order seek');
     report.timings.capture_360=(performance.now()-startRender)/1000;
+    if(voiced){
+      const startClose=performance.now();
+      report.closeups=await voiceHook.renderCloseups({page,out,tmp,ff,speech,speechDir,writeFile});
+      report.timings.closeups=(performance.now()-startClose)/1000;
+    } else {
     const startProfile=performance.now();
     const gaitFrames=traces.filter(t=>t.gait).map(t=>t.frame);
     for(const [i,f] of gaitFrames.entries()){
@@ -128,11 +145,13 @@ try {
       '-vf',"select='eq(n,16)+eq(n,28)+eq(n,45)+eq(n,70)+eq(n,91)+eq(n,106)',scale=320:180,tile=3x2:padding=6:margin=6:color=0x202c37",
       '-frames:v','1','-threads','1',join(out,'profile-contact-sheet.png')]);
     report.timings.profile_capture_and_encode=(performance.now()-startProfile)/1000;
+    }
     await browser.close();browser=undefined;
-    const mp4=join(out,'ServGo-SOL-03.mp4');
+    const mp4=join(out,voiced?'ServGo-SOL-04.mp4':'ServGo-SOL-03.mp4');
     const startEncode=performance.now();
     ff('ffmpeg',['-nostdin','-v','error','-y','-framerate','24','-i',join(tmp,'source-%03d.png'),
-      '-f','lavfi','-i','anullsrc=r=48000:cl=mono','-map','0:v:0','-map','1:a:0','-t','15',
+      ...(voiced?['-i',join(speechDir,'dialogue-mix.wav')]:['-f','lavfi','-i','anullsrc=r=48000:cl=mono']),
+      '-map','0:v:0','-map','1:a:0','-t','15',
       '-c:v','libx264','-preset','fast','-crf','18','-pix_fmt','yuv420p','-c:a','aac','-b:a','64k','-movflags','+faststart',mp4]);
     report.timings.encode=(performance.now()-startEncode)/1000;
     const probe=JSON.parse(ff('ffprobe',['-v','error','-count_frames','-show_streams','-show_format','-of','json',mp4]));
@@ -140,6 +159,7 @@ try {
     const v=probe.streams.find(x=>x.codec_type==='video'),a=probe.streams.find(x=>x.codec_type==='audio');
     assert.deepEqual([v.width,v.height,v.avg_frame_rate,+v.nb_read_frames,+v.duration,v.codec_name,v.pix_fmt,a?.codec_name],
       [720,1280,'24/1',360,15,'h264','yuv420p','aac']);
+    if(voiced) report.audio_decode=voiceHook.checkDecodedAudio({ff,mp4,tmp,speech,speechDir,join});
     const decoded=[];
     for(const i of keyframes){
       const name=join(out,`frame-${label(i)}.png`);

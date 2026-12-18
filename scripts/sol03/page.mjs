@@ -18,7 +18,18 @@ renderer.toneMapping=T.ACESFilmicToneMapping;
 renderer.toneMappingExposure=1.03;
 renderer.domElement.setAttribute('aria-label','Немой воксельный мультфильм «Ну только не сегодня…»');
 document.body.appendChild(renderer.domElement);
-const staging=notToday(project);
+const voiced=new URLSearchParams(location.search).has('dialogue');
+let performanceTrack=null;
+if(voiced){
+  const rs=await fetch('/sol04/facial-performance.json');
+  if(!rs.ok)throw new Error('Facial performance track missing');
+  const {validatePerformance}=await import('/sol04/face.mjs');
+  performanceTrack=validatePerformance(await rs.json(),{fps:24,frames:360,
+    actors:project.snapshot().world.objects.filter(o=>o.kind==='actor').map(o=>o.id)});
+  renderer.domElement.setAttribute('aria-label','Озвученный воксельный мультфильм «Ну только не сегодня…»');
+}
+const staging=notToday(project,voiced?{performance:performanceTrack}:undefined);
+const original=voiced?notToday(project):null;
 const gl=renderer.getContext();
 const ext=gl.getExtension('WEBGL_debug_renderer_info');
 window.glInfo={renderer:gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL??gl.RENDERER),vendor:gl.getParameter(ext?.UNMASKED_VENDOR_WEBGL??gl.VENDOR)};
@@ -52,3 +63,12 @@ window.renderProfile=f=>{
   renderer.render(staging.profileScene,staging.profileCamera);
   return renderer.domElement.toDataURL('image/png').split(',')[1];
 };
+
+if(voiced){
+  window.traceOriginal=f=>original.setFrame(f);
+  window.renderCloseup=(f,capture=true)=>{
+    const trace=staging.setFaceCloseup(f);
+    if(capture)renderer.render(staging.scene,staging.camera);
+    return {trace,png:capture?renderer.domElement.toDataURL('image/png').split(',')[1]:null};
+  };
+}

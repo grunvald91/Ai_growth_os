@@ -26,20 +26,21 @@ export function actor(parent, id) {
   for(const [x,y,z,w,h,d] of [[.075,.209,-.111,.258,.063,.133],[-.016,.226,.007,.252,.070,.126],[-.073,.208,.135,.211,.065,.114],[.128,.175,-.159,.153,.074,.064]])
     box(head,hair,x,y,z,w,h,d);
   box(head,0x514050,.023,.255,.022,.159,.010,.058);
-  const eyes=[],brows=[], pupils=[];
+  const eyes=[],brows=[],pupils=[],glints=[];
   for(const side of sides) {
     box(head,skin,.016,.005,side*.178,.109,.13,.048);
     box(head,lightSkin,.031,.011,side*.201,.063,.078,.018);
     box(head,0xc97961,.192,-.043,side*.115,.014,.026,.057);
     const eye=box(head,0xffe6c6,.192,.032,side*.084,.024,.054,.062);
     const pupil=box(head,dark,.208,.029,side*.079,.021,.047,.029);
-    box(head,0xfbf0c4,.222,.045,side*.082,.011,.012,.011);
+    glints.push(box(head,0xfbf0c4,.222,.045,side*.082,.011,.012,.011));
     const brow=box(head,hair,.199,.085,side*.088,.026,.021,.085);
     eyes.push(eye); pupils.push(pupil); brows.push(brow);
   }
   box(head,0xda9573,.209,-.019,0,.094,.063,.073);
   const mouth=box(head,0x63373c,.209,-.083,0,.016,.022,.081);
-  box(head,0xf2ab85,.207,-.112,0,.015,.022,.095);
+  const lowerLip=box(head,0xf2ab85,.207,-.112,0,.015,.022,.095);
+  let talkRig;
   const arms=sides.map(()=>limb(g,jacket,0xd66a51,.119,.137));
   const legs=sides.map(()=>limb(g,cloth,0x40566b,.155,.171));
   const shoes=sides.map(()=>{
@@ -69,21 +70,83 @@ export function actor(parent, id) {
   box(watch,0xffe2a8,0,.038,-.023,.010,.010,.058);
   for(const [x,z] of [[.044,0],[-.044,0],[0,.041],[0,-.041]])box(watch,0xffe2a8,x,.036,z,.009,.006,.007);
 
+  function setFace(f,p){
+    if(!f){
+      mouth.visible=true;
+      lowerLip.visible=true;
+      if(talkRig)talkRig.group.visible=false;
+      for(let i=0;i<2;i++){
+        const side=sides[i];
+        eyes[i].scale.y=.054*(1-.89*p.blink);
+        pupils[i].scale.y=.047*(1-.91*p.blink);
+        pupils[i].position.y=.029-.007*(p.look??0);
+        pupils[i].position.z=side*.079;
+        pupils[i].scale.z=.029;
+        brows[i].position.y=.085+p.emotion*.031;
+        brows[i].rotation.x=side*(-.09+p.emotion*.34);
+        glints[i].position.set(.222,.045,side*.082);
+        glints[i].scale.y=.012;
+        glints[i].visible=true;
+      }
+      mouth.scale.y=.022+p.emotion*.022;
+      mouth.scale.z=.081+p.emotion*.012;
+      return;
+    }
+    if(!talkRig){
+      const group=root(head);
+      const piece=(color,x,w=.016)=>box(group,color,x,-.084,0,w,.010,.08,{cast:false});
+      talkRig={group,cavity:piece(0x3b242e,.219),roundTop:piece(0x3b242e,.219),
+        roundBottom:piece(0x3b242e,.219),teeth:piece(0xffdfbb,.229,.010),
+        tongue:piece(0xc6615b,.228,.010),upper:piece(0x875045,.225,.015),
+        lower:piece(0xdd8b70,.225,.015)};
+    }
+    const {group,cavity,roundTop,roundBottom,teeth,tongue,upper,lower}=talkRig;
+    mouth.visible=false;
+    lowerLip.visible=false;
+    group.visible=true;
+    const raised=f.emotion==='surprised'?1:f.emotion==='afraid'?.78:0;
+    const fear=f.emotion==='afraid'?1:0;
+    const low=f.emotion==='disappointed'?1:0;
+    const strength=f.intensity;
+    for(let i=0;i<2;i++){
+      const side=sides[i];
+      const lid=1-.94*f.blink;
+      const baseEyeHeight=.054*(1+strength*(raised*.29-low*.26));
+      const gazeY=f.gaze[1]*(.012+fear*.002)*lid;
+      const gazeZ=f.gaze[0]*.013;
+      eyes[i].scale.y=baseEyeHeight*lid;
+      pupils[i].scale.y=Math.min(.037,baseEyeHeight*(.70+fear*.07))*lid;
+      pupils[i].position.set(.208,.030+gazeY,side*.083+gazeZ);
+      pupils[i].scale.z=.025-fear*strength*.005;
+      glints[i].position.set(.222,.040+gazeY,side*.085+gazeZ);
+      glints[i].scale.y=.010*lid;
+      glints[i].visible=f.blink<.75;
+      brows[i].position.y=.085+strength*(raised*.034-low*.009+side*fear*.003);
+      brows[i].rotation.x=side*(-.09+strength*(raised*.23-low*.29-fear*.37));
+    }
+    const state=f.lineId===null?'closed':f.mouth;
+    const flat=state==='closed', rounded=state==='round';
+    const preset={closed:[.078,.005],ajar:[.098,.023],open:[.100,.046],wide:[.117,.067],round:[.068,.060]};
+    const [w,h]=preset[state]??preset.closed;
+    const height=flat?h:h*(.63+.37*f.strength);
+    const y=-.086-(flat?0:height*.24)-low*strength*.003;
+    const part=(m,cy,width,tall,show=true)=>{
+      m.visible=show;m.position.y=cy;m.scale.y=tall;m.scale.z=width;
+    };
+    part(cavity,y,w,rounded?height*.59:height);
+    part(roundTop,y+height*.33,w*.64,height*.32,rounded);
+    part(roundBottom,y-height*.33,w*.64,height*.32,rounded);
+    part(upper,y+height*(rounded?.49:.50),w*(rounded?.65:1),flat?.005:.007);
+    part(lower,y-height*(rounded?.50:.52),w*(rounded?.64:1.04),flat?.007:.010);
+    part(teeth,y+height*.25,w*.72,Math.max(.006,height*.18),!flat&&!rounded);
+    part(tongue,y-height*.265,w*(rounded?.48:.61),height*.17,height>.039);
+  }
   function setPose(p){
     pelvis.position.copy(p.hips); pelvis.rotation.y=p.heading;
     torso.position.copy(relative(p.hips,p.heading,p.lean,.266,0));
     torso.rotation.set(p.roll??0,p.heading+(p.twist??0),p.leanAngle??.0,'YXZ');
     head.rotation.set(0,p.headYaw??0,p.headTilt??0,'YXZ');
-    for(let i=0;i<2;i++){
-      const side=sides[i];
-      eyes[i].scale.y=.054*(1-.89*p.blink);
-      pupils[i].scale.y=.047*(1-.91*p.blink);
-      pupils[i].position.y=.029-.007*(p.look??0);
-      brows[i].position.y=.085+p.emotion*.031;
-      brows[i].rotation.x=side*(-.09+p.emotion*.34);
-    }
-    mouth.scale.y=.022+p.emotion*.022;
-    mouth.scale.z=.081+p.emotion*.012;
+    setFace(p.facial,p);
     const handPoints=[],legJoints=[];
     for(const [i,s] of sides.entries()){
       const ankle=p.feet[i].at;
@@ -126,7 +189,7 @@ export function actor(parent, id) {
     const presentation=watch.quaternion.clone()
       .setFromUnitVectors(rigUp,vec(.83,.46,-.32).normalize());
     watch.quaternion.slerp(presentation,p.presentWatch);
-    return {face:worldPoint(head,.195,.015,0),head:worldPoint(head,0,.01,0),torso:worldPoint(torso,.125,.01,0),watch:watch.position.clone(),hands:handPoints,feet:p.feet,legJoints};
+    return {face:worldPoint(head,.195,.015,0),mouth:worldPoint(head,.237,-.096,0),head:worldPoint(head,0,.01,0),torso:worldPoint(torso,.125,.01,0),watch:watch.position.clone(),hands:handPoints,feet:p.feet,legJoints};
   }
   return {setPose,root:g,watch};
 }

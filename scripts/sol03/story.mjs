@@ -5,7 +5,7 @@ import {actionPosition, boarding, gait, hipHeight, progress, relative, sides, st
 import {lighting, street, townhouse, vehicle} from './sets.mjs';
 
 /** Control fixture's direction only. Geometry, IK, gates, vehicle and gait are reusable. */
-export function notToday(project) {
+export function notToday(project,{performance=null}={}) {
   const definition=project.snapshot();
   const scene=new T.Scene();
   lighting(scene);street(scene);
@@ -15,6 +15,17 @@ export function notToday(project) {
   const hero=actor(scene,'hero');
   const ray=new T.Raycaster();
   const camera=new T.PerspectiveCamera(54,definition.viewport.width/definition.viewport.height,.035,56);
+  // Line spans are derived from measured speech, never independent animation timecodes.
+  const heroTrack=performance?.frames.hero??null;
+  const speechCues=new Map();
+  if(heroTrack)heroTrack.forEach(({lineId},f)=>{
+    if(!lineId)return;
+    const cue=speechCues.get(lineId);
+    if(cue)cue.end=f+1;
+    else speechCues.set(lineId,{start:f,end:f+1});
+  });
+  const passiveFace=(blink,look)=>({mouth:'closed',strength:0,emotion:'neutral',intensity:0,lineId:null,
+    gaze:[0,-.55*look],blink});
   const act=Object.fromEntries(definition.staging.actions.map(a=>[a.id,a]));
   const movePlan=definition.staging.actions.filter(a=>['move','pass'].includes(a.type))
     .map(a=>({a,endpoints:actionPosition(project,a)}));
@@ -79,12 +90,19 @@ export function notToday(project) {
       touch[0]={point:car.steeringPoint(),weight:effort};
     }
     const blink=Math.max(0,...[29,111,200,272,312,353].map(n=>1-Math.abs(f-n)/2));
-    return {hips,feet,heading,wrists,touch,lean,gaitPose,gaitMode:moving?.a.gait??null,
+    const facial=performance?(heroTrack?.[f]??passiveFace(blink,wrist)):null;
+    const cue=facial?.lineId?speechCues.get(facial.lineId):null;
+    const pulse=cue?smooth((f-cue.start+1)/4)*smooth((cue.end-f)/5):0;
+    const speaking=facial?.emotion;
+    // Small accents stay above the accepted gait, wristwatch and contact passes.
+    const nod=pulse*(speaking==='disappointed'?-.086:speaking==='afraid'?.090:.037);
+    if(cue&&speaking==='disappointed'&&boarded&&!touch[1])wrists[1].y+=pulse*.039;
+    return {hips,feet,heading,wrists,touch,lean,gaitPose,gaitMode:moving?.a.gait??null,facial,pulse,
       leanAngle:-(gaitPose?.lean??0)-effort*.08-.12*crouch,
       twist:(gaitPose?.stride??0)*-.11,
       roll:(gaitPose?.sway??0)*.035+gesture*.07,
       headYaw:wrist*.09-gesture*.32,
-      headTilt:-wrist*.38+surprise*.17+effort*.06+gesture*.18-.19*crouch,
+      headTilt:-wrist*.38+surprise*.17+effort*.06+gesture*.18-.19*crouch+nod,
       blink,look:wrist,emotion:Math.max(surprise,gesture*.83,effort*.24),
       grip:[close*.5+effort*.22,Math.max(anticipation,handle,effort)*.60],
       presentWatch:wrist,
@@ -124,7 +142,7 @@ export function notToday(project) {
   }
 
   const arr=v=>v.toArray().map(n=>+n.toFixed(7));
-  function setFrame(f) {
+  function setFrame(f,{faceCloseup=false}={}) {
     const frame=project.frameAt(f);
     car.root.position.copy(from(frame.objects.car.position));
     car.setTravel(0);
@@ -132,7 +150,19 @@ export function notToday(project) {
     car.doors.get(-1).set(carve(f,'car-door',openCar,closeCar));
     car.doors.get(1).set(0);
     const pose=layout(f,frame), marks=hero.setPose(pose);
-    cameraAt(frame.shot,marks,f,frame,pose);
+    const cue=pose.facial?.lineId?speechCues.get(pose.facial.lineId):null;
+    // Let the viewer read the watch before an early line moves to the face.
+    const earlyCut=cue&&frame.shot.id==='wrist-close'&&f>=90;
+    const outside=(frame.shot.id==='face-close'||earlyCut||f<entry.start);
+    const viewed=earlyCut?{id:'face-close',start:Math.max(cue.start,90),end:120}:frame.shot;
+    if(faceCloseup){
+      const angle=outside?vec(1.40,.11,-.54)
+        :from(frame.objects.car.position).add(vec(.56,1.46,.31)).sub(marks.face);
+      const target=marks.face.clone().lerp(marks.mouth,.40);
+      camera.position.copy(marks.face).add(angle);
+      camera.fov=outside?27:51;
+      camera.updateProjectionMatrix();camera.lookAt(target);
+    }else cameraAt(viewed,marks,f,frame,pose);
     scene.updateMatrixWorld(true);camera.updateMatrixWorld(true);
     const faceNDC=marks.face.clone().project(camera);
     function clear(point){
@@ -175,6 +205,8 @@ export function notToday(project) {
       }),
       wrists:marks.hands.map(h=>arr(h.wrist)),face:arr(faceNDC),head:arr(marks.head),
       faceClear,torsoClear,torsoNDC:arr(marks.torso.clone().project(camera)),
+      ...(pose.facial&&{facial:pose.facial,speechGesture:pose.pulse,cameraView:faceCloseup?'face-evidence':viewed.id,
+        mouthNDC:arr(marks.mouth.clone().project(camera)),mouthClear:(cue||faceCloseup)?clear(marks.mouth):null}),
       gait:pose.gaitMode,flight:pose.gaitPose?.flight??false,speed:pose.gaitPose?.speed??0,
       acceleration:pose.gaitPose?.acceleration??0,leanAngle:pose.leanAngle,
       armLengths:marks.hands.map(h=>h.lengths),watch:arr(marks.watch),watchNDC:arr(marks.watch.clone().project(camera)),
@@ -196,5 +228,6 @@ export function notToday(project) {
     profileCamera.position.copy(relative(pose.hips,pose.heading,0,1.35-pose.hips.y,-7));
     profileCamera.lookAt(relative(pose.hips,pose.heading,0,1.04-pose.hips.y,0));
   }
-  return {scene,camera,car,hero,setFrame,profileScene,profileCamera,setProfileFrame};
+  const setFaceCloseup=f=>setFrame(f,{faceCloseup:true});
+  return {scene,camera,car,hero,setFrame,setFaceCloseup,profileScene,profileCamera,setProfileFrame};
 }
