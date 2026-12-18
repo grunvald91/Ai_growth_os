@@ -44,54 +44,63 @@ export function gait(fromPos,toPos,action,frame,{startHeading=0,endHeading=0,fps
   const distance=toPos.distanceTo(fromPos), heading=Math.atan2(fromPos.z-toPos.z,toPos.x-fromPos.x);
   const running=action.gait==='run';
   const steps=Math.max(2,Math.ceil(distance/(running?.76:.43)));
-  const [travel,rate,acc]=travelClock(progress(frame,action),running?.08:.12);
-  const u=travel*steps;
-  const blend=smooth(u/.65)*smooth((steps-u)/.65);
   const headingDelta=(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
-  const bodyHeading=heading+headingDelta(heading,startHeading)*(1-ease(u/.62))
-    +headingDelta(heading,endHeading)*(1-ease((steps-u)/.62));
-  const feet=sides.map((side,i)=>{
-    let at=stance(fromPos,startHeading,side), plant=`${action.id}:${i}:start`, contactAge=1, yaw=startHeading;
-    for(let k=i;k<steps;k+=2) {
-      const penultimate=k===steps-2, last=k===steps-1;
-      const start=last?steps-(running?.80:.59):k+(running?(k===0?.025:-.105):.12);
-      const end=last?steps:penultimate?steps-(running?.59:.70):k+(running?1.08:1.00);
-      const finalStep=k+2>=steps;
-      const nextYaw=finalStep?endHeading:heading;
-      const next=finalStep?stance(toPos,endHeading,side):
-        relative(lerpV(fromPos,toPos,(end+(running?.39:.44)+(k===steps-3?.24:0))/steps),heading,0,groundAnkle,side*skeleton.footWidth);
-      if(u<start) return {at,plant,contactAge,yaw};
-      if(u<end){
-        const q=(u-start)/(end-start);
-        const point=lerpV(at,next,.72*smooth(q)+.28*ease(q));
-        point.y+=(running?.188:.095)*Math.sin(Math.PI*q)**1.85*(1+(running?.16:0)*Math.sin(2*Math.PI*q));
-        return {at:point,plant:null,contactAge:null,phase:q,yaw:yaw+headingDelta(yaw,nextYaw)*ease(q)};
+  function sampleBody(sample) {
+    const [travel,rate,acc]=travelClock(progress(sample,action),running?.08:.12);
+    const u=travel*steps;
+    const blend=smooth(u/.65)*smooth((steps-u)/.65);
+    const bodyHeading=heading+headingDelta(heading,startHeading)*(1-ease(u/.62))
+      +headingDelta(heading,endHeading)*(1-ease((steps-u)/.62));
+    const feet=sides.map((side,i)=>{
+      let at=stance(fromPos,startHeading,side), plant=`${action.id}:${i}:start`, contactAge=1, yaw=startHeading;
+      for(let k=i;k<steps;k+=2) {
+        const penultimate=k===steps-2, last=k===steps-1;
+        const start=last?steps-(running?.80:.59):k+(running?(k===0?.025:-.105):.12);
+        const end=last?steps:penultimate?steps-(running?.59:.70):k+(running?1.08:1.00);
+        const finalStep=k+2>=steps;
+        const nextYaw=finalStep?endHeading:heading;
+        const next=finalStep?stance(toPos,endHeading,side):
+          relative(lerpV(fromPos,toPos,(end+(running?.39:.44)+(k===steps-3?.24:0))/steps),heading,0,groundAnkle,side*skeleton.footWidth);
+        if(u<start) return {at,plant,contactAge,yaw};
+        if(u<end){
+          const q=(u-start)/(end-start);
+          const point=lerpV(at,next,.72*smooth(q)+.28*ease(q));
+          point.y+=(running?.188:.095)*Math.sin(Math.PI*q)**1.85*(1+(running?.16:0)*Math.sin(2*Math.PI*q));
+          return {at:point,plant:null,contactAge:null,phase:q,yaw:yaw+headingDelta(yaw,nextYaw)*ease(q)};
+        }
+        at=next;yaw=nextYaw;plant=`${action.id}:${i}:${k+1}`;contactAge=u-end;
       }
-      at=next;yaw=nextYaw;plant=`${action.id}:${i}:${k+1}`;contactAge=u-end;
+      return {at,plant,contactAge,yaw};
+    });
+    const phase=u%1;
+    const load=(Math.cos(Math.PI*2*(phase-(running?.29:.05)))+1)/2;
+    const flight=running&&feet.every(p=>!p.plant);
+    const sway=Math.sin(Math.PI*(u-(running?.27:0)))*blend;
+    const hips=relative(lerpV(fromPos,toPos,travel),heading,0,hipHeight,sway*(running?.024:.036));
+    hips.y+=blend*(running?.029-.068*load:.015-.030*load);
+    hips.y=blend===0?hipHeight:pelvisWithinReach(hips,bodyHeading,feet.map(p=>p.plant?p:{at:p.at.clone().setY(p.at.y+.43)}),3+blend*(running?8:5));
+    return {hips,feet,u,rate,acc,bodyHeading,sway,blend,flight};
+  }
+  const {hips,feet,u,rate,acc,bodyHeading,sway,blend,flight}=sampleBody(frame);
+  // A bounded vertical speed is planned from nearby support poses. This is a
+  // symmetric look-ahead, not accumulated state: random seeks give the same pose.
+  // Lowering (never raising) the envelope preserves the reach of planted feet.
+  if(blend>0){
+    const maxRisePerFrame=(running?.62:.53)/fps;
+    for(let d=-5;d<=5;d++){
+      if(d!==0) hips.y=Math.min(hips.y,sampleBody(frame+d).hips.y+maxRisePerFrame*Math.abs(d));
     }
-    return {at,plant,contactAge,yaw};
-  });
-  const phase=u%1;
-  const load=(Math.cos(Math.PI*2*(phase-(running?.29:.05)))+1)/2;
-  const flight=running&&feet.every(p=>!p.plant);
-  const sway=Math.sin(Math.PI*(u-(running?.27:0)))*blend;
-  const hips=relative(lerpV(fromPos,toPos,travel),heading,0,hipHeight,sway*(running?.024:.036));
-  hips.y+=blend*(running?.029-.068*load:.015-.030*load);
-  // The stance feet drive pelvis height. The airborne foot instead follows
-  // a flexion envelope, so the torso doesn't suddenly drop to chase a toe.
-  hips.y=blend===0?hipHeight:pelvisWithinReach(hips,bodyHeading,feet.map(
-    p=>p.plant?p:{at:p.at.clone().setY(p.at.y+.25)}
-  ),3+blend*(running?8:5));
+  }
   for(const [i,p] of feet.entries()){
     if(p.phase===undefined)continue;
     const d=relative(hips,bodyHeading,0,0,sides[i]*skeleton.hipOffset).sub(p.at);
     const horizontal2=d.x*d.x+d.z*d.z;
     const q=p.phase;
     const curve=Math.sin(Math.PI*q);
-    const flex=(running?13:10)+(running?47:35)*curve**1.50;
+    const flex=(running?18:13)+(running?42:32)*curve**1.42;
     const want=hips.y-Math.sqrt(Math.max(0,reachAt(flex)-horizontal2));
     const required=hips.y-Math.sqrt(Math.max(0,reachAt(3)-horizontal2));
-    const inAir=smooth(q/.17)*smooth((1-q)/.17);
+    const inAir=smooth(q/.075)*smooth((1-q)/.075);
     const clearance=groundAnkle+(running?.032:.019)*curve**1.5;
     p.at.y=Math.max(required,clearance,want*inAir+groundAnkle*(1-inAir));
   }
