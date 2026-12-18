@@ -1551,11 +1551,11 @@ def main():
                         expect(page.locator('.wb-downloads a')).to_have_count(4)
                         expect(page.locator('.wb-result-technical')).to_be_visible()
                         expect(page.locator('.sg-task-return')).to_have_text('К заданиям')
-                        expect(page.locator('.sg-task-return')).to_have_attribute('href',base+'/work')
+                        assert page.locator('.sg-task-return').evaluate('e=>e.href') == base+'/work'
                         mp4=page.locator('.wb-downloads a.primary')
                         expect(mp4).to_have_text('Скачать MP4')
                         expect(mp4).to_have_attribute('download','')
-                        expect(mp4).to_have_attribute('href',base+'/whiteboard/'+str(video.id)+'/files/video.mp4?download=true')
+                        assert mp4.evaluate('e=>e.href') == base+'/whiteboard/'+str(video.id)+'/files/video.mp4?download=true'
                         player=page.locator('.wb-result-player').bounding_box()
                         downloads=page.locator('.wb-downloads').bounding_box()
                         nav=page.locator('#mobileNav').bounding_box()
@@ -1583,9 +1583,9 @@ def main():
                         back=page.locator('.sg-task-return')
                         download=page.locator('.wb-downloads a.primary')
                         expect(back).to_have_text('К заданиям')
-                        expect(back).to_have_attribute('href',base+'/work')
+                        assert back.evaluate('e=>e.href') == base+'/work'
                         expect(download).to_have_text('Скачать MP4')
-                        expect(download).to_have_attribute('href',motion_url+'/files/video.mp4?download=true')
+                        assert download.evaluate('e=>e.href') == motion_url+'/files/video.mp4?download=true'
                         expect(download).to_have_attribute('download','')
                         for control in (back,download):
                             assert control.evaluate("e=>['none','normal','\"\"'].includes(getComputedStyle(e,'::after').content)")
