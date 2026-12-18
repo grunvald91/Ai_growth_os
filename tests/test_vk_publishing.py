@@ -1636,13 +1636,13 @@ async def test_vk_video_scope_preflight_is_read_only_and_tenant_scoped(db, tmp_p
     calls = []
     class Adapter:
         mask = 0
-        async def manager(self, group, token):
-            assert group == "123" and token == "user-key"
-            calls.append("manager")
-            return {"is_admin": 1, "admin_level": 2}
-        async def call(self, method, token):
-            assert method == "account.getAppPermissions" and token == "user-key"
+        async def call(self, method, token, **params):
+            assert token == "user-key"
             calls.append(method)
+            if method == "groups.getById":
+                assert params == {"group_id": "123", "fields": "is_admin,admin_level"}
+                return {"groups": [{"id": 123, "is_admin": 1, "admin_level": 2}]}
+            assert method == "account.getAppPermissions"
             return self.mask
     adapter = Adapter()
     with pytest.raises(VKVideoAccessError, match="пользовательский доступ"):
@@ -1658,7 +1658,7 @@ async def test_vk_video_scope_preflight_is_read_only_and_tenant_scoped(db, tmp_p
     assert err.value.code == "video_access_unverified"
     adapter.mask = 16 | 4 | 8192
     assert await video_publish_token(db, settings, ch, adapter=adapter) == "user-key"
-    assert calls == ["manager", "account.getAppPermissions"] * 3
+    assert calls == ["groups.getById", "account.getAppPermissions"] * 3
     grant.content = json.dumps({"group_id": "123", "expires_at":
                                (datetime.now(timezone.utc)+timedelta(minutes=1)).isoformat()})
     db.commit()
@@ -1761,3 +1761,210 @@ def test_vk_result_notifications_are_scoped_and_change_on_verification(db, tmp_p
     assert result["id"] != pending["id"] and result["kind"]=="success"
     assert all(n["url"] == f"/studio/products/{company.id}/vk" for n in notice_items(db, company.id))
     assert len(notice_items(db, other.id)) == 1
+
+
+@pytest.mark.asyncio
+async def test_vk_video_oauth_scope_before_replace_and_return_to_selected_video(db, tmp_path, monkeypatch):
+    from http.cookies import SimpleCookie
+    from types import SimpleNamespace
+    from urllib.parse import urlsplit, parse_qs
+    from app import social_vk as vk
+    from app.api import vk_publishing as ui
+    from app.vk_wall import VKVideoAccessError
+    product, _ = business_and_post(db, slug="vk-video-reviewed-oauth")
+    outsider, _ = business_and_post(db, slug="vk-video-reviewed-other")
+    settings = Settings(_env_file=None, products_root=tmp_path,
+                        social_vk_community_app_id="1234567",
+                        social_vk_community_app_secret="fixture-secret")
+    primary = connect_community(db, settings, product.id, "123", "primary-key")
+    second = connect_community(db, settings, product.id, "456", "second-key", additional=True)
+    old = attach_video_user_grant(db, settings, product.id, "456", token="old-key")
+    primary_grant = attach_video_user_grant(db, settings, product.id, "123", token="primary-user")
+    source = Artifact(product_id=product.id, kind="video_render", title="Video", status="approved", content="{}")
+    alien = Artifact(product_id=outsider.id, kind="video_render", title="Other", status="approved", content="{}")
+    db.add_all([source, alien]); db.commit()
+    fields = {"connection_id": str(second.id), "media_mode": "video", "source_id": str(source.id)}
+    request = SimpleNamespace(state=SimpleNamespace(studio_login="owner", studio_product_ids=None), cookies={})
+    async def form(request):
+        return fields
+    async def unverified(*args, **kwargs):
+        raise VKVideoAccessError("video_access_unverified")
+    monkeypatch.setattr(ui, "_studio_form", form)
+    monkeypatch.setattr(ui, "_can_begin_community_oauth", lambda *a: True)
+    monkeypatch.setattr(ui, "video_publish_token", unverified)
+    class Provider:
+        mask = 4 | 8192
+        async def call(self, method, token, **params):
+            assert token == "new-key"
+            if method == "groups.getById":
+                assert params["group_id"] == "456"
+                return {"groups": [{"id": 456, "is_admin": 1, "admin_level": 3}]}
+            if method == "photos.getWallUploadServer":
+                assert params["group_id"] == 456
+                return {"upload_url": "https://pu.vk.com/upload.php"}
+            assert method == "account.getAppPermissions"
+            return self.mask
+    provider = Provider()
+    calls = []
+    async def exchange(settings, *, code):
+        calls.append(code)
+        return {"access_token": "new-key", "user_id": 123, "expires_in": 0}
+    monkeypatch.setattr(vk, "_legacy_oauth_token", exchange)
+    monkeypatch.setattr(vk, "VKAdapter", lambda *a: provider)
+
+    async def start():
+        result = await ui.vk_photo_oauth_start(product.id, request, db=db, settings=settings)
+        assert result.status_code == 303 and result.headers["location"].startswith("https://oauth.vk.com/")
+        state = parse_qs(urlsplit(result.headers["location"]).query)["state"][0]
+        cookie = SimpleCookie()
+        cookie.load(result.headers["set-cookie"])
+        request.cookies[vk.GROUP_OAUTH_COOKIE] = cookie[vk.GROUP_OAUTH_COOKIE].value
+        return state
+    state = await start()  # even "unverified" permits explicit reconnection
+    signed = vk.read_photo_oauth_cookie(settings, request.cookies[vk.GROUP_OAUTH_COOKIE], state)
+    assert signed["video"] is True and signed["source_id"] == str(source.id)
+    assert signed["connection_id"] == str(second.id)
+    # A cancellation must return to the same material and not exchange a code.
+    cancelled = await ui.vk_group_callback(request, state=state, error="access_denied", db=db, settings=settings)
+    assert f"/publish/{source.id}?" in cancelled.headers["location"]
+    assert "error=video_oauth_cancelled" in cancelled.headers["location"] and calls == []
+    state = await start()
+    failure = await ui.vk_group_callback(request, state=state, code="fakecode", db=db, settings=settings)
+    assert f"/publish/{source.id}?" in failure.headers["location"]
+    assert "error=video_scope_missing" in failure.headers["location"]
+    assert "connection_id="+str(second.id) in failure.headers["location"]
+    assert vk.photo_upload_connection(db, product.id, "456").id == old.id
+    assert VKStore(settings.products_root).load_token(old.id) == "old-key"
+    provider.mask |= 16
+    state = await start()
+    success = await ui.vk_group_callback(request, state=state, code="fakecode", db=db, settings=settings)
+    assert f"/publish/{source.id}?" in success.headers["location"]
+    assert "done=video_access_checked" in success.headers["location"]
+    new = vk.photo_upload_connection(db, product.id, "456")
+    assert new.id != old.id and VKStore(settings.products_root).load_token(new.id) == "new-key"
+    assert vk.photo_upload_connection(db, product.id, "123").id == primary_grant.id
+    assert connected(db, product.id).id == primary.id
+    assert not db.scalars(select(Publication).where(Publication.product_id == product.id)).all()
+    # A crafted source ID in a form can never redirect to another tenant.
+    fields["source_id"] = str(alien.id)
+    state = await start()
+    signed = vk.read_photo_oauth_cookie(settings, request.cookies[vk.GROUP_OAUTH_COOKIE], state)
+    assert "source_id" not in signed
+    assert ui._vk_media_location(db, product.id, second.id, video=True, source_id=alien.id).startswith(
+        f"/studio/products/{product.id}/vk/settings?")
+
+
+@pytest.mark.asyncio
+async def test_vk_manual_video_key_requires_video_before_replacing_photo_grant(db, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from app import social_vk as vk
+    from app.api import vk_publishing as ui
+    company, _ = business_and_post(db, slug="vk-manual-video-reviewed")
+    settings = Settings(_env_file=None, products_root=tmp_path)
+    connection = connect_community(db, settings, company.id, "123", "group-key")
+    grant = attach_video_user_grant(db, settings, company.id, "123", token="old-user")
+    source = Artifact(product_id=company.id, kind="video_render", title="Video", status="approved", content="{}")
+    db.add(source); db.commit()
+    fields = {"connection_id": str(connection.id), "media_mode": "video", "source_id": str(source.id),
+              "access_token": "new-user"}
+    request = SimpleNamespace(state=SimpleNamespace(studio_login="owner"))
+    async def form(request):
+        return fields
+    monkeypatch.setattr(ui, "_studio_form", form)
+    class Provider:
+        mask = 4 | 8192
+        async def call(self, method, token, **params):
+            assert token == "new-user"
+            if method == "groups.getById":
+                return [{"id":123,"is_admin":1,"admin_level":2}]
+            if method == "photos.getWallUploadServer":
+                return {"upload_url":"https://pu.vk.com/upload.php"}
+            assert method == "account.getAppPermissions"
+            return self.mask
+    provider = Provider()
+    monkeypatch.setattr(vk, "VKAdapter", lambda *a: provider)
+    result = await ui.vk_video_settings(company.id, request, db=db)
+    assert all(value in result.headers["location"] for value in ("media_mode=video", "source_id="+str(source.id), "connection_id="+str(connection.id)))
+    markup = ui.vk_photo_settings_page(company.id, request, connection_id=str(connection.id),
+        source_id=str(source.id), media_mode="video", db=db, settings=settings).body.decode()
+    assert "Проверить и сохранить доступ к видео" in markup and 'name="media_mode" value="video"' in markup
+    denied = await ui.vk_connect_photo_key(company.id, request, db=db, settings=settings)
+    assert "error=video_scope_missing" in denied.headers["location"]
+    assert "source_id="+str(source.id) in denied.headers["location"]
+    assert vk.photo_upload_connection(db, company.id, "123").id == grant.id
+    provider.mask |= 16
+    ok = await ui.vk_connect_photo_key(company.id, request, db=db, settings=settings)
+    assert f"/publish/{source.id}?" in ok.headers["location"]
+    assert "done=video_access_checked" in ok.headers["location"]
+    assert vk.photo_upload_connection(db, company.id, "123").id != grant.id
+    assert not db.scalars(select(Publication).where(Publication.product_id==company.id)).all()
+
+
+@pytest.mark.asyncio
+async def test_vk_video_grant_rotation_rejects_queue_after_preflight(db, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from app import vk_media
+    from app.api import vk_publishing as ui
+    from app.content.revisions import source_fingerprint
+    company, _ = business_and_post(db, slug="vk-video-review-race")
+    settings = Settings(products_root=tmp_path, content_vk_autopost_enabled=True)
+    connection = connect_community(db, settings, company.id, "123", "group-key")
+    old = attach_video_user_grant(db, settings, company.id, "123")
+    source = Artifact(product_id=company.id, kind="video_render", title="Video", status="approved", content="{}")
+    db.add(source); db.commit()
+    path = tmp_path / "video.mp4"
+    path.write_bytes(b"\x00\x00\x00\x18ftypisom" + b"fixture")
+    monkeypatch.setattr(vk_media, "media_path", lambda *a: path)
+    request = SimpleNamespace(state=SimpleNamespace())
+    async def form(request):
+        return {"mode": "now", "media_mode": "video", "confirmed": "yes", "connection_id": str(connection.id),
+                "source_digest": source_fingerprint(source), "file_hash": vk_media.file_hash(path, video=True)}
+    async def checked_old(*a, **k):
+        old.status = "rejected"
+        attach_video_user_grant(db, settings, company.id, "123", token="new-user")
+        return "user-key"
+    monkeypatch.setattr(ui, "_studio_form", form)
+    monkeypatch.setattr(ui, "video_publish_token", checked_old)
+    result = await ui.vk_publish_source_submit(company.id, source.id, request, db=db, settings=settings)
+    assert result.status_code == 422 and "изменилось во время проверки" in result.body.decode()
+    assert not db.scalars(select(Publication).where(Publication.product_id == company.id)).all()
+
+
+@pytest.mark.asyncio
+async def test_vk_video_legacy_connection_uses_new_independent_grant(db, tmp_path, monkeypatch):
+    from app import vk_wall
+    from app import vk_media
+    from app import social_vk as vk
+    from app.content.revisions import source_fingerprint
+    company, _ = business_and_post(db, slug="vk-video-legacy-new-grant")
+    settings = Settings(products_root=tmp_path)
+    legacy = attach_vk(db, company.id, "123")
+    attach_video_user_grant(db, settings, company.id, "123", token="new-user")
+    source = Artifact(product_id=company.id, kind="video_render", title="Video", status="approved", content="{}")
+    db.add(source); db.commit()
+    path = tmp_path / "video.mp4"
+    path.write_bytes(b"\x00\x00\x00\x18ftypisom" + b"fixture")
+    monkeypatch.setattr(vk_media, "media_path", lambda *a: path)
+    async def obsolete(*args, **kwargs):
+        pytest.fail("The old legacy credential must not be used")
+    monkeypatch.setattr(vk, "active_token", obsolete)
+    monkeypatch.setattr(vk_wall, "active_token", obsolete)
+    class Provider:
+        async def call(self, method, token, **params):
+            assert token == "new-user"
+            if method == "groups.getById":
+                assert params["fields"] == "is_admin,admin_level"
+                return [{"id":123,"is_admin":1,"admin_level":2}]
+            assert method == "account.getAppPermissions"
+            return 16
+    monkeypatch.setattr(vk, "VKAdapter", lambda *a: Provider())
+    async def upload(adapter, token, group, mode, path, data):
+        assert token == "new-user" and group == "123" and mode == "video"
+        return "vk:video-123_42"
+    monkeypatch.setattr(vk_media, "upload", upload)
+    when = datetime.now(timezone.utc) + timedelta(seconds=1)
+    pub = vk_media.schedule_media(db, settings, company.id, source.id, legacy.id, "video", when, "",
+        source_fingerprint(source), vk_media.file_hash(path, video=True))
+    assert await deliver_once(lambda: sessions(db), settings, now=when+timedelta(seconds=1)) == 1
+    db.refresh(pub)
+    assert pub.status == "processing" and pub.external_reference == "vk:video-123_42"
