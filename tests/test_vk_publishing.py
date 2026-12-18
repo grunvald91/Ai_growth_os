@@ -1582,6 +1582,7 @@ async def test_vk_review_video_upload_is_processing_not_published(db, tmp_path, 
     product, _ = business_and_post(db, slug="vk-review-video-state")
     settings = Settings(products_root=tmp_path, content_vk_autopost_enabled=True)
     ch = connect_community(db, settings, product.id, "123", "group-key")
+    attach_video_user_grant(db, settings, product.id, "123")
     source = Artifact(product_id=product.id, kind="video_render", title="Video",
                       status="awaiting_approval", content="{}")
     db.add(source)
@@ -1594,13 +1595,13 @@ async def test_vk_review_video_upload_is_processing_not_published(db, tmp_path, 
                                   when, "", source_fingerprint(source),
                                   vk_media.file_hash(path, video=True))
     calls = []
-    async def user_token(*args):
+    async def user_token(*args, **kwargs):
         return "user-key"
     async def upload(adapter, token, group, mode, media_file, data):
         assert token == "user-key" and group == "123" and mode == "video"
         calls.append(group)
         return "vk:video-123_42"
-    monkeypatch.setattr(vk_wall, "user_wall_token", user_token)
+    monkeypatch.setattr(vk_wall, "video_publish_token", user_token)
     monkeypatch.setattr(vk_media, "upload", upload)
     assert await deliver_once(lambda: sessions(db), settings, now=when + timedelta(seconds=1)) == 1
     db.refresh(pub)
@@ -1609,3 +1610,154 @@ async def test_vk_review_video_upload_is_processing_not_published(db, tmp_path, 
     assert pub.external_reference == "vk:video-123_42"
     assert await deliver_once(lambda: sessions(db), settings, now=when + timedelta(seconds=2)) == 0
     assert calls == ["123"]
+
+
+
+def attach_video_user_grant(db, settings, product_id, group, *, token="user-key", expires_at=None):
+    row = Artifact(product_id=product_id, kind="vk_photo_upload_connection",
+                   title="Test grant", status="approved",
+                   content=json.dumps({"group_id": group, "expires_at": expires_at}))
+    db.add(row)
+    db.flush()
+    VKStore(settings.products_root).save_token(row.id, token)
+    db.commit()
+    return row
+
+
+@pytest.mark.asyncio
+async def test_vk_video_scope_preflight_is_read_only_and_tenant_scoped(db, tmp_path):
+    from app.vk_wall import video_publish_token, VKVideoAccessError
+    product, _ = business_and_post(db, slug="video-scope")
+    other, _ = business_and_post(db, slug="video-scope-other")
+    settings = Settings(products_root=tmp_path)
+    record = connect_community(db, settings, product.id, "123", "group-key")
+    ch = connected(db, product.id, record.id)
+    attach_video_user_grant(db, settings, other.id, "123")
+    calls = []
+    class Adapter:
+        mask = 0
+        async def manager(self, group, token):
+            assert group == "123" and token == "user-key"
+            calls.append("manager")
+            return {"is_admin": 1, "admin_level": 2}
+        async def call(self, method, token):
+            assert method == "account.getAppPermissions" and token == "user-key"
+            calls.append(method)
+            return self.mask
+    adapter = Adapter()
+    with pytest.raises(VKVideoAccessError, match="пользовательский доступ"):
+        await video_publish_token(db, settings, ch, adapter=adapter)
+    assert calls == []
+    grant = attach_video_user_grant(db, settings, product.id, "123")
+    with pytest.raises(VKVideoAccessError) as err:
+        await video_publish_token(db, settings, ch, adapter=adapter)
+    assert err.value.code == "video_scope_missing"
+    adapter.mask = True  # bool is not a permission mask
+    with pytest.raises(VKVideoAccessError) as err:
+        await video_publish_token(db, settings, ch, adapter=adapter)
+    assert err.value.code == "video_access_unverified"
+    adapter.mask = 16 | 4 | 8192
+    assert await video_publish_token(db, settings, ch, adapter=adapter) == "user-key"
+    assert calls == ["manager", "account.getAppPermissions"] * 3
+    grant.content = json.dumps({"group_id": "123", "expires_at":
+                               (datetime.now(timezone.utc)+timedelta(minutes=1)).isoformat()})
+    db.commit()
+    with pytest.raises(VKVideoAccessError) as err:
+        await video_publish_token(db, settings, ch, adapter=adapter,
+                                  when=datetime.now(timezone.utc)+timedelta(hours=1))
+    assert err.value.code == "video_user_expired"
+    assert len(calls) == 6
+
+
+@pytest.mark.asyncio
+async def test_missing_video_access_blocks_get_post_and_queue(db, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from app import vk_media
+    from app.api import vk_publishing as ui
+    from app.content.revisions import source_fingerprint
+    from app.vk_wall import VKVideoAccessError
+    from sqlalchemy import func
+    company, _ = business_and_post(db, slug="video-missing-access")
+    settings = Settings(products_root=tmp_path, content_vk_autopost_enabled=True)
+    connection = connect_community(db, settings, company.id, "123", "group-key")
+    source = Artifact(product_id=company.id, kind="video_render", title="Video",
+                      status="awaiting_approval", content="{}")
+    db.add(source)
+    db.commit()
+    path = tmp_path / "video.mp4"
+    path.write_bytes(b"\x00\x00\x00\x18ftypisom" + b"mock-media")
+    monkeypatch.setattr(vk_media, "media_path", lambda *a: path)
+    request = SimpleNamespace(state=SimpleNamespace())
+    fields = {"mode": "now", "media_mode": "video", "confirmed": "yes",
+              "connection_id": str(connection.id), "message": "Сохранить подпись",
+              "source_digest": source_fingerprint(source), "file_hash": vk_media.file_hash(path, video=True)}
+    async def form(request):
+        return fields
+    monkeypatch.setattr(ui, "_studio_form", form)
+    html = ui.vk_publish_source(company.id, source.id, request, db=db, settings=settings).body.decode()
+    assert 'value="now" class="btn primary" type="submit" disabled' in html
+    assert "Настроить пользовательский доступ VK" in html
+    assert "Для видео подключите пользовательский доступ" in html
+    response = await ui.vk_publish_source_submit(company.id, source.id, request, db=db, settings=settings)
+    assert response.status_code == 422
+    assert "Сохранить подпись" in response.body.decode()
+    assert db.scalar(select(func.count()).select_from(Publication).where(Publication.product_id==company.id)) == 0
+    with pytest.raises(VKVideoAccessError):
+        vk_media.schedule_media(db, settings, company.id, source.id, connection.id, "video",
+            datetime.now(timezone.utc)+timedelta(seconds=1), "", fields["source_digest"], fields["file_hash"])
+    attach_video_user_grant(db, settings, company.id, "123")
+    async def scope_missing(*a, **k):
+        raise VKVideoAccessError("video_scope_missing")
+    monkeypatch.setattr(ui, "video_publish_token", scope_missing)
+    response = await ui.vk_publish_source_submit(company.id, source.id, request, db=db, settings=settings)
+    assert response.status_code == 422 and "разрешение на видеозаписи" in response.body.decode()
+    assert db.scalar(select(func.count()).select_from(Publication).where(Publication.product_id==company.id)) == 0
+    async def allowed(*a, **k):
+        return "user-key"
+    monkeypatch.setattr(ui, "video_publish_token", allowed)
+    response = await ui.vk_publish_source_submit(company.id, source.id, request, db=db, settings=settings)
+    assert response.status_code == 303 and "done=scheduled" in response.headers["location"]
+    pub = db.scalar(select(Publication).where(Publication.product_id==company.id))
+    assert pub.status == "scheduled"
+    again = await ui.vk_publish_source_submit(company.id, source.id, request, db=db, settings=settings)
+    assert again.status_code == 303 and "error=media_publish_failed" in again.headers["location"]
+    assert db.scalar(select(func.count()).select_from(Publication).where(Publication.product_id==company.id)) == 1
+    # Revocation after enqueue is checked again by the worker, before video.save.
+    from app.social_vk import photo_upload_connection
+    grant = photo_upload_connection(db, company.id, "123")
+    grant.status = "rejected"
+    db.commit()
+    assert await deliver_once(lambda: sessions(db), settings,
+                              now=datetime.now(timezone.utc)+timedelta(seconds=3)) == 1
+    db.refresh(pub)
+    assert pub.status == "failed_before_send"
+    issue = db.scalar(select(Artifact).where(Artifact.product_id==company.id,
+                                           Artifact.kind=="vk_publish_issue"))
+    assert json.loads(issue.content)["code"] == "video_user_missing"
+
+
+def test_vk_result_notifications_are_scoped_and_change_on_verification(db, tmp_path):
+    from app.api.content_studio_activity import notice_items
+    from app.content.notice_reads import mark_read, read_ids
+    company, post = business_and_post(db, slug="vk-notice")
+    other, other_post = business_and_post(db, slug="vk-notice-other")
+    settings = Settings(products_root=tmp_path)
+    current = Publication(product_id=company.id, artifact_id=post.id, channel="vk", status="processing")
+    failed = Publication(product_id=company.id, artifact_id=post.id, channel="vk", status="failed_before_send")
+    queued = Publication(product_id=company.id, artifact_id=post.id, channel="vk", status="scheduled")
+    alien = Publication(product_id=other.id, artifact_id=other_post.id, channel="vk", status="published")
+    db.add_all([current, failed, queued, alien]); db.flush()
+    db.add(Artifact(product_id=company.id, kind="vk_publish_issue", status="approved", title="VK upload " + str(failed.id),
+                    content=json.dumps({"publication_id": str(failed.id), "reason": "Подключите доступ к видео"})))
+    db.commit()
+    notes = notice_items(db, company.id)
+    assert len(notes) == 2
+    assert any("Подключите доступ к видео" in n["text"] and n["kind"]=="error" for n in notes)
+    pending = next(n for n in notes if n["resource_status"]=="Обработка VK")
+    assert mark_read(settings, company.id, [pending["id"]]) == 1
+    current.status = "published"; db.commit()
+    result=next(n for n in notice_items(db, company.id) if n["resource_status"]=="Опубликовано")
+    assert result["id"] not in read_ids(settings, company.id)
+    assert result["id"] != pending["id"] and result["kind"]=="success"
+    assert all(n["url"] == f"/studio/products/{company.id}/vk" for n in notice_items(db, company.id))
+    assert len(notice_items(db, other.id)) == 1
