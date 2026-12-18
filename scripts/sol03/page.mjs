@@ -1,6 +1,8 @@
 import * as T from 'three';
 import {compileProject} from '/sol02/project.mjs';
 import {notToday} from './story.mjs';
+import {hinge, vec} from './geometry.mjs';
+import {gait, stance} from './motion.mjs';
 
 const response=await fetch('/sol02/fixtures/not-today.json');
 if(!response.ok) throw new Error('Control fixture unavailable');
@@ -32,6 +34,14 @@ window.rigDiagnostics=()=>{
   staging.car.setTravel(.314);
   const rotated=staging.car.wheels.map(w=>w.rotation.z);
   staging.car.setTravel(0);
-  return {before,rotated,after:staging.car.wheels.map(w=>w.rotation.z)};
+  const panel=hinge(new T.Group(),[3,1,2],Math.PI/2);
+  panel.set(1);
+  const marker=panel.point([0,0,1]).toArray();
+  const a=vec(),b=vec(0,0,-2),move={id:'turned-walk',start:0,end:48,gait:'walk'};
+  const planted=gait(a,b,move,48);
+  const stanceDelta=Math.max(...planted.feet.map((foot,i)=>
+    foot.at.distanceTo(stance(b,Math.PI/2,i===0?-1:1))));
+  return {before,rotated,after:staging.car.wheels.map(w=>w.rotation.z),
+    hingeMarker:marker.map(x=>+x.toFixed(7)),rotatedGaitError:stanceDelta};
 };
 window.traceFrame=f=>staging.setFrame(f);

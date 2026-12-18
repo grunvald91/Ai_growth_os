@@ -6,7 +6,10 @@ const distance=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
 export function validateTrace(traces, rig, repeat) {
   assert.equal(traces.length,360,'Frame count must equal the SOL-02 project');
   assert.deepEqual(traces[217],repeat,'Recomputing a boarding frame changes its pose');
-  assert.deepEqual(rig,{before:[0,0,0,0],rotated:[-1,-1,-1,-1],after:[0,0,0,0]},'Wheel rotation is not independent');
+  const {hingeMarker,rotatedGaitError,...wheels}=rig;
+  assert.deepEqual(wheels,{before:[0,0,0,0],rotated:[-1,-1,-1,-1],after:[0,0,0,0]},'Wheel rotation is not independent');
+  assert.deepEqual(hingeMarker,[4,1,2],'Generic hinge must rotate its marker about the pivot');
+  assert.ok(rotatedGaitError<1e-8,'Reusable gait must land in the rotated stance');
   const issues=[];
   const verify=(condition,message)=>{if(!condition && issues.length<96) issues.push(message??'Invalid sample');};
   const footfalls=[], interiorChecks=[];
@@ -39,13 +42,15 @@ export function validateTrace(traces, rig, repeat) {
             (p.plant.startsWith('walk-out:')||terminalStep&&previous.actions.includes('walk-out'))?'walkway':'asphalt',
           location:[p.point[0],Math.max(0,+((p.point[1]-.105).toFixed(7))),p.point[2]]});
       }
+      if(f>=207&&f<229&&p.zBounds[1]>=-.895&&p.zBounds[0]<=-.7935) {
+        minSillSole=Math.min(minSillSole,p.sole);
+      }
       if(f>192&&p.point[2]>-.879&&old.point[2]<=-.879) {
-        minSillSole=Math.min(minSillSole,p.point[1]-.107,old.point[1]-.107);
         crossingCount++;
         verify(Math.abs(t.doors[1])>.80,'A foot crossed sill with closed car door');
       }
     }
-    if([104,255,281,307,331,359].includes(f)){
+    if([66,104,144,177,255,281,307,331,359].includes(f)){
       verify(Math.abs(t.face[0])<.87&&Math.abs(t.face[1])<.87,`Hero face outside safe frame at ${f}`);
       interiorChecks.push({frame:f,clear:t.faceClear});
     }
@@ -55,7 +60,7 @@ export function validateTrace(traces, rig, repeat) {
   verify(maxHipStep<.15,`Discontinuity over one frame: ${maxHipStep} m`);
   verify(maxWristStep<.26,`Wrist discontinuity over one frame: ${maxWristStep} m`);
   verify(crossingCount>=2,`Both feet must clear the sill. Detected ${crossingCount}`);
-  verify(minSillSole>=.425,`Shoe under top of sill during crossing: ${minSillSole} m`);
+  verify(Number.isFinite(minSillSole)&&minSillSole>=.472,`Shoe under top of sill during crossing: ${minSillSole} m`);
   assert.equal(traces[225].seat,null);
   assert.equal(traces[229].seat,'driver-seat');
   assert.equal(traces[255].power,'starting');

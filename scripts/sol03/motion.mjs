@@ -50,7 +50,8 @@ export function boarding(standing,seated,u,{sill=.415, side=-1}={}) {
   const feet=standFeet.map((foot,i)=>{
     const early=sides[i]===-side;
     const start=early?.06:.43,end=early?.58:.94, f=clamp((u-start)/(end-start));
-    const at=lerpV(foot,riderFeet[i],smooth(f));
+    // Lift before crossing the sill; translate only once the toe is above it.
+    const at=lerpV(foot,riderFeet[i],smooth((f-.20)/.80));
     at.y+=Math.sin(Math.PI*f)*.54;
     return {at,plant:f===0?`entry-${i}`:f===1?`cabin-${i}`:null};
   });

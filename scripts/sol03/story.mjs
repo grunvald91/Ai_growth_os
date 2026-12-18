@@ -155,7 +155,12 @@ export function notToday(project) {
     return {
       frame:f,shot:frame.shot.id,actions:frame.actions,hero:arr(pose.hips),car:arr(car.root.position),power:frame.objects.car.power,
       doors:[house.door.node.rotation.y,car.doors.get(-1).node.rotation.y],
-      feet:marks.feet.map((p,i)=>({point:arr(p.at),plant:p.plant,ikError:marks.legErrors[i]})),
+      feet:marks.feet.map((p,i)=>{
+        const zs=[-.0815,.1935].flatMap(x=>[-.086,.086].map(z=>
+          relative(p.at,pose.heading,x,0,z).z));
+        return {point:arr(p.at),plant:p.plant,ikError:marks.legErrors[i],
+          zBounds:[Math.min(...zs),Math.max(...zs)],sole:p.at.y-.107};
+      }),
       wrists:marks.hands.map(h=>arr(h.wrist)),face:arr(faceNDC),head:arr(marks.head),
       faceClear:!faceBlocker,
       seat:frame.objects.hero.seat,wheelAngles:car.wheels.map(w=>w.rotation.z),events,
