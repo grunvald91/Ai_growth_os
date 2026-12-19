@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from app.api.content_studio_auth import require_studio_auth, require_studio_csrf
 from app.api.content_studio import _owner_product, _studio_form, esc, studio_page_shell
-from app.content.whiteboard.contracts import SCENES_FOR_SECONDS, Contract, WhiteboardRequest
+from app.content.whiteboard.contracts import SCENES_FOR_SECONDS, Contract, WhiteboardRequest, VideoDuration, parse_video_duration
 from app.content.whiteboard.science import requires_science_review
 from app.content.whiteboard.topics import suggest_company_video_topics, suggest_company_create_topics
 from app.content.whiteboard.selector_ui import topic_picker_html
@@ -41,7 +41,7 @@ class CreateJob(Contract):
     topic: str = Field(min_length=8, max_length=400)
     video_format: Literal['whiteboard_marker', 'motion_lite'] = 'whiteboard_marker'
     # About 30 seconds (3 scenes) or about a minute (6 scenes).
-    duration_seconds: Literal[30, 60] = 30
+    duration_seconds: VideoDuration = 30
     # What the video ends with. Empty: a call to subscribe to the channel and like.
     call_to_action: str = Field(default='', max_length=200)
     cta_position: Literal['start', 'middle', 'end', 'off'] = 'end'
@@ -225,14 +225,16 @@ def page(product, title, body, *, status=200, refresh=False):
     if refresh:
         headers['Refresh'] = '8'
     return HTMLResponse(studio_page_shell(product, active='create', title=title,
-        subtitle='Готовый вертикальный MP4 с озвучкой · 30 секунд или минута', body=body), status_code=status, headers=headers)
+        subtitle='Готовый вертикальный MP4 с озвучкой · 30 с, 60 с или авто', body=body), status_code=status, headers=headers)
 
 
 def approval_card(state, product_id, error=None):
     """Readable approval sheet; the paid-consent contract stays unchanged."""
     base = f'/studio/products/{product_id}/whiteboard/{state["task_id"]}'
     scenes = state['request'].get('scenes', 3)
-    duration = 'Около минуты' if scenes == 6 else 'Около 30 секунд'
+    adaptive = state['request'].get('duration_seconds') == 'auto'
+    duration = 'По содержанию' if adaptive else ('Около минуты' if scenes == 6 else 'Около 30 секунд')
+    scene_label = '1–6 сцен' if adaptive else f'{scenes} сцен'
     models = ''.join(f'<li>{esc(value)}</li>' for value in state['models'].values())
     warning = f'<p class="sg-warning" role="alert">{esc(error)}</p>' if error else ''
     cta = state['request'].get('call_to_action')
@@ -260,7 +262,7 @@ def approval_card(state, product_id, error=None):
             f'<span class="chip amber">Ожидает подтверждения</span><p class="eyebrow">{"Анимационное видео" if state["request"].get("visual_style") == "motion_lite" else "Простое видео"}</p>'
             f'<h2>{esc(state["request"]["topic"])}</h2></header>{warning}'
             '<div class="wb-facts"><div><span>Длительность</span>'
-            f'<strong>{duration}</strong></div><div><span>Сценарий</span><strong>{scenes} сцен</strong></div>'
+            f'<strong>{duration}</strong></div><div><span>Сценарий</span><strong>{scene_label}</strong></div>'
             f'<div><span>Лимит генерации</span><strong>До {state["max_api_calls"]} API-вызовов</strong></div></div>{cta_html}'
             '<section class="wb-cost"><h3>Платная генерация</h3><p>Точная стоимость в долларах пока неизвестна. '
             'Ограничено число API-вызовов, а не сумма списаний. '
@@ -302,7 +304,11 @@ def job_html(state, product_id, *, error=None):
         body += f'<p class="sg-warning" role="alert">{esc(warning)}</p>'
     if completed:
         # The actual playable file must be the focal point, not the log or API metadata.
-        length_label = '1 мин · 6 сцен' if state['request'].get('scenes', 3) == 6 else '30 сек · 3 сцены'
+        if state['request'].get('duration_seconds') == 'auto':
+            length_label = (f"{state['actual_duration_seconds']:.1f} с · сцен: {state['actual_scene_count']}"
+                            if state.get('actual_duration_seconds') is not None else 'Авто')
+        else:
+            length_label = '1 мин · 6 сцен' if state['request'].get('scenes', 3) == 6 else '30 сек · 3 сцены'
         file_icons = {'video.srt': '≡', 'video.png': '▣', 'video.json': '◷'}
         body += (f'<div class="wb-result-meta" aria-label="Формат ролика">'
                  f'<span>{length_label}</span><span>9:16</span><span>Русский голос · MP4</span></div>')
@@ -553,7 +559,7 @@ def creation_form(product_id, *, fields=None, error=None, durations=None):
     science_mode = fields.get('science_mode', 'general')
     duration_options = ''.join(
         f'<option value="{value}"' + (' selected' if length == str(value) else '') + f'>{label}</option>'
-        for value, label in [(30, '30 с · 3 сцены'), (60, '60 с · 6 сцен')]
+        for value, label in [(30, '30 с · 3 сцены'), (60, '60 с · 6 сцен'), ('auto', 'Авто · по содержанию')]
     )
     science_checked = ' checked' if science_mode == 'scientific' else ''
     image_options = image_model_options(fields.get('image_model', DEFAULT_IMAGE_MODEL))
@@ -805,7 +811,7 @@ async def studio_topic_quote(product_id: UUID, request: Request, db: Session = D
     _owner_product(db, product_id)
     q = await _studio_form(request) if request.method == 'POST' else request.query_params
     try:
-        seconds = int(q.get('duration_seconds', '30'))
+        seconds = parse_video_duration(q.get('duration_seconds', '30'))
         draft = WhiteboardRequest(product_id=product_id, topic=q.get('topic', ''),
             duration_seconds=seconds, scenes=SCENES_FOR_SECONDS[seconds],
             science_mode='scientific' if q.get('science_mode') == 'scientific' else 'general', science_policy_version=2,
@@ -852,7 +858,7 @@ async def studio_create(product_id: UUID, request: Request, db: Session = Depend
         limit = fields.get('max_api_calls', 'auto')
         body = CreateJob(topic=fields.get('topic', ''), max_api_calls=None if limit in ('', 'auto', 'robust') else limit,
                          recovery_budget=limit == 'robust',
-                         duration_seconds=int(fields.get('duration_seconds') or 30),
+                         duration_seconds=parse_video_duration(fields.get('duration_seconds') or 30),
                          call_to_action=(fields.get('call_to_action') or '').strip(),
                          profile=fields.get('profile', 'gemini_ru'),
                          image_model=fields.get('image_model', DEFAULT_IMAGE_MODEL), visual_review=fields.get('visual_review') == 'once',
