@@ -87,7 +87,8 @@ class JobRequest(Contract):
         if self.visual_repair_from is not None:
             if not self.visual_review or not self.repair_source_digest or not self.repair_manifest_sha256:
                 raise ValueError('A visual repair must bind its original approved request and media manifest')
-            if self.repair_regenerate_images and self.max_api_calls < 3 * self.request.scenes + 2:
+            if (self.repair_regenerate_images and self.request.duration_seconds != 'auto'
+                    and self.max_api_calls < 3 * self.request.scenes + 2):
                 raise ValueError('Image regeneration must cover images, visual review, revisions and regions')
         elif (self.repair_source_digest is not None or self.repair_manifest_sha256 is not None
               or self.inherited_calls or self.repair_regenerate_images):
