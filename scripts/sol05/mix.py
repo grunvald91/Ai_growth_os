@@ -18,12 +18,12 @@ from scipy.signal import butter, sosfilt, resample_poly
 from synth import RATE, CATALOG, provenance, render, select
 
 POLICIES = {
-    'actions': {'footstep': .19, 'house-latch': .26, 'house-door-open': .23,
+    'actions': {'footstep': .15, 'house-latch': .26, 'house-door-open': .23,
                 'house-door-close': .34, 'car-latch': .23, 'car-door-open': .24,
                 'car-handle-pull': .12, 'board-cloth': .18, 'seat-contact': .23,
                 'car-door-close': .36, 'key-turn': .24, 'starter': .32,
                 'starter-decay': .33, 'run-cloth': .12, 'run-breath': .15},
-    'atmosphere': {'wind': .12, 'city': .11, 'birds': .105},
+    'atmosphere': {'wind': .12, 'city': .11, 'birds': .045},
     'music': {'music': .19, 'watch-sting': .24, 'comic-sting': .24},
 }
 MARKERS = {'street-ambience', 'cabin-ambience', 'score-bed', 'final-pause', 'dialogue'}
@@ -390,3 +390,4 @@ if __name__ == '__main__':
     p.add_argument('--roles',type=Path)
     a=p.parse_args()
     work(a.source,a.plan,a.out,a.roles)
+

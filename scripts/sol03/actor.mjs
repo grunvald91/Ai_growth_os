@@ -1,3 +1,4 @@
+import * as T from 'three';
 import {box, limb, root, solve, vec, worldPoint} from './geometry.mjs';
 import {relative,sides,skeleton} from './motion.mjs';
 
@@ -6,7 +7,7 @@ const cloth=0x293d53, boot=0x374850, sole=0xc8b59d, dark=0x211c28;
 const rigUp=vec(0,1,0);
 
 /** Low-poly human with independently articulated shoulders, elbows, wrists, hips, knees and ankles. */
-export function actor(parent, id) {
+export function actor(parent, id, {displayTime=null}={}) {
   const g=root(parent); g.name=id;
   const pelvis=root(g), torso=root(g), head=root(torso,.012,.37,0);
   box(pelvis,cloth,0,.033,0,.274,.197,.327);
@@ -62,13 +63,27 @@ export function actor(parent, id) {
     return {h,digits};
   });
   const watch=root(g);
-  box(watch,0x443746,0,-.009,0,.143,.031,.126);
-  box(watch,0x292f39,0,-.025,0,.155,.074,.092);
-  box(watch,0xddb16b,0,.004,0,.131,.044,.123);
-  box(watch,0x374954,0,.029,0,.112,.010,.101);
-  box(watch,0xffe2a8,-.028,.037,.0,.049,.008,.011);
-  box(watch,0xffe2a8,0,.038,-.023,.010,.010,.058);
-  for(const [x,z] of [[.044,0],[-.044,0],[0,.041],[0,-.041]])box(watch,0xffe2a8,x,.036,z,.009,.006,.007);
+  box(watch,0x25232a,0,-.013,0,.159,.035,.109);
+  box(watch,0x353942,0,-.026,0,.117,.072,.237);
+  box(watch,0x967c5f,0,.009,0,.161,.037,.107);
+  box(watch,0x161b21,0,.031,0,.151,.012,.097);
+  const lit=new T.MeshBasicMaterial({color:0xb8ff59,toneMapped:false});
+  const bg=new T.MeshBasicMaterial({color:0x101913,toneMapped:false});
+  box(watch,bg,0,.038,0,.135,.002,.083,{cast:false,receive:false});
+  const digitMasks=['abcdef','bc','abdeg','abcdg','bcfg','acdfg','acdefg','abc','abcdefg','abcdfg'];
+  const segmentGeometry={a:[0,-.024,.018,.004],g:[0,0,.018,.004],d:[0,.024,.018,.004],
+    f:[-.011,-.012,.004,.018],b:[.011,-.012,.004,.018],e:[-.011,.012,.004,.018],c:[.011,.012,.004,.018]};
+  const watchMarks=[];
+  if(displayTime)for(const [i,digit] of [...displayTime.replace(':','')].entries()){
+    const x=[-.048,-.019,.019,.048][i];
+    for(const [segment,[dx,z,w,h]] of Object.entries(segmentGeometry)){
+      const on=digitMasks[Number(digit)].includes(segment);
+      if(on)box(watch,lit,x+dx,.040,z,w,.002,h,{cast:false,receive:false});
+      watchMarks.push({index:i,segment,on,point:[x+dx,.0411,z]});
+    }
+  }
+  for(const z of [-.008,.008])if(displayTime)box(watch,lit,0,.04,z,.004,.002,.004,{cast:false,receive:false});
+
 
   function setFace(f,p){
     if(!f){
@@ -192,5 +207,6 @@ export function actor(parent, id) {
     watch.quaternion.slerp(presentation,p.presentWatch);
     return {face:worldPoint(head,.195,.015,0),mouth:worldPoint(head,.237,-.096,0),head:worldPoint(head,0,.01,0),torso:worldPoint(torso,.125,.01,0),watch:watch.position.clone(),hands:handPoints,feet:p.feet,legJoints};
   }
-  return {setPose,root:g,watch};
+  return {setPose,root:g,watch,watchMarks,displayTime};
 }
+

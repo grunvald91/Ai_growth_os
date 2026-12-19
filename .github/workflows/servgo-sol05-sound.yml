@@ -23,7 +23,7 @@ jobs:
         shell: bash
     env:
       SOL03_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      SOL03_PREFLIGHT: "1"
+      SOL05_REVISION_REVIEW: "1"
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -40,7 +40,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/sol04-approved" "$RUNNER_TEMP/sol05-artifacts"
-          printf "SOL03_OUTPUT=%s/sol05-replay\nSOL04_SPEECH_DIR=%s/sol04-approved/dialogue\n" "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf "SOL03_OUTPUT=%s/sol05-revised\nSOL04_SPEECH_DIR=%s/sol05-revised/dialogue\n" "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
           gh run download 50368336726 -R "$GITHUB_REPOSITORY" -n servgo-sol04-real-russian-dialogue -D "$RUNNER_TEMP/sol04-approved"
           cd "$RUNNER_TEMP/sol04-approved"
           sha256sum --check <<'HASHES'
@@ -63,22 +63,42 @@ jobs:
       - name: Unit tests and inherited scene and face contracts
         run: |
           {
-            node --test --test-reporter=spec scripts/sol02/tests.mjs scripts/sol04/face-tests.mjs scripts/sol05/cues.test.mjs
+            node --test --test-reporter=spec scripts/sol02/tests.mjs scripts/sol04/face-tests.mjs scripts/sol05/cues.test.mjs scripts/sol05/revision.test.mjs
             python -m unittest discover -s scripts/sol04 -p 'test_*.py' -v
             python -m unittest discover -s scripts/sol05 -p 'test_*.py' -v
           } 2>&1 | tee "$RUNNER_TEMP/sol05-artifacts/tests.txt"
-      - name: Replay real contacts and camera, then mix to SOL-04 picture
+      - name: Regenerate three emotional takes per line and align the selected waveforms
+        run: |
+          out="$RUNNER_TEMP/sol05-artifacts"
+          raw="$RUNNER_TEMP/sol05-acting"
+          base="$RUNNER_TEMP/sol04-approved"
+          mkdir -p "$SOL04_SPEECH_DIR" "$raw"
+          python -m pip --disable-pip-version-check install --index-url https://download.pytorch.org/whl/cpu 'torch==2.6.0'
+          curl -4 --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 120 \
+            https://models.silero.ai/models/tts/ru/v5_cis_base_nostress.pt -o "$RUNNER_TEMP/sol04-silero.pt"
+          python scripts/sol04/performance.py --script-only --out "$raw"
+          /usr/bin/time -v -o "$out/voice-resources.txt" python scripts/sol05/acting.py --script "$raw/voice-script.json" \
+            --narrator "$base/dialogue/opening-line.wav" --model "$RUNNER_TEMP/sol04-silero.pt" --out "$raw" --evidence "$out/acting"
+          python scripts/sol04/performance.py --voice-dir "$raw" --out "$SOL04_SPEECH_DIR"
+          python scripts/sol05/acting.py --out "$raw" --evidence "$out/acting" --staged "$SOL04_SPEECH_DIR"
+      - name: Render all 360 frames and review angles, then mix
         run: |
           out="$RUNNER_TEMP/sol05-artifacts"
           base="$RUNNER_TEMP/sol04-approved"
           /usr/bin/time -v -o "$out/replay-resources.txt" node scripts/sol03/render.mjs 2>&1 | tee "$out/replay.log"
-          cp "$SOL03_OUTPUT/events.json" "$out/corrected-engine-events.json"
           cp "$SOL03_OUTPUT/render-report.json" "$out/engine-render-report.json"
+          cp "$SOL03_OUTPUT"/{events.json,frame-trace.json,boarding-quarter-speed.mp4,boarding-side.mp4,boarding-overhead.mp4,watch-09-00.png,watch-readability.json,contact-sheet.png} "$out/"
+          cp "$out/events.json" "$out/corrected-engine-events.json"
           node scripts/sol05/cues.mjs --trace "$SOL03_OUTPUT/frame-trace.json" --events "$SOL03_OUTPUT/events.json" \
-            --speech "$SOL04_SPEECH_DIR/speech-timeline.json" --baseline-trace "$base/frame-trace.json" --out "$RUNNER_TEMP/sol05-plan.json"
-          /usr/bin/time -v -o "$out/mix-resources.txt" python scripts/sol05/mix.py --source "$base" \
+            --speech "$SOL04_SPEECH_DIR/speech-timeline.json" --baseline-gait "$base/frame-trace.json" --out "$RUNNER_TEMP/sol05-plan.json"
+          /usr/bin/time -v -o "$out/mix-resources.txt" python scripts/sol05/mix.py --source "$SOL03_OUTPUT" \
             --plan "$RUNNER_TEMP/sol05-plan.json" --out "$out" | tee "$out/mix.log"
           python scripts/sol05/verify.py "$out" 2>&1 | tee "$out/acceptance-tests.txt"
+      - name: Keep partial diagnostics if review fails
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/sol05-artifacts"
+          cp -f "$SOL03_OUTPUT"/*.json "$SOL03_OUTPUT"/*.png "$RUNNER_TEMP/sol05-artifacts/" 2>/dev/null || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -86,3 +106,4 @@ jobs:
           path: ${{ runner.temp }}/sol05-artifacts
           if-no-files-found: warn
           retention-days: 30
+

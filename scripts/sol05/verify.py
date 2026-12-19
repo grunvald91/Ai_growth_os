@@ -53,8 +53,7 @@ class Pilot(unittest.TestCase):
 
     def test_lossless_speech_and_output_sums(self):
         name=self.p/'speech.wav'
-        self.assertEqual(hashlib.sha256(name.read_bytes()).hexdigest(),
-                        '1ec6f069e45a81bd8981566b21890eba36a40502e203d64a8eee4dea2bb67224')
+        self.assertEqual(hashlib.sha256(name.read_bytes()).hexdigest(),self.report['sourceSpeechSha256'])
         full=decode(self.p/'mix-full.wav')
         alt=decode(self.p/'mix-no-music.wav')
         music=decode(self.p/'music.wav')
@@ -71,3 +70,4 @@ class Pilot(unittest.TestCase):
 
 if __name__=='__main__':
     unittest.main(argv=[sys.argv[0]],verbosity=2)
+

@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {actor} from './actor.mjs';
-import {from, lerpV, mix, smooth, vec} from './geometry.mjs';
+import {from, lerpV, mix, smooth, vec, worldPoint} from './geometry.mjs';
 import {actionPosition, boarding, gait, hipHeight, progress, relative, sides, stance, windowed} from './motion.mjs';
 import {lighting, street, townhouse, vehicle} from './sets.mjs';
 
@@ -12,7 +12,7 @@ export function notToday(project,{performance=null}={}) {
   const registry=new Map(definition.world.objects.map(e=>[e.id,e]));
   const house=townhouse(scene,registry.get('front-door'));
   const car=vehicle(scene,registry.get('car').position);
-  const hero=actor(scene,'hero');
+  const hero=actor(scene,'hero',{displayTime:registry.get('wristwatch')?.displayTime});
   const ray=new T.Raycaster();
   const camera=new T.PerspectiveCamera(54,definition.viewport.width/definition.viewport.height,.035,56);
   // Line spans are derived from measured speech, never independent animation timecodes.
@@ -92,7 +92,7 @@ export function notToday(project,{performance=null}={}) {
     const blink=Math.max(0,...[29,111,200,272,312,353].map(n=>1-Math.abs(f-n)/2));
     const facial=performance?(heroTrack?.[f]??passiveFace(blink,wrist)):null;
     const cue=facial?.lineId?speechCues.get(facial.lineId):null;
-    const pulse=cue?smooth((f-cue.start+1)/4)*smooth((cue.end-f)/5):0;
+    const pulse=cue&&facial.mouth!=='closed'?smooth((f-cue.start+1)/4)*smooth((cue.end-f)/5)*(.48+.52*facial.strength):0;
     const speaking=facial?.emotion;
     // Small accents stay above the accepted gait, wristwatch and contact passes.
     const nod=pulse*(speaking==='disappointed'?-.086:speaking==='afraid'?.090:.037);
@@ -118,8 +118,11 @@ export function notToday(project,{performance=null}={}) {
         eye=lerpV(vec(-.18,3.67,-9.64),vec(-.84,2.42,-5.31),u);
         target=lerpV(vec(-.63,1.19,-.08),vec(-2.39,1.11,-.89),u);fov=mix(74,58,u);break;
       case 'wrist-close':
-        eye=marks.watch.clone().add(lerpV(vec(.77,.49,-.46),vec(.61,.39,-.365),u));
-        target=marks.watch.clone().add(vec(-.025,.01,.025));fov=32;break;
+        target=worldPoint(hero.watch,0,.041,0);
+        const normal=worldPoint(hero.watch,0,1.041,0).sub(target).normalize();
+        camera.up.copy(worldPoint(hero.watch,0,.041,-1).sub(target).normalize());
+        eye=target.clone().addScaledVector(normal,mix(.68,.56,u)).addScaledVector(camera.up,.031);
+        fov=31;break;
       case 'face-close':
         eye=marks.face.clone().add(lerpV(vec(1.48,.10,-.58),vec(1.29,.087,-.49),u));
         target=marks.face.clone().add(vec(-.035,-.054,.015));fov=32;break;
@@ -142,7 +145,7 @@ export function notToday(project,{performance=null}={}) {
   }
 
   const arr=v=>v.toArray().map(n=>+n.toFixed(7));
-  function setFrame(f,{faceCloseup=false}={}) {
+  function setFrame(f,{faceCloseup=false,reviewAngle=null}={}) {
     const frame=project.frameAt(f);
     car.root.position.copy(from(frame.objects.car.position));
     car.setTravel(0);
@@ -152,10 +155,15 @@ export function notToday(project,{performance=null}={}) {
     const pose=layout(f,frame), marks=hero.setPose(pose);
     const cue=pose.facial?.lineId?speechCues.get(pose.facial.lineId):null;
     // Let the viewer read the watch before an early line moves to the face.
-    const earlyCut=cue&&frame.shot.id==='wrist-close'&&f>=90;
+    const earlyCut=cue&&frame.shot.id==='wrist-close';
     const outside=(frame.shot.id==='face-close'||earlyCut||f<entry.start);
-    const viewed=earlyCut?{id:'face-close',start:Math.max(cue.start,90),end:120}:frame.shot;
-    if(faceCloseup){
+    const viewed=earlyCut?{id:'face-close',start:cue.start,end:120}:frame.shot;
+    camera.up.set(0,1,0);
+    if(reviewAngle){
+      const offset=reviewAngle==='side'?vec(-.30,1.74,-3.3):vec(-2.39,2.50,-2.36);
+      camera.position.copy(car.root.position).add(offset);
+      camera.fov=52;camera.updateProjectionMatrix();camera.lookAt(car.root.position.clone().add(vec(-.07,.83,-.65)));
+    }else if(faceCloseup){
       const angle=outside?vec(1.40,.24,-.54)
         :from(frame.objects.car.position).add(vec(.56,1.46,.31)).sub(marks.face);
       const target=marks.face.clone().lerp(marks.mouth,.40);
@@ -165,6 +173,11 @@ export function notToday(project,{performance=null}={}) {
     }else cameraAt(viewed,marks,f,frame,pose);
     scene.updateMatrixWorld(true);camera.updateMatrixWorld(true);
     const faceNDC=marks.face.clone().project(camera);
+    const watchDisplay=viewed.id==='wrist-close'&&hero.displayTime?{
+      text:hero.displayTime, wristDistance:marks.watch.distanceTo(marks.hands[0].wrist),
+      segments:hero.watchMarks.map(({point,index,segment,on})=>({index,segment,on,
+        ndc:arr(worldPoint(hero.watch,...point).project(camera))})),
+    }:null;
     // Absolute listener/emitters from the same world pose used for the picture.
     // Cabin bounds describe the acoustic enclosure, not a change to car geometry.
     const here=camera.position.clone().sub(car.root.position);
@@ -229,7 +242,7 @@ export function notToday(project,{performance=null}={}) {
         mouthNDC:arr(marks.mouth.clone().project(camera)),mouthClear:(cue||faceCloseup)?clear(marks.mouth):null}),
       gait:pose.gaitMode,flight:pose.gaitPose?.flight??false,speed:pose.gaitPose?.speed??0,
       acceleration:pose.gaitPose?.acceleration??0,leanAngle:pose.leanAngle,
-      armLengths:marks.hands.map(h=>h.lengths),watch:arr(marks.watch),watchNDC:arr(marks.watch.clone().project(camera)),
+      armLengths:marks.hands.map(h=>h.lengths),watch:arr(marks.watch),watchNDC:arr(marks.watch.clone().project(camera)),watchDisplay,
       seat:frame.objects.hero.seat,wheelAngles:car.wheels.map(w=>w.rotation.z),events,acoustic,
     };
   }
@@ -249,5 +262,7 @@ export function notToday(project,{performance=null}={}) {
     profileCamera.lookAt(relative(pose.hips,pose.heading,0,1.04-pose.hips.y,0));
   }
   const setFaceCloseup=f=>setFrame(f,{faceCloseup:true});
-  return {scene,camera,car,hero,setFrame,setFaceCloseup,profileScene,profileCamera,setProfileFrame};
+  return {scene,camera,car,hero,setFrame,setFaceCloseup,profileScene,profileCamera,setProfileFrame,
+    reviewWindow:{start:openCar.start,end:closeCar.end+4}};
 }
+

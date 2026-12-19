@@ -17,6 +17,7 @@ const voiced=Boolean(speechDir);
 const speech=voiced?JSON.parse(await readFile(join(speechDir,'speech-timeline.json'),'utf8')):null;
 const voiceHook=voiced?await import('../sol04/render-checks.mjs'):null;
 const preflight=process.env.SOL03_PREFLIGHT==='1';
+const revision=process.env.SOL05_REVISION_REVIEW==='1';
 await mkdir(out,{recursive:true});
 const tmp=await mkdtemp(join(tmpdir(),'servgo-sol03-'));
 const ff= (tool,args)=>{
@@ -147,6 +148,21 @@ try {
       '-frames:v','1','-threads','1',join(out,'profile-contact-sheet.png')]);
     report.timings.profile_capture_and_encode=(performance.now()-startProfile)/1000;
     }
+    if(revision){
+      const w=await page.evaluate(()=>window.boardReviewWindow);
+      const reviewStarted=performance.now();
+      for(const angle of ['side','overhead']){
+        for(let f=w.start;f<w.end;f++){
+          const snap=await page.evaluate(({f,angle})=>window.renderReview(f,angle),{f,angle});
+          await writeFile(join(tmp,`${angle}-${label(f-w.start)}.png`),Buffer.from(snap.png,'base64'));
+        }
+        ff('ffmpeg',['-nostdin','-v','error','-y','-framerate','24','-i',join(tmp,`${angle}-%03d.png`),
+          '-c:v','libx264','-preset','veryfast','-crf','19','-pix_fmt','yuv420p','-movflags','+faststart',
+          join(out,`boarding-${angle}.mp4`)]);
+      }
+      report.reviewWindow=w;
+      report.timings.boarding_review=(performance.now()-reviewStarted)/1000;
+    }
     await browser.close();browser=undefined;
     const mp4=join(out,voiced?'ServGo-SOL-04.mp4':'ServGo-SOL-03.mp4');
     const startEncode=performance.now();
@@ -161,6 +177,41 @@ try {
     assert.deepEqual([v.width,v.height,v.avg_frame_rate,+v.nb_read_frames,+v.duration,v.codec_name,v.pix_fmt,a?.codec_name],
       [720,1280,'24/1',360,15,'h264','yuv420p','aac']);
     if(voiced) report.audio_decode=voiceHook.checkDecodedAudio({ff,mp4,tmp,speech,speechDir,join});
+    if(revision){
+      const watchEnd=speech.lines.find(l=>l.lineId==='clock-line').startFrame;
+      const candidates=traces.filter(t=>t.frame<watchEnd&&t.watchDisplay?.text==='09:00');
+      assert.ok(candidates.length>=8,'Provide at least 8 watch frames before the line');
+      ff('ffmpeg',['-nostdin','-v','error','-y','-i',mp4,'-vf',
+        `select=between(n\\,${candidates[0].frame}\\,${candidates.at(-1).frame})`,
+        '-vsync','0','-threads','1',join(tmp,'decoded-watch-%03d.png')]);
+      const scores=[];
+      for(const [i,t] of candidates.entries()){
+        const {width,height,data}=PNG.sync.read(await readFile(join(tmp,`decoded-watch-${label(i+1)}.png`)));
+        const pixels=t.watchDisplay.segments.map(({ndc:[x,y],on})=>{
+          const px=Math.round((x+1)*width/2),py=Math.round((1-y)*height/2);
+          assert.ok(px>=4&&px<width-4&&py>=4&&py<height-4,'Watch display cropped');
+          let bright=0;
+          for(let dx=-2;dx<=2;dx++)for(let dy=-2;dy<=2;dy++){
+            const offset=((py+dy)*width+px+dx)*4;
+            if(data[offset+1]>152&&data[offset+1]-data[offset]>35&&data[offset+1]-data[offset+2]>55)bright++;
+          }
+          return {px,py,ok:(bright>=13)===on};
+        });
+        const w=Math.max(...pixels.map(p=>p.px))-Math.min(...pixels.map(p=>p.px));
+        scores.push({frame:t.frame,readable:pixels.every(p=>p.ok)&&w>=245,widthPx:w,
+          segmentsMatched:pixels.filter(p=>p.ok).length,wristDistanceM:t.watchDisplay.wristDistance});
+        assert.ok(t.watchDisplay.wristDistance<.04,'Watch detached from wrist');
+      }
+      assert.ok(scores.filter(r=>r.readable).length>=8,'Decoded display digits are not readable for eight frames');
+      const best=scores.filter(r=>r.readable)[Math.floor(scores.filter(r=>r.readable).length/2)];
+      await copyFile(join(tmp,`decoded-watch-${label(candidates.findIndex(t=>t.frame===best.frame)+1)}.png`),join(out,'watch-09-00.png'));
+      await write('watch-readability.json',{text:'09:00',method:'decoded H.264 segment contrast / projected width',scores});
+      const w=report.reviewWindow;
+      ff('ffmpeg',['-nostdin','-v','error','-y','-i',mp4,'-an','-vf',
+        `trim=start_frame=${w.start}:end_frame=${w.end},setpts=4*(PTS-STARTPTS),fps=24`,
+        '-c:v','libx264','-preset','veryfast','-crf','19','-pix_fmt','yuv420p','-movflags','+faststart',
+        join(out,'boarding-quarter-speed.mp4')]);
+    }
     const decoded=[];
     for(const i of keyframes){
       const name=join(out,`frame-${label(i)}.png`);
@@ -192,3 +243,4 @@ try {
   await write('render-report.json',report);
   console.log(JSON.stringify(report));
 }
+

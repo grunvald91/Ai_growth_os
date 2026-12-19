@@ -27,6 +27,19 @@ export function assertApprovedPictureTrace(traces,approved) {
   }
 }
 
+export function assertApprovedGait(traces,approved) {
+  assert.equal(traces.length,approved.length,'Accepted frame count changed');
+  const keys=['hero','car','feet','gait','flight','speed','acceleration','leanAngle','wheelAngles'];
+  let checked=0;
+  for(const [f,row] of traces.entries()){
+    if(!approved[f].gait&&!row.gait)continue;
+    for(const k of keys)assert.deepEqual(row[k],approved[f][k],`Accepted gait changed: ${k} at frame ${f}`);
+    checked++;
+  }
+  assert.ok(checked>80,'Approved gait comparison did not cover walking and running');
+  return checked;
+}
+
 /** Smooth the listener transform over two frames on either side of the edit.
  * Retain the actual sampled camera separately for checking. "inside" is
  * crossfade automation, not an invented physical camera translation. */
@@ -184,7 +197,7 @@ export function deriveAudioCues({traces,events,speech,project}) {
 async function main(args){
   const flags=Object.create(null);
   for(let i=0;i<args.length;i+=2){
-    assert.ok(['--trace','--events','--speech','--project','--baseline-trace','--out'].includes(args[i])&&
+    assert.ok(['--trace','--events','--speech','--project','--baseline-trace','--baseline-gait','--out'].includes(args[i])&&
       args[i+1]&&!flags[args[i]],'Usage: cues.mjs --trace FILE --events FILE --speech FILE --out FILE [--project FILE] [--baseline-trace FILE]');
     flags[args[i]]=args[i+1];
   }
@@ -196,7 +209,9 @@ async function main(args){
   ]);
   if(flags['--baseline-trace'])assertApprovedPictureTrace(traces,await read(flags['--baseline-trace']));
   const plan=deriveAudioCues({traces,events,speech,project});
+  if(flags['--baseline-gait'])plan.approvedGaitFrames=assertApprovedGait(traces,await read(flags['--baseline-gait']));
   await writeFile(flags['--out'],JSON.stringify(plan,null,2)+'\n');
   process.stdout.write('SOL-05 observed cues: '+plan.cues.length+'; verified foot plants: '+plan.contactJournal.length+'\n');
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)await main(process.argv.slice(2));
+
