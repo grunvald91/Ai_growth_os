@@ -49,7 +49,18 @@ async def demonstrate(doc,out,state):
     changed['inputs']['music_editor']['music_brief']='Новое настроение музыки, без изменений картинки.'
     affected=await fresh().run(revision=2,passport=doc,steps=plan,**changed)
     assert {k for k,v in affected['steps'].items() if v['status']=='complete'}=={'music_editor','qa_sound'}
-    assert first['status']==affected['status']=='complete' and peak>=2
+    changed_doc=json.loads(json.dumps(doc))
+    line=next(x for x in changed_doc['dialogue']['speech'] if x['id']=='clock-line')
+    line['text']='Это изменённая тестовая реплика для проверки графа.'
+    dialogue=make_demo(changed_doc)
+    dialogue['inputs']['music_editor']=changed['inputs']['music_editor']
+    revoiced=await fresh().run(revision=3,passport=changed_doc,steps=plan,
+                              **{k:dialogue[k] for k in ('tenant_id','project_id','inputs')})
+    for role in ('screenwriter','director','environment_artist','character_designer','prop_designer','animator','music_editor'):
+        assert revoiced['steps'][role]['status']=='cached', role
+    for role in ('dialogue_writer','facial_artist','voice_director','picture_editor'):
+        assert revoiced['steps'][role]['status']=='complete', role
+    assert first['status']==affected['status']==revoiced['status']=='complete' and peak>=2
     assert [r['status'] for r in first['journal'] if r['step']=='dialogue_writer']==['running','retry','running','complete']
 
     # A deliberately interrupted wave leaves completed upstream work and one ambiguous stub attempt.
@@ -73,7 +84,7 @@ async def demonstrate(doc,out,state):
     assert recovered['steps']['dialogue']['attempt']==2
     assert recovered['status']=='complete'
     dump(out/'fixture-demonstration.json',{'mode':'stub_only','peak_parallel':peak,'calls':calls,
-         'first':first,'repeat':repeated,'music_only_edit':affected,'after_restart':recovered,
+         'first':first,'repeat':repeated,'music_only_edit':affected,'dialogue_only_edit':revoiced,'after_restart':recovered,
          'selected_model_config':{r.role:{'provider':r.provider,'model':r.model,'version':r.version,
          'timeout_seconds':r.timeout_seconds,'retry_limit':r.retries} for r in ROLES.values()}})
 

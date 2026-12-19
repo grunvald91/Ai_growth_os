@@ -174,12 +174,20 @@ class Orchestrator:
         frozen=json.loads(encode({'passport':passport,'inputs':inputs,'approvals':approvals}))
         world=await compile_passport(frozen['passport'])
         raw=frozen['passport']
-        scoped_records={row['id']:row for group in (raw['world']['objects'],raw['camera']['shots'],
-            raw['dialogue']['speech'],raw['staging']['actions'],raw['sound']['cues']) for row in group}
+        anchors={kind:{row['id']:row for row in rows} for kind,rows in {
+            'object':raw['world']['objects'],'scene':raw['camera']['shots'],'speech':raw['dialogue']['speech'],
+            'action':raw['staging']['actions'],'sound_event':raw['sound']['cues'],
+        }.items()}
+        anchors['character']=anchors['object']
+        want={}
         outputs=set()
         for s in steps:
             role=self.roles.get(s.role)
             allowed = _ids(world,role.item_scope,project) if role is not None else set()
+            if s.role=='character_designer':
+                allowed&=_ids(world,'character',project)
+            elif s.role=='prop_designer':
+                allowed-=_ids(world,'character',project)
             if s.role=='animator':
                 allowed|=_ids(world,'action',project)
             if s.role=='sound_designer':
@@ -188,9 +196,26 @@ class Orchestrator:
                 raise ValueError(f'unknown role or scope for {s.id}')
             if type(role.retries) is not int or not 0<=role.retries<=2 or type(role.timeout_seconds) not in (float,int) or not 0<role.timeout_seconds<=120:
                 raise ValueError('role call limits invalid')
+            scope=role.item_scope
+            if s.item_id not in anchors.get(scope,{}) and s.role in ('animator','sound_designer'):
+                scope='action' if s.role=='animator' else 'sound_event'
+            want[s.id]=anchors.get(scope,{}).get(s.item_id)
             fields=frozen['inputs'].get(s.id,{})
             if type(fields) is not dict or set(fields)-set(role.context_fields) or not _restricted(fields) or len(encode(fields))>12_000:
                 raise ValueError(f'{s.id}: context outside role allowlist')
+            if 'approved_lines' in role.context_fields:
+                lines=[{k: row[k] for k in ('id','speaker','text')} for row in raw['dialogue']['speech']]
+                if 'approved_lines' in fields and fields['approved_lines']!=lines:
+                    raise ValueError(f'{s.id}: approved text differs from SOL-02')
+                frozen['inputs'].setdefault(s.id,{})['approved_lines']=lines
+            if role.item_scope=='speech' and 'line_spec' in role.context_fields:
+                line=anchors['speech'][s.item_id]
+                measured={k:line[k] for k in ('id','speaker','text','start','end')}
+                if 'line_spec' in fields and fields['line_spec']!=measured:
+                    raise ValueError(f'{s.id}: speech window differs from SOL-02')
+                frozen['inputs'].setdefault(s.id,{})['line_spec']=measured
+            if len(encode(frozen['inputs'].get(s.id,{})))>12_000:
+                raise ValueError(f'{s.id}: projected canonical context too large')
             address=role.output_field,s.item_id
             if address in outputs:
                 raise ValueError('duplicate output ownership')
@@ -261,8 +286,8 @@ class Orchestrator:
                 return write_event(s,role,'failed',reason='context_too_large')
             fingerprints={d:digests[d] for d in s.depends_on}
             # Role-scoped local request, declared dependency hashes, role/prompt and exact model identity.
-            cache_key=digest([tenant,project,s.id,role.role,role.version,role.instruction,role.model,
-                              role.provider,role.response_schema,scoped_records.get(s.item_id),req,fingerprints])
+            cache_key=digest(['sol06-engine-v1',tenant,project,s.id,role.role,role.version,role.instruction,role.model,
+                              role.provider,role.response_schema,want[s.id],req,fingerprints])
             def accept(value):
                 scoped_ids=set(world['ids']['object'])
                 checked=validate_result(role,value,scoped_ids,s.item_id)

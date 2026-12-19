@@ -255,7 +255,7 @@ DEMO_DAG: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "screenwriter": ("researcher",),
     "dramaturge": ("screenwriter",),
     "dialogue_writer": ("screenwriter",),
-    "director": ("screenwriter", "dramaturge", "dialogue_writer"),
+    "director": ("screenwriter", "dramaturge"),
     "environment_artist": ("director",),
     "character_designer": ("director",),
     "prop_designer": ("director",),

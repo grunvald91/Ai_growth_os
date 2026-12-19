@@ -231,3 +231,35 @@ def test_narrow_action_sound_and_speechScopes(tmp_path):
     async def adapter(cfg,payload):
         return reply(cfg)
     assert asyncio.run(call(Orchestrator(tmp_path,adapter),steps,doc=doc))['status']=='complete'
+
+
+def test_claimed_task_requires_existing_product_and_running_status():
+    from uuid import uuid4
+    from app.models.domain import Task, TaskStatus
+    from app.content.sol06.job import ASSIGNED_ROLE, run_claimed_task
+    tenant=uuid4()
+    task=Task(id=uuid4(),product_id=tenant,title='fixture',assigned_agent=ASSIGNED_ROLE,status=TaskStatus.RUNNING)
+    class Runner:
+        async def run(self,**kwargs):
+            return kwargs
+    shared=dict(runner=Runner(),revision=1,passport=passport(),steps=[],inputs={})
+    async def scenario():
+        with pytest.raises(PermissionError):
+            await run_claimed_task(task,product_id=uuid4(),**shared)
+        seen=await run_claimed_task(task,product_id=tenant,**shared)
+        assert seen['tenant_id']==str(tenant) and seen['project_id']==str(task.id)
+        task.status=TaskStatus.QUEUED
+        with pytest.raises(ValueError):
+            await run_claimed_task(task,product_id=tenant,**shared)
+    asyncio.run(scenario())
+
+
+def test_independent_results_survive_permanent_peer_failure(tmp_path):
+    async def adapter(cfg,payload):
+        if cfg.role==P:
+            return reply(cfg,raw='malformed')
+        return reply(cfg)
+    steps=[Step('broken',P,'house'),Step('blocked','qa_motion',shot(),('broken',)),Step('character',A,'hero')]
+    out=asyncio.run(call(Orchestrator(tmp_path,adapter),steps))
+    assert statuses(out)=={'broken':'failed','blocked':'blocked','character':'complete'}
+    assert set(out['results'])=={'character'}
