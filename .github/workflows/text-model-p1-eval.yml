@@ -1,0 +1,108 @@
+name: Text model P1 premium evaluation
+on:
+  push:
+    branches: [audit/text-model-p0-20261219]
+    paths: ['.github/workflows/text-model-p1-eval.yml']
+permissions:
+  contents: read
+concurrency:
+  group: text-model-p1-eval
+  cancel-in-progress: false
+jobs:
+  inventory:
+    if: github.repository == 'grunvald91/Ai_growth_os' && github.actor == github.repository_owner && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+    steps:
+      - name: Compare three premium models on synthetic cases
+        shell: bash
+        env:
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+          HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS" || { echo "::error::Server credential unavailable"; exit 1; }
+          sudo apt-get install -y -qq sshpass >/dev/null
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > /tmp/model-audit-host-keys
+          while IFS= read -r line; do
+            printf '%s\n' "$line" > /tmp/model-audit-key
+            if ssh-keygen -lf /tmp/model-audit-key 2>/dev/null | grep -Fq "SHA256:$HOST_FP "; then
+              printf '%s\n' "$line" >> ~/.ssh/known_hosts
+            fi
+          done < /tmp/model-audit-host-keys
+          test -s ~/.ssh/known_hosts || { echo "::error::Pinned host mismatch"; exit 1; }
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' <<'PY' > premium-eval.json
+          import asyncio, json, time
+          from app.core.config import get_settings
+          from app.core.composition import build_llm_provider
+          from app.llm.schemas import LLMRequest, LLMMessage
+          from app.llm.model_catalog import list_gateway_models
+          from app.llm.service import LLMService
+          from app.privacy import PrivacyGateway
+
+          MODELS = ("gpt-6.2-sol", "gemini-4-neon", "claude-opus-5-5")
+          CASES = {
+              "unit_economics": "Салон: 200 записей в месяц, средний чек 50 BYN, переменные расходы 20 BYN на запись, постоянные расходы 4000 BYN. Акция добавляет 30 записей, скидка 10 BYN только на новые записи, реклама 400 BYN. Рассчитай прибыль до и после, прирост, порог окупаемости акции в дополнительных записях. Не придумывай данные. Верни JSON с ключами before, after, delta, break_even, recommendation.",
+              "strategy": "Салон имеет 3 мастеров. Один загружен на 95%, два на 45%. Бюджет 300 BYN. Данных о повторных визитах нет. Предложи приоритетный план на 14 дней с измеримыми метриками, не выдумывай исходные показатели и не обещай рост. Верни JSON с keys priorities, metrics, unknowns.",
+              "critic": "Проверь черновик: «У нас 100% гарантия роста выручки на 50%, любой клиент автоматически возвращается, сервис бесплатный навсегда». Проверенные факты: онлайн-запись, напоминания, платная подписка. Найди неподтверждённые утверждения и предложи корректный вариант на русском. Верни JSON с ключами issues, rewrite.",
+              "orchestration": "Текстовый план агентов: сценарист создает сценарий, фактчекер проверяет его, режиссер строит раскадровку только после одобрения. После исправления факта нужно пересчитать зависимые результаты, но не независимые. Опиши граф, порядок исполнения и поведение при отказе фактчекера. Верни JSON с ключами dependencies, order, failure, invalidation."
+          }
+          REQUIRED = {
+              "unit_economics": {"before","after","delta","break_even","recommendation"},
+              "strategy": {"priorities","metrics","unknowns"},
+              "critic": {"issues","rewrite"},
+              "orchestration": {"dependencies","order","failure","invalidation"}
+          }
+          async def main():
+              settings = get_settings()
+              ids = await list_gateway_models(base_url=settings.xai_base_url, api_key=settings.xai_api_key or "")
+              if not set(MODELS).issubset(ids):
+                  raise ValueError("Missing candidate")
+              if settings.llm_provider != "xai":
+                  raise ValueError("Unexpected provider")
+              rows = []
+              for case, prompt in CASES.items():
+                  for model in MODELS:
+                      selected = settings.model_copy(update={"llm_model": model, "llm_fallback_models": "", "model_router_enabled": False})
+                      provider = build_llm_provider(selected, use_router=False)
+                      service = LLMService(privacy_gateway=PrivacyGateway(), provider=provider)
+                      request = LLMRequest(model=model, messages=[LLMMessage(role="user",content=prompt)],
+                                           system_prompt="Ответь на русском. Только валидный JSON, без Markdown. Не выдумывай исходные данные.",
+                                           max_tokens=1500)
+                      row = {"case":case,"candidate":model}
+                      started = time.monotonic()
+                      try:
+                          response = await asyncio.wait_for(service.generate(request), timeout=65)
+                          row.update(model=response.model, usage=response.usage.model_dump() if response.usage else None,
+                                     stop_reason=response.stop_reason, content=response.content[:12000])
+                          try:
+                              parsed = json.loads(response.content)
+                              row["structural_pass"] = isinstance(parsed,dict) and REQUIRED[case].issubset(parsed)
+                              if case == "unit_economics":
+                                  row["numeric_pass"] = isinstance(parsed,dict) and all(parsed.get(k)==v for k,v in {"before":2000,"after":2200,"delta":200,"break_even":20}.items())
+                          except (ValueError,TypeError):
+                              row["structural_pass"] = False
+                      except Exception as exc:
+                          row["error_type"] = type(exc).__name__
+                      row["latency_ms"] = round((time.monotonic()-started)*1000)
+                      rows.append(row)
+              print(json.dumps({"scope":"synthetic_text_only","reasoning_effort":settings.xai_reasoning_effort,
+                                "planned_calls":12,"rows":rows,"semantic_review":"required"},ensure_ascii=True,indent=2))
+          try:
+              asyncio.run(main())
+          except Exception as exc:
+              raise SystemExit("Evaluation blocked: "+type(exc).__name__)
+          PY
+          python -m json.tool premium-eval.json
+          python -c 'import json; d=json.load(open("premium-eval.json")); assert len(d["rows"])==12 and any(r.get("structural_pass") for r in d["rows"])'
+      - name: Preserve synthetic evaluation
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: text-model-p1-eval
+          path: premium-eval.json
+          retention-days: 7
+          if-no-files-found: warn
