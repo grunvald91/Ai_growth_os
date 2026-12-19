@@ -233,3 +233,12 @@ def test_video_form_defaults_to_science_off():
 ])
 def test_model_choice_is_not_discarded_by_topic_shortcut(utterance):
     assert quick_video_request(utterance) is None
+
+
+@pytest.mark.parametrize("utterance", [
+    "Сделай объясняющее видео в режиме авто на тему: Почему лёд плавает",
+    "Сделай объясняющее видео про лёд, длительность авто",
+    "Сделай объясняющее видео с адаптивной длительностью на тему: Почему лёд плавает",
+])
+def test_explicit_adaptive_duration_is_not_replaced_by_shortcut_default(utterance):
+    assert quick_video_request(utterance) is None
