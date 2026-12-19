@@ -129,7 +129,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
           <div class="sg-create-video-fields">
           <label class="sg-create-setting" id="sg-create-video-length-fallback"><span>Длительность</span>
             <select id="sg-create-video-length" name="video_length" form="dp-form">
-              <option value="30">30 секунд · 3 сцены</option><option value="60">60 секунд · 6 сцен</option>
+              <option value="30">30 секунд · 3 сцены</option><option value="60">60 секунд · 6 сцен</option><option value="auto">Авто · по содержанию</option>
             </select>
           </label>
           <div class="sg-create-duration-row">
@@ -137,6 +137,7 @@ def create_workspace_v4(pid, warning, voice_project="", voice_max=300, *, motion
             <div class="sg-create-duration-switch" id="sg-create-duration-switch" role="group" aria-label="Длительность видео" hidden>
               <button type="button" data-video-length="30" aria-pressed="true">30 сек</button>
               <button type="button" data-video-length="60" aria-pressed="false">60 сек</button>
+              <button type="button" data-video-length="auto" aria-pressed="false" title="По содержанию">Авто</button>
             </div>
           </div>
           <label class="sg-create-setting sg-create-model-line"><span>Модель</span>

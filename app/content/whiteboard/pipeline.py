@@ -109,10 +109,10 @@ class WhiteboardPipeline:
             raise ValueError('Checkpoint request does not match this job')
 
         def validate_story(story):
-            if type(story) is not self.storyboard_contract or len(story.scenes) != request.scenes:
+            if type(story) is not self.storyboard_contract or not request.accepts_scene_count(len(story.scenes)):
                 raise ValueError('Storyboard contract or scene count mismatch')
-            if request.visual_style == 'motion_lite':
-                expected = [2] * request.scenes
+            if request.visual_style == 'motion_lite' or request.duration_seconds == 'auto':
+                expected = [2] * len(story.scenes)
                 location = cta_location(story, request.cta_position)
                 if location is not None:
                     expected[location[0]] += 1
@@ -141,13 +141,18 @@ class WhiteboardPipeline:
                 try:
                     candidate = await reviewer.review(draft, request)
                     validate_story(candidate)
-                    if [len(s.beats) for s in candidate.scenes] != [len(s.beats) for s in draft.scenes]:
+                    if request.duration_seconds == 'auto':
+                        if len(candidate.scenes) > len(draft.scenes):
+                            raise ValueError('Advisory editor increased the adaptive scene budget')
+                    elif [len(s.beats) for s in candidate.scenes] != [len(s.beats) for s in draft.scenes]:
                         raise ValueError('Advisory editor changed the beat budget')
                     location = cta_location(draft, request.cta_position)
                     if location is not None:
                         index, insert_at = location
                         pos = len(draft.scenes[index].beats) - 1 if insert_at is None else insert_at
-                        if candidate.scenes[index].beats[pos] != draft.scenes[index].beats[pos]:
+                        new_index, new_at = cta_location(candidate, request.cta_position)
+                        new_pos = len(candidate.scenes[new_index].beats) - 1 if new_at is None else new_at
+                        if candidate.scenes[new_index].beats[new_pos] != draft.scenes[index].beats[pos]:
                             raise ValueError('Advisory editor changed the owner CTA')
                 except ReadinessError as exc:
                     reasons = {'call_limit': 'budget', 'storyboard_quality_used': 'already_attempted',

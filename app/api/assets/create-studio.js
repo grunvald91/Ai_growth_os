@@ -111,7 +111,10 @@
     }
     if(key==='story')line+=count.value?' · '+count.value+' экранов':' · число экранов автоматически';
     if(key==='static_image' && aspect.value)line+=' · '+aspect.value;
-    if((key==='whiteboard'||key==='motion_lite'))line+=' · '+document.getElementById('sg-create-video-length').value+' с';
+    if(key==='whiteboard'||key==='motion_lite'){
+      const length=document.getElementById('sg-create-video-length').value;
+      line+=' · '+(length==='auto'?'Авто':length+' с');
+    }
     summary.textContent=line;
   }
   let lastVkModel='auto';

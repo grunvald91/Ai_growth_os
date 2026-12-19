@@ -103,6 +103,10 @@ def quick_video_request(text: str) -> dict[str, str] | None:
         return None
     if re.match(r"^(?:пожалуйста\s+)?(?:покажи|найди|открой|посмотри|где|отмени|удали)\b", words):
         return None
+    # Explicit adaptive settings must reach the parameter-aware router; do not silently select 30 seconds.
+    if (re.search(r'\b(?:адаптивн\w*|автодлительность|автоматическ\w*\s+длительност\w*|без\s+заданной\s+длительности|режим\w*\s+авто|длительность\s+авто)\b', instruction)
+            or re.search(r'\b(?:адаптивн\w*\s+длительност\w*|длительность\s+авто|в\s+режиме\s+авто)\s*$', words)):
+        return None
     # An explicit duration + video + subject is a complete nominal request, even without a verb.
     nominal = re.match(r"^(?:минутн\w*|полуминутн\w*)\s+(?:видео|видеоролик|ролик)\s+на\s+тему\s*[:,]", source, re.I)
     if nominal and not re.search(r"[?;\n]|\b(?:и\s+(?:создай|сделай|покажи|опубликуй|отмени)|без\s+рисунк\w*)\b", source, re.I):

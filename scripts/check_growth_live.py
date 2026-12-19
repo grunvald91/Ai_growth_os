@@ -204,6 +204,9 @@ def check_reported_mobile_layouts(browser, origin, db, screenshot_dir):
                 expect(phone.locator('#sg-create-duration-switch')).to_be_visible()
                 phone.locator('[data-video-length="60"]').click()
                 expect(phone.locator('#sg-create-video-length')).to_have_value('60')
+                phone.locator('[data-video-length="auto"]').click()
+                expect(phone.locator('#sg-create-video-length')).to_have_value('auto')
+                expect(phone.locator('[data-video-length="auto"]')).to_have_attribute('aria-pressed','true')
                 phone.locator('#sg-create-video-image').select_option('gpt-image-2.6')
                 for theme in ('light','dark'):
                     phone.evaluate('(mode)=>window.ServGoTheme.setPreference(mode)',theme)

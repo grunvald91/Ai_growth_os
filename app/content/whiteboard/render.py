@@ -32,7 +32,7 @@ MAX_LONG_VIDEO_SECONDS = 120
 
 
 def max_video_seconds(request) -> int:
-    return MAX_VIDEO_SECONDS if request.duration_seconds <= 30 else MAX_LONG_VIDEO_SECONDS
+    return MAX_VIDEO_SECONDS if request.duration_seconds == 30 else MAX_LONG_VIDEO_SECONDS
 
 
 def _run(args: list[str], *, timeout: int = 30) -> bytes:
@@ -196,7 +196,7 @@ class MarkerSweepRenderer:
         targets = [destination, destination.with_suffix(".srt"), destination.with_suffix(".png"), destination.with_suffix(".json")]
         if any(path.exists() or path.is_symlink() for path in targets):
             raise FileExistsError("Output bundle already exists")
-        if len(scenes) != request.scenes:
+        if not request.accepts_scene_count(len(scenes)):
             raise ValueError("Scene count mismatch")
         if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
             raise RuntimeError("FFmpeg and FFprobe are required")
@@ -252,11 +252,17 @@ class MarkerSweepRenderer:
             opening_end = durations[0][0]
             narration = total_samples / SAMPLE_RATE
             card_enabled = request.logo_position == "end_card" and narration <= limit_seconds - 2
-            seconds = max(request.duration_seconds, min(limit_seconds, math.ceil(narration + (2 if card_enabled else 0.5))))
+            tail = 2 if card_enabled else 0.5
+            if request.duration_seconds == "auto":
+                frame_count = min(limit_seconds * self.fps, math.ceil((narration + tail) * self.fps))
+                seconds = frame_count / self.fps
+            else:
+                seconds = max(request.duration_seconds, min(limit_seconds, math.ceil(narration + tail)))
+                frame_count = seconds * self.fps
             card_start = seconds - 2 if card_enabled else None
             card_bytes = card.tobytes() if card_enabled else None
             pcm_path = root / "narration.pcm"
-            pcm_path.write_bytes(b"".join(chunks) + b"\0\0" * (seconds * SAMPLE_RATE - total_samples))
+            pcm_path.write_bytes(b"".join(chunks) + b"\0\0" * (round(seconds * SAMPLE_RATE) - total_samples))
             rendered = root / "video.mp4"
             args = ["ffmpeg", "-v", "error", "-nostdin", "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", f"{self.size[0]}x{self.size[1]}", "-framerate", str(self.fps), "-i", "pipe:0", "-f", "s16le", "-ar", str(SAMPLE_RATE), "-ac", "1", "-i", str(pcm_path), "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-threads", "2", "-c:a", "aac", "-b:a", "96k", "-t", str(seconds), "-movflags", "+faststart", str(rendered)]
             with (root / "ffmpeg.log").open("wb") as log:
@@ -269,7 +275,7 @@ class MarkerSweepRenderer:
                     held_scene = -1
                     held_bytes = b""
                     held_logo = False
-                    for index in range(seconds * self.fps):
+                    for index in range(frame_count):
                         elapsed = index / self.fps
                         if card_enabled and elapsed >= card_start:
                             process.stdin.write(card_bytes)
@@ -322,7 +328,7 @@ class MarkerSweepRenderer:
             srt.write_text("\n".join(subtitles), encoding="utf-8")
             first = self._stamp_logo(images[0], stamp) if stamp is not None and request.logo_position in ("start", "throughout") else images[0]
             first.save(cover, format="PNG")
-            manifest.write_text(json.dumps({"renderer": self.renderer_id, "completion_policy": self.completion_policy, "opening_policy": "first_beat_visible_from_frame_zero_v1", "opening_fallback": "label_only" if opening_missing else None, "product_id": str(request.product_id), "duration_seconds": duration, "narration_seconds": total_samples / SAMPLE_RATE, "width": self.size[0], "height": self.size[1], "fps": self.fps, "beats": timeline, **({"logo_position": request.logo_position, "logo_sha256": request.logo_sha256, "logo_end_card": card_enabled} if stamp is not None else {}), "video_sha256": hashlib.sha256(rendered.read_bytes()).hexdigest()}, ensure_ascii=False, indent=2), encoding="utf-8")
+            manifest.write_text(json.dumps({"renderer": self.renderer_id, "completion_policy": self.completion_policy, "opening_policy": "first_beat_visible_from_frame_zero_v1", "opening_fallback": "label_only" if opening_missing else None, **({"duration_mode": "auto", "scene_count": len(scenes)} if request.duration_seconds == "auto" else {}), "product_id": str(request.product_id), "duration_seconds": duration, "narration_seconds": total_samples / SAMPLE_RATE, "width": self.size[0], "height": self.size[1], "fps": self.fps, "beats": timeline, **({"logo_position": request.logo_position, "logo_sha256": request.logo_sha256, "logo_end_card": card_enabled} if stamp is not None else {}), "video_sha256": hashlib.sha256(rendered.read_bytes()).hexdigest()}, ensure_ascii=False, indent=2), encoding="utf-8")
             try:
                 # Same-filesystem hard links publish complete files without overwrite.
                 for source, target in zip((rendered, srt, cover, manifest), targets, strict=True):

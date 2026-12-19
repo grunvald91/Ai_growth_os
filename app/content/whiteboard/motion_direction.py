@@ -26,14 +26,14 @@ class MotionScene(WhiteboardScene):
 
 
 class MotionStoryboard(WhiteboardStoryboard):
-    scenes: list[MotionScene] = Field(min_length=3, max_length=6)
+    scenes: list[MotionScene] = Field(min_length=1, max_length=6)
 
 
-def motion_storyboard_schema(scenes: int) -> dict:
-    if scenes not in (3, 6):
+def motion_storyboard_schema(scenes: int, *, adaptive: bool = False) -> dict:
+    if not (1 <= scenes <= 6 if adaptive else scenes in (3, 6)):
         raise ValueError("Unsupported motion scene count")
     schema = MotionStoryboard.model_json_schema()
-    schema["properties"]["scenes"].update(minItems=scenes, maxItems=scenes)
+    schema["properties"]["scenes"].update(minItems=1 if adaptive else scenes, maxItems=scenes)
     # The request budget includes exactly two model-authored beats per scene.
     schema["$defs"]["MotionScene"]["properties"]["beats"].update(minItems=2, maxItems=2)
     return schema
@@ -44,7 +44,7 @@ def parse_motion_storyboard(content: str, request: WhiteboardRequest) -> MotionS
     if value.startswith("```json\n") and value.endswith("\n```"):
         value = value[8:-4].strip()
     storyboard = MotionStoryboard.model_validate(json.loads(value))
-    if len(storyboard.scenes) != request.scenes:
+    if not request.accepts_scene_count(len(storyboard.scenes)):
         raise ValueError("Motion storyboard scene count mismatch")
     if any(len(scene.beats) != 2 for scene in storyboard.scenes):
         raise ValueError("Motion storyboard requires exactly two authored beats per scene")
@@ -80,8 +80,8 @@ class MotionStoryboardProvider(LLMStoryboardProvider):
         "Use a clean illustration with readable regions and safe margins. A region can contain a complete multi-object mechanism or comparison; never separate its interacting parts merely to animate them. "
     )
 
-    def response_schema(self, scenes: int) -> dict:
-        return motion_storyboard_schema(scenes)
+    def response_schema(self, scenes: int, *, adaptive: bool = False) -> dict:
+        return motion_storyboard_schema(scenes, adaptive=adaptive)
 
     def decode(self, content: str, request: WhiteboardRequest) -> MotionStoryboard:
         return parse_motion_storyboard(content, request)

@@ -198,6 +198,10 @@ async def prime_visual_repair(session_factory, settings, product_id, payload, de
         from .motion_direction import MotionStoryboard
         contract = MotionStoryboard if original.request.visual_style == 'motion_lite' else WhiteboardStoryboard
         story = contract.model_validate_json(store.load('storyboard',limit=64_000))
+        if not payload.request.accepts_scene_count(len(story.scenes)):
+            raise ReadinessError('repair_source_invalid')
+        if payload.repair_regenerate_images and payload.max_api_calls < 3 * len(story.scenes) + 2:
+            raise ReadinessError('repair_source_invalid')
         async def saved_story():return story
         await destination.json_stage('storyboard',saved_story,contract)
         destination.record_import('storyboard',source_job_id=payload.visual_repair_from,source_model_id=original.models.storyboard)

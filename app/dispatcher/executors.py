@@ -785,8 +785,9 @@ async def confirm_approve_plan(ctx: Context, stored: dict, via: str) -> Outcome:
 
 async def whiteboard_video(ctx: Context, params: VideoParams) -> Outcome:
     from app.api.whiteboard import CreateJob, _queue, job_state
+    from app.content.whiteboard.contracts import parse_video_duration
     try:
-        body = CreateJob(topic=params.topic, duration_seconds=int(params.length),
+        body = CreateJob(topic=params.topic, duration_seconds=parse_video_duration(params.length),
                          video_format=params.video_format,
                          call_to_action=params.call_to_action or "", cta_position=params.cta_position, logo_position=params.logo_position,
                          profile=params.profile, image_model=params.image_model, visual_review=params.visual_review,
@@ -815,7 +816,8 @@ def whiteboard_confirmation(task_id, state):
     return Confirmation(
         title=("Запустить анимационное видео?" if request.get("visual_style") == "motion_lite" else "Запустить рисованное видео?"),
         details=[f"Тема: {request['topic']}" + ("" if request["topic"].endswith((".", "?", "!")) else "."),
-                 "Длина: около минуты, 6 сцен." if request["duration_seconds"] == 60 else "Длина: около 30 секунд, 3 сцены.",
+                 "Длина: авто, по содержанию (1–6 сцен)." if request["duration_seconds"] == "auto" else
+                 ("Длина: около минуты, 6 сцен." if request["duration_seconds"] == 60 else "Длина: около 30 секунд, 3 сцены."),
                  "Призыв выключен." if request.get("cta_position") == "off" else
                  "Призыв " + {"start": "в начале", "middle": "в середине", "end": "в конце"}[request.get("cta_position", "end")]
                  + ": " + (request.get("call_to_action") or "подписаться на канал и поставить лайк") + ".",

@@ -332,3 +332,11 @@ test("Create does not submit or reset a topic while voice input is pending", () 
   assert.match(source, /newButton\.addEventListener\('click', function \(\) \{\s*if \(busy \|\| createVoicePending\(\)\) return;/);
   assert.match(source, /recordingCreateFormat !== root\.getAttribute\('data-create-format'\)[\s\S]*?insertText\(transcript\);[\s\S]*?return;/);
 });
+
+
+test("auto duration is preserved in both video format requests", () => {
+  for (const format of ["whiteboard", "motion_lite"]) {
+    const video = setup(format, {"sg-create-video-length":"auto"}).creationRequest("Почему лёд плавает").creation.video;
+    assert.equal(video.length, "auto");
+  }
+});
