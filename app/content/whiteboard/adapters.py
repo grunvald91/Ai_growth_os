@@ -281,6 +281,7 @@ class LLMStoryboardProvider:
                 "For a comparison preserve the viewpoint and specify the actual visible differences. "
                 "Do not polish style, add facts merely for interest, add scenes, or change the owner's intended meaning. "
                 + ("Remove redundant scenes when the explanation remains complete; never add scenes. "
+                   "Trim redundant words or repeated facts within beats, not just whole scenes. "
                    "Keep exactly two meaningful authored beats per remaining scene, no filler. "
                    if adaptive else "Preserve the exact number of scenes and beats; keep within the spoken word budget. ") +
                 "Prefer the smallest useful fix. Do not invent evidence or claim external fact checking. "
