@@ -72,3 +72,12 @@ if(voiced){
     return {trace,png:capture?renderer.domElement.toDataURL('image/png').split(',')[1]:null};
   };
 }
+
+
+window.boardReviewWindow=staging.reviewWindow;
+window.renderReview=(f,angle)=>{
+  if(renderer.domElement.width!==width) renderer.setSize(width,height);
+  const trace=staging.setFrame(f,{reviewAngle:angle});
+  renderer.render(staging.scene,staging.camera);
+  return {trace,png:renderer.domElement.toDataURL('image/png').split(',')[1]};
+};

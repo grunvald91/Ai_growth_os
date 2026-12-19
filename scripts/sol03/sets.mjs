@@ -123,15 +123,21 @@ export function townhouse(parent,doorSpec) {
 export function vehicle(scene,position) {
   const g=root(scene,...position), paint=0xe8a047, golden=0xfac066, edge=0xb96c37;
   const graphite=0x283744, interior=0x674c4c, cushion=0xa46e59;
-  box(g,0x34333e,0,.344,0,3.60,.135,1.63);
+  const boardingSolids=[];
+  const solid=(name,kind,...args)=>{
+    const mesh=box(g,...args);
+    boardingSolids.push({name,kind,mesh});
+    return mesh;
+  };
+  solid('floor','floor',0x34333e,0,.344,0,3.60,.135,1.63);
   for(const side of [-1,1]) {
-    box(g,edge,.10,.366,side*.841,3.79,.15,.095);
-    box(g,golden,.10,.447,side*.87,3.7,.047,.05);
+    solid('sill-base-'+side,'sill',edge,.10,.366,side*.841,3.79,.15,.095);
+    solid('sill-top-'+side,'sill',golden,.10,.447,side*.87,3.7,.047,.05);
   }
-  box(g,paint,1.30,.662,0,1.25,.57,1.75);
+  solid('front-body','body',paint,1.30,.662,0,1.25,.57,1.75);
   box(g,golden,1.30,.951,0,1.28,.074,1.76);
   box(g,0xda924f,1.29,.989,0,1.10,.037,1.37);
-  box(g,paint,-1.33,.648,0,1.19,.54,1.75);
+  solid('rear-body','body',paint,-1.33,.648,0,1.19,.54,1.75);
   box(g,golden,-1.28,.932,0,1.18,.065,1.76);
   box(g,graphite,1.974,.599,0,.093,.125,1.87);
   box(g,graphite,-1.963,.56,0,.087,.125,1.86);
@@ -143,8 +149,8 @@ export function vehicle(scene,position) {
     box(g,white,1.993,.772,side*.665,.045,.142,.220);
     box(g,0xec6b45,-1.958,.762,side*.648,.048,.145,.263);
     box(g,0x893f36,-1.985,.735,side*.648,.022,.041,.217);
-    box(g,cushion,-.12,.589,side*.43,.49,.198,.495);
-    const back=box(g,interior,-.37,.824,side*.43,.167,.58,.49);back.rotation.z=.12;
+    solid('seat-pad-'+side,'seat-pad',cushion,-.12,.589,side*.43,.49,.198,.495);
+    const back=solid('seat-back-'+side,'seat-back',interior,-.37,.824,side*.43,.167,.58,.49);back.rotation.z=.12;
     box(g,cushion,-.31,.895,side*.43,.067,.37,.42);
     box(g,cushion,-.39,1.164,side*.43,.165,.218,.268);
     for(let k=0;k<3;k++)box(g,0xbf8568,-.123,.694,side*.43+(k-1)*.115,.40,.012,.017);
@@ -158,21 +164,34 @@ export function vehicle(scene,position) {
   box(g,0xdc8e4b,-.13,1.655,0,1.59,.024,1.58);
   const wind=box(g,glass,.672,1.344,0,.032,.709,1.57,{cast:false});wind.rotation.z=.36;
   const rear=box(g,glass,-.87,1.337,0,.029,.66,1.59,{cast:false});rear.rotation.z=-.34;
-  box(g,graphite,.778,.93,0,.31,.20,1.58);
+  solid('dashboard','body',graphite,.778,.93,0,.31,.20,1.58);
   box(g,0x667074,.691,1.04,0,.245,.023,1.51);
   box(g,0x764d4a,-.660,.56,0,.29,.26,1.43);
   const steering=root(g,.585,1.080,-.448);
   steering.rotation.y=Math.PI/2;steering.rotation.x=-.26;
   ring(steering,.176,.025,0x222c36,0,0,0,10);
-  box(steering,0x3a4850,0,-.02,0,.025,.291,.03);
-  box(steering,0x3a4850,0,.012,0,.315,.024,.03);
-  box(steering,0x817960,0,0,.008,.088,.072,.054);
+  for(const [name,color,xyz,dimensions] of [
+    ['spoke-vertical',0x3a4850,[0,-.02,0],[.025,.291,.03]],
+    ['spoke-horizontal',0x3a4850,[0,.012,0],[.315,.024,.03]],
+    ['hub',0x817960,[0,0,.008],[.088,.072,.054]],
+  ]){
+    const mesh=box(steering,color,...xyz,...dimensions);
+    boardingSolids.push({name:'steering-'+name,kind:'steering',mesh});
+  }
+  for(let i=0;i<10;i++){
+    const a=2*Math.PI*i/10,b=2*Math.PI*(i+1)/10,r=.176;
+    const x=r*Math.cos(a),y=r*Math.sin(a),xx=r*Math.cos(b),yy=r*Math.sin(b);
+    const mesh=box(steering,0x222c36,(x+xx)/2,(y+yy)/2,0,Math.hypot(xx-x,yy-y)+.032,.050,.050);
+    mesh.rotation.z=Math.atan2(yy-y,xx-x);mesh.visible=false;
+    boardingSolids.push({name:'steering-rim-'+i,kind:'steering',mesh});
+  }
   const ignition=[.563,.975,-.22];
   box(g,0x222832,...ignition,.048,.059,.055);
   const doors=new Map();
   for(const side of [-1,1]) {
     const door=hinge(g,[.79,.35,side*.879],side*.99);
-    box(door.node,paint,-.675,.363,0,1.322,.555,.102);
+    const doorPanel=box(door.node,paint,-.675,.363,0,1.322,.555,.102);
+    boardingSolids.push({name:'door-panel-'+side,kind:'door',mesh:doorPanel});
     box(door.node,golden,-.676,.659,0,1.32,.067,.109);
     box(door.node,0x99624c,-.675,.39,-side*.062,1.20,.44,.038);
     box(door.node,0xb48565,-.594,.482,-side*.086,.78,.067,.035);
@@ -191,6 +210,7 @@ export function vehicle(scene,position) {
   for(const x of [-1.27,1.28])for(const side of [-1,1]){
     const axle=root(g,x,.309,side*.897);wheels.push(axle);
     const tire=vox(axle,new T.CylinderGeometry(.314,.314,.232,12),0x293443,0,0,0);tire.rotation.x=Math.PI/2;
+    boardingSolids.push({name:'wheel-'+x+'-'+side,kind:'wheel',mesh:tire});
     const hub=vox(axle,new T.CylinderGeometry(.184,.184,.023,12),0xb9a68a,0,0,side*.119);hub.rotation.x=Math.PI/2;
     const cap=vox(axle,new T.CylinderGeometry(.088,.088,.030,8),0x647379,0,0,side*.139);cap.rotation.x=Math.PI/2;
     for(let i=0;i<6;i++) {
@@ -198,7 +218,7 @@ export function vehicle(scene,position) {
       b.rotation.z=-t;
     }
   }
-  return {id:g.uuid,root:g,doors,wheels,ignition:()=>worldPoint(g,...ignition),
+  return {id:g.uuid,root:g,doors,wheels,boardingSolids,ignition:()=>worldPoint(g,...ignition),
     steeringPoint:()=>worldPoint(steering,0,.095,-.014),
     setTravel(distance){for(const axle of wheels)axle.rotation.z=distance===0?0:-distance/.314;},
   };

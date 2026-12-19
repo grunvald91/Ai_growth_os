@@ -58,8 +58,17 @@ export function limb(parent,upperColor,lowerColor,w,d) {
   return (a,b,len1,len2,pole,exact=false) => {
     const s=solve(a,b,len1,len2,pole);
     align(top,a,s.joint); align(lower,s.joint,exact?b:s.end); knee.position.copy(s.joint);
-    return s;
+    return {...s,volumes:[top,lower,knee]};
   };
+}
+/** Local geometry bounds transformed as an oriented world box for probe SAT. */
+export function orientedBounds(mesh){
+  const g=mesh.geometry;
+  if(!g.boundingBox)g.computeBoundingBox();
+  const b=g.boundingBox,center=b.getCenter(vec()).applyMatrix4(mesh.matrixWorld),size=b.getSize(vec()).multiplyScalar(.5);
+  const axes=[0,1,2].map(i=>vec().setFromMatrixColumn(mesh.matrixWorld,i));
+  const half=axes.map((v,i)=>size.getComponent(i)*v.length());
+  return {center:center.toArray(),half,axes:axes.map(v=>v.normalize().toArray())};
 }
 /** A reusable hinged panel with a local handle/brace marker. */
 export function hinge(parent, position, angleOpen) {

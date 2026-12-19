@@ -113,24 +113,58 @@ export function gait(fromPos,toPos,action,frame,{startHeading=0,endHeading=0,fps
   return {heading:bodyHeading,feet,hips,stride:stride*blend,blend,sway,speed,acceleration,lean,flight};
 }
 
-export function boarding(standing,seated,u,{sill=.415, side=-1}={}) {
-  const travel=smooth((u-.17)/.70), dip=smooth((u-.02)/.36);
+// Normalized action phases. Airborne intervals never overlap. The physical
+// seat contact precedes the second swing; the SOL-02 seat commit stays fixed.
+export const boardingPhases=Object.freeze({
+  firstLift:.042,firstLand:.497,seatContact:.568,secondLift:.597,secondLand:.990,
+});
+const smoothBetween=(u,a,b)=>smooth((u-a)/(b-a));
+const poseCurve=(u,knots)=>{
+  if(u<=knots[0][0])return knots[0][1];
+  for(let i=1;i<knots.length;i++){
+    const [right,y]=knots[i],[left,x]=knots[i-1];
+    if(u<=right)return x+(y-x)*smoothBetween(u,left,right);
+  }
+  return knots.at(-1)[1];
+};
+export function boarding(standing,seated,u,{sill=.415,side=-1,seatHeight=.76,trailForward=.25}={}) {
+  const phase=boardingPhases;
+  const entrySide=Math.sign(seated.z-standing.z)||-side;
+  const turn=smoothBetween(u,.018,.23)*(1-smoothBetween(u,.462,.94));
+  const stanceShift=smoothBetween(u,0,.135)*(1-smoothBetween(u,.22,.46));
+  const hipTransfer=.74*smoothBetween(u,.215,phase.seatContact)+.26*smoothBetween(u,.657,.966);
+  const hipDrop=smoothBetween(u,.052,phase.seatContact);
+  const heading=-entrySide*.50*turn;
   const standFeet=sides.map(s=>stance(standing,0,s));
-  const riderFeet=sides.map(s=>relative(seated,0,.42,sill+groundAnkle,s*.135));
+  const riderFeet=sides.map(s=>relative(seated,0,s===side?trailForward:.305,sill+groundAnkle,s*.135));
   const feet=standFeet.map((foot,i)=>{
-    const early=sides[i]===-side;
-    const start=early?.012:.40,end=early?.61:.975, f=clamp((u-start)/(end-start));
-    // Lift before crossing the sill; translate only once the toe is above it.
-    const at=lerpV(foot,riderFeet[i],smooth((f-.20)/.80));
-    at.y+=Math.sin(Math.PI*f)**1.43*.54;
-    return {at,yaw:0,plant:f===0?`entry-${i}`:f===1?`cabin-${i}`:null};
+    const early=sides[i]===-side,into=riderFeet[i];
+    const start=early?phase.firstLift:phase.secondLift;
+    const end=early?phase.firstLand:phase.secondLand;
+    if(u<=start)return {at:foot,yaw:0,plant:`entry-${i}`};
+    if(u>=end)return {at:into,yaw:0,plant:`cabin-${i}`};
+    // Lift before crossing and retain a clearance plateau while the entire
+    // cuboid boot, not only its ankle, passes over the threshold.
+    const forward=early?smoothBetween(u,.125,.49):smoothBetween(u,.672,.960);
+    const across=early?smoothBetween(u,.234,.444):travelClock(clamp((u-.710)/(.985-.710)),.24)[0];
+    const high=sill+groundAnkle+(early?.139:.149);
+    const y=poseCurve(u,early?[[start,foot.y],[.246,high],[.431,high],[end,into.y]]:
+      [[start,foot.y],[.806,high],[.925,high],[end,into.y]]);
+    const at=vec(foot.x+(into.x-foot.x)*forward,y,foot.z+(into.z-foot.z)*across);
+    const yaw=-entrySide*.13*windowed(u,start,start+.09,end-.055,end);
+    return {at,yaw,plant:null};
   });
-  const hips=lerpV(standing,seated,travel);
-  hips.x+=-.075*Math.sin(Math.PI*u);
-  hips.y=hipHeight+(.76-hipHeight)*dip;
-  const heading=-.29*Math.sin(Math.PI*u);
-  hips.y=pelvisWithinReach(hips,heading,feet);
-  return {hips,feet,heading,dip};
+  const hips=lerpV(standing,seated,hipTransfer);
+  hips.x+=-.038*turn;
+  hips.z-=entrySide*.056*stanceShift;
+  hips.y=hipHeight+(seatHeight-hipHeight)*hipDrop;
+  // With the entrance foot still planted, cap height by actual segment reach.
+  // Never lower the accepted seat height once the cushion takes the weight.
+  if(u<phase.seatContact)hips.y=Math.max(seatHeight,pelvisWithinReach(hips,heading,feet));
+  const kneeGuide=windowed(u,.013,.21,.76,.98);
+  const kneeSeated=smoothBetween(u,.36,.78);
+  const trailKneeUp=smoothBetween(u,.658,.79);
+  return {hips,feet,heading,dip:hipDrop,kneeGuide,kneeSeated,trailKneeUp,seatSupport:u>=phase.seatContact};
 }
 export function actionPosition(project,a) {
   return [from(project.frameAt(a.start).objects[a.actor].position),from(project.frameAt(a.end).objects[a.actor].position)];
