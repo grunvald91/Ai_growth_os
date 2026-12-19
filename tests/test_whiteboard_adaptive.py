@@ -82,7 +82,8 @@ async def test_auto_writer_and_editor_choose_fewer_scenes_without_extra_call(mot
 
 
 @pytest.mark.asyncio
-async def test_worker_uses_actual_scene_count_and_keeps_approved_ceiling(environment):
+@pytest.mark.parametrize("prior_attempts", [0, 1, 15])
+async def test_worker_uses_actual_scene_count_and_keeps_approved_ceiling(environment, prior_attempts):
     factory, settings, product_id, _ = environment
     with factory() as db:
         task = api._queue(db, db.get(Product, product_id), api.CreateJob(
@@ -91,6 +92,15 @@ async def test_worker_uses_actual_scene_count_and_keeps_approved_ceiling(environ
         task_id = task.id
         assert records(db, task)[3].max_api_calls == 26
     approve(environment, task_id)
+    if prior_attempts:
+        # A previous paid attempt may leave less than the six-scene reserve,
+        # while still leaving ample room for the two-scene draft and editor.
+        with factory() as db:
+            _, saved, _, _ = records(db, db.get(Task, task_id))
+            value = json.loads(saved.content)
+            value.update(calls=prior_attempts, attempts_started=prior_attempts)
+            saved.content = json.dumps(value)
+            db.commit()
 
     def build(settings, payload, store):
         pipe = fake_factory(settings, payload, store)
@@ -111,7 +121,7 @@ async def test_worker_uses_actual_scene_count_and_keeps_approved_ceiling(environ
         assert task.status == TaskStatus.COMPLETED
         _, saved, _, payload = records(db, task)
         state = json.loads(saved.content)
-        assert state["calls"] == 6  # draft, editor, image, regions, two speech clips
+        assert state["calls"] == prior_attempts + 6  # draft, editor, image, regions, two speech clips
         assert state["actual_scene_count"] == 1
         assert state["storyboard_quality_result"]["status"] == "revised"
         assert payload.request.scenes == 6 and payload.max_api_calls == 26
