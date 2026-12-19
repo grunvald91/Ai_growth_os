@@ -143,7 +143,7 @@ def parse_video_patch(raw):
 
 
 def revised_video(payload, settings, patch):
-    from app.content.whiteboard.contracts import WhiteboardRequest, SCENES_FOR_SECONDS
+    from app.content.whiteboard.contracts import WhiteboardRequest, SCENES_FOR_SECONDS, parse_video_duration
     from app.content.whiteboard.jobs import JobRequest, required_calls
     from app.content.whiteboard.runtime import generation_profile
     from app.privacy import PrivacyGateway
@@ -154,7 +154,7 @@ def revised_video(payload, settings, patch):
         if field in patch:
             request[field] = patch[field] or ""
     if "length" in patch:
-        seconds = int(patch["length"])
+        seconds = parse_video_duration(patch["length"])
         request.update(duration_seconds=seconds, scenes=SCENES_FOR_SECONDS[seconds])
     if "image_model" in patch:
         models = models.model_copy(update={"image": patch["image_model"]})
