@@ -480,3 +480,89 @@ def test_canonical_music_timeline_does_not_invalidate_effects(tmp_path):
         assert statuses(out)=={'music':'complete','effects':'cached'}
         assert captured['music_editor'][0]['gain']==0.35
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('next_revision,legacy',[(1,False),(2,False),(2,True)])
+def test_pre_dispatch_unavailable_recovery_same_context(tmp_path,next_revision,legacy):
+    from app.content.sol06.store import ProjectStore
+    roles=dict(ROLES)
+    roles[P]=replace(roles[P],provider='fixture-live',model='checked-model',retries=1)
+    steps=[Step('design',P,'house'),Step('independent',A,'hero')]
+    calls=[]
+    ready=False
+
+    async def adapter(cfg,payload):
+        calls.append((cfg.role,payload))
+        if cfg.role==P and not ready:
+            raise ProviderUnavailable()
+        return reply(cfg)
+
+    async def scenario():
+        nonlocal ready
+        first=await call(Orchestrator(tmp_path,adapter,roles),steps)
+        failed=first['steps']['design']
+        assert failed['error']=='provider_unavailable' and failed['outcome']=='not_sent' and failed['attempt']==1
+        assert statuses(first)=={'design':'failed','independent':'complete'}
+        assert [x[0] for x in calls].count(P)==1  # no retry loop in this run
+        store=ProjectStore(tmp_path,'company-a','fixture')
+        state=store.read()
+        op=state['operations'][failed['operation_id']]
+        assert op['state']=='unavailable' and op['history']['1']['outcome']=='not_sent'
+        if legacy:
+            # Recreate the prior version's terminal marker on disk.
+            op['state']='terminal'
+            del op['outcome']
+            del op['history']['1']['outcome']
+            store.save(state)
+        ready=True
+        second=await call(Orchestrator(tmp_path,adapter,roles),steps,rev=next_revision)
+        completed=second['steps']['design']
+        assert statuses(second)=={'design':'complete','independent':'cached'}
+        assert completed['attempt']==2 and completed['outcome']=='succeeded'
+        assert completed['operation_id']==failed['operation_id']
+        assert completed['payload_hash']==failed['payload_hash']
+        assert calls[-1]==calls[0]  # same payload: no invented model repair or extra context
+        assert len(calls)==3
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('kind,expected_calls,expected_outcome',[
+    ('unavailable',3,'not_sent'),
+    ('unknown',1,'unknown'),
+    ('configuration',1,'not_sent'),
+    ('confirmed_error',1,'confirmed_error'),
+])
+def test_failure_kinds_and_original_retry_cap(tmp_path,kind,expected_calls,expected_outcome):
+    from app.content.sol06.providers import LiveProviderError
+    from app.content.sol06.store import ProjectStore
+    roles=dict(ROLES)
+    roles[P]=replace(roles[P],provider='fixture-live',model='checked-model',retries=2)
+    steps=[Step('design',P,'house'),Step('independent',A,'hero')]
+    calls=[]
+    async def adapter(cfg,payload):
+        calls.append(cfg.role)
+        if cfg.role!=P:
+            return reply(cfg)
+        if kind=='unavailable':
+            raise ProviderUnavailable()
+        if kind=='unknown':
+            raise TimeoutError()
+        if kind=='configuration':
+            raise LiveProviderError('bad_credentials',sent=False)
+        return reply(cfg,raw='malformed final JSON')
+
+    async def scenario():
+        ids=set()
+        for rev in range(1,6):
+            out=await call(Orchestrator(tmp_path,adapter,roles),steps,rev=rev)
+            ids.add(out['steps']['design']['operation_id'])
+            assert out['steps']['design']['outcome']==expected_outcome
+            assert out['steps']['independent']['status']==('complete' if rev==1 else 'cached')
+            assert calls.count(P)==min(rev,expected_calls)
+        assert len(ids)==1
+        op=ProjectStore(tmp_path,'company-a','fixture').read()['operations'][ids.pop()]
+        assert op['attempt']==expected_calls and op['limit']==3
+        assert op['state']==('uncertain' if kind=='unknown' else 'terminal')
+        assert len(op['history'])==expected_calls
+        assert all(x['outcome']==expected_outcome for x in op['history'].values())
+    asyncio.run(scenario())

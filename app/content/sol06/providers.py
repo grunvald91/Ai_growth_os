@@ -19,9 +19,10 @@ MODEL=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:/-]{0,119}\Z')
 
 class LiveProviderError(RuntimeError):
     retryable=False
-    def __init__(self,code,*,sent):
+    def __init__(self,code,*,sent,confirmed_error=False):
         super().__init__(code)
         self.code,self.sent=code,sent
+        self.confirmed_error=confirmed_error
 
 
 def valid_model(value):
@@ -77,12 +78,17 @@ class LiveModelAdapter:
             reply=await self.service.generate(request,review_enabled=False)
         except ReadinessError as e:
             safe={'strict_model_identity_unconfirmed','strict_completion_not_final','storyboard_empty'}
-            raise LiveProviderError(str(e) if str(e) in safe else 'live_provider_rejected',sent=True) from None
+            raise LiveProviderError(str(e) if str(e) in safe else 'live_provider_rejected',
+                                    sent=True,confirmed_error=str(e) in safe) from None
+        except httpx.HTTPStatusError as e:
+            rejected=e.response.status_code in {400,401,403,404,405,413,415,422}
+            raise LiveProviderError('live_provider_rejected' if rejected else 'live_provider_outcome_unknown',
+                                    sent=True,confirmed_error=rejected) from None
         except (httpx.HTTPError,ValueError,TypeError,AttributeError,KeyError,IndexError,RecursionError):
             raise LiveProviderError('live_provider_outcome_unknown',sent=True) from None
         if reply.model!=role.model or reply.tool_calls:
-            raise LiveProviderError('strict_model_identity_unconfirmed',sent=True)
+            raise LiveProviderError('strict_model_identity_unconfirmed',sent=True,confirmed_error=True)
         if not 1<=len(reply.content.encode())<=12_000:
-            raise LiveProviderError('live_reply_exceeds_limit',sent=True)
+            raise LiveProviderError('live_reply_exceeds_limit',sent=True,confirmed_error=True)
         return {'output':reply.content,'model':reply.model,'provider':PROVIDER,
                 'tokens':reply.usage.model_dump() if reply.usage is not None else None}

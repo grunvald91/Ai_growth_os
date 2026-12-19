@@ -11,7 +11,7 @@ JOURNAL_RESERVE = 3_000
 def references(state):
     protected = set(state['heads'].values()) | set(state['pins'])
     for operation in state['operations'].values():
-        if operation['state'] in ('running', 'uncertain', 'retry'):
+        if operation['state'] in ('running', 'uncertain', 'retry', 'unavailable'):
             protected.update(operation.get('dependencies', {}).values())
     todo = list(protected)
     while todo:

@@ -118,3 +118,21 @@ GitHub Actions.
   trusted workflow), protected `sol06-live` environment, test-only credential,
   explicit two different model IDs and opt-in. PR jobs run without provider
   secrets. Offline transport doubles are not real model evidence.
+
+## SOL-06.2: provider recovery before dispatch
+
+The journal records the request outcome independently of workflow status:
+`not_sent`, `unknown`, `confirmed_error`, or `succeeded`.
+`ProviderUnavailable` is reserved for an authoritative, transient pre-dispatch failure.
+A new run (same or new project revision) can retry that exact unchanged operation
+without manual reconciliation while its original attempt budget remains. Each
+failed preflight still consumes an attempt, and it never causes an in-run resend.
+Do not use this exception for timeouts after dispatch. For a permanent local
+configuration failure use a different explicit not-sent error. Unknown live
+outcomes still require operator reconciliation before any resend; a completed
+failure is terminal, and success is cached. Existing stub repair behavior remains.
+
+Two real models are a separate integration test, **not run by this PR**; use only
+the reviewed default-branch workflow with the protected `sol06-live` environment,
+test-only credentials and two different explicit model IDs. The Actions recovery
+proof here uses separate processes and synthetic adapters only.

@@ -63,6 +63,7 @@ def test_transport_does_not_retry(status):
         with pytest.raises(LiveProviderError) as err:
             await a(role(),{})
         assert err.value.sent and not err.value.retryable
+        assert err.value.confirmed_error is (status==422)
     _,calls=run(lambda _:httpx.Response(status,json={'error':'temporary or ceiling'}),invoke)
     assert len(calls)==1
 

@@ -50,6 +50,8 @@ jobs:
           python scripts/sol06/process_resume.py crash --state "$RUNNER_TEMP/sol06-crash-private" --out "$out" || crashed=$?
           test "$crashed" -eq 73
           python scripts/sol06/process_resume.py resume --state "$RUNNER_TEMP/sol06-crash-private" --out "$out"
+          python scripts/sol06/process_resume.py before-send --state "$RUNNER_TEMP/sol06-provider-private" --out "$out"
+          python scripts/sol06/process_resume.py recover-provider --state "$RUNNER_TEMP/sol06-provider-private" --out "$out"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

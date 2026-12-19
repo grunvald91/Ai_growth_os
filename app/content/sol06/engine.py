@@ -28,7 +28,8 @@ class Step:
 
 
 class ProviderUnavailable(RuntimeError):
-    """The adapter did not begin an external call."""
+    """Transient, authoritative preflight failure: no external request was sent."""
+    sent=False
     retryable=False
     code='provider_unavailable'
 
@@ -84,7 +85,7 @@ def _record_attempt(operation, **fields):
     if number:
         row=operation.setdefault('history',{}).setdefault(str(number),{})
         row.update({name:operation.get(name) for name in
-                    ('state','error','payload_hash','started_at','started_revision')})
+                    ('state','outcome','error','payload_hash','started_at','started_revision')})
 
 
 async def compile_passport(passport, selected):
@@ -266,12 +267,12 @@ class Orchestrator:
         digests={}
         in_flight=0
 
-        def write_event(step,role,status,*,attempt=0,reason=None,seconds=0,tokens=None,cache_key=None,operation_id=None,payload_hash=None):
+        def write_event(step,role,status,*,attempt=0,reason=None,seconds=0,tokens=None,cache_key=None,operation_id=None,payload_hash=None,outcome=None):
             row=dict(run_id=serial,tenant_id=tenant,project_id=project,revision=revision,
                      step=step.id,role=role.role,item_id=step.item_id,provider=role.provider,model=role.model,
                      instruction_version=role.version,dependencies=list(step.depends_on),input_hash=cache_key,
                      attempt=attempt,status=status,seconds=round(seconds,6),error=reason,tokens=tokens,
-                     operation_id=operation_id,payload_hash=payload_hash)
+                     operation_id=operation_id,payload_hash=payload_hash,outcome=outcome)
             state['journal']=(state['journal']+[row])[-512:]
             store.save(state, trim_journal=True)
             return row
@@ -340,7 +341,7 @@ class Orchestrator:
                 results[s.id]=value;digests[s.id]=cache_key
                 hit['touched']=revision
                 state['heads'][address]=cache_key
-                return event('cached')
+                return event('cached',outcome='succeeded')
             if address in state['legacy_guards']:
                 return event('blocked',reason='legacy_operation_requires_reconciliation')
             checkpoint=state['operations'].get(operation_id,{'attempt':0,'state':'new',
@@ -350,11 +351,17 @@ class Orchestrator:
             used=checkpoint['attempt']
             if checkpoint['state']=='running':
                 _record_attempt(checkpoint, state='retry' if role.provider=='stub' else 'uncertain',
+                                  outcome='unknown',
                                   error='missing_completion' if role.provider=='stub' else 'unknown_provider_outcome')
-                event('interrupted',attempt=used,reason=checkpoint['error'])
-            if checkpoint['state'] in ('terminal','uncertain'):
-                return event('failed',attempt=used,reason=checkpoint.get('error'))
+                event('interrupted',attempt=used,reason=checkpoint['error'],outcome='unknown')
             max_attempts=min(checkpoint['limit'],1+role.retries)
+            # Migrate only the old, definitive pre-dispatch failure. Do not
+            # reinterpret any ambiguous send or reset the remaining budget.
+            if (checkpoint['state']=='terminal' and checkpoint.get('error')==ProviderUnavailable.code
+                    and 'outcome' not in checkpoint and used<max_attempts):
+                _record_attempt(checkpoint,state='unavailable',outcome='not_sent')
+            if checkpoint['state'] in ('terminal','uncertain'):
+                return event('failed',attempt=used,reason=checkpoint.get('error'),outcome=checkpoint.get('outcome'))
             for attempt in range(used+1,1+max_attempts):
                 async with self._slots:
                     if store.cancelled(revision):
@@ -366,19 +373,19 @@ class Orchestrator:
                     if not compact(state,in_flight=in_flight,additional=1):
                         return event('blocked',attempt=attempt-1,reason='protected_checkpoint_capacity')
                     payload=json.loads(encode(req))
-                    if attempt>1 and checkpoint.get('error'):
+                    if attempt>1 and checkpoint.get('error') and checkpoint.get('outcome')!='not_sent':
                         payload['repair']={'previous_error':checkpoint['error'],'attempt':attempt}
                     payload_hash=digest(payload)
                     state['calls']+=1
                     state['operations'][operation_id]=checkpoint
-                    _record_attempt(checkpoint, attempt=attempt,state='running',error=None,payload_hash=payload_hash,
+                    _record_attempt(checkpoint, attempt=attempt,state='running',outcome='unknown',error=None,payload_hash=payload_hash,
                                     dependencies=fingerprints,started_revision=revision,
                                     started_at=datetime.now(timezone.utc).isoformat())
                     event('running',attempt=attempt,payload_hash=payload_hash)
                     in_flight+=1
                     start=time.monotonic()
                     retry=role.provider=='stub'
-                    error=None;tokens=None;uncertain=False
+                    error=None;tokens=None;outcome='confirmed_error';defer=False
                     try:
                         reply=await bounded_call(role,payload)
                         if type(reply) is not dict or (reply.get('provider'),reply.get('model'))!=(role.provider,role.model):
@@ -397,39 +404,57 @@ class Orchestrator:
                                     if error not in ('unknown_object','forbidden_output','scope_mismatch','invalid_output','invalid_schema'):
                                         error='invalid_output'
                     except RunCancelled:
-                        _record_attempt(checkpoint, state='terminal' if retry else 'uncertain',error='cancelled')
-                        return event('cancelled',attempt=attempt,reason='cancelled',seconds=time.monotonic()-start)
+                        _record_attempt(checkpoint, state='terminal' if retry else 'uncertain',outcome='unknown',error='cancelled')
+                        return event('cancelled',attempt=attempt,reason='cancelled',outcome='unknown',seconds=time.monotonic()-start)
                     except (TimeoutError,RuntimeLimit) as e:
                         error='timeout' if isinstance(e,TimeoutError) else 'technical_limit'
-                        uncertain=not retry
+                        outcome='unknown'
                         retry=retry and error=='timeout'
                     except asyncio.CancelledError:
                         # Keep durable running marker: resume policy must account for the ambiguous attempt.
                         raise
+                    except ProviderUnavailable:
+                        # No in-run retry. A subsequent run may try the exact same
+                        # request once, with the original operation's remaining budget.
+                        error=ProviderUnavailable.code
+                        outcome='not_sent'
+                        retry=False
+                        defer=True
                     except Exception as e:
                         error=getattr(e,'code','adapter_failed')
                         if not isinstance(error,str) or not error.isascii() or not error.replace('_','').isalnum() or len(error)>65:
                             error='adapter_failed'
-                        uncertain=role.provider!='stub' and not isinstance(e,ProviderUnavailable) and getattr(e,'sent',True)
+                        if getattr(e,'sent',None) is False:
+                            outcome='not_sent'  # e.g. permanent local configuration error
+                        elif getattr(e,'confirmed_error',None) is not True:
+                            outcome='unknown'
                         retry=retry and getattr(e,'retryable',False) is True
                     finally:
                         in_flight-=1
                     dt=time.monotonic()-start
                     if error is None:
                         if state['revision']!=revision or store.cancelled(revision):
-                            _record_attempt(checkpoint, state='terminal',error='cancelled')
-                            return event('cancelled',attempt=attempt,reason='cancelled',seconds=dt)
+                            _record_attempt(checkpoint, state='terminal',outcome='succeeded',error='cancelled')
+                            return event('cancelled',attempt=attempt,reason='cancelled',outcome='succeeded',seconds=dt)
                         state['cache'][cache_key]={'value':value,'result_hash':digest(value),'step':s.id,
                             'owner':role.output_field,'role':role.role,'item':s.item_id,'instruction_version':role.version,
                             'provider':role.provider,'model':role.model,'revision':revision,'dependencies':fingerprints}
                         state['heads'][address]=cache_key
                         del state['operations'][operation_id]
                         results[s.id]=value;digests[s.id]=cache_key
-                        return event('complete',attempt=attempt,seconds=dt,tokens=tokens,payload_hash=payload_hash)
-                    _record_attempt(checkpoint, state='uncertain' if uncertain else
-                                      'retry' if retry and attempt<max_attempts else 'terminal',error=error)
-                    row=event('retry' if checkpoint['state']=='retry' else 'failed',
-                              attempt=attempt,reason=error,seconds=dt,tokens=tokens,payload_hash=payload_hash)
+                        return event('complete',attempt=attempt,seconds=dt,tokens=tokens,payload_hash=payload_hash,outcome='succeeded')
+                    if defer and attempt<max_attempts:
+                        next_state='unavailable'
+                    elif retry and attempt<max_attempts:
+                        next_state='retry'
+                    elif outcome=='unknown' and role.provider!='stub':
+                        next_state='uncertain'
+                    else:
+                        next_state='terminal'
+                    _record_attempt(checkpoint,state=next_state,outcome=outcome,error=error)
+                    row=event('retry' if next_state=='retry' else 'failed',
+                              attempt=attempt,reason=error,seconds=dt,tokens=tokens,
+                              payload_hash=payload_hash,outcome=outcome)
                     if checkpoint['state']!='retry':
                         return row
             checkpoint.update(state='terminal',error='attempts_exhausted')
