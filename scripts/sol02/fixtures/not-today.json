@@ -127,8 +127,7 @@
           0.01
         ],
         "actor": "hero",
-        "socket": "wrist",
-        "displayTime": "09:00"
+        "socket": "wrist"
       }
     ]
   },

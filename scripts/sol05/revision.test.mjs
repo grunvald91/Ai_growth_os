@@ -6,17 +6,11 @@ import {assertApprovedGait} from './cues.mjs';
 const world=JSON.parse(await readFile(new URL('../sol02/fixtures/not-today.json',import.meta.url),'utf8'));
 const wrist=doc=>doc.world.objects.find(x=>x.id==='wristwatch');
 
-test('valid digital time is authored on the wearable; invalid times fail the world contract',()=>{
-  assert.equal(wrist(compileProject(world).snapshot()).displayTime,'09:00');
-  const alternate=structuredClone(world);
-  wrist(alternate).displayTime='18:42';
-  assert.equal(wrist(compileProject(alternate).snapshot()).displayTime,'18:42');
-  for(const time of ['25:00','9:00','09:60','09:00\n',900]){
-    wrist(alternate).displayTime=time;
-    assert.throws(()=>compileProject(alternate));
-  }
-  delete wrist(alternate).displayTime;
-  assert.doesNotThrow(()=>compileProject(alternate));
+test('the original world wearable contract remains unchanged',()=>{
+  const item=wrist(compileProject(world).snapshot());
+  assert.equal(item.socket,'wrist');
+  assert.equal(item.id,'wristwatch');
+  assert.equal(item.displayTime,undefined);
 });
 
 test('gait comparator permits different acting/camera but rejects physical gait changes',()=>{

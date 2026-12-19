@@ -5,14 +5,20 @@ import {actionPosition, boarding, gait, hipHeight, progress, relative, sides, st
 import {lighting, street, townhouse, vehicle} from './sets.mjs';
 
 /** Control fixture's direction only. Geometry, IK, gates, vehicle and gait are reusable. */
-export function notToday(project,{performance=null,boardingKnees=[-.43,1.1]}={}) {
+export function digitalWatchParameters(object, settings={displayTime:'09:00'}) {
+  if(object?.kind!=='wearable'||object.socket!=='wrist'||typeof settings?.displayTime!=='string'||
+     !/^(?:[01][0-9]|2[0-3]):[0-5][0-9](?![\s\S])/.test(settings.displayTime))
+    throw new TypeError('Expected wrist wearable with HH:MM display time');
+  return {id:object.id,displayTime:settings.displayTime};
+}
+export function notToday(project,{performance=null,boardingKnees=[null,1.1],wearables={}}={}) {
   const definition=project.snapshot();
   const scene=new T.Scene();
   lighting(scene);street(scene);
   const registry=new Map(definition.world.objects.map(e=>[e.id,e]));
   const house=townhouse(scene,registry.get('front-door'));
   const car=vehicle(scene,registry.get('car').position);
-  const hero=actor(scene,'hero',{displayTime:registry.get('wristwatch')?.displayTime});
+  const hero=actor(scene,'hero',digitalWatchParameters(registry.get('wristwatch'),wearables.wristwatch));
   const ray=new T.Raycaster();
   const camera=new T.PerspectiveCamera(54,definition.viewport.width/definition.viewport.height,.035,56);
   // Line spans are derived from measured speech, never independent animation timecodes.

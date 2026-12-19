@@ -61,6 +61,8 @@ jobs:
             ffmpeg -version | sed -n 1p
           } > "$RUNNER_TEMP/sol05-artifacts/runner.txt"
       - name: Early boarding physics replay
+        id: physics
+        continue-on-error: true
         env:
           SOL03_PREFLIGHT: "1"
           SOL05_REVISION_REVIEW: "0"
@@ -101,13 +103,18 @@ jobs:
           (cd scripts/sol01 && ./node_modules/.bin/playwright install --only-shell chromium)
           /usr/bin/time -v -o "$out/replay-resources.txt" node scripts/sol03/render.mjs 2>&1 | tee "$out/replay.log"
           cp "$SOL03_OUTPUT/render-report.json" "$out/engine-render-report.json"
-          cp "$SOL03_OUTPUT"/{events.json,frame-trace.json,boarding-quarter-speed.mp4,boarding-side.mp4,boarding-overhead.mp4,watch-09-00.png,watch-readability.json,contact-sheet.png} "$out/"
+          cp "$SOL03_OUTPUT"/{events.json,frame-trace.json,boarding-quarter-speed.mp4,boarding-side.mp4,boarding-overhead.mp4,watch-09-00.png,watch-closeup.mp4,watch-readability.json,contact-sheet.png} "$out/"
           cp "$out/events.json" "$out/corrected-engine-events.json"
           node scripts/sol05/cues.mjs --trace "$SOL03_OUTPUT/frame-trace.json" --events "$SOL03_OUTPUT/events.json" \
             --speech "$SOL04_SPEECH_DIR/speech-timeline.json" --baseline-gait "$base/frame-trace.json" --out "$RUNNER_TEMP/sol05-plan.json"
           /usr/bin/time -v -o "$out/mix-resources.txt" python scripts/sol05/mix.py --source "$SOL03_OUTPUT" \
             --plan "$RUNNER_TEMP/sol05-plan.json" --out "$out" | tee "$out/mix.log"
           python scripts/sol05/verify.py "$out" 2>&1 | tee "$out/acceptance-tests.txt"
+      - name: Require independent physics precheck success
+        if: always()
+        env:
+          PHYSICS_OUTCOME: ${{ steps.physics.outcome }}
+        run: test "$PHYSICS_OUTCOME" = success
       - name: Keep partial diagnostics if review fails
         if: failure()
         run: |

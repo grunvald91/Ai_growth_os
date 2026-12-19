@@ -10,7 +10,7 @@ ServGo runtime paths.
   bend direction and 3D intersections of cuboid limbs/shoes with car solids. Checks
   compare the pre-boarding walk and run against the accepted frame trace.
 - The electronic watch stays on the wrist. Its display comes from the wearable
-  object's optional validated 24-hour `displayTime` parameter. The decoded H.264
+  object's validated 24-hour `displayTime` parameter in the renderer's wearable registry. The SOL-02 contract stays unchanged. The decoded H.264
   review measures projected display width and the contrast of all seven segment
   locations of each digit before the first hero line.
 - The original narrator WAV is unchanged. The same local Silero hero voice produces

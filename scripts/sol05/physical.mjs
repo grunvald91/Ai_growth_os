@@ -4,10 +4,16 @@ import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 registerHooks({resolve(spec,ctx,next){return spec==='three'?
   {url:new URL('../sol01/node_modules/three/build/three.module.js',import.meta.url).href,shortCircuit:true}:next(spec,ctx);}});
-const [{compileProject},{notToday},{validateTrace},{hinge,vec},{stance,gait},T]=await Promise.all([
+const [{compileProject},{notToday,digitalWatchParameters},{validateTrace},{hinge,vec},{stance,gait},T]=await Promise.all([
   import('../sol02/project.mjs'),import('../sol03/story.mjs'),import('../sol03/checks.mjs'),
   import('../sol03/geometry.mjs'),import('../sol03/motion.mjs'),import('three')]);
 const fixture=JSON.parse(await readFile(new URL('../sol02/fixtures/not-today.json',import.meta.url),'utf8'));
+const watch=fixture.world.objects.find(x=>x.id==='wristwatch');
+if(digitalWatchParameters(watch,{displayTime:'18:42'}).displayTime!=='18:42')throw new Error('Watch ignored its object setting');
+for(const displayTime of ['25:00','9:00','09:60','09:00\n',900]){
+  let rejected=false;try{digitalWatchParameters(watch,{displayTime});}catch(e){if(e instanceof TypeError)rejected=true;else throw e;}
+  if(!rejected)throw new Error('Bad digital time was accepted');
+}
 const scene=notToday(compileProject(fixture));
 const trace=Array.from({length:fixture.frames},(_,f)=>scene.setFrame(f));
 const repeat=scene.setFrame(217);
@@ -30,7 +36,7 @@ console.log(JSON.stringify({issues:result.issues,checks:result.metrics}));
 if(result.issues.length){
   // Authoring diagnostics only: never replace the committed choreography or pass a failed run.
   const tried=[];
-  for(const a of [-.25,-.43,-.65])for(const b of [.8,1.1,1.4,1.7]){
+  for(const a of [null,-.04,.10])for(const b of [.8,1.1,1.4,1.7]){
     const alt=notToday(compileProject(fixture),{boardingKnees:[a,b]});
     const rows=Array.from({length:fixture.frames},(_,f)=>alt.setFrame(f));
     const r=validateTrace(rows,rig,alt.setFrame(217));

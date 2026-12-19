@@ -146,7 +146,7 @@ export function boarding(standing,seated,u,{sill=.415,side=-1,seatHeight=.76}={}
     // Lift before crossing and retain a clearance plateau while the entire
     // cuboid boot, not only its ankle, passes over the threshold.
     const forward=early?smoothBetween(u,.125,.49):smoothBetween(u,.672,.960);
-    const across=early?smoothBetween(u,.234,.444):smoothBetween(u,.710,.985);
+    const across=early?smoothBetween(u,.234,.444):travelClock(clamp((u-.710)/(.985-.710)),.24)[0];
     const high=sill+groundAnkle+(early?.139:.149);
     const y=poseCurve(u,early?[[start,foot.y],[.246,high],[.431,high],[end,into.y]]:
       [[start,foot.y],[.806,high],[.925,high],[end,into.y]]);

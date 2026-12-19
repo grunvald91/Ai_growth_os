@@ -172,7 +172,7 @@ export function actor(parent, id, {displayTime=null}={}) {
       const hip=relative(p.hips,p.heading,0,.0,s*skeleton.hipOffset);
       const guide=p.boarding?.kneeGuide??0;
       const fwd=relative(vec(),p.heading,1-guide*.27,guide*.82,s*(.12+guide*.07));
-      if(p.seatedKnees?.weight)fwd.lerp(relative(vec(),p.heading,1,-.22,p.seatedKnees.z[i]),p.seatedKnees.weight);
+      if(p.seatedKnees?.weight&&p.seatedKnees.z[i]!==null)fwd.lerp(relative(vec(),p.heading,1,-.22,p.seatedKnees.z[i]),p.seatedKnees.weight);
       const leg=legs[i](hip,ankle,skeleton.thigh,skeleton.shin,fwd);
       const thigh=leg.joint.clone().sub(hip), shin=leg.end.clone().sub(leg.joint);
       const axis=leg.end.clone().sub(hip).normalize();

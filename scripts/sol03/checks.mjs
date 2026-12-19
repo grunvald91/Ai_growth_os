@@ -80,6 +80,15 @@ export function boardingDiagnostics(traces,verify){
     if(p.upper&&old.boardingProbe?.upper)for(const [i,arm] of p.upper.entries())
       maxUpperStep=Math.max(maxUpperStep,...arm.map((q,j)=>distance(q,old.boardingProbe.upper[i][j])));
     const supported=t.feet.filter(x=>x.plant);
+    const floor=p.solids.find(x=>x.kind==='floor');
+    const topOfFloor=floor.center[1]+floor.half[1];
+    for(const shoe of supported){
+      const onCabin=shoe.plant.startsWith('cabin-');
+      const surface=onCabin?topOfFloor:0;
+      verify(Math.abs(shoe.sole-surface)<=.008,`Support label without sole on its surface at ${f} (${shoe.plant})`);
+      if(onCabin)verify(Math.abs(shoe.point[2]-floor.center[2])<floor.half[2]&&
+        Math.abs(shoe.point[0]-floor.center[0])<floor.half[0],`Cabin support is outside physical floor at ${f}`);
+    }
     if(!supported.length)capture.doubleAirborne.push(f);
     if(!supported.length&&!p.seatSupport)capture.unsupported.push(f);
     if(!supported.some(x=>x.plant.startsWith('entry-'))&&capture.leadPlant===null)

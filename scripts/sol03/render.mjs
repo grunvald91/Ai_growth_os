@@ -206,6 +206,9 @@ try {
       const best=scores.filter(r=>r.readable)[Math.floor(scores.filter(r=>r.readable).length/2)];
       await copyFile(join(tmp,`decoded-watch-${label(candidates.findIndex(t=>t.frame===best.frame)+1)}.png`),join(out,'watch-09-00.png'));
       await write('watch-readability.json',{text:'09:00',method:'decoded H.264 segment contrast / projected width',scores});
+      ff('ffmpeg',['-nostdin','-v','error','-y','-i',mp4,'-an','-vf',
+        `trim=start_frame=${candidates[0].frame}:end_frame=${candidates.at(-1).frame+1},setpts=2*(PTS-STARTPTS),fps=24`,
+        '-c:v','libx264','-preset','veryfast','-crf','19','-pix_fmt','yuv420p','-movflags','+faststart',join(out,'watch-closeup.mp4')]);
       const w=report.reviewWindow;
       ff('ffmpeg',['-nostdin','-v','error','-y','-i',mp4,'-an','-vf',
         `trim=start_frame=${w.start}:end_frame=${w.end},setpts=4*(PTS-STARTPTS),fps=24`,

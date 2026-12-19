@@ -9,15 +9,12 @@ const catalog = (tag, variants, common = {}) => tagged(...Object.entries(variant
   .map(([value, fields]) => record({[tag]: literal(value), ...common, ...fields})));
 const entity = catalog('kind', {
   prop: {},
-  wearable: {actor: id, socket: choice('wrist', 'head', 'torso') , displayTime: {...text(5),pattern:'^(?:[01][0-9]|2[0-3]):[0-5][0-9](?![\\s\\S])'}},
+  wearable: {actor: id, socket: choice('wrist', 'head', 'torso')},
   actor: {initialPose: choice(...groundPoses)},
   assembly: {initialPower: choice('off', 'running')},
   gate: {initialOpenness: choice('open', 'closed')},
   seat: {assembly: id, gate: id},
 }, {id, position: point, size});
-// Backward-compatible optional authoring parameter for digital wearables.
-const wearableVariant = entity.oneOf.find(v => v.properties.kind.const === 'wearable');
-wearableVariant.required = wearableVariant.required.filter(key => key !== 'displayTime');
 const action = catalog('type', Object.fromEntries(Object.entries(actions)
   .map(([name, def]) => [name, def.fields])), {id, ...interval});
 const start = catalog('kind', {
