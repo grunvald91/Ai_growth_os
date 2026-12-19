@@ -214,4 +214,3 @@ async function main(args){
   process.stdout.write('SOL-05 observed cues: '+plan.cues.length+'; verified foot plants: '+plan.contactJournal.length+'\n');
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)await main(process.argv.slice(2));
-

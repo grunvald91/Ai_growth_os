@@ -78,4 +78,3 @@ export function hinge(parent, position, angleOpen) {
     point(marker){return worldPoint(node,...marker);},
   };
 }
-

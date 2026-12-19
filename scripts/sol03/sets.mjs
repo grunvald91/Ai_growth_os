@@ -240,4 +240,3 @@ export function lighting(scene) {
   const edge=new T.DirectionalLight(0xadcfff,1.27);edge.position.set(1,4,8);scene.add(edge);
   const bounce=new T.DirectionalLight(0xffffff,.50);bounce.position.set(7,3,-4);scene.add(bounce);
 }
-

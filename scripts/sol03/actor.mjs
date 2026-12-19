@@ -217,4 +217,3 @@ export function actor(parent, id, {displayTime=null}={}) {
   }
   return {setPose,root:g,watch,watchCase,watchMarks,displayTime};
 }
-

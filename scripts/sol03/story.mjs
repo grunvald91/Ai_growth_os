@@ -283,4 +283,3 @@ export function notToday(project,{performance=null,boardingKnees=[null,1.1],trai
   return {scene,camera,car,hero,setFrame,setFaceCloseup,profileScene,profileCamera,setProfileFrame,
     reviewWindow:{start:openCar.start,end:closeCar.end+4}};
 }
-

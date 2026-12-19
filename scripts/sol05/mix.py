@@ -400,4 +400,3 @@ if __name__ == '__main__':
     p.add_argument('--roles',type=Path)
     a=p.parse_args()
     work(a.source,a.plan,a.out,a.roles)
-

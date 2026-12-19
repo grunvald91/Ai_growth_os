@@ -75,7 +75,7 @@ jobs:
             'https://cdn.freesound.org/previews/123/123684_230160-hq.mp3' -o "$file"
           pinned=2000117a15c4a50bf4c17fc0f20a440bcab7254aa5c78413cb96691246642fde
           printf '%s  %s\n' "$pinned" "$file" | sha256sum --check
-          printf "SOL05_STARTER_RECORDING=%s\nSOL05_STARTER_SOURCE_SHA256=%s\n" "$file" "$pinned" >> "$GITHUB_ENV" 
+          printf "SOL05_STARTER_RECORDING=%s\nSOL05_STARTER_SOURCE_SHA256=%s\n" "$file" "$pinned" >> "$GITHUB_ENV"
           sha256sum "$file" | tee "$RUNNER_TEMP/sol05-artifacts/starter-source.sha256"
       - name: Unit tests and inherited scene and face contracts
         run: |
@@ -129,4 +129,3 @@ jobs:
           path: ${{ runner.temp }}/sol05-artifacts
           if-no-files-found: warn
           retention-days: 30
-

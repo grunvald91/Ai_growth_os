@@ -246,4 +246,3 @@ try {
   await write('render-report.json',report);
   console.log(JSON.stringify(report));
 }
-

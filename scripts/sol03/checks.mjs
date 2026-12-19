@@ -269,4 +269,3 @@ export function validateTrace(traces, rig, repeat) {
     run_rebound_contacts:runRebounds,run_visible_frames:runVisibleFrames,
     checked_face_visibility:interiorChecks,foot_plants:footfalls.length,contact_count:events.length,boarding}};
 }
-
