@@ -11,7 +11,7 @@ export function digitalWatchParameters(object, settings={displayTime:'09:00'}) {
     throw new TypeError('Expected wrist wearable with HH:MM display time');
   return {id:object.id,displayTime:settings.displayTime};
 }
-export function notToday(project,{performance=null,boardingKnees=[null,1.1],trailForward=.25,trailPole=.45,trailPoleZ=-.58,wearables={}}={}) {
+export function notToday(project,{performance=null,boardingKnees=[null,1.1],trailForward=.25,trailPole=.45,trailPoleZ=-.40,wearables={}}={}) {
   const definition=project.snapshot();
   const scene=new T.Scene();
   lighting(scene);street(scene);

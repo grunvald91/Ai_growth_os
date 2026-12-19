@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import wave
 from xml.sax.saxutils import escape
@@ -52,6 +53,15 @@ def finish(x,factor):
     y=np.interp(phase[phase<len(x)-1],np.arange(len(x)),x)
     u=np.clip((np.arange(len(y))-a)/max(1,len(y)-a-1),0,1)
     return y*(1-.26*u**1.5)
+def tempo_preserve_pitch(clip,factor):
+    # Pitch-preserving acceleration of the exclamation pickup, not of emphasized «девять».
+    raw=subprocess.run(['ffmpeg','-nostdin','-v','error','-f','f64le','-ar',str(RATE),'-ac','1',
+      '-i','pipe:0','-af',f'atempo={factor}', '-f','f64le','pipe:1'],
+      input=np.ascontiguousarray(clip,dtype='<f8').tobytes(),capture_output=True,check=True,timeout=20).stdout
+    out=np.frombuffer(raw,'<f8').copy()
+    need(len(out)>RATE*.15,'tempo filter clipped the exclamation')
+    return out
+
 def breath(seconds,r):
     n=round(seconds*RATE)
     if not n:return np.empty(0)
@@ -83,7 +93,10 @@ def create(a):
         variants=[]
         limit=(rows[k]['window'][1]-rows[k]['window'][0])*performance.SPF
         for i,(name,rate1,pitch1,rate2,pitch2,pause,air,fall) in enumerate(takes):
-            x=part(first,rate1,pitch1);x*=.63/peak(x)
+            x=part(first,rate1,pitch1)
+            pickup_tempo=(1.27,1.15,1.04)[i] if k=='clock-line' else 1.
+            if pickup_tempo!=1:x=tempo_preserve_pitch(x,pickup_tempo)
+            x*=.63/peak(x)
             y=part(second,rate2,pitch2)
             y*= (.89 if k=='clock-line' else .66)/peak(y)
             y=finish(y,fall)
@@ -98,7 +111,7 @@ def create(a):
             performance.write_wav(f,array('h',np.round(np.clip(pcm,-.92,.92)*32767).astype('<i2').tolist()))
             variants.append({'name':name,'file':f.name,'sha256':sha(f),'samples':len(pcm),
                 'fits':len(pcm)<=limit,'pauseMs':pause*1000,'exhaleMs':air*1000,'sections':bounds,
-                'prosody':[[rate1,pitch1],[rate2,pitch2]],'finalPitchContour':fall})
+                'prosody':[[rate1,pitch1],[rate2,pitch2]],'pickupTempo':pickup_tempo,'finalPitchContour':fall})
         chosen=next((v for v in variants if v['fits']),None)
         if chosen:shutil.copyfile(a.evidence/chosen['file'],a.out/f'{k}.wav')
         report['lines'][k]={'takes':variants,'selected':chosen,'windowSamples':limit}
