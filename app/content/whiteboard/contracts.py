@@ -14,7 +14,13 @@ class Contract(BaseModel):
 
 
 # Video length presets: about 30 seconds = 3 scenes, about a minute = twice as many scenes.
-SCENES_FOR_SECONDS = {30: 3, 60: 6}
+# In adaptive mode scenes is an approved upper bound, not a required count.
+VideoDuration = Literal[30, 60, "auto"]
+SCENES_FOR_SECONDS = {30: 3, 60: 6, "auto": 6}
+
+
+def parse_video_duration(value) -> VideoDuration:
+    return "auto" if value == "auto" else int(value)
 
 # Spoken when the owner leaves the call-to-action field empty.
 DEFAULT_CALL_TO_ACTION = 'Подпишитесь на канал и поставьте лайк, если было интересно!'
@@ -26,7 +32,7 @@ class WhiteboardRequest(Contract):
     topic: str = Field(min_length=8, max_length=400)
     language: Literal["ru"] = "ru"
     aspect_ratio: Literal["9:16"] = "9:16"
-    duration_seconds: Literal[30, 60] = 30
+    duration_seconds: VideoDuration = 30
     scenes: Literal[3, 6] = 3
     visual_style: Literal["whiteboard_marker", "motion_lite"] = "whiteboard_marker"
     voice: str = Field(default="default", min_length=1, max_length=80)
@@ -51,7 +57,7 @@ class WhiteboardRequest(Contract):
     @model_validator(mode="after")
     def length_matches_scenes(self):
         if SCENES_FOR_SECONDS[self.duration_seconds] != self.scenes:
-            raise ValueError("30 seconds means 3 scenes, a minute means 6 scenes")
+            raise ValueError("30 seconds means 3 scenes; a minute or auto has a 6-scene limit")
         # It becomes a spoken beat, which needs at least 6 characters (WhiteboardBeat.narration).
         if self.call_to_action and len(self.call_to_action) < 6:
             raise ValueError("The call to action is too short")
@@ -61,6 +67,9 @@ class WhiteboardRequest(Contract):
         elif self.logo_asset_id is None or self.logo_sha256 is None:
             raise ValueError("A branded video requires a pinned logo asset")
         return self
+
+    def accepts_scene_count(self, count: int) -> bool:
+        return 1 <= count <= self.scenes if self.duration_seconds == "auto" else count == self.scenes
 
     @model_serializer(mode="wrap")
     def _keep_legacy_form(self, handler):
@@ -96,7 +105,7 @@ class WhiteboardScene(Contract):
 
 
 class WhiteboardStoryboard(Contract):
-    scenes: list[WhiteboardScene] = Field(min_length=3, max_length=6)
+    scenes: list[WhiteboardScene] = Field(min_length=1, max_length=6)
 
 
 def cta_location(storyboard: WhiteboardStoryboard, position: str):
