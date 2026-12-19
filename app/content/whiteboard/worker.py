@@ -350,6 +350,8 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                         'storyboard_quality': output.storyboard_quality}, ensure_ascii=False))
                 db.add(result); db.flush()
                 value = json.loads(state.content); value.update(stage='completed', error=None, artifact_id=str(result.id))
+                if payload.request.duration_seconds == 'auto':
+                    value.update(actual_duration_seconds=output.duration_seconds, actual_scene_count=output.scene_count)
                 if value.get('progress_total') is not None:
                     value['progress_done'] = value['progress_total']
                 state.content = json.dumps(value)
