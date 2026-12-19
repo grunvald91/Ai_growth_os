@@ -1,0 +1,157 @@
+"""Original seeded Foley and light instrumental score; no sampled media."""
+import math
+from zlib import crc32
+import numpy as np
+
+RATE=48000
+TAU=2*math.pi
+GROUPS={
+'actions': {
+'step-asphalt':(.20,'Rubber heel and asphalt grit'), 'step-walkway':(.19,'Shoe on paving stone'),
+'step-interior':(.16,'Muffled carpet footfall'), 'step-other':(.2,'Shoe on packed ground'),
+'house-latch':(.14,'Wooden door latch'), 'house-door-open':(.35,'Wooden hinge'),
+'house-door-close':(.33,'Wooden door at jamb'), 'car-latch':(.12,'Metal door catch'),
+'car-door-open':(.29,'Car hinge in motion'), 'car-handle-pull':(.14,'Interior return spring'),
+'car-door-close':(.32,'Car door strikes rubber seal'), 'seat-contact':(.24,'Seat fabric and cushion'),
+'key-turn':(.14,'Ignition contacts click'), 'starter':(.9,'Unlit starter continuously cranking'),
+'starter-decay':(.36,'Unsuccessful starter winds down'), 'run-breath':(.64,'Short winded breaths'),
+'run-cloth':(.53,'Clothes rustle while running'), 'board-cloth':(.42,'Sleeve and trousers brush cabin')},
+'music':{'watch-sting':(.63,'Bright clock discovery'), 'comic-sting':(.85,'Descending comic resolution'),
+         'music':(15.,'Scurrying pizzicato suspense')},
+'atmosphere':{'wind':(15.,'Soft irregular wind'), 'city':(15.,'Distant street traffic'),
+              'birds':(15.,'Sparse quiet birds')}}
+CATALOG={k:dict(id=k,role=role,seconds=duration,title=title,author='ServGo SOL-05 procedural synthesis',
+                source='scripts/sol05/synth.py',url=None,license='Original project material; no third-party media.')
+         for role,data in GROUPS.items() for k,(duration,title) in data.items()}
+
+def select(cue,surface=None):
+    if cue=='footstep':
+        return {'asphalt':'step-asphalt','walkway':'step-walkway','concrete':'step-walkway',
+                'car-floor':'step-interior','interior':'step-interior'}.get(surface,'step-other')
+    if cue not in CATALOG:
+        raise KeyError(cue)
+    return cue
+
+def search(query, role=None):
+    return [k for k,m in sorted(CATALOG.items()) if (role is None or m['role']==role) and
+            all(q in (k+' '+m['title']).lower() for q in query.lower().split())]
+
+def provenance():
+    return dict(schemaVersion=1,rate=RATE,externalMedia=False,score='Original procedural composition',assets=CATALOG)
+
+def pulse(t, at, attack, decay):
+    d=np.maximum(t-at,0)
+    return -np.expm1(-d/attack)*np.exp(-d/decay)
+
+def ring(t, at, f, decay, sweep=0):
+    d=np.maximum(t-at,0)
+    return np.sin(TAU*(f*d+.5*sweep*d*d))*pulse(t,at,.0008,decay)
+
+def noise(rng,n,lo,hi):
+    f=np.fft.rfftfreq(n,1/RATE)
+    s=np.fft.rfft(rng.standard_normal(n))
+    s*=f*f/(lo*lo+f*f)/(1+(f/hi)**4)
+    a=np.fft.irfft(s,n=n)
+    return a/max(np.sqrt(np.mean(a*a)),1e-8)
+
+def pluck(t, at, midi, level, decay=.13, bell=False):
+    f=440*2**((midi-69)/12)
+    return level*(ring(t,at,f,decay)+.32*ring(t,at,f*(2.95 if bell else 2.003),decay*.59)+
+                  .12*ring(t,at,f*(4.12 if bell else 3.004),decay*.35))
+
+def synth(t,r,k):
+    n=len(t)
+    if k.startswith('step-'):
+        f,hi,grit,tail={'step-asphalt':(105,3300,.23,.033),'step-walkway':(128,1900,.14,.026),
+            'step-interior':(71,620,.07,.043),'step-other':(83,1660,.16,.041)}[k]
+        f*=r.uniform(.88,1.12)
+        toe=r.uniform(.020,.034)
+        return (.49*ring(t,0,f,tail,-f)+.19*ring(t,toe,1.5*f,tail*.7)+
+                noise(r,n,hi*.21,hi)*grit*(pulse(t,0,.0013,tail*.49)+.55*pulse(t,toe,.004,tail)))
+    if k in ('watch-sting','comic-sting'):
+        notes=([0,.103,.214],[81,88,86]) if k=='watch-sting' else ([0,.127,.252],[74,72,69])
+        y=sum(pluck(t,a,m,.30,.15,k=='watch-sting') for a,m in zip(*notes))
+        return y + (pluck(t,.252,45,.18,.18) if k=='comic-sting' else 0)
+    if k=='music':
+        h=60/132/2
+        bass=(45,45,48,47,45,50,47,43)
+        melody=(69,72,None,76,77,74,None,71,72,76,None,79,77,74,None,72)
+        y=np.zeros(n)
+        for i in range(math.ceil((t[-1]+1/RATE)/h)):
+            offset=i*h
+            if i%2==0:
+                y+=pluck(t,offset,bass[i//2%len(bass)],.18,.16)
+            m=melody[i%len(melody)]
+            if m:
+                y+=pluck(t,offset+.024,m,.16*r.uniform(.88,1.12),.10)
+            if i%4==3:
+                y+=pluck(t,offset+.013,55,.09,.055)
+        return y
+    if k=='wind':
+        sway=.67+.26*np.sin(TAU*.29*t+1)+.14*np.sin(TAU*.67*t)
+        return sway*(.28*noise(r,n,48,440)+.074*noise(r,n,180,1180))
+    if k=='city':
+        body=.17*noise(r,n,38,195)+.035*noise(r,n,64,680)
+        y=body*(.78+.21*np.sin(TAU*.16*t))
+        for center in np.arange(.8,max(.81,t[-1]+.5),3.7):
+            dt=t-center+r.uniform(-.26,.26)
+            y+=np.exp(-dt*dt/.62)*(.05*np.sin(TAU*(81*t-8*np.logaddexp(0,dt*2)))+.25*body)
+        return y
+    if k=='birds':
+        y=np.zeros(n)
+        for at in np.arange(.12,max(.13,t[-1]),2.5):
+            at+=r.uniform(0,.48)
+            for i in range(r.integers(2,4)):
+                width=r.uniform(.056,.097)
+                u=np.clip((t-at-i*.098)/width,0,1)
+                f=r.uniform(1750,2520)
+                ph=TAU*width*(f*u+650*(u*u-u**3))
+                y+=(.22*np.sin(ph)+.033*np.sin(2.03*ph))*np.sin(math.pi*u)**2
+        return y
+    if k in ('run-breath','run-cloth','board-cloth','seat-contact'):
+        lo,hi,gap,tail,mag={'run-breath':(160,1330,.43,.075,.28),'run-cloth':(530,2500,.20,.035,.20),
+            'board-cloth':(295,1900,.19,.059,.25),'seat-contact':(55,480,.31,.053,.31)}[k]
+        mod=np.zeros(n)
+        for at in np.arange(0,t[-1]+.001,gap):
+            mod+=pulse(t,at+(0 if at==0 else r.uniform(0,.015)),.009,tail)
+        return mag*noise(r,n,lo,hi)*mod+(.13*ring(t,0,73,.045) if k=='seat-contact' else 0)
+    if k in ('starter','starter-decay'):
+        ongoing=k=='starter'
+        f=96 if ongoing else 83
+        angle=TAU*(f*t+(8 if ongoing else -63)*t*t)
+        motor=(.4*np.sin(angle)+.25*np.sin(2*angle)+.14*np.sin(3*angle)+.08*np.sin(5*angle))
+        rough=.70+.30*np.sin(TAU*19*t)
+        env=pulse(t,0,.011,4 if ongoing else .081)
+        if not ongoing:
+            env*=np.clip(1-t/.29,0,1)
+        return env*(motor*rough+.11*noise(r,n,190,1350))+(0 if ongoing else .12*ring(t,.07,311,.04))
+    bright=noise(r,n,760,3700)
+    bass=noise(r,n,38,420)
+    f=r.uniform(.93,1.07)
+    def click(at):
+        return .19*bright*pulse(t,at,.0006,.012)+.23*ring(t,at,1060*f,.015)+.07*ring(t,at,1670*f,.01)
+    if k in ('key-turn','house-latch','car-latch','car-handle-pull'):
+        return click(0)+(.67 if k=='key-turn' else .29)*click(.033)
+    if k=='house-door-open':
+        return .14*ring(t,0,290*f,.097,207)+.065*bass*pulse(t,0,.013,.105)
+    if k=='car-door-open':
+        return .15*ring(t,0,195*f,.088,162)+.20*bass*pulse(t,0,.012,.075)
+    car=k=='car-door-close'
+    return (.53*ring(t,0,(63 if car else 112)*f,.071)+.19*ring(t,.002,(145 if car else 195)*f,.05)
+            +.33*bass*pulse(t,0,.001,.052)+.65*click(.013))
+
+def render(asset_id, seed=0, seconds=None):
+    default=CATALOG[asset_id]['seconds']
+    seconds=default if seconds is None else seconds
+    if type(seconds) not in (int,float) or not math.isfinite(seconds) or not .02<=seconds<=120:
+        raise ValueError('duration outside supported range')
+    if type(seed) is not int or not 0<=seed<=0xffffffff:
+        raise ValueError('invalid asset seed')
+    r=np.random.default_rng(np.random.SeedSequence([seed,crc32(asset_id.encode())]))
+    t=np.arange(round(seconds*RATE),dtype=np.float64)/RATE
+    y=synth(t,r,asset_id)
+    fade1=max(2,min(len(y)//4,48))
+    fade2=max(2,min(len(y)//4,336))
+    y[:fade1]*=np.linspace(0,1,fade1)
+    y[-fade2:]*=np.linspace(1,0,fade2)
+    return (y*min(1,.90/max(np.max(np.abs(y)),1e-9))).astype(np.float32)

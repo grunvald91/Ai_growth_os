@@ -1,0 +1,86 @@
+name: ServGo SOL-05 sound
+on:
+  pull_request:
+    paths:
+      - "scripts/sol05/**"
+      - "scripts/sol03/**"
+      - ".github/workflows/servgo-sol05-sound.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: sol05-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  sound:
+    name: Engine contacts, original sound, stereo and mono media
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    env:
+      SOL03_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      SOL03_PREFLIGHT: "1"
+      SOL03_OUTPUT: ${{ runner.temp }}/sol05-replay
+      SOL04_SPEECH_DIR: ${{ runner.temp }}/sol04-approved/dialogue
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22.16.0"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+      - name: Fetch and verify exact accepted SOL-04 media
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/sol04-approved" "$RUNNER_TEMP/sol05-artifacts"
+          gh run download 50368336726 -R "$GITHUB_REPOSITORY" -n servgo-sol04-real-russian-dialogue -D "$RUNNER_TEMP/sol04-approved"
+          cd "$RUNNER_TEMP/sol04-approved"
+          sha256sum --check <<'HASHES'
+          9119f387179af8cf49c60cead7cf88c3f3e357e4313eb52ccf8fe7c95009f0b7  ServGo-SOL-04.mp4
+          bb76f889173d62c4a3547b014e0d709df68dfde25fd46fcc843b7ea67dac91a2  frame-trace.json
+          1ec6f069e45a81bd8981566b21890eba36a40502e203d64a8eee4dea2bb67224  dialogue/dialogue-mix.wav
+          e147ef4fe075e921cc3848e4c68f5682bcd0781210d37469827ea8f94eee4b85  dialogue/speech-timeline.json
+          HASHES
+      - name: Install pinned dependencies
+        run: |
+          python -m pip --disable-pip-version-check install 'numpy==1.26.4' 'scipy==1.13.1'
+          (cd scripts/sol01 && npm ci --ignore-scripts --no-audit --no-fund && ./node_modules/.bin/playwright install --only-shell chromium)
+          if ! command -v ffmpeg || ! command -v ffprobe; then bash scripts/ci/install_media_tools.sh; fi
+          {
+            git rev-parse HEAD
+            printf 'Runner: %s %s; %s %s\n' "$RUNNER_OS" "$RUNNER_ARCH" "$ImageOS" "$ImageVersion"
+            lscpu | grep -E '^CPU\(s\):|^Model name:'
+            ffmpeg -version | head -n 1
+          } > "$RUNNER_TEMP/sol05-artifacts/runner.txt"
+      - name: Unit tests and inherited scene and face contracts
+        run: |
+          {
+            node --test --test-reporter=spec scripts/sol02/tests.mjs scripts/sol04/face-tests.mjs scripts/sol05/cues.test.mjs
+            python -m unittest discover -s scripts/sol04 -p 'test_*.py' -v
+            python -m unittest discover -s scripts/sol05 -p 'test_*.py' -v
+          } 2>&1 | tee "$RUNNER_TEMP/sol05-artifacts/tests.txt"
+      - name: Replay real contacts and camera, then mix to SOL-04 picture
+        run: |
+          out="$RUNNER_TEMP/sol05-artifacts"
+          base="$RUNNER_TEMP/sol04-approved"
+          /usr/bin/time -v -o "$out/replay-resources.txt" node scripts/sol03/render.mjs 2>&1 | tee "$out/replay.log"
+          cp "$SOL03_OUTPUT/events.json" "$out/corrected-engine-events.json"
+          cp "$SOL03_OUTPUT/render-report.json" "$out/engine-render-report.json"
+          node scripts/sol05/cues.mjs --trace "$SOL03_OUTPUT/frame-trace.json" --events "$SOL03_OUTPUT/events.json" \
+            --speech "$SOL04_SPEECH_DIR/speech-timeline.json" --baseline-trace "$base/frame-trace.json" --out "$RUNNER_TEMP/sol05-plan.json"
+          /usr/bin/time -v -o "$out/mix-resources.txt" python scripts/sol05/mix.py --source "$base" \
+            --plan "$RUNNER_TEMP/sol05-plan.json" --out "$out" | tee "$out/mix.log"
+          python scripts/sol05/verify.py "$out" 2>&1 | tee "$out/acceptance-tests.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: servgo-sol05-sound-evidence
+          path: ${{ runner.temp }}/sol05-artifacts
+          if-no-files-found: warn
+          retention-days: 30

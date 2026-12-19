@@ -6,6 +6,22 @@ const degrees=(d,a,b)=>180/Math.PI*Math.acos(Math.max(-1,Math.min(1,(d*d-a*a-b*b
 const mode=(t)=>t.actions.includes('walk-out')?'walk':t.actions.includes('run-to-car')?'run':
   t.frame<207?'stand':'boarding-or-seated';
 const range=(xs)=>({min:Math.min(...xs),max:Math.max(...xs),samples:xs.length});
+
+/** A plant ID is a stance label, not a sound trigger. Confirm a measurable
+ * arrival over the prior two rendered samples before declaring audible impact.
+ * A quiet ease-in within two millimetres and a planted-foot ID swap are silent. */
+export function confirmedFootFall(traces,f,i) {
+  const curr=traces[f]?.feet[i],prev=traces[f-1]?.feet[i],approach=traces[f-2]?.feet[i]??prev;
+  if(!curr?.plant || !prev || !approach || prev.plant !== null) return null;
+  const vertical=Math.max(0,prev.sole-curr.sole,approach.sole-curr.sole);
+  const approachDistance=Math.max(...[prev,approach].map(p=>Math.hypot(curr.point[0]-p.point[0],curr.point[2]-p.point[2])));
+  if(vertical<=.002&&approachDistance<=.002) return null;
+  const gait=traces[f].gait??traces[f-1].gait;
+  const surface=curr.plant.startsWith('cabin-')?'car-floor':gait==='walk'?'walkway':gait==='run'?'asphalt':null;
+  if(!surface)return null;
+  return {frame:f,kind:'foot-plant',actor:'hero',foot:i?'right':'left',surface,
+    location:[curr.point[0],Math.max(0,+curr.sole.toFixed(7)),curr.point[2]]};
+}
 export function compareKnees(before,after,heading) {
   assert.deepEqual(before.map(r=>r.actions),after.map(r=>r.actions),'Baseline action timeline changed');
   const records=after.flatMap((t,f)=>t.feet.map((p,i)=>{
@@ -102,14 +118,8 @@ export function validateTrace(traces, rig, repeat) {
         maxFootDrift=Math.max(maxFootDrift,distance(p.point,old.point));
         maxPlantedYawDrift=Math.max(maxPlantedYawDrift,Math.abs(p.yaw-old.yaw));
       }
-      const terminalStep=old.plant===null&&p.plant?.startsWith('idle:')&&
-        previous.actions.some(a=>a==='walk-out'||a==='run-to-car');
-      if(p.plant&&p.plant!==old.plant&&(/(?:^cabin-|:\d+$)/.test(p.plant)||terminalStep)) {
-        footfalls.push({frame:f,kind:'foot-plant',actor:'hero',foot:i?'right':'left',
-          surface:p.plant.startsWith('cabin-')?'car-floor':
-            (p.plant.startsWith('walk-out:')||terminalStep&&previous.actions.includes('walk-out'))?'walkway':'asphalt',
-          location:[p.point[0],Math.max(0,+((p.point[1]-.105).toFixed(7))),p.point[2]]});
-      }
+      const landing=confirmedFootFall(traces,f,i);
+      if(landing)footfalls.push(landing);
       if(f>=207&&f<229&&p.zBounds[1]>=-.895&&p.zBounds[0]<=-.7935) {
         minSillSole=Math.min(minSillSole,p.sole);
       }

@@ -165,6 +165,26 @@ export function notToday(project,{performance=null}={}) {
     }else cameraAt(viewed,marks,f,frame,pose);
     scene.updateMatrixWorld(true);camera.updateMatrixWorld(true);
     const faceNDC=marks.face.clone().project(camera);
+    // Absolute listener/emitters from the same world pose used for the picture.
+    // Cabin bounds describe the acoustic enclosure, not a change to car geometry.
+    const here=camera.position.clone().sub(car.root.position);
+    const cabin=here.x>-.79&&here.x<.66&&Math.abs(here.z)<.78&&here.y>.42&&here.y<1.65;
+    const listenRight=vec().setFromMatrixColumn(camera.matrixWorld,0).normalize();
+    const acoustic={
+      listener:{position:arr(camera.position),right:arr(listenRight),zone:cabin?'cabin':'street'},
+      emitters:{
+        hero:arr(marks.mouth),
+        wristwatch:arr(marks.watch),
+        car:arr(car.root.position.clone().add(vec(1.0,.62,0))),
+        'front-door':arr(house.door.point(house.door.inside)),
+        'car-door':arr(car.doors.get(-1).point(car.doors.get(-1).outer)),
+      },
+      gates:{
+        'front-door':{angle:house.door.node.rotation.y,assembly:null},
+        'car-door':{angle:car.doors.get(-1).node.rotation.y,assembly:'car'},
+      },
+      watchPresented:viewed.id==='wrist-close'?pose.presentWatch:0,
+    };
     function clear(point){
     const line=point.clone().sub(camera.position);
     ray.set(camera.position,line.clone().normalize());
@@ -210,7 +230,7 @@ export function notToday(project,{performance=null}={}) {
       gait:pose.gaitMode,flight:pose.gaitPose?.flight??false,speed:pose.gaitPose?.speed??0,
       acceleration:pose.gaitPose?.acceleration??0,leanAngle:pose.leanAngle,
       armLengths:marks.hands.map(h=>h.lengths),watch:arr(marks.watch),watchNDC:arr(marks.watch.clone().project(camera)),
-      seat:frame.objects.hero.seat,wheelAngles:car.wheels.map(w=>w.rotation.z),events,
+      seat:frame.objects.hero.seat,wheelAngles:car.wheels.map(w=>w.rotation.z),events,acoustic,
     };
   }
   // Profile camera: same production gait/rig and frame clock without occluding scenery.
