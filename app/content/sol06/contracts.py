@@ -292,7 +292,6 @@ def make_demo(
     objects = raw["world"]["objects"]
     shots = raw["camera"]["shots"]
     lines = raw["dialogue"]["speech"]
-    actions = raw["staging"]["actions"]
     object_by_id = {o["id"]: o for o in objects}
     actor = next(o for o in objects if o["kind"] == "actor")
     prop = min((o for o in objects if o["kind"] in {"assembly", "prop", "wearable"}),
@@ -303,27 +302,11 @@ def make_demo(
     steps = []
     inputs: dict[str, dict[str, Any]] = {}
 
-    def scene_state(begin: bool) -> dict[str, Any]:
-        boundary = scene["start"] if begin else scene["end"]
-        return {
-            "scene_id": scene["id"],
-            "frame": boundary,
-            "object_ids": [o["id"] for o in objects],
-            "action_ids": [a["id"] for a in actions if a["start"] <= boundary < a["end"]],
-            "source": "approved SOL-02 contract; no sampled render state inferred",
-        }
-
     common = {
         "topic": "Короткая кубическая история «Ну только не сегодня…»",
         "brief": {"project_id": raw["id"], "frames": raw["frames"], "fps": raw["fps"]},
         "fact_policy": {"genre": "fiction", "research_required": False},
-        "approved_lines": [{k: l[k] for k in ("id", "speaker", "text")} for l in lines],
-        "scene_index": [{"id": s["id"], "start": s["start"], "end": s["end"]} for s in shots],
-        "scene_before": scene_state(True),
-        "scene_after": scene_state(False),
         "style_reference": "Кубическая 3D-графика принятого SOL-03, без смены палитры или костюма.",
-        "action_catalog": sorted({a["type"] for a in actions}),
-        "line_spec": {k: line[k] for k in ("id", "speaker", "text", "start", "end")},
         "observed_contacts": {"available": False, "reason": "Demo fixture has no measured contact trace."},
         "measured_speech": {"available": False, "reason": "SOL-06 demo does not synthesize voices."},
         "music_brief": "Не перекрывать речь; музыка предлагается, не генерируется.",
@@ -336,8 +319,6 @@ def make_demo(
         item_id = (actor if role == "character_designer" else prop)["id"] if cfg.item_scope == "object" else scope_ids[cfg.item_scope]
         steps.append({"id": role, "role": role, "item_id": item_id, "depends_on": parents})
         values = {k: common[k] for k in cfg.context_fields if k in common}
-        if "object_spec" in cfg.context_fields:
-            values["object_spec"] = object_by_id[item_id]
         inputs[role] = values
     return {
         "project_id": pid,

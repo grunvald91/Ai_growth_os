@@ -9,6 +9,8 @@ import time
 from uuid import uuid4
 
 from .contracts import ROLES, validate_result
+from .projection import PassportProjection
+from .retention import compact
 from .store import ProjectStore, StaleRevision, digest, encode, key
 
 ROOT=Path(__file__).resolve().parents[3]
@@ -74,9 +76,9 @@ def _token_counts(value):
     return observed or None
 
 
-async def compile_passport(passport):
-    data=encode(passport)
-    if type(passport) is not dict or len(data)>140_000:
+async def compile_passport(passport, selected):
+    data=encode({'passport':passport,'selected':selected})
+    if type(passport) is not dict or len(data)>175_000:
         raise ValueError('expected bounded SOL-02 document')
     p=await asyncio.create_subprocess_exec('node',str(ROOT/'scripts/sol06/passport.mjs'),
         stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
@@ -87,7 +89,7 @@ async def compile_passport(passport):
             p.kill()
             await p.wait()
         raise
-    if p.returncode!=0 or len(out)>140_000:
+    if p.returncode!=0 or len(out)>2_000_000:
         raise ValueError('SOL-02 rejected the passport')
     return json.loads(out)
 
@@ -141,6 +143,25 @@ class Orchestrator:
     def cancel(self,tenant_id,project_id,revision):
         ProjectStore(self.root,tenant_id,project_id).cancel(revision)
 
+    def resolve_operation(self, *, tenant_id, project_id, operation_id, resolution):
+        """Trusted operator entry point; no provider call and no attempt reset.
+
+        'confirmed_not_completed' requires independent provider reconciliation.
+        Use 'abandon' if no retry is appropriate. This is not a model action.
+        """
+        if resolution not in ('confirmed_not_completed','abandon'):
+            raise ValueError('unknown operator resolution')
+        store=ProjectStore(self.root,tenant_id,project_id)
+        with store.lock():
+            state=store.read()
+            op=state['operations'].get(operation_id)
+            if op is None or op['state'] not in ('running','uncertain') or op['provider']=='stub':
+                raise ValueError('operation is not an unresolved live call')
+            op['resolution']=resolution
+            op['state']='retry' if resolution=='confirmed_not_completed' else 'terminal'
+            op['error']='operator_confirmed_no_result' if resolution=='confirmed_not_completed' else 'operator_abandoned'
+            store.save(state)
+
     async def run(self,*,tenant_id,project_id,revision,passport,steps,inputs,approvals=None):
         store=ProjectStore(self.root,tenant_id,project_id)
         if type(revision) is not int or not 1<=revision<=2**31-1:
@@ -172,14 +193,16 @@ class Orchestrator:
             raise ValueError('input payload too large')
         # Freeze caller-owned structures before awaiting.
         frozen=json.loads(encode({'passport':passport,'inputs':inputs,'approvals':approvals}))
-        world=await compile_passport(frozen['passport'])
-        raw=frozen['passport']
-        anchors={kind:{row['id']:row for row in rows} for kind,rows in {
-            'object':raw['world']['objects'],'scene':raw['camera']['shots'],'speech':raw['dialogue']['speech'],
-            'action':raw['staging']['actions'],'sound_event':raw['sound']['cues'],
-        }.items()}
-        anchors['character']=anchors['object']
-        want={}
+        if type(frozen['passport']) is not dict:
+            raise ValueError('expected bounded SOL-02 document')
+        try:
+            projection=PassportProjection(frozen['passport'])
+            world=await compile_passport(frozen['passport'],projection.selection(steps,self.roles))
+        except (KeyError,AttributeError,TypeError) as error:
+            raise ValueError('SOL-02 rejected the passport') from error
+        data=world.pop('projections')
+        contexts={}
+        addresses={}
         outputs=set()
         for s in steps:
             role=self.roles.get(s.role)
@@ -196,26 +219,11 @@ class Orchestrator:
                 raise ValueError(f'unknown role or scope for {s.id}')
             if type(role.retries) is not int or not 0<=role.retries<=2 or type(role.timeout_seconds) not in (float,int) or not 0<role.timeout_seconds<=120:
                 raise ValueError('role call limits invalid')
-            scope=role.item_scope
-            if s.item_id not in anchors.get(scope,{}) and s.role in ('animator','sound_designer'):
-                scope='action' if s.role=='animator' else 'sound_event'
-            want[s.id]=anchors.get(scope,{}).get(s.item_id)
             fields=frozen['inputs'].get(s.id,{})
             if type(fields) is not dict or set(fields)-set(role.context_fields) or not _restricted(fields) or len(encode(fields))>12_000:
                 raise ValueError(f'{s.id}: context outside role allowlist')
-            if 'approved_lines' in role.context_fields:
-                lines=[{k: row[k] for k in ('id','speaker','text')} for row in raw['dialogue']['speech']]
-                if 'approved_lines' in fields and fields['approved_lines']!=lines:
-                    raise ValueError(f'{s.id}: approved text differs from SOL-02')
-                frozen['inputs'].setdefault(s.id,{})['approved_lines']=lines
-            if role.item_scope=='speech' and 'line_spec' in role.context_fields:
-                line=anchors['speech'][s.item_id]
-                measured={k:line[k] for k in ('id','speaker','text','start','end')}
-                if 'line_spec' in fields and fields['line_spec']!=measured:
-                    raise ValueError(f'{s.id}: speech window differs from SOL-02')
-                frozen['inputs'].setdefault(s.id,{})['line_spec']=measured
-            if len(encode(frozen['inputs'].get(s.id,{})))>12_000:
-                raise ValueError(f'{s.id}: projected canonical context too large')
+            contexts[s.id]=projection.context(s,role,fields,data)
+            addresses[s.id]=digest([s.id,s.role,s.item_id])
             address=role.output_field,s.item_id
             if address in outputs:
                 raise ValueError('duplicate output ownership')
@@ -225,22 +233,33 @@ class Orchestrator:
         if revision==state['revision'] and state.get('input_signature')!=signature:
             raise StaleRevision('a revision cannot be changed in place')
         if revision>state['revision']:
+            if 'retained_result_keys' in frozen['approvals']:
+                pins=frozen['approvals']['retained_result_keys']
+                if (type(pins) is not list or any(type(k) is not str or k not in state['cache'] for k in pins)
+                        or len(set(pins))!=len(pins)):
+                    raise ValueError('unknown approved result key')
+                state['pins']=pins
             state.update(revision=revision,input_signature=signature,passport=frozen['passport'],
-                         world=world,approvals=frozen['approvals'],attempts={},calls=0)
+                         world=world,approvals=frozen['approvals'],calls=0,
+                         heads={k:v for k,v in state['heads'].items() if k in addresses.values()})
+            if not compact(state):
+                raise ValueError('protected checkpoint exceeds manifest capacity')
             store.save(state)
         deadline=time.monotonic()+self.run_timeout
         serial=uuid4().hex
         rows={}
         results={}
         digests={}
+        in_flight=0
 
-        def write_event(step,role,status,*,attempt=0,reason=None,seconds=0,tokens=None,cache_key=None):
+        def write_event(step,role,status,*,attempt=0,reason=None,seconds=0,tokens=None,cache_key=None,operation_id=None,payload_hash=None):
             row=dict(run_id=serial,tenant_id=tenant,project_id=project,revision=revision,
                      step=step.id,role=role.role,item_id=step.item_id,provider=role.provider,model=role.model,
                      instruction_version=role.version,dependencies=list(step.depends_on),input_hash=cache_key,
-                     attempt=attempt,status=status,seconds=round(seconds,6),error=reason,tokens=tokens)
+                     attempt=attempt,status=status,seconds=round(seconds,6),error=reason,tokens=tokens,
+                     operation_id=operation_id,payload_hash=payload_hash)
             state['journal']=(state['journal']+[row])[-512:]
-            store.save(state)
+            store.save(state, trim_journal=True)
             return row
 
         async def bounded_call(role,payload):
@@ -277,17 +296,21 @@ class Orchestrator:
                         sub.exception()
 
         async def perform(s):
+            nonlocal in_flight
             role=self.roles[s.role]
+            address=addresses[s.id]
             visible=[d for d in s.depends_on if self.roles[plan[d].role].output_field in role.context_fields]
-            req={'scope_id':s.item_id,'context':frozen['inputs'].get(s.id,{}),
+            req={'scope_id':s.item_id,'context':contexts[s.id],
                  'allowed_actions':list(role.allowed_actions),
                  'dependencies':{d:results[d] for d in visible}}
-            if len(encode(req))>48_000:
+            if len(encode(req))>46_000:
                 return write_event(s,role,'failed',reason='context_too_large')
             fingerprints={d:digests[d] for d in s.depends_on}
-            # Role-scoped local request, declared dependency hashes, role/prompt and exact model identity.
-            cache_key=digest(['sol06-engine-v1',tenant,project,s.id,role.role,role.version,role.instruction,role.model,
-                              role.provider,role.response_schema,want[s.id],req,fingerprints])
+            request_hash=digest([role.version,role.instruction,role.model,role.provider,role.response_schema,req])
+            operation_id=digest([address,request_hash])
+            cache_key=digest(['sol06-cache-v2',operation_id,fingerprints])
+            def event(status, **fields):
+                return write_event(s,role,status,cache_key=cache_key,operation_id=operation_id,**fields)
             def accept(value):
                 scoped_ids=set(world['ids']['object'])
                 checked=validate_result(role,value,scoped_ids,s.item_id)
@@ -295,42 +318,51 @@ class Orchestrator:
             hit=state['cache'].get(cache_key)
             if hit is not None:
                 if digest(hit['value'])!=hit['result_hash']:
-                    return write_event(s,role,'failed',reason='corrupt_cache',cache_key=cache_key)
+                    return event('failed',reason='corrupt_cache')
                 try:
                     value=accept(hit['value'])
                 except (ValueError,TypeError):
-                    return write_event(s,role,'failed',reason='invalid_cache',cache_key=cache_key)
+                    return event('failed',reason='invalid_cache')
                 results[s.id]=value;digests[s.id]=cache_key
-                return write_event(s,role,'cached',cache_key=cache_key)
-            checkpoint=state['attempts'].setdefault(cache_key,{'attempt':0,'state':'new'})
+                hit['touched']=revision
+                state['heads'][address]=cache_key
+                return event('cached')
+            if address in state['legacy_guards']:
+                return event('blocked',reason='legacy_operation_requires_reconciliation')
+            checkpoint=state['operations'].get(operation_id,{'attempt':0,'state':'new',
+                    'address':address,'request_hash':request_hash,'provider':role.provider,
+                    'limit':1+role.retries})
             used=checkpoint['attempt']
             if checkpoint['state']=='running':
-                write_event(s,role,'interrupted',attempt=used,reason='missing_completion',cache_key=cache_key)
-                checkpoint['error']='missing_completion'
-                if role.provider!='stub':
-                    checkpoint.update(state='terminal',error='unknown_provider_outcome')
-            if checkpoint['state']=='terminal':
-                return write_event(s,role,'failed',attempt=used,reason=checkpoint.get('error'),cache_key=cache_key)
-            for attempt in range(used+1,2+role.retries):
+                checkpoint.update(state='retry' if role.provider=='stub' else 'uncertain',
+                                  error='missing_completion' if role.provider=='stub' else 'unknown_provider_outcome')
+                event('interrupted',attempt=used,reason=checkpoint['error'])
+            if checkpoint['state'] in ('terminal','uncertain'):
+                return event('failed',attempt=used,reason=checkpoint.get('error'))
+            max_attempts=min(checkpoint['limit'],1+role.retries)
+            for attempt in range(used+1,1+max_attempts):
                 async with self._slots:
                     if store.cancelled(revision):
-                        return write_event(s,role,'cancelled',attempt=attempt-1,reason='cancelled',cache_key=cache_key)
+                        return event('cancelled',attempt=attempt-1,reason='cancelled')
                     if self._quarantined:
-                        return write_event(s,role,'blocked',reason='adapter_unresponsive',cache_key=cache_key)
+                        return event('blocked',reason='adapter_unresponsive')
                     if state['calls']>=self.max_calls or time.monotonic()>=deadline:
-                        return write_event(s,role,'blocked',attempt=attempt-1,reason='technical_limit',cache_key=cache_key)
-                    if len(state['cache'])>=150:
-                        return write_event(s,role,'blocked',attempt=attempt-1,reason='checkpoint_limit',cache_key=cache_key)
+                        return event('blocked',attempt=attempt-1,reason='technical_limit')
+                    if not compact(state,in_flight=in_flight,additional=1):
+                        return event('blocked',attempt=attempt-1,reason='protected_checkpoint_capacity')
+                    payload=json.loads(encode(req))
+                    if attempt>1 and checkpoint.get('error'):
+                        payload['repair']={'previous_error':checkpoint['error'],'attempt':attempt}
+                    payload_hash=digest(payload)
                     state['calls']+=1
-                    checkpoint.update(attempt=attempt,state='running')
-                    write_event(s,role,'running',attempt=attempt,cache_key=cache_key)
+                    state['operations'][operation_id]=checkpoint
+                    checkpoint.update(attempt=attempt,state='running',payload_hash=payload_hash)
+                    event('running',attempt=attempt,payload_hash=payload_hash)
+                    in_flight+=1
                     start=time.monotonic()
                     retry=role.provider=='stub'
-                    error=None;tokens=None
+                    error=None;tokens=None;uncertain=False
                     try:
-                        payload=json.loads(encode(req))
-                        if attempt>1 and checkpoint.get('error'):
-                            payload['repair']={'previous_error':checkpoint['error'],'attempt':attempt}
                         reply=await bounded_call(role,payload)
                         if type(reply) is not dict or (reply.get('provider'),reply.get('model'))!=(role.provider,role.model):
                             error='model_identity_mismatch';retry=False
@@ -348,10 +380,11 @@ class Orchestrator:
                                     if error not in ('unknown_object','forbidden_output','scope_mismatch','invalid_output','invalid_schema'):
                                         error='invalid_output'
                     except RunCancelled:
-                        checkpoint.update(state='terminal',error='cancelled')
-                        return write_event(s,role,'cancelled',attempt=attempt,reason='cancelled',seconds=time.monotonic()-start,cache_key=cache_key)
+                        checkpoint.update(state='terminal' if retry else 'uncertain',error='cancelled')
+                        return event('cancelled',attempt=attempt,reason='cancelled',seconds=time.monotonic()-start)
                     except (TimeoutError,RuntimeLimit) as e:
                         error='timeout' if isinstance(e,TimeoutError) else 'technical_limit'
+                        uncertain=not retry
                         retry=retry and error=='timeout'
                     except asyncio.CancelledError:
                         # Keep durable running marker: resume policy must account for the ambiguous attempt.
@@ -360,25 +393,29 @@ class Orchestrator:
                         error=getattr(e,'code','adapter_failed')
                         if not isinstance(error,str) or not error.isascii() or not error.replace('_','').isalnum() or len(error)>65:
                             error='adapter_failed'
+                        uncertain=role.provider!='stub' and not isinstance(e,ProviderUnavailable) and getattr(e,'sent',True)
                         retry=retry and getattr(e,'retryable',False) is True
+                    finally:
+                        in_flight-=1
                     dt=time.monotonic()-start
                     if error is None:
-                        # Revision is locked by this worker; no stale writes, even when a call completes late.
                         if state['revision']!=revision or store.cancelled(revision):
                             checkpoint.update(state='terminal',error='cancelled')
-                            return write_event(s,role,'cancelled',attempt=attempt,reason='cancelled',seconds=dt,cache_key=cache_key)
+                            return event('cancelled',attempt=attempt,reason='cancelled',seconds=dt)
                         state['cache'][cache_key]={'value':value,'result_hash':digest(value),'step':s.id,
                             'owner':role.output_field,'role':role.role,'item':s.item_id,'instruction_version':role.version,
                             'provider':role.provider,'model':role.model,'revision':revision,'dependencies':fingerprints}
-                        checkpoint.update(state='complete',error=None)
+                        state['heads'][address]=cache_key
+                        del state['operations'][operation_id]
                         results[s.id]=value;digests[s.id]=cache_key
-                        return write_event(s,role,'complete',attempt=attempt,seconds=dt,tokens=tokens,cache_key=cache_key)
-                    checkpoint.update(state='retry' if retry and attempt<=role.retries else 'terminal',error=error)
-                    row=write_event(s,role,'retry' if checkpoint['state']=='retry' else 'failed',
-                                    attempt=attempt,reason=error,seconds=dt,tokens=tokens,cache_key=cache_key)
-                    if checkpoint['state']=='terminal':
+                        return event('complete',attempt=attempt,seconds=dt,tokens=tokens,payload_hash=payload_hash)
+                    checkpoint.update(state='uncertain' if uncertain else
+                                      'retry' if retry and attempt<max_attempts else 'terminal',error=error)
+                    row=event('retry' if checkpoint['state']=='retry' else 'failed',
+                              attempt=attempt,reason=error,seconds=dt,tokens=tokens,payload_hash=payload_hash)
+                    if checkpoint['state']!='retry':
                         return row
-            return write_event(s,role,'failed',attempt=used,reason='attempts_exhausted',cache_key=cache_key)
+            return event('failed',attempt=used,reason='attempts_exhausted')
 
         while len(rows)<len(plan):
             ready=[s for s in steps if s.id not in rows and all(d in rows for d in s.depends_on)]

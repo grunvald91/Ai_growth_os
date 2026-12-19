@@ -55,16 +55,50 @@ class ProjectStore:
     def read(self):
         p=self._path('sol06-manifest.json')
         if not p.exists():
-            return {'schema':1,'owner':self.identity,'revision':0,'cache':{},'attempts':{},'journal':[],'calls':0}
+            return {'schema':2,'owner':self.identity,'revision':0,'cache':{},'operations':{},'journal':[],
+                    'heads':{},'pins':[],'calls':0,'legacy_guards':{}}
         if p.stat().st_size>MAX_STATE:
             raise ValueError('checkpoint too large')
         data=json.loads(p.read_bytes())
-        if data['schema']!=1 or data['owner']!=self.identity:
+        if data['schema'] not in (1,2) or data['owner']!=self.identity:
             raise ValueError('checkpoint ownership mismatch')
+        if data['schema']==1:
+            # The old request did not contain canonical context. Do not equate its
+            # hashes to v2 operations or silently re-send an unresolved live call.
+            attempts=data.pop('attempts',{})
+            guards={}
+            unmatched=[]
+            for old, attempt in attempts.items():
+                if attempt.get('state')=='complete':
+                    continue
+                row=next((x for x in reversed(data['journal']) if x.get('input_hash')==old),None)
+                if row and row.get('provider')=='stub':
+                    continue
+                if row:
+                    address=digest([row['step'],row['role'],row['item_id']])
+                    guards[address]=old
+                else:
+                    unmatched.append(old)
+            if unmatched:
+                raise ValueError('legacy checkpoint has unidentifiable calls; reconcile before migrating')
+            data.update(schema=2, heads={},
+                        pins=list(data['cache']) if data.get('approvals') else [],
+                        operations={},legacy_guards=guards)
         return data
 
-    def save(self,state):
+    def save(self,state,*,trim_journal=False):
         data=encode(state)
+        if trim_journal and len(data)>MAX_STATE:
+            journal=state['journal']
+            cut=0
+            remaining=len(data)
+            # Keep the new event; unlike the operation ledger older logs are disposable.
+            while remaining>MAX_STATE and cut<len(journal)-1:
+                remaining-=len(encode(journal[cut]))+1
+                cut+=1
+            if cut:
+                state['journal']=journal[cut:]
+                data=encode(state)
         if len(data)>MAX_STATE:
             raise ValueError('checkpoint too large')
         atomic_write(self.directory,self._path('sol06-manifest.json'),data)

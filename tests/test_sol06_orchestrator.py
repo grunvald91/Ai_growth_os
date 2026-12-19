@@ -263,3 +263,182 @@ def test_independent_results_survive_permanent_peer_failure(tmp_path):
     out=asyncio.run(call(Orchestrator(tmp_path,adapter),steps))
     assert statuses(out)=={'broken':'failed','blocked':'blocked','character':'complete'}
     assert set(out['results'])=={'character'}
+
+
+def many_objects():
+    doc=passport()
+    template=doc['world']['objects'][0]
+    doc['world']['objects'].extend({**template,'id':f'extra-{i}'} for i in range(50))
+    steps=[Step(f'object-{i}',P,f'extra-{i}') for i in range(50)]
+    return doc,steps
+
+
+def test_five_edits_fifty_objects_with_pin_and_restart(tmp_path):
+    from app.content.sol06.store import ProjectStore
+    doc,steps=many_objects()
+    seen=[]
+    async def adapter(cfg,payload):
+        ctx=payload['context']
+        assert ctx['object_spec']['id']==payload['scope_id']
+        seen.append((payload['scope_id'],ctx['style_reference']))
+        return reply(cfg,text=ctx['style_reference'])
+    async def scenario():
+        pin=None
+        for rev in range(1,6):
+            args=dict(rev=rev,doc=doc,
+                      approvals={'retained_result_keys':[pin]} if pin else {},
+                      inputs={s.id:{'style_reference':f'v{rev}'} for s in steps})
+            out=await call(Orchestrator(tmp_path,adapter,max_parallel=6),steps,**args)
+            assert out['status']=='complete' and len(out['results'])==50
+            assert set(statuses(out).values())=={'complete'}
+            if pin is None:
+                pin=out['steps']['object-0']['input_hash']
+        state=ProjectStore(tmp_path,'company-a','fixture').read()
+        assert len(state['cache'])==150 and pin in state['cache']
+        assert state['cache'][pin]['value']['prop_plan']['text']=='v1'
+        assert sum(entry['revision']==1 for entry in state['cache'].values())<50
+        reopened=await call(Orchestrator(tmp_path,adapter),steps,**args)
+        assert len(seen)==250 and set(statuses(reopened).values())=={'cached'}
+        await call(Orchestrator(tmp_path,adapter),steps,tenant='company-b',doc=doc,
+                   inputs=args['inputs'])
+        assert len(seen)==300
+        other=ProjectStore(tmp_path,'company-b','fixture').read()
+        assert pin not in other['cache'] and not other['pins']
+    asyncio.run(scenario())
+
+
+def test_canonical_motion_audio_and_role_isolation(tmp_path):
+    seen={r:[] for r in ('animator','sound_designer','prop_designer')}
+    async def adapter(cfg,request):
+        seen[cfg.role].append(request)
+        return reply(cfg)
+    doc=passport()
+    next(x for x in doc['world']['objects'] if x['id']=='hero')['material']='leather'
+    steps=[Step('run','animator','run-to-car'),Step('footfall','sound_designer','run-footfall-a'),
+           Step('geometry',P,'house')]
+    async def scenario():
+        await call(Orchestrator(tmp_path,adapter),steps,doc=doc)
+        run=next(x for x in doc['staging']['actions'] if x['id']=='run-to-car')
+        run['start']+=2
+        run['to'][2]=-1.3
+        out=await call(Orchestrator(tmp_path,adapter),steps,rev=2,doc=doc)
+        assert statuses(out)=={'run':'complete','footfall':'complete','geometry':'cached'}
+    asyncio.run(scenario())
+    old,new=[x['context']['action_spec'] for x in seen['animator']]
+    assert new['time']['start_frame']==old['time']['start_frame']+2
+    assert new['performer']=='hero' and new['initial_state']['hero']['position']==[-2,0,-1]
+    assert new['required_final_state']['hero']['position']==[4.15,0,-1.3]
+    assert 'run' in new['available_movements'] and 'actor_grounded' in new['physical_constraints']['checks']
+    assert 'passport' not in seen['animator'][1]['context']
+    before,after=[x['context']['sound_event'] for x in seen['sound_designer']]
+    assert after['time']['start_frame']==before['time']['start_frame']+2
+    assert after['time']['seconds']==122/24 and after['linked_action']['start']==122
+    assert after['source']['object']=='hero' and after['position']==[-2,0,-1] and after['material']=='leather'
+
+
+def test_stale_sound_ref_and_out_of_range_anchors_fail_before_request(tmp_path):
+    from copy import deepcopy
+    seen=[]
+    async def adapter(cfg,request):
+        seen.append(request)
+        return reply(cfg)
+    original=passport()
+    doc=deepcopy(original)
+    cue=next(x for x in doc['sound']['cues'] if x['id']=='starter-winds-down')
+    cue['duration']=121  # start at 240, cannot run beyond frame 360
+    steps=[Step('fx','sound_designer','starter-winds-down')]
+    with pytest.raises(ValueError,match='SOL-02 rejected'):
+        asyncio.run(call(Orchestrator(tmp_path,adapter),steps,doc=doc))
+    cue['duration']=44
+    cue['start']['action']='removed-action'
+    with pytest.raises(ValueError,match='SOL-02 rejected'):
+        asyncio.run(call(Orchestrator(tmp_path,adapter),steps,doc=doc))
+    assert seen==[]
+
+
+def test_music_revision_does_not_repeat_uncertain_call_and_resolution_keeps_cap(tmp_path):
+    from app.content.sol06.store import ProjectStore
+    n=0
+    roles=dict(ROLES)
+    roles['screenwriter']=replace(ROLES['screenwriter'],provider='real-fixture',model='strict-demo',
+                                   timeout_seconds=.02,retries=1)
+    steps=[Step('script','screenwriter','fixture'),Step('music','music_editor',shot())]
+    async def adapter(cfg,request):
+        nonlocal n
+        if cfg.role=='screenwriter':
+            n+=1
+            if n>1:
+                assert request['repair']=={'previous_error':'operator_confirmed_no_result','attempt':2}
+            await asyncio.sleep(.2)
+        return reply(cfg)
+    async def scenario():
+        make=lambda: Orchestrator(tmp_path,adapter,roles)
+        async def edit(rev):
+            return await call(make(),steps,rev=rev,inputs={'music':{'music_brief':f'music-{rev}'}})
+        first=await edit(1)
+        op=first['steps']['script']['operation_id']
+        assert first['steps']['script']['error']=='timeout'
+        second=await edit(2)
+        assert n==1 and second['steps']['script']['operation_id']==op
+        assert second['steps']['music']['status']=='complete'
+        resolve=dict(project_id='fixture',operation_id=op,resolution='confirmed_not_completed')
+        with pytest.raises(ValueError):
+            make().resolve_operation(tenant_id='company-b',**resolve)
+        make().resolve_operation(tenant_id='company-a',**resolve)
+        third=await edit(3)
+        assert n==2 and third['steps']['script']['attempt']==2
+        make().resolve_operation(tenant_id='company-a',**resolve)
+        exhausted=await edit(4)
+        assert n==2 and exhausted['steps']['script']['error']=='attempts_exhausted'
+        op_record=ProjectStore(tmp_path,'company-a','fixture').read()['operations'][op]
+        assert op_record['attempt']==2 and op_record['limit']==2
+    asyncio.run(scenario())
+
+
+def test_byte_pressure_recovery_preserves_current_dependencies_and_running(tmp_path, monkeypatch):
+    from app.content.sol06 import store as storage
+    monkeypatch.setattr(storage,'MAX_STATE',112_000)
+    store=storage.ProjectStore(tmp_path,'company-a','fixture')
+    base=[Step('base',P,'house'),Step('child',A,'hero',('base',))]
+    async def adapter(cfg,payload):
+        return reply(cfg,text='Я'*1600)
+    async def scenario():
+        for rev in range(1,23):
+            steps=base[:1]
+            out=await call(Orchestrator(tmp_path,adapter,max_parallel=1),steps,rev=rev,
+                           inputs={'base':{'style_reference':f'revision {rev}'}})
+            assert out['status']=='complete'
+        prior=len(store.read()['cache'])
+        assert 1<prior<22  # evicted on bytes, not on the 150 entry limit
+        async def crash(cfg,payload):
+            if cfg.role==A:
+                raise asyncio.CancelledError
+            return await adapter(cfg,payload)
+        inputs={'base':{'style_reference':'revision 22'}}
+        with pytest.raises(asyncio.CancelledError):
+            await call(Orchestrator(tmp_path,crash,max_parallel=1),base,rev=23,inputs=inputs)
+        state=store.read()
+        op=next(iter(state['operations'].values()))
+        assert op['state']=='running' and op['attempt']==1
+        async def restore(cfg,payload):
+            assert cfg.role==A and payload['repair']['attempt']==2
+            return await adapter(cfg,payload)
+        final=await call(Orchestrator(tmp_path,restore,max_parallel=1),base,rev=23,inputs=inputs)
+        assert statuses(final)=={'base':'cached','child':'complete'}
+        state=store.read()
+        cached=state['cache'][final['steps']['child']['input_hash']]
+        assert cached['dependencies']['base'] in state['cache']
+        assert (store.directory/'sol06-manifest.json').stat().st_size<=storage.MAX_STATE
+    asyncio.run(scenario())
+
+
+def test_manifest_cannot_exceed_limit_even_when_manifest_is_all_protected(tmp_path, monkeypatch):
+    from app.content.sol06 import store as storage
+    monkeypatch.setattr(storage,'MAX_STATE',28_000)
+    async def forbidden(*_):
+        pytest.fail('must reserve capacity before calling provider')
+    out=asyncio.run(call(Orchestrator(tmp_path,forbidden,max_parallel=1),[Step('base',P,'house')]))
+    assert out['steps']['base']['error']=='protected_checkpoint_capacity'
+    state=storage.ProjectStore(tmp_path,'company-a','fixture')
+    assert (state.directory/'sol06-manifest.json').stat().st_size<storage.MAX_STATE
+    assert state.read()['calls']==0

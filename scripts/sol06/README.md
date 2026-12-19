@@ -80,3 +80,39 @@ production queue enrollment. Timeouts require a cooperative I/O adapter; if
 one fails to stop the worker refuses to start new calls. Stage specifications
 and production assets remain for SOL-07–10. All demonstrations/tests run in
 GitHub Actions.
+
+## PR #652 review revision
+
+- The SOL-02 compiler provides committed pre-action and required terminal state;
+  its resolved timeline provides sound-event frame, time, source position and
+  optional surface material. Optional `material` on a cue overrides the source
+  object material. Missing material and unsupported wearable socket transforms
+  are explicitly null, not inferred. Absolute cues are never silently moved as
+  action-relative cues; malformed, missing or out-of-range anchors are rejected.
+  The evidence is from the SOL-02 contract, not measured renderer contacts.
+- The model receives only the owned scope, canonical facts relevant to the role,
+  explicitly allowed supplemental evidence, and visible dependency results.
+  Caller overrides cannot replace geometry, motion, scene boundaries, dialogue,
+  or canonical sound information. The operation ID combines the stable role/step
+  address and actual request (prompt, schema, provider, model and payload).
+  Cache keys additionally include declared dependency versions for invalidation.
+- Retention evicts only unpinned least-recently-used revisions under the existing
+  150-result and 5 MB limits. It retains active result heads and their transitive
+  dependencies and reserves space for in-flight work before dispatch. A trusted
+  approvals snapshot can pass `retained_result_keys` (cache keys from the
+  journal) as the exhaustive approval pin list. When omitted, existing pins
+  remain. To release pins, submit a new revision with an explicit updated list.
+  Too much protected data fails closed; old journal rows, not durable operations,
+  may roll out on byte pressure.
+- A live call that was interrupted, timed out, or may have reached the provider
+  blocks the same operation across revisions. An authorized host can call
+  `resolve_operation` with `abandon` or `confirmed_not_completed` after
+  independent reconciliation. Confirmation does not restore used attempts.
+  No automatic resend, provider lookup, or UI is implemented. Version-1
+  unresolved provider records are conservatively guarded, not reinterpreted.
+- Real-model check: the dedicated workflow is absent on repository `main`
+  during the stacked review, so no approved default-branch dispatch is available.
+  Requires reviewed workflow on the trusted default branch (or explicit equivalent
+  trusted workflow), protected `sol06-live` environment, test-only credential,
+  explicit two different model IDs and opt-in. PR jobs run without provider
+  secrets. Offline transport doubles are not real model evidence.
