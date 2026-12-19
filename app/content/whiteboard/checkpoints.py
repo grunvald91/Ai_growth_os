@@ -5,13 +5,12 @@ reconciliation. This store is not a spending cap or persisted owner approval.
 """
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-from uuid import uuid4
+from app.content.checkpoint_io import DirectoryLock, atomic_write
 
 from .contracts import WhiteboardRequest
 
@@ -60,21 +59,7 @@ class CheckpointStore:
         return _Lock(self._path('run.lock'))
 
     def _atomic_write(self, path: Path, data: bytes) -> None:
-        temporary = self.directory / ('.part-' + uuid4().hex)
-        descriptor = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        try:
-            with os.fdopen(descriptor, 'wb') as stream:
-                stream.write(data)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, path)
-            directory_fd = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
-        finally:
-            temporary.unlink(missing_ok=True)
+        atomic_write(self.directory, path, data)
 
     def brand_logo(self, data: bytes | None = None, *, allow_missing=False) -> bytes | None:
         """Local immutable logo snapshot, not a provider stage or a billed call."""
@@ -238,22 +223,6 @@ class CheckpointStore:
         return await self._perform(name, callback, encode=lambda value: value, decode=lambda value: value, limit=limit)
 
 
-class _Lock:
+class _Lock(DirectoryLock):
     def __init__(self, path: Path):
-        self.path = path
-        self.descriptor = None
-
-    def __enter__(self):
-        self.descriptor = os.open(self.path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        try:
-            fcntl.flock(self.descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            os.close(self.descriptor)
-            self.descriptor = None
-            raise CheckpointError('This run is already executing') from exc
-        return self
-
-    def __exit__(self, *args):
-        if self.descriptor is not None:
-            fcntl.flock(self.descriptor, fcntl.LOCK_UN)
-            os.close(self.descriptor)
+        super().__init__(path, error=CheckpointError)

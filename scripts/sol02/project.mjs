@@ -7,6 +7,7 @@ import {
 const literal = value => ({const: value});
 const catalog = (tag, variants, common = {}) => tagged(...Object.entries(variants)
   .map(([value, fields]) => record({[tag]: literal(value), ...common, ...fields})));
+const optional = (schema, fields) => ({...schema, properties: {...schema.properties,...fields}});
 const entity = catalog('kind', {
   prop: {},
   wearable: {actor: id, socket: choice('wrist', 'head', 'torso')},
@@ -15,6 +16,7 @@ const entity = catalog('kind', {
   gate: {initialOpenness: choice('open', 'closed')},
   seat: {assembly: id, gate: id},
 }, {id, position: point, size});
+for (const variant of entity.oneOf) variant.properties.material = id;
 const action = catalog('type', Object.fromEntries(Object.entries(actions)
   .map(([name, def]) => [name, def.fields])), {id, ...interval});
 const start = catalog('kind', {
@@ -24,9 +26,9 @@ const start = catalog('kind', {
 const shot = record({id, ...interval, subject: id, focus: choice('center', 'face', 'wrist'),
   mount: catalog('kind', {fixed: {position: point}, follow: {actor: id, offset: point}}),
   fov: number(10, 100)});
-const sound = record({id, asset: id, source: tagged(
+const sound = optional(record({id, asset: id, source: tagged(
   record({kind: literal('global')}), record({kind: literal('object'), object: id}),
-), start, duration: integer(1, MAX_FRAMES), gain: number(0, 1)});
+), start, duration: integer(1, MAX_FRAMES), gain: number(0, 1)}), {material: id});
 const speech = record({id, ...interval, speaker: id, text: text(400)});
 const speaker = catalog('kind', {narrator: {}, actor: {actor: id}}, {id, voice: id});
 
@@ -256,7 +258,21 @@ export function compileProject(input) {
     });
   }
 
-  return Object.freeze({id: p.id, fps, frames, frameAt,
+  // Contact planning needs the committed precondition state, not the sampled start
+  // pose (e.g. boarding), and the terminal sample even at the exclusive film end.
+  const stageIndex = new Map(stages.map(stage => [stage.item.id, stage]));
+  function actionBoundary(id) {
+    const stage = stageIndex.get(id);
+    requireThat(stage, 'UNKNOWN_ID', '$.action');
+    const claims = stage.def.claims(stage.item, {entities});
+    const affected = new Set([...Object.keys(stage.def.refs).map(ref => stage.item[ref]), ...claims.map(r => r.object)]);
+    const after = new Map(stage.before);
+    applySample(after, stage, stage.item.end, entities);
+    const select = state => Object.fromEntries([...affected].map(id => [id, state.get(id)]));
+    return structuredClone({initial:select(stage.before), target:select(after), claims});
+  }
+
+  return Object.freeze({id: p.id, fps, frames, frameAt, actionBoundary,
     snapshot: () => structuredClone(p),
     tracks: () => structuredClone({shots: shots.map(s => s.item),
       speech: speech.map(s => s.item), sound: cues.map(c => c.item)}),

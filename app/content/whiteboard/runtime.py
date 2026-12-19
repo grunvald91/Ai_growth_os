@@ -334,11 +334,14 @@ class SingleCallStoryboardLLM:
     One POST per model. When the chosen model does not answer at all (provider 5xx/429, no
     connection) the next configured model is tried, so a provider outage does not stop the job.
     A model that answered (even with a bad result) is never retried or replaced here."""
-    def __init__(self, settings, *, client=None, diagnostic_directory=None, allow_fallback=True, allow_ceiling_retry=True):
+    def __init__(self, settings, *, client=None, diagnostic_directory=None, allow_fallback=True, allow_ceiling_retry=True, strict_one_call=False):
         self.settings, self.client = settings, client
         self.diagnostic_directory = diagnostic_directory
         self.allow_fallback = allow_fallback
         self.allow_ceiling_retry = allow_ceiling_retry
+        self.strict_one_call = strict_one_call
+        if strict_one_call and (allow_fallback or allow_ceiling_retry or diagnostic_directory is not None):
+            raise ValueError('Strict single calls cannot enable retries, substitutions or raw diagnostics')
 
     def record_response(self, response, *, name='storyboard'):
         # Private response capture permits offline diagnosis without repeating a paid call.
@@ -384,6 +387,12 @@ class SingleCallStoryboardLLM:
             payload = {'model': model, 'messages': messages, 'max_completion_tokens': output_ceiling(request.max_tokens),
                        'response_format': {'type': 'json_schema', 'json_schema': {
                            'name': 'whiteboard_storyboard', 'strict': True, 'schema': request.response_schema}}}
+            if self.strict_one_call:
+                payload['max_completion_tokens'] = request.max_tokens
+                if request.response_schema is None:
+                    payload['response_format'] = {'type': 'json_object'}
+                else:
+                    payload['response_format']['json_schema']['name'] = 'servgo_role_result'
             response = await traced_post(connection, 'chat/completions', json=payload,
                                              headers={'Authorization': 'Bearer ' + settings.xai_api_key})
             self.record_response(response, name=diagnostic_name)
@@ -396,6 +405,25 @@ class SingleCallStoryboardLLM:
                 self.record_response(response, name=diagnostic_name)
             response.raise_for_status()
             data = response.json()
+            if self.strict_one_call:
+                actual = data.get('model')
+                if not isinstance(actual, str) or actual != model:
+                    raise ReadinessError('strict_model_identity_unconfirmed')
+                choice = data['choices'][0]
+                message = choice['message']
+                if choice.get('finish_reason') not in ('stop', 'end_turn') or message.get('tool_calls'):
+                    raise ReadinessError('strict_completion_not_final')
+                content = message.get('content')
+                if not isinstance(content, str) or not content.strip():
+                    raise ReadinessError('storyboard_empty')
+                measured = data.get('usage')
+                usage = None
+                if type(measured) is dict:
+                    count_in = measured.get('prompt_tokens')
+                    count_out = measured.get('completion_tokens')
+                    if type(count_in) is int and type(count_out) is int and min(count_in, count_out) >= 0:
+                        usage = LLMUsage(input_tokens=count_in, output_tokens=count_out)
+                return LLMResponse(model=actual, content=content, usage=usage, stop_reason='end_turn')
             usage = data.get('usage') or {}
             choice = data['choices'][0]
             content = choice['message'].get('content')
@@ -442,5 +470,6 @@ class SingleCallStoryboardLLM:
         # A full storyboard at ClaudeHub takes ~2 min typically and up to ~7 min;
         # a client ReadTimeout drops a call that may already be billed.
         async with httpx.AsyncClient(base_url=settings.xai_base_url.rstrip('/') + '/',
-                                     timeout=httpx.Timeout(600.0, connect=15.0), follow_redirects=False) as connection:
+                                     timeout=httpx.Timeout(600.0, connect=15.0), follow_redirects=False,
+                                     **({'trust_env': False} if self.strict_one_call else {})) as connection:
             return await with_fallbacks(connection)

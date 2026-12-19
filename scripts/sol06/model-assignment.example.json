@@ -1,0 +1,16 @@
+{
+  "default_execution": "fixture",
+  "fixture_rule": "Each role has synthetic provider stub and model stub/<role-id>",
+  "live_probe": {
+    "gateway": "claudehub",
+    "allow_fallback": false,
+    "maximum_calls": 2,
+    "role_assignments": {
+      "screenwriter": {"provider": "claudehub", "model_environment_variable": "SOL06_MODEL_A", "retries": 0},
+      "sound_designer": {"provider": "claudehub", "model_environment_variable": "SOL06_MODEL_B", "retries": 0}
+    },
+    "requires_distinct_model_ids": true,
+    "requires_protected_environment": "sol06-live",
+    "credential_secret_name": "SOL06_TEST_CLAUDEHUB_KEY"
+  }
+}
