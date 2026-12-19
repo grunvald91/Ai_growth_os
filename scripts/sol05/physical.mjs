@@ -27,4 +27,15 @@ await mkdir(out,{recursive:true});
 await writeFile(join(out,'node-physics-trace.json'),JSON.stringify(trace));
 await writeFile(join(out,'node-physics-report.json'),JSON.stringify(result,null,2));
 console.log(JSON.stringify({issues:result.issues,checks:result.metrics}));
-if(result.issues.length)process.exitCode=1;
+if(result.issues.length){
+  // Authoring diagnostics only: never replace the committed choreography or pass a failed run.
+  const tried=[];
+  for(const a of [-.25,-.43,-.65])for(const b of [.8,1.1,1.4,1.7]){
+    const alt=notToday(compileProject(fixture),{boardingKnees:[a,b]});
+    const rows=Array.from({length:fixture.frames},(_,f)=>alt.setFrame(f));
+    const r=validateTrace(rows,rig,alt.setFrame(217));
+    tried.push({z:[a,b],issues:r.issues,boarding:r.metrics.boarding});
+  }
+  await writeFile(join(out,'node-physics-design-options.json'),JSON.stringify(tried,null,2));
+  process.exitCode=1;
+}

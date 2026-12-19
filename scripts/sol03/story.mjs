@@ -5,7 +5,7 @@ import {actionPosition, boarding, gait, hipHeight, progress, relative, sides, st
 import {lighting, street, townhouse, vehicle} from './sets.mjs';
 
 /** Control fixture's direction only. Geometry, IK, gates, vehicle and gait are reusable. */
-export function notToday(project,{performance=null}={}) {
+export function notToday(project,{performance=null,boardingKnees=[-.43,1.1]}={}) {
   const definition=project.snapshot();
   const scene=new T.Scene();
   lighting(scene);street(scene);
@@ -99,13 +99,14 @@ export function notToday(project,{performance=null}={}) {
     return {hips,feet,heading,wrists,touch,lean,gaitPose,gaitMode:moving?.a.gait??null,facial,pulse,
       leanAngle:-(gaitPose?.lean??0)-effort*.08-.12*crouch,
       boarding:gettingIn||f===entry.end?board:null,
+      seatedKnees:board?{weight:board.kneeSeated,z:boardingKnees}:null,
       twist:(gaitPose?.stride??0)*-.11,
       roll:(gaitPose?.sway??0)*.035+gesture*.07,
       headYaw:wrist*.09-gesture*.32,
       headTilt:-wrist*.38+surprise*.17+effort*.06+gesture*.18-.19*crouch+nod,
       blink,look:wrist,emotion:Math.max(surprise,gesture*.83,effort*.24),
       grip:[close*.5+effort*.22,Math.max(anticipation,handle,effort)*.60],
-      presentWatch:wrist,
+      presentWatch:windowed(f,watchAction.start-4,watchAction.start+4,watchAction.end-10,watchAction.end),
     };
   };
 
@@ -118,10 +119,10 @@ export function notToday(project,{performance=null}={}) {
         eye=lerpV(vec(-.18,3.67,-9.64),vec(-.84,2.42,-5.31),u);
         target=lerpV(vec(-.63,1.19,-.08),vec(-2.39,1.11,-.89),u);fov=mix(74,58,u);break;
       case 'wrist-close':
-        target=worldPoint(hero.watch,0,.041,0);
-        const normal=worldPoint(hero.watch,0,1.041,0).sub(target).normalize();
-        camera.up.copy(worldPoint(hero.watch,0,.041,-1).sub(target).normalize());
-        eye=target.clone().addScaledVector(normal,mix(.68,.56,u)).addScaledVector(camera.up,.031);
+        target=worldPoint(hero.watchCase,0,.041,0);
+        const normal=worldPoint(hero.watchCase,0,1.041,0).sub(target).normalize();
+        camera.up.copy(worldPoint(hero.watchCase,0,.041,-1).sub(target).normalize());
+        eye=target.clone().addScaledVector(normal,mix(.79,.70,u)).addScaledVector(camera.up,.031);
         fov=31;break;
       case 'face-close':
         eye=marks.face.clone().add(lerpV(vec(1.48,.10,-.58),vec(1.29,.087,-.49),u));
@@ -176,7 +177,7 @@ export function notToday(project,{performance=null}={}) {
     const watchDisplay=viewed.id==='wrist-close'&&hero.displayTime?{
       text:hero.displayTime, wristDistance:marks.watch.distanceTo(marks.hands[0].wrist),
       segments:hero.watchMarks.map(({point,index,segment,on})=>({index,segment,on,
-        ndc:arr(worldPoint(hero.watch,...point).project(camera))})),
+        ndc:arr(worldPoint(hero.watchCase,...point).project(camera))})),
     }:null;
     // Absolute listener/emitters from the same world pose used for the picture.
     // Cabin bounds describe the acoustic enclosure, not a change to car geometry.

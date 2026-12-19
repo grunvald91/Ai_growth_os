@@ -65,11 +65,14 @@ export function actor(parent, id, {displayTime=null}={}) {
   const watch=root(g);
   box(watch,0x25232a,0,-.013,0,.159,.035,.109);
   box(watch,0x353942,0,-.026,0,.117,.072,.237);
-  box(watch,0x967c5f,0,.009,0,.161,.037,.107);
-  box(watch,0x161b21,0,.031,0,.151,.012,.097);
+  const watchCase=root(watch,0,.100,0);
+  box(watch,0x25232a,0,.043,0,.112,.127,.089);
+  for(const z of [-.054,.054])box(watch,0x353942,0,.053,z,.122,.114,.028);
+  box(watchCase,0x967c5f,0,.009,0,.161,.037,.107);
+  box(watchCase,0x161b21,0,.031,0,.151,.012,.097);
   const lit=new T.MeshBasicMaterial({color:0xb8ff59,toneMapped:false});
   const bg=new T.MeshBasicMaterial({color:0x101913,toneMapped:false});
-  box(watch,bg,0,.038,0,.135,.002,.083,{cast:false,receive:false});
+  box(watchCase,bg,0,.038,0,.135,.002,.083,{cast:false,receive:false});
   const digitMasks=['abcdef','bc','abdeg','abcdg','bcfg','acdfg','acdefg','abc','abcdefg','abcdfg'];
   const segmentGeometry={a:[0,-.024,.018,.004],g:[0,0,.018,.004],d:[0,.024,.018,.004],
     f:[-.011,-.012,.004,.018],b:[.011,-.012,.004,.018],e:[-.011,.012,.004,.018],c:[.011,.012,.004,.018]};
@@ -78,11 +81,11 @@ export function actor(parent, id, {displayTime=null}={}) {
     const x=[-.048,-.019,.019,.048][i];
     for(const [segment,[dx,z,w,h]] of Object.entries(segmentGeometry)){
       const on=digitMasks[Number(digit)].includes(segment);
-      if(on)box(watch,lit,x+dx,.040,z,w,.002,h,{cast:false,receive:false});
+      if(on)box(watchCase,lit,x+dx,.040,z,w,.002,h,{cast:false,receive:false});
       watchMarks.push({index:i,segment,on,point:[x+dx,.0411,z]});
     }
   }
-  for(const z of [-.008,.008])if(displayTime)box(watch,lit,0,.04,z,.004,.002,.004,{cast:false,receive:false});
+  for(const z of [-.008,.008])if(displayTime)box(watchCase,lit,0,.04,z,.004,.002,.004,{cast:false,receive:false});
 
 
   function setFace(f,p){
@@ -169,6 +172,7 @@ export function actor(parent, id, {displayTime=null}={}) {
       const hip=relative(p.hips,p.heading,0,.0,s*skeleton.hipOffset);
       const guide=p.boarding?.kneeGuide??0;
       const fwd=relative(vec(),p.heading,1-guide*.27,guide*.82,s*(.12+guide*.07));
+      if(p.seatedKnees?.weight)fwd.lerp(relative(vec(),p.heading,1,-.22,p.seatedKnees.z[i]),p.seatedKnees.weight);
       const leg=legs[i](hip,ankle,skeleton.thigh,skeleton.shin,fwd);
       const thigh=leg.joint.clone().sub(hip), shin=leg.end.clone().sub(leg.joint);
       const axis=leg.end.clone().sub(hip).normalize();
@@ -204,11 +208,11 @@ export function actor(parent, id, {displayTime=null}={}) {
     watch.quaternion.copy(hands[0].h.quaternion);
     watch.rotateY(p.heading);
     const presentation=watch.quaternion.clone()
-      .setFromUnitVectors(rigUp,vec(.83,.46,-.32).normalize());
+      .setFromUnitVectors(rigUp,vec(.66,.53,-.53).normalize());
     watch.quaternion.slerp(presentation,p.presentWatch);
     return {face:worldPoint(head,.195,.015,0),mouth:worldPoint(head,.237,-.096,0),head:worldPoint(head,0,.01,0),torso:worldPoint(torso,.125,.01,0),watch:watch.position.clone(),hands:handPoints,feet:p.feet,legJoints,
       boardingVolumes:p.boarding?{pelvis:pelvisBox,legs:legJoints.map((j,i)=>[...j.volumes,...shoes[i].children])}:null};
   }
-  return {setPose,root:g,watch,watchMarks,displayTime};
+  return {setPose,root:g,watch,watchCase,watchMarks,displayTime};
 }
 

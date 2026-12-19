@@ -116,7 +116,7 @@ export function gait(fromPos,toPos,action,frame,{startHeading=0,endHeading=0,fps
 // Normalized action phases. Airborne intervals never overlap. The physical
 // seat contact precedes the second swing; the SOL-02 seat commit stays fixed.
 export const boardingPhases=Object.freeze({
-  firstLift:.042,firstLand:.522,seatContact:.612,secondLift:.641,secondLand:.990,
+  firstLift:.042,firstLand:.497,seatContact:.568,secondLift:.597,secondLand:.990,
 });
 const smoothBetween=(u,a,b)=>smooth((u-a)/(b-a));
 const poseCurve=(u,knots)=>{
@@ -146,10 +146,10 @@ export function boarding(standing,seated,u,{sill=.415,side=-1,seatHeight=.76}={}
     // Lift before crossing and retain a clearance plateau while the entire
     // cuboid boot, not only its ankle, passes over the threshold.
     const forward=early?smoothBetween(u,.125,.49):smoothBetween(u,.672,.960);
-    const across=early?smoothBetween(u,.238,.46):smoothBetween(u,.732,.985);
+    const across=early?smoothBetween(u,.234,.444):smoothBetween(u,.710,.985);
     const high=sill+groundAnkle+(early?.139:.149);
     const y=poseCurve(u,early?[[start,foot.y],[.246,high],[.431,high],[end,into.y]]:
-      [[start,foot.y],[.838,high],[.925,high],[end,into.y]]);
+      [[start,foot.y],[.806,high],[.925,high],[end,into.y]]);
     const at=vec(foot.x+(into.x-foot.x)*forward,y,foot.z+(into.z-foot.z)*across);
     const yaw=-entrySide*.13*windowed(u,start,start+.09,end-.055,end);
     return {at,yaw,plant:null};
@@ -161,8 +161,9 @@ export function boarding(standing,seated,u,{sill=.415,side=-1,seatHeight=.76}={}
   // With the entrance foot still planted, cap height by actual segment reach.
   // Never lower the accepted seat height once the cushion takes the weight.
   if(u<phase.seatContact)hips.y=Math.max(seatHeight,pelvisWithinReach(hips,heading,feet));
-  const kneeGuide=windowed(u,.013,.21,.808,1);
-  return {hips,feet,heading,dip:hipDrop,kneeGuide,seatSupport:u>=phase.seatContact};
+  const kneeGuide=windowed(u,.013,.21,.76,.98);
+  const kneeSeated=smoothBetween(u,.36,.78);
+  return {hips,feet,heading,dip:hipDrop,kneeGuide,kneeSeated,seatSupport:u>=phase.seatContact};
 }
 export function actionPosition(project,a) {
   return [from(project.frameAt(a.start).objects[a.actor].position),from(project.frameAt(a.end).objects[a.actor].position)];
