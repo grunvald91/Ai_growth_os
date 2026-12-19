@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {actor} from './actor.mjs';
-import {from, lerpV, mix, smooth, vec, worldPoint} from './geometry.mjs';
+import {from, lerpV, mix, orientedBounds, smooth, vec, worldPoint} from './geometry.mjs';
 import {actionPosition, boarding, gait, hipHeight, progress, relative, sides, stance, windowed} from './motion.mjs';
 import {lighting, street, townhouse, vehicle} from './sets.mjs';
 
@@ -40,7 +40,6 @@ export function notToday(project,{performance=null}={}) {
     carHandle: openCar.start+1,
     carPull: closeCar.start+2,
     ignition: engine.start+8,
-    seat: entry.end,
   };
   const carve=(f,id,open,close)=>{
     if(isScene(f,open))return progress(f,open);
@@ -99,6 +98,7 @@ export function notToday(project,{performance=null}={}) {
     if(cue&&speaking==='disappointed'&&boarded&&!touch[1])wrists[1].y+=pulse*.039;
     return {hips,feet,heading,wrists,touch,lean,gaitPose,gaitMode:moving?.a.gait??null,facial,pulse,
       leanAngle:-(gaitPose?.lean??0)-effort*.08-.12*crouch,
+      boarding:gettingIn||f===entry.end?board:null,
       twist:(gaitPose?.stride??0)*-.11,
       roll:(gaitPose?.sway??0)*.035+gesture*.07,
       headYaw:wrist*.09-gesture*.32,
@@ -223,7 +223,17 @@ export function notToday(project,{performance=null}={}) {
     }
     if(f===closeCar.end)events.push({kind:'door-sill-close',object:'car-door',location:arr(car.doors.get(-1).point(car.doors.get(-1).outer))});
     if(f===closeHouse.end)events.push({kind:'door-jamb-close',object:'front-door',location:arr(house.door.point(house.door.inside))});
-    if(f===interact.seat)events.push({kind:'seat-contact',object:'driver-seat',actor:'hero',location:[seated.x,.695,seated.z],gap:Math.abs(pose.hips.y-.76)});
+    const sitting=pose.boarding?.seatSupport===true;
+    const wasSitting=sitting&&boarding(approach,seated,progress(f-1,entry)).seatSupport;
+    if(sitting&&!wasSitting)
+      events.push({kind:'seat-contact',object:'driver-seat',actor:'hero',location:[pose.hips.x-.034,.688,pose.hips.z],
+        gap:Math.max(0,pose.hips.y-.0655-.688)});
+    const boardingProbe=marks.boardingVolumes?{
+      seatSupport:sitting,kneeGuide:pose.boarding.kneeGuide,
+      pelvis:orientedBounds(marks.boardingVolumes.pelvis),
+      legs:marks.boardingVolumes.legs.map(meshes=>meshes.map(orientedBounds)),
+      solids:car.boardingSolids.map(({name,kind,mesh})=>({name,kind,...orientedBounds(mesh)})),
+    }:null;
     return {
       frame:f,shot:performance?viewed.id:frame.shot.id,actions:frame.actions,hero:arr(pose.hips),car:arr(car.root.position),power:frame.objects.car.power,
       doors:[house.door.node.rotation.y,car.doors.get(-1).node.rotation.y],
@@ -244,6 +254,7 @@ export function notToday(project,{performance=null}={}) {
       acceleration:pose.gaitPose?.acceleration??0,leanAngle:pose.leanAngle,
       armLengths:marks.hands.map(h=>h.lengths),watch:arr(marks.watch),watchNDC:arr(marks.watch.clone().project(camera)),watchDisplay,
       seat:frame.objects.hero.seat,wheelAngles:car.wheels.map(w=>w.rotation.z),events,acoustic,
+      ...(boardingProbe&&{boardingProbe}),
     };
   }
   // Profile camera: same production gait/rig and frame clock without occluding scenery.

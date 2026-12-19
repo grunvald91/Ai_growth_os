@@ -60,6 +60,19 @@ jobs:
             lscpu | grep -E '^CPU\(s\):|^Model name:'
             ffmpeg -version | sed -n 1p
           } > "$RUNNER_TEMP/sol05-artifacts/runner.txt"
+      - name: Early boarding physics replay
+        env:
+          SOL03_PREFLIGHT: "1"
+          SOL05_REVISION_REVIEW: "0"
+        run: |
+          SOL04_SPEECH_DIR="$RUNNER_TEMP/sol04-approved/dialogue" node scripts/sol03/render.mjs 2>&1 | tee "$RUNNER_TEMP/sol05-artifacts/physics-preflight.log"
+      - name: Obtain licensed CC0 no-start recording from its public source
+        run: |
+          file="$RUNNER_TEMP/sol05-crank.mp3"
+          curl -4 --proto '=https' --proto-redir '=https' -fsSL --retry 2 --connect-timeout 9 --max-time 22 \
+            'https://cdn.freesound.org/previews/520/520773_2313592-hq.mp3' -o "$file"
+          printf "SOL05_STARTER_RECORDING=%s\n" "$file" >> "$GITHUB_ENV"
+          sha256sum "$file" | tee "$RUNNER_TEMP/sol05-artifacts/starter-source.sha256"
       - name: Unit tests and inherited scene and face contracts
         run: |
           {

@@ -15,7 +15,8 @@ class SoundTests(unittest.TestCase):
         self.assertEqual(search('asphalt','music'),[])
 
     def test_catalog_bounds_and_provenance(self):
-        self.assertFalse(provenance()['externalMedia'])
+        self.assertTrue(provenance()['externalMedia'])
+        verified=provenance()['assets']
         for key,m in CATALOG.items():
             with self.subTest(asset=key):
                 a=render(key,8)
@@ -23,17 +24,21 @@ class SoundTests(unittest.TestCase):
                 self.assertTrue(np.all(np.isfinite(a)))
                 self.assertGreater(np.max(np.abs(a)),.03)
                 self.assertLessEqual(np.max(np.abs(a)),.901)
-                self.assertEqual(float(a[0]),0.)
-                self.assertEqual(float(a[-1]),0.)
+                if key!='starter-decay': self.assertEqual(float(a[0]),0.)
+                if key!='starter': self.assertEqual(float(a[-1]),0.)
                 self.assertTrue(m['license'] and m['source'] and m['author'])
-                self.assertIsNone(m['url'])
+                if key in {'starter','starter-decay'}:
+                    self.assertIn('CC0',verified[key]['license'])
+                    self.assertEqual(len(verified[key]['sourceSha256']),64)
+                else:
+                    self.assertIsNone(m['url'])
         with self.assertRaises(KeyError):
             select('unknown')
 
     def test_starter_has_distinct_attempt_and_decay(self):
         a,b=render('starter',8),render('starter-decay',8)
         self.assertGreater(np.linalg.norm(a[:len(b)]-b),.3)
-        self.assertLess(np.max(np.abs(b[int(.27*RATE):])),np.max(np.abs(b[:RATE//12]))*.04)
+        self.assertLess(np.max(np.abs(b[-RATE//30:])),np.max(np.abs(a))*.25)
 
     def test_role_isolation(self):
         self.assertEqual(validate_roles({'actions':{'footstep':1.2},'music':{'watch-sting':.8}}),

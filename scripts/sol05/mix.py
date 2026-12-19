@@ -214,6 +214,7 @@ def work(source, planfile, out, rolesfile=None):
     inside = smooth(sample_frames(frames_for('inside')), 90)
     tracks = {r: np.zeros((count, 2)) for r in ROLES}
     journal = []
+    ignition_review=np.zeros((count,2))
 
     for cue in plan['cues']:
         kind = cue['kind']
@@ -244,6 +245,8 @@ def work(source, planfile, out, rolesfile=None):
         if kind == 'footstep' and cue.get('surface') == 'car-floor':
             audio *= .78
         tracks[role][sl] += audio
+        if kind in {'key-turn','starter','starter-decay'}:
+            ignition_review[sl]+=audio
         active = np.flatnonzero(np.max(np.abs(audio), axis=1) > max(1e-5, np.max(np.abs(audio)) * .012))
         onset = int(active[0]) + offset if len(active) else None
         delay = (onset-offset) if onset is not None else None
@@ -298,6 +301,11 @@ def work(source, planfile, out, rolesfile=None):
         # Keep all buses independently usable and avoid non-zero final sample.
         tracks[key][-int(.025*RATE):] *= np.linspace(1,0,int(.025*RATE))[:,None]
         wav(out/f'{key}.wav', tracks[key])
+    if np.any(ignition_review):
+        motor=[x for x in journal if x['kind'] in {'key-turn','starter','starter-decay'}]
+        start=min(x['plannedSample'] for x in motor)
+        stop=max(x['endSampleExclusive'] for x in motor)
+        wav(out/'starter-review.wav',ignition_review[start:min(count,stop+round(.15*RATE))])
     shutil.copyfile(original,out/'speech.wav')
     premaster = speech_l_r + sum(tracks.values())
     premix = out/'premaster.wav'

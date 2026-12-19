@@ -10,7 +10,7 @@ const rigUp=vec(0,1,0);
 export function actor(parent, id, {displayTime=null}={}) {
   const g=root(parent); g.name=id;
   const pelvis=root(g), torso=root(g), head=root(torso,.012,.37,0);
-  box(pelvis,cloth,0,.033,0,.274,.197,.327);
+  const pelvisBox=box(pelvis,cloth,0,.033,0,.274,.197,.327);
   box(torso,jacket,0,.011,0,.277,.391,.425);
   box(torso,0xa6333d,-.086,.034,0,.119,.349,.383);
   box(torso,shirt,.145,.058,0,.022,.338,.141);
@@ -167,14 +167,15 @@ export function actor(parent, id, {displayTime=null}={}) {
     for(const [i,s] of sides.entries()){
       const ankle=p.feet[i].at;
       const hip=relative(p.hips,p.heading,0,.0,s*skeleton.hipOffset);
-      const fwd=relative(vec(),p.heading,1,0,s*.12);
+      const guide=p.boarding?.kneeGuide??0;
+      const fwd=relative(vec(),p.heading,1-guide*.27,guide*.82,s*(.12+guide*.07));
       const leg=legs[i](hip,ankle,skeleton.thigh,skeleton.shin,fwd);
       const thigh=leg.joint.clone().sub(hip), shin=leg.end.clone().sub(leg.joint);
       const axis=leg.end.clone().sub(hip).normalize();
       const perpendicular=thigh.clone().addScaledVector(axis,-thigh.dot(axis));
       legJoints.push({hip,knee:leg.joint,ankle:leg.end,error:leg.error,
         kneeDeg:thigh.angleTo(shin)*180/Math.PI,forwardBend:perpendicular.dot(fwd),
-        lengths:[thigh.length(),shin.length()]});
+        lengths:[thigh.length(),shin.length()],volumes:leg.volumes});
       shoes[i].position.copy(ankle);shoes[i].rotation.y=p.feet[i].yaw??p.heading;
       const shoulder=worldPoint(torso,.016,.126,s*.228);
       const pole=relative(vec(),p.heading,-.22,-.28,s*.96);
@@ -205,7 +206,8 @@ export function actor(parent, id, {displayTime=null}={}) {
     const presentation=watch.quaternion.clone()
       .setFromUnitVectors(rigUp,vec(.83,.46,-.32).normalize());
     watch.quaternion.slerp(presentation,p.presentWatch);
-    return {face:worldPoint(head,.195,.015,0),mouth:worldPoint(head,.237,-.096,0),head:worldPoint(head,0,.01,0),torso:worldPoint(torso,.125,.01,0),watch:watch.position.clone(),hands:handPoints,feet:p.feet,legJoints};
+    return {face:worldPoint(head,.195,.015,0),mouth:worldPoint(head,.237,-.096,0),head:worldPoint(head,0,.01,0),torso:worldPoint(torso,.125,.01,0),watch:watch.position.clone(),hands:handPoints,feet:p.feet,legJoints,
+      boardingVolumes:p.boarding?{pelvis:pelvisBox,legs:legJoints.map((j,i)=>[...j.volumes,...shoes[i].children])}:null};
   }
   return {setPose,root:g,watch,watchMarks,displayTime};
 }

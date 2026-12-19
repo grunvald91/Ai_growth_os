@@ -2,6 +2,7 @@
 import math
 from zlib import crc32
 import numpy as np
+import starter
 
 RATE=48000
 TAU=2*math.pi
@@ -14,7 +15,7 @@ GROUPS={
 'car-door-open':(.29,'Car hinge in motion'), 'car-handle-pull':(.14,'Interior return spring'),
 'car-door-close':(.32,'Car door strikes rubber seal'), 'seat-contact':(.24,'Seat fabric and cushion'),
 'key-turn':(.14,'Ignition contacts click'), 'starter':(.9,'Unlit starter continuously cranking'),
-'starter-decay':(.36,'Unsuccessful starter winds down'), 'run-breath':(.64,'Short winded breaths'),
+'starter-decay':(.76,'Unsuccessful starter winds down'), 'run-breath':(.64,'Short winded breaths'),
 'run-cloth':(.53,'Clothes rustle while running'), 'board-cloth':(.42,'Sleeve and trousers brush cabin')},
 'music':{'watch-sting':(.63,'Bright clock discovery'), 'comic-sting':(.85,'Descending comic resolution'),
          'music':(15.,'Scurrying pizzicato suspense')},
@@ -37,7 +38,9 @@ def search(query, role=None):
             all(q in (k+' '+m['title']).lower() for q in query.lower().split())]
 
 def provenance():
-    return dict(schemaVersion=1,rate=RATE,externalMedia=False,score='Original procedural composition',assets=CATALOG)
+    external=starter.metadata()
+    assets={k:{**v,**(external if k in ('starter','starter-decay') else {})} for k,v in CATALOG.items()}
+    return dict(schemaVersion=1,rate=RATE,externalMedia=True,score='Original procedural composition',assets=assets)
 
 def pulse(t, at, attack, decay):
     d=np.maximum(t-at,0)
@@ -66,8 +69,8 @@ def synth(t,r,k):
             'step-interior':(71,620,.07,.043),'step-other':(83,1660,.16,.041)}[k]
         f*=r.uniform(.88,1.12)
         toe=r.uniform(.020,.034)
-        return (.49*ring(t,0,f,tail,-f)+.19*ring(t,toe,1.5*f,tail*.7)+
-                noise(r,n,hi*.21,hi)*grit*(pulse(t,0,.0013,tail*.49)+.55*pulse(t,toe,.004,tail)))
+        return (.28*ring(t,0,f,tail,-f)+.13*ring(t,toe,1.5*f,tail*.7)+
+                noise(r,n,hi*.21,hi)*1.25*grit*(pulse(t,0,.0036,tail*.63)+.65*pulse(t,toe,.005,tail)))
     if k in ('watch-sting','comic-sting'):
         notes=([0,.103,.214],[81,88,86]) if k=='watch-sting' else ([0,.127,.252],[74,72,69])
         y=sum(pluck(t,a,m,.30,.15,k=='watch-sting') for a,m in zip(*notes))
@@ -115,16 +118,6 @@ def synth(t,r,k):
         for at in np.arange(0,t[-1]+.001,gap):
             mod+=pulse(t,at+(0 if at==0 else r.uniform(0,.015)),.009,tail)
         return mag*noise(r,n,lo,hi)*mod+(.13*ring(t,0,73,.045) if k=='seat-contact' else 0)
-    if k in ('starter','starter-decay'):
-        ongoing=k=='starter'
-        f=96 if ongoing else 83
-        angle=TAU*(f*t+(8 if ongoing else -63)*t*t)
-        motor=(.4*np.sin(angle)+.25*np.sin(2*angle)+.14*np.sin(3*angle)+.08*np.sin(5*angle))
-        rough=.70+.30*np.sin(TAU*19*t)
-        env=pulse(t,0,.011,4 if ongoing else .081)
-        if not ongoing:
-            env*=np.clip(1-t/.29,0,1)
-        return env*(motor*rough+.11*noise(r,n,190,1350))+(0 if ongoing else .12*ring(t,.07,311,.04))
     bright=noise(r,n,760,3700)
     bass=noise(r,n,38,420)
     f=r.uniform(.93,1.07)
@@ -133,9 +126,9 @@ def synth(t,r,k):
     if k in ('key-turn','house-latch','car-latch','car-handle-pull'):
         return click(0)+(.67 if k=='key-turn' else .29)*click(.033)
     if k=='house-door-open':
-        return .14*ring(t,0,290*f,.097,207)+.065*bass*pulse(t,0,.013,.105)
+        return .16*ring(t,0,242*f,.11,183)+.069*bass*pulse(t,0,.013,.105)
     if k=='car-door-open':
-        return .15*ring(t,0,195*f,.088,162)+.20*bass*pulse(t,0,.012,.075)
+        return .15*ring(t,0,197*f,.088,162)+.20*bass*pulse(t,0,.012,.075)+.09*ring(t,.012,940*f,.055)
     car=k=='car-door-close'
     return (.53*ring(t,0,(63 if car else 112)*f,.071)+.19*ring(t,.002,(145 if car else 195)*f,.05)
             +.33*bass*pulse(t,0,.001,.052)+.65*click(.013))
@@ -147,6 +140,8 @@ def render(asset_id, seed=0, seconds=None):
         raise ValueError('duration outside supported range')
     if type(seed) is not int or not 0<=seed<=0xffffffff:
         raise ValueError('invalid asset seed')
+    if asset_id in ('starter','starter-decay'):
+        return starter.real(asset_id,seconds)
     r=np.random.default_rng(np.random.SeedSequence([seed,crc32(asset_id.encode())]))
     t=np.arange(round(seconds*RATE),dtype=np.float64)/RATE
     y=synth(t,r,asset_id)
