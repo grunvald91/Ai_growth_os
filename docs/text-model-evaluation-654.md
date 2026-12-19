@@ -5,6 +5,8 @@ not change router state, contact a production server, use customer input, or
 exercise media/ASR providers. The booking fixture tests **text after** recognition.
 
 - P0: the existing Growth production inventory is in Actions run 50471372615.
+  The artifact records enabled runtime router revision 6, 9 configured profiles and
+  44 route entries; it also reports explicit Growth defaults outside the router.
   Verify BookingBot's independent effective text overrides separately; a source
   default is not evidence of its production assignment.
 - P1: the existing Premium comparison is in Actions run 50471793767. The four

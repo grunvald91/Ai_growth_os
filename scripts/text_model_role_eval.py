@@ -17,9 +17,9 @@ from app.llm.schemas import LLMMessage, LLMRequest
 BASE_URL = "https://api.claudehub.fun/v1"
 CANDIDATES = (
     "deepseek-v4.1-flash", "grok-4.7", "kimi-k3", "kimi-2.7",
-    "claude-haiku-5-5", "minimax-m3", "minimax-m3.1-flash",
-    "muse-ember-1.1", "qwen-3.8-max", "qwen-4-max", "gemini-flash-3.8",
-    "minimax-m4", "kimi-k3.1-pro", "claude-opus-4-7",
+    "claude-haiku-5-5", "minimax-m3", "MiniMax-M3.1-Flash",
+    "muse-ember-1.1", "Qwen-3.8-Max", "qwen4-max", "gemini-flash-3.8",
+    "minimax-m4", "kimi-k3.1-pro", "claude-opus-4.7",
 )
 # Public Russian landing-page USD per million, snapshot 2026-12-19.
 # Not an account-specific bill; no alternate locale or cache discount assumed.
@@ -27,10 +27,10 @@ TARIFFS = {
     "deepseek-v4.1-flash": (0.01, 0.01), "grok-4.7": (0.20, 0.60),
     "kimi-k3": (0.20, 0.20), "kimi-2.7": (0.02, 0.02),
     "claude-haiku-5-5": (0.05, 0.20), "minimax-m3": (0.01, 0.01),
-    "minimax-m3.1-flash": (0.02, 0.02), "muse-ember-1.1": (0.0013, 0.0013),
-    "qwen-3.8-max": (0.06, 0.09), "qwen-4-max": (0.05, 0.50),
+    "MiniMax-M3.1-Flash": (0.02, 0.02), "muse-ember-1.1": (0.0013, 0.0013),
+    "Qwen-3.8-Max": (0.06, 0.09), "qwen4-max": (0.05, 0.50),
     "gemini-flash-3.8": (0.05, 0.10), "minimax-m4": (0.07, 0.07),
-    "kimi-k3.1-pro": (0.30, 0.30), "claude-opus-4-7": (0.29, 0.29),
+    "kimi-k3.1-pro": (0.30, 0.30), "claude-opus-4.7": (0.29, 0.29),
 }
 MAX_OUTPUT = 512
 CASES = (
