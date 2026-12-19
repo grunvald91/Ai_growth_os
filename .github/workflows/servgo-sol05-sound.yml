@@ -18,11 +18,12 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-22.04
     timeout-minutes: 18
+    defaults:
+      run:
+        shell: bash
     env:
       SOL03_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SOL03_PREFLIGHT: "1"
-      SOL03_OUTPUT: ${{ runner.temp }}/sol05-replay
-      SOL04_SPEECH_DIR: ${{ runner.temp }}/sol04-approved/dialogue
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -39,6 +40,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/sol04-approved" "$RUNNER_TEMP/sol05-artifacts"
+          printf "SOL03_OUTPUT=%s/sol05-replay\nSOL04_SPEECH_DIR=%s/sol04-approved/dialogue\n" "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
           gh run download 50368336726 -R "$GITHUB_REPOSITORY" -n servgo-sol04-real-russian-dialogue -D "$RUNNER_TEMP/sol04-approved"
           cd "$RUNNER_TEMP/sol04-approved"
           sha256sum --check <<'HASHES'
@@ -56,7 +58,7 @@ jobs:
             git rev-parse HEAD
             printf 'Runner: %s %s; %s %s\n' "$RUNNER_OS" "$RUNNER_ARCH" "$ImageOS" "$ImageVersion"
             lscpu | grep -E '^CPU\(s\):|^Model name:'
-            ffmpeg -version | head -n 1
+            ffmpeg -version | sed -n 1p
           } > "$RUNNER_TEMP/sol05-artifacts/runner.txt"
       - name: Unit tests and inherited scene and face contracts
         run: |
