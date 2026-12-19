@@ -61,3 +61,18 @@ def test_applies_once_and_retains_rollback_snapshot(tmp_path):
     restored = save_state(settings, RouterUpdate(expected_revision=7, config=previous.config))
     assert restored.revision == 8 and read_state(settings).config == cfg
     assert roll_out(settings) is None
+
+
+def test_api_lifespan_applies_audited_policy(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.llm import text_policy_654
+    from app.main import app
+
+    settings = Settings(products_root=tmp_path)
+    for revision in range(6):
+        save_state(settings, RouterUpdate(expected_revision=revision, config=baseline()))
+    monkeypatch.setattr(text_policy_654, "get_settings", lambda: settings)
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+        assert read_state(settings).revision == 7
