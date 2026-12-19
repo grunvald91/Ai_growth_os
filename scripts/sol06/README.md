@@ -98,7 +98,7 @@ GitHub Actions.
   Cache keys additionally include declared dependency versions for invalidation.
 - Retention evicts only unpinned least-recently-used revisions under the existing
   150-result and 5 MB limits. It retains active result heads and their transitive
-  dependencies and reserves space for in-flight work before dispatch. A trusted
+  dependencies, pins dependencies of unresolved calls, and reserves space for in-flight work before dispatch. A trusted
   approvals snapshot can pass `retained_result_keys` (cache keys from the
   journal) as the exhaustive approval pin list. When omitted, existing pins
   remain. To release pins, submit a new revision with an explicit updated list.
@@ -107,7 +107,9 @@ GitHub Actions.
 - A live call that was interrupted, timed out, or may have reached the provider
   blocks the same operation across revisions. An authorized host can call
   `resolve_operation` with `abandon` or `confirmed_not_completed` after
-  independent reconciliation. Confirmation does not restore used attempts.
+  independent reconciliation. Confirmation does not restore used attempts. A separately opted-in host can
+  allow reconciled live attempts; each transport invocation still makes exactly
+  one request, and the two-model CI probe continues to allow zero retries.
   No automatic resend, provider lookup, or UI is implemented. Version-1
   unresolved provider records are conservatively guarded, not reinterpreted.
 - Real-model check: the dedicated workflow is absent on repository `main`

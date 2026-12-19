@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import time
@@ -74,6 +75,16 @@ def _token_counts(value):
     observed={k: v for k,v in value.items()
               if k in ('input_tokens','output_tokens') and type(v) is int and 0<=v<=10_000_000}
     return observed or None
+
+
+def _record_attempt(operation, **fields):
+    """Durable last outcome of every used attempt (at most three)."""
+    operation.update(**fields)
+    number=operation['attempt']
+    if number:
+        row=operation.setdefault('history',{}).setdefault(str(number),{})
+        row.update({name:operation.get(name) for name in
+                    ('state','error','payload_hash','started_at','started_revision')})
 
 
 async def compile_passport(passport, selected):
@@ -158,8 +169,11 @@ class Orchestrator:
             if op is None or op['state'] not in ('running','uncertain') or op['provider']=='stub':
                 raise ValueError('operation is not an unresolved live call')
             op['resolution']=resolution
-            op['state']='retry' if resolution=='confirmed_not_completed' else 'terminal'
-            op['error']='operator_confirmed_no_result' if resolution=='confirmed_not_completed' else 'operator_abandoned'
+            retry=resolution=='confirmed_not_completed' and op['attempt']<op['limit']
+            op['state']='retry' if retry else 'terminal'
+            op['error']=('operator_confirmed_no_result' if retry else 'attempts_exhausted'
+                         if resolution=='confirmed_not_completed' else 'operator_abandoned')
+            op['resolved_at']=datetime.now(timezone.utc).isoformat()
             store.save(state)
 
     async def run(self,*,tenant_id,project_id,revision,passport,steps,inputs,approvals=None):
@@ -331,10 +345,11 @@ class Orchestrator:
                 return event('blocked',reason='legacy_operation_requires_reconciliation')
             checkpoint=state['operations'].get(operation_id,{'attempt':0,'state':'new',
                     'address':address,'request_hash':request_hash,'provider':role.provider,
-                    'limit':1+role.retries})
+                    'step':s.id,'role':s.role,'scope':s.item_id,'model':role.model,
+                    'limit':1+role.retries,'dependencies':fingerprints})
             used=checkpoint['attempt']
             if checkpoint['state']=='running':
-                checkpoint.update(state='retry' if role.provider=='stub' else 'uncertain',
+                _record_attempt(checkpoint, state='retry' if role.provider=='stub' else 'uncertain',
                                   error='missing_completion' if role.provider=='stub' else 'unknown_provider_outcome')
                 event('interrupted',attempt=used,reason=checkpoint['error'])
             if checkpoint['state'] in ('terminal','uncertain'):
@@ -356,7 +371,9 @@ class Orchestrator:
                     payload_hash=digest(payload)
                     state['calls']+=1
                     state['operations'][operation_id]=checkpoint
-                    checkpoint.update(attempt=attempt,state='running',payload_hash=payload_hash)
+                    _record_attempt(checkpoint, attempt=attempt,state='running',error=None,payload_hash=payload_hash,
+                                    dependencies=fingerprints,started_revision=revision,
+                                    started_at=datetime.now(timezone.utc).isoformat())
                     event('running',attempt=attempt,payload_hash=payload_hash)
                     in_flight+=1
                     start=time.monotonic()
@@ -380,7 +397,7 @@ class Orchestrator:
                                     if error not in ('unknown_object','forbidden_output','scope_mismatch','invalid_output','invalid_schema'):
                                         error='invalid_output'
                     except RunCancelled:
-                        checkpoint.update(state='terminal' if retry else 'uncertain',error='cancelled')
+                        _record_attempt(checkpoint, state='terminal' if retry else 'uncertain',error='cancelled')
                         return event('cancelled',attempt=attempt,reason='cancelled',seconds=time.monotonic()-start)
                     except (TimeoutError,RuntimeLimit) as e:
                         error='timeout' if isinstance(e,TimeoutError) else 'technical_limit'
@@ -400,7 +417,7 @@ class Orchestrator:
                     dt=time.monotonic()-start
                     if error is None:
                         if state['revision']!=revision or store.cancelled(revision):
-                            checkpoint.update(state='terminal',error='cancelled')
+                            _record_attempt(checkpoint, state='terminal',error='cancelled')
                             return event('cancelled',attempt=attempt,reason='cancelled',seconds=dt)
                         state['cache'][cache_key]={'value':value,'result_hash':digest(value),'step':s.id,
                             'owner':role.output_field,'role':role.role,'item':s.item_id,'instruction_version':role.version,
@@ -409,12 +426,13 @@ class Orchestrator:
                         del state['operations'][operation_id]
                         results[s.id]=value;digests[s.id]=cache_key
                         return event('complete',attempt=attempt,seconds=dt,tokens=tokens,payload_hash=payload_hash)
-                    checkpoint.update(state='uncertain' if uncertain else
+                    _record_attempt(checkpoint, state='uncertain' if uncertain else
                                       'retry' if retry and attempt<max_attempts else 'terminal',error=error)
                     row=event('retry' if checkpoint['state']=='retry' else 'failed',
                               attempt=attempt,reason=error,seconds=dt,tokens=tokens,payload_hash=payload_hash)
                     if checkpoint['state']!='retry':
                         return row
+            checkpoint.update(state='terminal',error='attempts_exhausted')
             return event('failed',attempt=used,reason='attempts_exhausted')
 
         while len(rows)<len(plan):

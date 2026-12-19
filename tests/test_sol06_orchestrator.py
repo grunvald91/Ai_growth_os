@@ -392,6 +392,7 @@ def test_music_revision_does_not_repeat_uncertain_call_and_resolution_keeps_cap(
         assert n==2 and exhausted['steps']['script']['error']=='attempts_exhausted'
         op_record=ProjectStore(tmp_path,'company-a','fixture').read()['operations'][op]
         assert op_record['attempt']==2 and op_record['limit']==2
+        assert [x['error'] for x in op_record['history'].values()]==['timeout','timeout']
     asyncio.run(scenario())
 
 
@@ -442,3 +443,40 @@ def test_manifest_cannot_exceed_limit_even_when_manifest_is_all_protected(tmp_pa
     state=storage.ProjectStore(tmp_path,'company-a','fixture')
     assert (state.directory/'sol06-manifest.json').stat().st_size<storage.MAX_STATE
     assert state.read()['calls']==0
+
+
+def test_unresolved_call_retains_transitive_dependencies_during_compaction(monkeypatch):
+    from app.content.sol06 import retention
+    monkeypatch.setattr(retention,'MAX_CACHE',5)
+    state={
+        'cache':{str(i):{'revision':i,'dependencies':{'base':'0'} if i==1 else {}} for i in range(5)},
+        'heads':{'latest':'4'},'pins':['3'],'journal':[],
+        'operations':{'ambiguous':{'state':'uncertain','dependencies':{'input':'1'}}},
+    }
+    assert retention.compact(state,additional=1)
+    assert set(state['cache'])=={'0','1','3','4'}
+    assert not retention.compact(state,additional=2)
+    assert set(state['cache'])=={'0','1','3','4'}
+    state['operations']['ambiguous']['state']='terminal'
+    assert retention.compact(state,additional=2)
+    assert set(state['cache'])=={'1','3','4'}
+
+
+def test_canonical_music_timeline_does_not_invalidate_effects(tmp_path):
+    doc=passport()
+    steps=[Step('music','music_editor',shot()), Step('effects','sound_designer',shot())]
+    captured={}
+    async def adapter(cfg,request):
+        captured[cfg.role]=request['context']['sound_events']
+        return reply(cfg)
+    async def scenario():
+        make=lambda: Orchestrator(tmp_path,adapter)
+        await call(make(),steps,doc=doc)
+        assert {x['layer'] for x in captured['music_editor']}=={'music'}
+        assert {x['layer'] for x in captured['sound_designer']}=={'effect'}
+        cue=next(x for x in doc['sound']['cues'] if x['id']=='background-music')
+        cue['gain']=0.35
+        out=await call(make(),steps,doc=doc,rev=2)
+        assert statuses(out)=={'music':'complete','effects':'cached'}
+        assert captured['music_editor'][0]['gain']==0.35
+    asyncio.run(scenario())

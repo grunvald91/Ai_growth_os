@@ -80,3 +80,17 @@ def test_bad_configuration_and_missing_usage():
         return await a(role(),{})
     result,calls=run(lambda _:httpx.Response(200,json=reply(usage={'prompt_tokens':4})),invoke)
     assert result['tokens'] is None and len(calls)==1
+
+
+def test_opt_in_transport_still_makes_one_request_per_reconciled_attempt():
+    calls=[]
+    def mock(req):
+        calls.append(req)
+        return httpx.Response(200,json=reply())
+    async def invoke():
+        async with httpx.AsyncClient(base_url=GATEWAY,transport=httpx.MockTransport(mock)) as client:
+            adapter=LiveModelAdapter(setting(),allowed_models=['sample-a'],client=client,
+                                     allow_reconciled_attempts=True)
+            return await adapter(role(retries=2),{'repair':{'previous_error':'operator_confirmed_no_result','attempt':2}})
+    assert asyncio.run(invoke())['model']=='sample-a'
+    assert len(calls)==1

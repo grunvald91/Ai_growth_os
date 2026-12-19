@@ -69,7 +69,7 @@ class ProjectStore:
             guards={}
             unmatched=[]
             for old, attempt in attempts.items():
-                if attempt.get('state')=='complete':
+                if not attempt.get('attempt') or attempt.get('state')=='complete':
                     continue
                 row=next((x for x in reversed(data['journal']) if x.get('input_hash')==old),None)
                 if row and row.get('provider')=='stub':

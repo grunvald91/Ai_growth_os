@@ -38,7 +38,8 @@ def trusted(url):
 
 
 class LiveModelAdapter:
-    def __init__(self,settings,*,allowed_models,max_output_tokens=512,client=None):
+    def __init__(self,settings,*,allowed_models,max_output_tokens=512,client=None,
+                 allow_reconciled_attempts=False):
         models=tuple(allowed_models) if not isinstance(allowed_models,str) else ()
         if not 1<=len(models)<=16 or not all(valid_model(x) for x in models) or len(set(models))!=len(models):
             raise LiveProviderError('live_models_not_explicitly_configured',sent=False)
@@ -49,6 +50,7 @@ class LiveModelAdapter:
             raise LiveProviderError('live_credential_missing',sent=False)
         if not trusted(getattr(settings,'xai_base_url',None)) or (client is not None and not trusted(str(client.base_url))):
             raise LiveProviderError('live_endpoint_not_allowlisted',sent=False)
+        self.allow_reconciled_attempts=allow_reconciled_attempts is True
         self.models=frozenset(models)
         self.ceiling=max_output_tokens
         self.service=LLMService(privacy_gateway=PrivacyGateway(allowed_context_fields=set()),
@@ -58,7 +60,7 @@ class LiveModelAdapter:
     async def __call__(self,role,payload):
         if role.provider!=PROVIDER or role.model not in self.models:
             raise LiveProviderError('live_role_model_not_allowlisted',sent=False)
-        if role.retries!=0:
+        if role.retries!=0 and not self.allow_reconciled_attempts:
             raise LiveProviderError('live_retries_must_be_disabled',sent=False)
         if type(payload) is not dict:
             raise LiveProviderError('live_payload_not_an_object',sent=False)

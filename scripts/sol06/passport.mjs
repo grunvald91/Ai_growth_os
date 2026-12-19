@@ -29,7 +29,7 @@ const actionSpec=a=>{
   const trace=project.actionBoundary(a.id);
   const related=Object.keys(trace.initial).map(id=>objects.get(id));
   return {action:a, performer:a.actor??a.driver??null,
-    target_object:a.seat??a.gate??a.assembly??a.actor??null,
+    target_object:a.seat??a.gate??a.assembly??(a.type==='pose'?a.actor:null),
     initial_state:trace.initial, required_final_state:trace.target,
     object_geometry:related.map(({id,kind,size})=>({id,kind,size})),
     time:{start_frame:a.start,end_frame:a.end,fps:doc.fps},
@@ -59,7 +59,7 @@ for(const shot of sceneIndex){
     for(const action of stage.values())if(overlaps(shot,action))actionIds.add(action.id);
   }
   if(soundScenes.has(shot.id)){
-    for(const cue of tracks.sound)if(cue.layer==='effect'&&overlaps(shot,cue))soundIds.add(cue.id);
+    for(const cue of tracks.sound)if(overlaps(shot,cue))soundIds.add(cue.id);
   }
 }
 process.stdout.write(JSON.stringify({

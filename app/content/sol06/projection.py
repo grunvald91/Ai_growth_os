@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 SCENE_ACTION = {'animator', 'facial_artist', 'qa_motion', 'qa_continuity'}
-SCENE_SOUND = {'sound_designer', 'qa_sound'}
+SCENE_SOUND = {'sound_designer', 'qa_sound', 'music_editor'}
 SCENE_SPEECH = {'facial_artist', 'picture_editor', 'qa_speech_action', 'qa_sound'}
 CANONICAL = {
     'object_spec', 'action_catalog', 'approved_lines', 'line_spec', 'scene_index',
@@ -81,8 +81,9 @@ class PassportProjection:
             if cfg.role in SCENE_ACTION:
                 ctx['scene_actions'] = actions if cfg.role == 'animator' else [x['action'] for x in actions]
             if cfg.role in SCENE_SOUND:
+                layers={'sound_designer':{'effect'},'music_editor':{'music'}}.get(cfg.role,{'effect','music','ambience'})
                 ctx['sound_events'] = [x for x in data['sounds'].values()
-                    if x['layer'] == 'effect' and x['time']['start_frame'] < end and start < x['time']['end_frame']]
+                    if x['layer'] in layers and x['time']['start_frame'] < end and start < x['time']['end_frame']]
             if cfg.role in SCENE_SPEECH:
                 ctx['scene_lines'] = [line(row) for row in self.speech.values() if row['start'] < end and start < row['end']]
             boundary = data['boundaries'].get(item, {})
