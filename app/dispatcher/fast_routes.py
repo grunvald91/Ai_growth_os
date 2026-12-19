@@ -104,60 +104,8 @@ def quick_video_request(text: str) -> dict[str, str] | None:
     if re.match(r"^(?:пожалуйста\s+)?(?:покажи|найди|открой|посмотри|где|отмени|удали)\b", words):
         return None
     # Explicit adaptive settings must reach the parameter-aware router; do not silently select 30 seconds.
-    if re.search(r'\b(?:адаптивн\w*|автодлительность|автоматическ\w*\s+длительност\w*|без\s+заданной\s+длительности|режим\w*\s+авто|длительность\s+авто)\b', instruction) or re.search(r'\b(?:адаптивн\w*\s+длительност\w*|длительность\s+авто|в\s+режиме\s+авто)\s*
-        return None
-    # An explicit duration + video + subject is a complete nominal request, even without a verb.
-    nominal = re.match(r"^(?:минутн\w*|полуминутн\w*)\s+(?:видео|видеоролик|ролик)\s+на\s+тему\s*[:,]", source, re.I)
-    if nominal and not re.search(r"[?;\n]|\b(?:и\s+(?:создай|сделай|покажи|опубликуй|отмени)|без\s+рисунк\w*)\b", source, re.I):
-        topic = source[nominal.end():].strip().strip(' «»"\t\r\n').rstrip(" .")
-        if 8 <= len(topic) <= 400:
-            return {"topic": topic, "length": "30" if source.casefold().startswith("полуминут") else "60"}
-    if not re.search(r"\b(?:сделай|сделаем|создай|создадим|подготовь|подготовим|запусти|запустим|"
-                     r"нарисуй|нарисуем|сгенерируй|сгенерируем|хочу|нужно|надо)\b", words[:120]):
-        return None
-    if not re.search(r"\b(?:видео[\w-]*|видеоролик\w*|ролик\w*)\b", words):
-        return None
-    explainer = re.search(r"\b(?:объясн\w*|объясня\w*|рисован\w*|рисунк\w*|анимац\w*|"
-                          r"разбор\w*|объяснялк\w*|почему|whiteboard)\b|на\s+доске", words)
-    compound = re.search(r"\bвидео-?(?:объясн|разбор)\w*\b", words)
-    # Explicit creation + duration + topic also forms a complete request.
-    # Restrict this to a leading creation instruction, so a quoted command or
-    # a discussion of somebody else's request cannot create a new draft.
-    explicit = re.match(
-        r"^(?:пожалуйста\s+|давай\s+)?(?:сделай|сделаем|создай|создадим|подготовь|подготовим|"
-        r"сгенерируй|сгенерируем|запусти|запустим)\s+(?:мне\s+)?"
-        r"(?:(?:минутн\w*|полуминутн\w*|нов\w+)\s+)?(?:видео|видеоролик|ролик)\b"
-        r"(?:\s+(?:на\s+(?:одну\s+)?минуту|на\s+полминуты|(?:на\s+)?(?:30|60)\s*секунд\w*))?"
-        r"\s+на\s+тему\b", words)
-    duration = re.search(r"\b(?:минутн\w*|полуминутн\w*|(?:30|60)\s*секунд\w*|"
-                         r"на\s+(?:одну\s+)?минуту|на\s+полминуты)\b", words[:explicit.end()] if explicit else "")
-    if not (explainer or compound or (explicit and duration)):
-        return None
-    if explicit and re.search(r"\b(?:и\s+(?:создай|сделай|покажи)|опубликуй|отмени|"
-                              r"без\s+рисунк\w*)\b", words):
-        return None
-
-    # The subject is taken from the user's original words, not invented by a model.
-    match = re.search(r"\bна\s+тему\s*[:,.—-]?\s*(.+)$", source, re.I | re.S)
-    if match is None:
-        match = re.search(r"\bпро\s+(.+)$", source, re.I | re.S)
-    if match is None:
-        match = re.search(r"\bпочему\s+(.+)$", source, re.I | re.S)
-        if match is not None:
-            topic = "Почему " + match.group(1)
-        else:
-            return None
-    else:
-        topic = match.group(1)
-    topic = topic.strip().strip(' «»"\t\r\n').rstrip(" .")
-    # Duration is a render option, not part of the scientific topic.
-    topic = re.sub(r"[,;]?\s*\b(?:30|60)\s*секунд\w*\s*$", "", topic, flags=re.I).strip()
-    if not 8 <= len(topic) <= 400:
-        return None
-
-    minute = bool(re.search(r"\b(?:60\s*секунд\w*|(?:1|одн\w*)\s+минут\w*|на\s+минуту|минутн\w*)\b", words))
-    return {"topic": topic, "length": "60" if minute else "30"}
-, words):
+    if (re.search(r'\b(?:адаптивн\w*|автодлительность|автоматическ\w*\s+длительност\w*|без\s+заданной\s+длительности|режим\w*\s+авто|длительность\s+авто)\b', instruction)
+            or re.search(r'\b(?:адаптивн\w*\s+длительност\w*|длительность\s+авто|в\s+режиме\s+авто)\s*$', words)):
         return None
     # An explicit duration + video + subject is a complete nominal request, even without a verb.
     nominal = re.match(r"^(?:минутн\w*|полуминутн\w*)\s+(?:видео|видеоролик|ролик)\s+на\s+тему\s*[:,]", source, re.I)
