@@ -1,0 +1,86 @@
+"""Strict opt-in adapter over ServGo's existing privacy and gateway mechanisms."""
+from __future__ import annotations
+
+import json
+import re
+from urllib.parse import urlsplit
+
+import httpx
+
+from app.content.whiteboard.runtime import ReadinessError, SingleCallStoryboardLLM
+from app.llm.schemas import LLMMessage, LLMRequest
+from app.llm.service import LLMService
+from app.privacy import PrivacyGateway
+
+GATEWAY='https://api.claudehub.fun/v1'
+PROVIDER='claudehub'
+MODEL=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:/-]{0,119}\Z')
+
+
+class LiveProviderError(RuntimeError):
+    retryable=False
+    def __init__(self,code,*,sent):
+        super().__init__(code)
+        self.code,self.sent=code,sent
+
+
+def valid_model(value):
+    return isinstance(value,str) and MODEL.fullmatch(value) and not value.lower().startswith(('sk-','sk_','ghp_','github_pat_'))
+
+
+def trusted(url):
+    try:
+        p=urlsplit(url)
+        return (p.scheme=='https' and p.hostname=='api.claudehub.fun' and p.port in (None,443)
+                and p.path.rstrip('/')=='/v1' and not (p.username or p.password or p.query or p.fragment))
+    except (ValueError,TypeError):
+        return False
+
+
+class LiveModelAdapter:
+    def __init__(self,settings,*,allowed_models,max_output_tokens=512,client=None):
+        models=tuple(allowed_models) if not isinstance(allowed_models,str) else ()
+        if not 1<=len(models)<=16 or not all(valid_model(x) for x in models) or len(set(models))!=len(models):
+            raise LiveProviderError('live_models_not_explicitly_configured',sent=False)
+        if type(max_output_tokens) is not int or not 32<=max_output_tokens<=2048:
+            raise LiveProviderError('live_output_cap_invalid',sent=False)
+        k=getattr(settings,'xai_api_key',None)
+        if not isinstance(k,str) or not k.strip():
+            raise LiveProviderError('live_credential_missing',sent=False)
+        if not trusted(getattr(settings,'xai_base_url',None)) or (client is not None and not trusted(str(client.base_url))):
+            raise LiveProviderError('live_endpoint_not_allowlisted',sent=False)
+        self.models=frozenset(models)
+        self.ceiling=max_output_tokens
+        self.service=LLMService(privacy_gateway=PrivacyGateway(allowed_context_fields=set()),
+            provider=SingleCallStoryboardLLM(settings,client=client,allow_fallback=False,
+                                              allow_ceiling_retry=False,strict_one_call=True))
+
+    async def __call__(self,role,payload):
+        if role.provider!=PROVIDER or role.model not in self.models:
+            raise LiveProviderError('live_role_model_not_allowlisted',sent=False)
+        if role.retries!=0:
+            raise LiveProviderError('live_retries_must_be_disabled',sent=False)
+        if type(payload) is not dict:
+            raise LiveProviderError('live_payload_not_an_object',sent=False)
+        try:
+            body=json.dumps(payload,ensure_ascii=False,allow_nan=False,sort_keys=True,separators=(',',':'))
+        except (ValueError,TypeError,RecursionError):
+            raise LiveProviderError('live_payload_not_finite_json',sent=False) from None
+        if not body or len(body.encode())>48_000 or not 1<=len(role.instruction)<=12_000:
+            raise LiveProviderError('live_payload_exceeds_limit',sent=False)
+        request=LLMRequest(model=role.model,max_tokens=self.ceiling,system_prompt=role.instruction,
+                           messages=[LLMMessage(role='user',content=body)],
+                           response_schema=getattr(role,'response_schema',None))
+        try:
+            reply=await self.service.generate(request,review_enabled=False)
+        except ReadinessError as e:
+            safe={'strict_model_identity_unconfirmed','strict_completion_not_final','storyboard_empty'}
+            raise LiveProviderError(str(e) if str(e) in safe else 'live_provider_rejected',sent=True) from None
+        except (httpx.HTTPError,ValueError,TypeError,AttributeError,KeyError,IndexError,RecursionError):
+            raise LiveProviderError('live_provider_outcome_unknown',sent=True) from None
+        if reply.model!=role.model or reply.tool_calls:
+            raise LiveProviderError('strict_model_identity_unconfirmed',sent=True)
+        if not 1<=len(reply.content.encode())<=12_000:
+            raise LiveProviderError('live_reply_exceeds_limit',sent=True)
+        return {'output':reply.content,'model':reply.model,'provider':PROVIDER,
+                'tokens':reply.usage.model_dump() if reply.usage is not None else None}

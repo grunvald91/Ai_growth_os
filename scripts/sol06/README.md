@@ -1,0 +1,82 @@
+# SOL-06 — ServGo 3D orchestration pilot
+
+```mermaid
+flowchart LR
+  Q["Existing authenticated ServGo Task claim"] --> P["Read-only SOL-02 compiler + passport snapshot"]
+  P --> D["Deterministic DAG / scoped inputs"]
+  D --> C["Role registry and exact model binding"]
+  C --> T["Stub OR existing PrivacyGateway + LLMService"]
+  T --> V["Closed output ownership & ID checks"]
+  V --> K["Private tenant/project checkpoint"]
+  K --> D
+```
+
+## Existing infrastructure and boundaries
+
+- `app/team_worker.py` and `app/content/whiteboard/jobs.py` use the existing
+  ServGo Task/AgentRun/Artifact queue and owner scope. SOL-06 exposes
+  `run_claimed_task` for a caller with an already authorized Task; it does not
+  add a second queue, register a production worker, touch UI or perform a render.
+  The Task's product ID is supplied by the owning authorization boundary, not the
+  project or provider. The Task ID is stable across worker attempts.
+- The Whiteboard checkpoint has a media-specific schema and deliberately doesn't
+  replay ambiguous external calls. SOL-06 reuses its extracted atomic writer and
+  process lock, keeping a separate DAG manifest format in the same persistence
+  style. No new DB table, secret store or backend.
+- `app/llm/service.py` and the existing PrivacyGateway and ClaudeHub transport
+  are reused. The opt-in strict transport requests the role’s named model and
+  reports only the returned exact identity. Default production calls retain
+  their prior behavior. The regular ServGo provider router and general XAI adapter
+  were not reused for this pilot because implicit fallback/retry and token floors
+  conflict with bounded, explicit calls. Model IDs reported by the provider are
+  not a claim about its internal routing.
+
+## Role contracts and recovery
+
+`app/content/sol06/contracts.py` defines 22 stable IDs. Each has a separate
+instruction, version, model/provider, action allowlist, input field allowlist,
+a scoped root, a hard timeout and at most two retries. The one-field result
+envelope is closed, size limited, resolves declared references against SOL‑02,
+and never becomes an executable command or a whole-passport write. The
+screenwriter, dialogue writer, animator, sound designer, and six independent
+critics participate in the stub demonstration; none pretends to generate a
+production asset. Model calls contain scoped inputs, explicitly declared and
+allowed dependent outputs, and structural repair codes, not a full passport,
+conversation history or decisions.
+
+A single versioned checkpoint per authorized tenant/project holds accepted
+passport, derived world/time, approvals, owned results and dependencies. For
+each step the cache key includes this tenant/project namespace, scope, declared
+inputs and producer fingerprints, role instruction/version/schema, exact
+provider and model. Editing only music invalidates its critic, not geometry.
+A completed step survives process restart. A missing completion consumes the
+attempt; an ambiguous live attempt is blocked instead of automatically repeated.
+Stub repairs are limited to three attempts total, including prior starts.
+Stale/same-version edits are rejected, and an exclusive project lease prevents
+overlapping commits. Partial outputs are preserved after an independent branch
+fails. Cancellation is a revision-scoped marker, checked while an adapter runs
+and again before committing. A cancelled adapter cannot persist late output.
+
+Technical logs store timestamps/durations, provider/model, dependencies, hashes,
+attempts and controlled statuses/errors; tokens only when the provider reports
+both counts. There is no per-call money estimate, rate table or budget. Fixtures
+record no tokens by default. Limits bound calls, context, concurrency,
+attempts, project size and run time.
+
+## Trusted-live config
+
+Standard PR jobs run deterministic fixtures and a mock HTTP transport, without
+trusted provider access. The optional GitHub workflow-dispatch job is gated on
+the repository's reviewed default ref, explicit enable flag and a designated
+`sol06-live` environment with reviewer approval. Configure its dedicated
+nonproduction `SOL06_TEST_CLAUDEHUB_KEY`, two distinct exact public IDs
+`SOL06_MODEL_A`/`SOL06_MODEL_B` and opt-in `SOL06_LIVE_ENABLED`.
+It makes at most two small synthetic calls. Missing configuration reports
+`not_run`, never simulates success or silently changes models.
+
+Limitations: single shared Linux volume/flock and bounded manifest, no
+distributed broker/lease, no automated live replay, no rendering or
+production queue enrollment. Timeouts require a cooperative I/O adapter; if
+one fails to stop the worker refuses to start new calls. Stage specifications
+and production assets remain for SOL-07–10. All demonstrations/tests run in
+GitHub Actions.
