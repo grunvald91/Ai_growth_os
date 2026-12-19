@@ -18,7 +18,8 @@ def test_rejects_duplicate_wrong_type_and_wrong_facts_separately():
     expected = {"n": 30, "trial": None}
     assert subject.evaluate('{"n":30,"n":30,"trial":null}', expected)[0] == "invalid_json"
     assert subject.evaluate('{"n":true,"trial":null}', expected)[0] == "invalid_schema"
-    assert subject.evaluate('{"n":30,"trial":7}', expected)[0] == "invalid_schema"
+    assert subject.evaluate('{"n":30,"trial":7}', expected) == ("wrong_facts", ["trial"])
+    assert subject.evaluate('{"n":30,"trial":"7"}', expected)[0] == "invalid_schema"
     assert subject.evaluate('{"n":50,"trial":null}', expected) == ("wrong_facts", ["n"])
 
 
