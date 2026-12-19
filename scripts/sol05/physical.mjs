@@ -36,11 +36,11 @@ console.log(JSON.stringify({issues:result.issues,checks:result.metrics}));
 if(result.issues.length){
   // Authoring diagnostics only: never replace the committed choreography or pass a failed run.
   const tried=[];
-  for(const trailForward of [.19,.22,.25,.28])for(const trailPole of [.05,.20,.32,.50]){
-    const alt=notToday(compileProject(fixture),{trailForward,trailPole});
+  for(const trailForward of [.21,.25,.28])for(const trailPoleZ of [-.25,-.40,-.55,-.70])for(const trailPole of [.20,.45]){
+    const alt=notToday(compileProject(fixture),{trailForward,trailPole,trailPoleZ});
     const rows=Array.from({length:fixture.frames},(_,f)=>alt.setFrame(f));
     const r=validateTrace(rows,rig,alt.setFrame(217));
-    tried.push({trailForward,trailPole,issues:r.issues,boarding:r.metrics.boarding});
+    tried.push({trailForward,trailPole,trailPoleZ,issues:r.issues,boarding:r.metrics.boarding});
   }
   await writeFile(join(out,'node-physics-design-options.json'),JSON.stringify(tried,null,2));
   process.exitCode=1;

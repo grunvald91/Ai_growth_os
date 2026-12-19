@@ -11,7 +11,7 @@ export function digitalWatchParameters(object, settings={displayTime:'09:00'}) {
     throw new TypeError('Expected wrist wearable with HH:MM display time');
   return {id:object.id,displayTime:settings.displayTime};
 }
-export function notToday(project,{performance=null,boardingKnees=[null,1.1],trailForward=.25,trailPole=.32,wearables={}}={}) {
+export function notToday(project,{performance=null,boardingKnees=[null,1.1],trailForward=.25,trailPole=.45,trailPoleZ=-.58,wearables={}}={}) {
   const definition=project.snapshot();
   const scene=new T.Scene();
   lighting(scene);street(scene);
@@ -104,8 +104,8 @@ export function notToday(project,{performance=null,boardingKnees=[null,1.1],trai
     if(cue&&speaking==='disappointed'&&boarded&&!touch[1])wrists[1].y+=pulse*.039;
     return {hips,feet,heading,wrists,touch,lean,gaitPose,gaitMode:moving?.a.gait??null,facial,pulse,
       leanAngle:-(gaitPose?.lean??0)-effort*.08-.12*crouch,
-      boarding:gettingIn||f===entry.end?board:null,
-      seatedKnees:board?{weight:board.kneeSeated,z:boardingKnees,trailUp:board.trailKneeUp,trailPole}:null,
+      boarding:gettingIn||(boarded&&f<=closeCar.end)?board:null,
+      seatedKnees:board?{weight:board.kneeSeated,z:boardingKnees,trailUp:board.trailKneeUp,trailPole,trailPoleZ}:null,
       twist:(gaitPose?.stride??0)*-.11,
       roll:(gaitPose?.sway??0)*.035+gesture*.07,
       headYaw:wrist*.09-gesture*.32,
