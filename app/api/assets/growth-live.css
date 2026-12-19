@@ -1464,9 +1464,9 @@ body[data-growth-design="v4"] .sg-create-screen .sg-create-setting textarea::pla
   }
 }
 
-/* Fast video controls: two direct duration choices, native model picker. */
+/* Fast video controls: three direct duration choices, native model picker. */
 body[data-growth-design="v4"] .sg-create-duration-switch:not([hidden]){
-  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;
   padding:3px;border:1px solid var(--line);border-radius:12px;background:var(--card);
 }
 body[data-growth-design="v4"] .sg-create-duration-switch button{
