@@ -170,15 +170,28 @@ export function vehicle(scene,position) {
   const steering=root(g,.585,1.080,-.448);
   steering.rotation.y=Math.PI/2;steering.rotation.x=-.26;
   ring(steering,.176,.025,0x222c36,0,0,0,10);
-  box(steering,0x3a4850,0,-.02,0,.025,.291,.03);
-  box(steering,0x3a4850,0,.012,0,.315,.024,.03);
-  box(steering,0x817960,0,0,.008,.088,.072,.054);
+  for(const [name,color,xyz,dimensions] of [
+    ['spoke-vertical',0x3a4850,[0,-.02,0],[.025,.291,.03]],
+    ['spoke-horizontal',0x3a4850,[0,.012,0],[.315,.024,.03]],
+    ['hub',0x817960,[0,0,.008],[.088,.072,.054]],
+  ]){
+    const mesh=box(steering,color,...xyz,...dimensions);
+    boardingSolids.push({name:'steering-'+name,kind:'steering',mesh});
+  }
+  for(let i=0;i<10;i++){
+    const a=2*Math.PI*i/10,b=2*Math.PI*(i+1)/10,r=.176;
+    const x=r*Math.cos(a),y=r*Math.sin(a),xx=r*Math.cos(b),yy=r*Math.sin(b);
+    const mesh=box(steering,0x222c36,(x+xx)/2,(y+yy)/2,0,Math.hypot(xx-x,yy-y)+.032,.050,.050);
+    mesh.rotation.z=Math.atan2(yy-y,xx-x);mesh.visible=false;
+    boardingSolids.push({name:'steering-rim-'+i,kind:'steering',mesh});
+  }
   const ignition=[.563,.975,-.22];
   box(g,0x222832,...ignition,.048,.059,.055);
   const doors=new Map();
   for(const side of [-1,1]) {
     const door=hinge(g,[.79,.35,side*.879],side*.99);
-    box(door.node,paint,-.675,.363,0,1.322,.555,.102);
+    const doorPanel=box(door.node,paint,-.675,.363,0,1.322,.555,.102);
+    boardingSolids.push({name:'door-panel-'+side,kind:'door',mesh:doorPanel});
     box(door.node,golden,-.676,.659,0,1.32,.067,.109);
     box(door.node,0x99624c,-.675,.39,-side*.062,1.20,.44,.038);
     box(door.node,0xb48565,-.594,.482,-side*.086,.78,.067,.035);

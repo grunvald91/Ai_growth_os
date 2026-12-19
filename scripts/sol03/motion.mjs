@@ -116,7 +116,7 @@ export function gait(fromPos,toPos,action,frame,{startHeading=0,endHeading=0,fps
 // Normalized action phases. Airborne intervals never overlap. The physical
 // seat contact precedes the second swing; the SOL-02 seat commit stays fixed.
 export const boardingPhases=Object.freeze({
-  firstLift:.042,firstLand:.522,seatContact:.612,secondLift:.652,secondLand:.990,
+  firstLift:.042,firstLand:.522,seatContact:.612,secondLift:.641,secondLand:.990,
 });
 const smoothBetween=(u,a,b)=>smooth((u-a)/(b-a));
 const poseCurve=(u,knots)=>{
@@ -136,7 +136,7 @@ export function boarding(standing,seated,u,{sill=.415,side=-1,seatHeight=.76}={}
   const hipDrop=smoothBetween(u,.052,phase.seatContact);
   const heading=-entrySide*.50*turn;
   const standFeet=sides.map(s=>stance(standing,0,s));
-  const riderFeet=sides.map(s=>relative(seated,0,.42,sill+groundAnkle,s*.135));
+  const riderFeet=sides.map(s=>relative(seated,0,.305,sill+groundAnkle,s*.135));
   const feet=standFeet.map((foot,i)=>{
     const early=sides[i]===-side,into=riderFeet[i];
     const start=early?phase.firstLift:phase.secondLift;
@@ -145,11 +145,11 @@ export function boarding(standing,seated,u,{sill=.415,side=-1,seatHeight=.76}={}
     if(u>=end)return {at:into,yaw:0,plant:`cabin-${i}`};
     // Lift before crossing and retain a clearance plateau while the entire
     // cuboid boot, not only its ankle, passes over the threshold.
-    const forward=early?smoothBetween(u,.125,.49):smoothBetween(u,.687,.974);
-    const across=early?smoothBetween(u,.238,.46):smoothBetween(u,.755,.942);
+    const forward=early?smoothBetween(u,.125,.49):smoothBetween(u,.672,.960);
+    const across=early?smoothBetween(u,.238,.46):smoothBetween(u,.732,.985);
     const high=sill+groundAnkle+(early?.139:.149);
     const y=poseCurve(u,early?[[start,foot.y],[.246,high],[.431,high],[end,into.y]]:
-      [[start,foot.y],[.782,high],[.916,high],[end,into.y]]);
+      [[start,foot.y],[.838,high],[.925,high],[end,into.y]]);
     const at=vec(foot.x+(into.x-foot.x)*forward,y,foot.z+(into.z-foot.z)*across);
     const yaw=-entrySide*.13*windowed(u,start,start+.09,end-.055,end);
     return {at,yaw,plant:null};

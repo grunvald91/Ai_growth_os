@@ -70,12 +70,15 @@ export function boardingDiagnostics(traces,verify){
   // The original, pre-revision SOL-03 reference runner doesn't have probes.
   verify(stage.length>=20,'Boarding pose evidence is missing');
   if(!stage.length)return null;
-  let maxKneeStep=0,minKneeDirection=1,maxLegPointStep=0;
+  let maxKneeStep=0,minKneeDirection=1,maxLegPointStep=0,maxUpperStep=0,maxHeadStep=0;
   let outsideLostBeforeCabin=0;
   const capture={leadPlant:null,seat:null,trailLift:null,trailPlant:null,unsupported:[],doubleAirborne:[]};
   const clearance={};
   for(const t of stage){
     const p=t.boardingProbe,f=t.frame,old=traces[f-1];
+    maxHeadStep=Math.max(maxHeadStep,distance(t.head,old.head));
+    if(p.upper&&old.boardingProbe?.upper)for(const [i,arm] of p.upper.entries())
+      maxUpperStep=Math.max(maxUpperStep,...arm.map((q,j)=>distance(q,old.boardingProbe.upper[i][j])));
     const supported=t.feet.filter(x=>x.plant);
     if(!supported.length)capture.doubleAirborne.push(f);
     if(!supported.length&&!p.seatSupport)capture.unsupported.push(f);
@@ -118,10 +121,11 @@ export function boardingDiagnostics(traces,verify){
   verify([leadPlant,seat,trailLift,trailPlant].every(Number.isInteger)&&leadPlant<seat&&seat<trailLift&&trailLift<trailPlant,
     'Wrong support order: '+JSON.stringify(capture));
   verify(maxKneeStep<=.21,'Boarding knee takes a discontinuous step: '+maxKneeStep);
+  verify(maxUpperStep<=.25&&maxHeadStep<=.16,`Boarding upper body is discontinuous: arms ${maxUpperStep} head ${maxHeadStep}`);
   verify(minKneeDirection>=.10,'Boarding knee flips bend plane: '+minKneeDirection);
   for(const [kind,item] of Object.entries(clearance))
     verify(item.meters>=-.008,`Boarding ${kind} penetration: ${JSON.stringify(item)}`);
-  return {support:capture,maxKneeStep,minKneeDirection,maxLegPointStep,clearance};
+  return {support:capture,maxKneeStep,minKneeDirection,maxLegPointStep,maxUpperStep,maxHeadStep,clearance};
 }
 
 export function validateTrace(traces, rig, repeat) {

@@ -51,6 +51,45 @@ class Pilot(unittest.TestCase):
         self.assertLess(rms(gap),.002)
         self.assertGreater(rms(a[:,0]-a[:,1]),.001)
 
+    def test_revision_watch_anchoring_and_support(self):
+        watch=read(self.p/'watch-readability.json')
+        rows=[r for r in watch['scores'] if r['readable']]
+        self.assertEqual(watch['text'],'09:00')
+        self.assertGreaterEqual(len(rows),8)
+        self.assertTrue(all(r['segmentsMatched']==28 and r['widthPx']>=245 and r['wristDistanceM']<.04 for r in rows))
+        self.assertGreater(self.plan['approvedGaitFrames'],80)
+        ir=read(self.p/'engine-render-report.json')['checks']
+        d=ir['boarding']
+        s=d['support']
+        self.assertEqual((s['unsupported'],s['doubleAirborne']),([],[]))
+        self.assertLess(s['leadPlant'],s['seat'])
+        self.assertLess(s['seat'],s['trailLift'])
+        self.assertLess(s['trailLift'],s['trailPlant'])
+        self.assertLessEqual(d['maxKneeStep'],.21)
+        self.assertTrue({'steering','door','sill','body','seat-pad','seat-back','floor'}<=d['clearance'].keys())
+        self.assertTrue(all(row['meters']>=-.008 for row in d['clearance'].values()))
+        self.assertTrue(all((self.p/f'boarding-{k}.mp4').stat().st_size>10000 for k in ('quarter-speed','side','overhead')))
+
+    def test_real_motor_remains_off_and_review_ends_in_silence(self):
+        journal=self.sync['cues']
+        crank=next(e for e in journal if e['kind']=='starter')
+        stop=next(e for e in journal if e['kind']=='starter-decay')
+        trace=read(self.p/'frame-trace.json')
+        self.assertTrue(all(t['power']=='starting' for t in trace[crank['frame']:stop['frame']]))
+        self.assertTrue(all(t['power']=='off' for t in trace[stop['frame']:]))
+        self.assertFalse(any(t['power']=='running' for t in trace))
+        credits=read(self.p/'sound-catalog.json')['library']['assets']
+        for k in ('starter','starter-decay'):
+            self.assertEqual(credits[k]['license'],'CC BY 4.0')
+            self.assertEqual(credits[k]['author'],'lonemonk')
+        x=decode(self.p/'starter-review.wav')
+        self.assertTrue(rms(x[:len(x)//2])>.002)
+        self.assertLess(rms(x[-RATE//10:]),.00001)
+        acting=read(self.p/'acting'/'acting-sync-proof.json')
+        self.assertEqual(acting['voice'],'ru_dmitriy')
+        self.assertEqual(acting['narratorSha256'],'2bdd360f3b42a756d73c360a93aa95917023cb2e45a9eb07df02165b6f8af169')
+        self.assertTrue(all(len(item['takes'])==3 for item in acting['lines'].values()))
+
     def test_lossless_speech_and_output_sums(self):
         name=self.p/'speech.wav'
         self.assertEqual(hashlib.sha256(name.read_bytes()).hexdigest(),self.report['sourceSpeechSha256'])

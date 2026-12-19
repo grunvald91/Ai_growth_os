@@ -254,7 +254,7 @@ export function notToday(project,{performance=null}={}) {
       acceleration:pose.gaitPose?.acceleration??0,leanAngle:pose.leanAngle,
       armLengths:marks.hands.map(h=>h.lengths),watch:arr(marks.watch),watchNDC:arr(marks.watch.clone().project(camera)),watchDisplay,
       seat:frame.objects.hero.seat,wheelAngles:car.wheels.map(w=>w.rotation.z),events,acoustic,
-      ...(boardingProbe&&{boardingProbe}),
+      ...(boardingProbe&&{boardingProbe:{...boardingProbe, upper:marks.hands.map(h=>[h.shoulder,h.elbow,h.wrist,h.tip].map(arr))}}),
     };
   }
   // Profile camera: same production gait/rig and frame clock without occluding scenery.

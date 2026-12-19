@@ -198,7 +198,7 @@ export function actor(parent, id, {displayTime=null}={}) {
       const direction=result.end.clone().sub(result.joint).normalize();
       hands[i].h.quaternion.setFromUnitVectors(vec(0,-1,0),direction);
       hands[i].digits.rotation.z=p.grip?.[i]??0;
-      handPoints.push({wrist:result.end,tip:worldPoint(hands[i].h,.007,-.103,0),error:result.error,lengths:[shoulder.distanceTo(result.joint),result.joint.distanceTo(result.end)]});
+      handPoints.push({shoulder,elbow:result.joint,wrist:result.end,tip:worldPoint(hands[i].h,.007,-.103,0),error:result.error,lengths:[shoulder.distanceTo(result.joint),result.joint.distanceTo(result.end)]});
     }
     watch.position.copy(handPoints[0].wrist).add(vec(0,.036,0));
     watch.quaternion.copy(hands[0].h.quaternion);

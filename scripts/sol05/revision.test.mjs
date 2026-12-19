@@ -26,3 +26,12 @@ test('gait comparator permits different acting/camera but rejects physical gait 
   retake[55].feet=9;
   assert.throws(()=>assertApprovedGait(retake,inherited),/frame 55/);
 });
+
+test('3D collision proxy detects a swinging cuboid even when its centre misses the obstacle',async()=>{
+  const {boxSeparation}=await import('../sol03/checks.mjs');
+  const a={center:[0,0,0],axes:[[1,0,0],[0,1,0],[0,0,1]],half:[.3,.105,.08]};
+  const c=Math.SQRT1_2;
+  const b={center:[.33,0,.045],axes:[[c,0,c],[0,1,0],[-c,0,c]],half:[.16,.06,.03]};
+  assert.ok(boxSeparation(a,b)<0);
+  assert.ok(boxSeparation(a,{...b,center:[.49,0,.045]})>0);
+});

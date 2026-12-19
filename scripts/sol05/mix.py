@@ -15,6 +15,7 @@ import wave
 import numpy as np
 from scipy.signal import butter, sosfilt, resample_poly
 
+from starter import CREDIT
 from synth import RATE, CATALOG, provenance, render, select
 
 POLICIES = {
@@ -172,7 +173,7 @@ def canonical_video_hash(path):
 def mux(video, track, out):
     execute(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-i', video, '-i', track,
              '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '256k',
-             '-movflags', '+faststart', out])
+             '-metadata',f'comment={CREDIT}', '-movflags', '+faststart', out])
 
 
 def correlation(a, b):
@@ -381,6 +382,7 @@ def work(source, planfile, out, rolesfile=None):
     report['wallSeconds']=time.perf_counter()-start_time
     dump(out/'loudness-and-verification.json',report)
     catalog=provenance()
+    (out/'CREDITS.txt').write_text(CREDIT+'\n',encoding='utf-8')
     dump(out/'sound-catalog.json',{'library':catalog,'used':sorted({x['asset'] for x in journal} |
          {select(c) for c in ('wind','city','birds','music')})})
     dump(out/'synchronization.json',{'sampleRate':RATE,'fps':plan['fps'],'cues':journal,

@@ -15,7 +15,7 @@ GROUPS={
 'car-door-open':(.29,'Car hinge in motion'), 'car-handle-pull':(.14,'Interior return spring'),
 'car-door-close':(.32,'Car door strikes rubber seal'), 'seat-contact':(.24,'Seat fabric and cushion'),
 'key-turn':(.14,'Ignition contacts click'), 'starter':(.9,'Unlit starter continuously cranking'),
-'starter-decay':(.76,'Unsuccessful starter winds down'), 'run-breath':(.64,'Short winded breaths'),
+'starter-decay':(.45,'Unsuccessful starter winds down'), 'run-breath':(.64,'Short winded breaths'),
 'run-cloth':(.53,'Clothes rustle while running'), 'board-cloth':(.42,'Sleeve and trousers brush cabin')},
 'music':{'watch-sting':(.63,'Bright clock discovery'), 'comic-sting':(.85,'Descending comic resolution'),
          'music':(15.,'Scurrying pizzicato suspense')},

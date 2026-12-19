@@ -28,7 +28,7 @@ class SoundTests(unittest.TestCase):
                 if key!='starter': self.assertEqual(float(a[-1]),0.)
                 self.assertTrue(m['license'] and m['source'] and m['author'])
                 if key in {'starter','starter-decay'}:
-                    self.assertIn('CC0',verified[key]['license'])
+                    self.assertEqual(verified[key]['license'],'CC BY 4.0')
                     self.assertEqual(len(verified[key]['sourceSha256']),64)
                 else:
                     self.assertIsNone(m['url'])
