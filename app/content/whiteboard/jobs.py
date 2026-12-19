@@ -605,7 +605,8 @@ class CallLedger:
     def __init__(self, session_factory, product_id, task_id):
         self.session_factory, self.product_id, self.task_id = session_factory, product_id, task_id
 
-    def begin(self, stage, *, minimum_remaining=1, check_only=False, scene_index=None):
+    def begin(self, stage, *, minimum_remaining=1, check_only=False, scene_index=None,
+              storyboard_scene_count=None):
         with self.session_factory() as db:
             task = owner_task(db, self.product_id, self.task_id, lock=True)
             source, state, approval, payload = records(db, task, lock=True)
@@ -625,6 +626,8 @@ class CallLedger:
                 raise ReadinessError('approval_invalid')
             if scene_index is not None and stage != 'image_revision':
                 raise ReadinessError('approval_invalid')
+            if storyboard_scene_count is not None and stage != 'storyboard_quality':
+                raise ReadinessError('approval_invalid')
             revision_attempts = None
             if stage == 'storyboard_quality':
                 if payload.request.quality_policy_version != 1 or payload.visual_repair_from is not None:
@@ -634,6 +637,13 @@ class CallLedger:
                     raise ReadinessError('storyboard_quality_used')
                 # Preserve the remaining approved production budget before starting an advisory call.
                 minimum_remaining = required_calls(payload.request, visual_review=False) - 1
+                if payload.request.duration_seconds == 'auto' and storyboard_scene_count is not None:
+                    if (type(storyboard_scene_count) is not int
+                            or not payload.request.accepts_scene_count(storyboard_scene_count)):
+                        raise ReadinessError('approval_invalid')
+                    # The editor may only reduce this validated draft. Each absent scene saves
+                    # one image, one region plan and two speech calls; retain CTA and science reserves.
+                    minimum_remaining -= 4 * (payload.request.scenes - storyboard_scene_count)
             if stage in {'visual_review', 'visual_decision', 'image_revision'} and payload.visual_repair_from is None:
                 # The optional critique/redraw cannot spend the reserved region and speech calls.
                 # For older simple-video replies with extra beats, reserve their actual media budget.
@@ -778,6 +788,9 @@ class GuardedStage:
         async def guarded(*args, **kwargs):
             if self.stage == 'visual_decision_recovery':
                 run_id = self.ledger.begin(self.stage, minimum_remaining=kwargs.pop('_minimum_remaining'))
+            elif self.stage == 'storyboard_quality' and name == 'review':
+                draft = args[0] if args else kwargs.get('storyboard')
+                run_id = self.ledger.begin(self.stage, storyboard_scene_count=len(draft.scenes))
             elif self.stage == 'image_revision' and name == 'revise':
                 corrections = args[2] if len(args) > 2 else kwargs.get('corrections', ())
                 indices = {item.scene_index for item in corrections}
