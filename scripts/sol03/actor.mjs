@@ -173,6 +173,8 @@ export function actor(parent, id, {displayTime=null}={}) {
       const guide=p.boarding?.kneeGuide??0;
       const fwd=relative(vec(),p.heading,1-guide*.27,guide*.82,s*(.12+guide*.07));
       if(p.seatedKnees?.weight&&p.seatedKnees.z[i]!==null)fwd.lerp(relative(vec(),p.heading,1,-.22,p.seatedKnees.z[i]),p.seatedKnees.weight);
+      // A positive up component keeps the trailing knee away from the wheel without crossing the IK line of action.
+      if(i===0&&p.seatedKnees?.trailUp)fwd.lerp(relative(vec(),p.heading,p.seatedKnees.trailPole,1.24,-.05),p.seatedKnees.trailUp);
       const leg=legs[i](hip,ankle,skeleton.thigh,skeleton.shin,fwd);
       const thigh=leg.joint.clone().sub(hip), shin=leg.end.clone().sub(leg.joint);
       const axis=leg.end.clone().sub(hip).normalize();

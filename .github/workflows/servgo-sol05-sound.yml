@@ -73,7 +73,9 @@ jobs:
           file="$RUNNER_TEMP/sol05-crank.mp3"
           curl -4 --proto '=https' --proto-redir '=https' -fsSL --retry 2 --connect-timeout 9 --max-time 22 \
             'https://cdn.freesound.org/previews/123/123684_230160-hq.mp3' -o "$file"
-          printf "SOL05_STARTER_RECORDING=%s\n" "$file" >> "$GITHUB_ENV"
+          pinned=2000117a15c4a50bf4c17fc0f20a440bcab7254aa5c78413cb96691246642fde
+          printf '%s  %s\n' "$pinned" "$file" | sha256sum --check
+          printf "SOL05_STARTER_RECORDING=%s\nSOL05_STARTER_SOURCE_SHA256=%s\n" "$file" "$pinned" >> "$GITHUB_ENV" 
           sha256sum "$file" | tee "$RUNNER_TEMP/sol05-artifacts/starter-source.sha256"
       - name: Unit tests and inherited scene and face contracts
         run: |

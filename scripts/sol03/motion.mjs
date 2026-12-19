@@ -127,7 +127,7 @@ const poseCurve=(u,knots)=>{
   }
   return knots.at(-1)[1];
 };
-export function boarding(standing,seated,u,{sill=.415,side=-1,seatHeight=.76}={}) {
+export function boarding(standing,seated,u,{sill=.415,side=-1,seatHeight=.76,trailForward=.25}={}) {
   const phase=boardingPhases;
   const entrySide=Math.sign(seated.z-standing.z)||-side;
   const turn=smoothBetween(u,.018,.23)*(1-smoothBetween(u,.462,.94));
@@ -136,7 +136,7 @@ export function boarding(standing,seated,u,{sill=.415,side=-1,seatHeight=.76}={}
   const hipDrop=smoothBetween(u,.052,phase.seatContact);
   const heading=-entrySide*.50*turn;
   const standFeet=sides.map(s=>stance(standing,0,s));
-  const riderFeet=sides.map(s=>relative(seated,0,.305,sill+groundAnkle,s*.135));
+  const riderFeet=sides.map(s=>relative(seated,0,s===side?trailForward:.305,sill+groundAnkle,s*.135));
   const feet=standFeet.map((foot,i)=>{
     const early=sides[i]===-side,into=riderFeet[i];
     const start=early?phase.firstLift:phase.secondLift;
@@ -163,7 +163,8 @@ export function boarding(standing,seated,u,{sill=.415,side=-1,seatHeight=.76}={}
   if(u<phase.seatContact)hips.y=Math.max(seatHeight,pelvisWithinReach(hips,heading,feet));
   const kneeGuide=windowed(u,.013,.21,.76,.98);
   const kneeSeated=smoothBetween(u,.36,.78);
-  return {hips,feet,heading,dip:hipDrop,kneeGuide,kneeSeated,seatSupport:u>=phase.seatContact};
+  const trailKneeUp=smoothBetween(u,.658,.79);
+  return {hips,feet,heading,dip:hipDrop,kneeGuide,kneeSeated,trailKneeUp,seatSupport:u>=phase.seatContact};
 }
 export function actionPosition(project,a) {
   return [from(project.frameAt(a.start).objects[a.actor].position),from(project.frameAt(a.end).objects[a.actor].position)];

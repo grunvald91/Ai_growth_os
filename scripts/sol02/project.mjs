@@ -262,4 +262,3 @@ export function compileProject(input) {
       speech: speech.map(s => s.item), sound: cues.map(c => c.item)}),
   });
 }
-

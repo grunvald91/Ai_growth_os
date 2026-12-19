@@ -11,7 +11,7 @@ export function digitalWatchParameters(object, settings={displayTime:'09:00'}) {
     throw new TypeError('Expected wrist wearable with HH:MM display time');
   return {id:object.id,displayTime:settings.displayTime};
 }
-export function notToday(project,{performance=null,boardingKnees=[null,1.1],wearables={}}={}) {
+export function notToday(project,{performance=null,boardingKnees=[null,1.1],trailForward=.25,trailPole=.32,wearables={}}={}) {
   const definition=project.snapshot();
   const scene=new T.Scene();
   lighting(scene);street(scene);
@@ -58,7 +58,7 @@ export function notToday(project,{performance=null,boardingKnees=[null,1.1],wear
     const gaitPose=moving?gait(...moving.endpoints,moving.a,f,{fps:24}):null;
     const boarded=f>=entry.end;
     const gettingIn=isScene(f,entry);
-    const board=gettingIn||boarded?boarding(approach,seated,progress(f,entry)):null;
+    const board=gettingIn||boarded?boarding(approach,seated,progress(f,entry),{trailForward}):null;
     const hips=board?.hips??gaitPose?.hips??anchor.clone().setY(hipHeight);
     const heading=board?.heading??gaitPose?.heading??0;
     const feet=board?.feet??gaitPose?.feet??sides.map(s=>({at:stance(anchor,heading,s),plant:'idle:'+s}));
@@ -105,7 +105,7 @@ export function notToday(project,{performance=null,boardingKnees=[null,1.1],wear
     return {hips,feet,heading,wrists,touch,lean,gaitPose,gaitMode:moving?.a.gait??null,facial,pulse,
       leanAngle:-(gaitPose?.lean??0)-effort*.08-.12*crouch,
       boarding:gettingIn||f===entry.end?board:null,
-      seatedKnees:board?{weight:board.kneeSeated,z:boardingKnees}:null,
+      seatedKnees:board?{weight:board.kneeSeated,z:boardingKnees,trailUp:board.trailKneeUp,trailPole}:null,
       twist:(gaitPose?.stride??0)*-.11,
       roll:(gaitPose?.sway??0)*.035+gesture*.07,
       headYaw:wrist*.09-gesture*.32,
