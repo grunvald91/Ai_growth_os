@@ -1,4 +1,4 @@
-name: Whiteboard isolated server acceptance (one-time)
+name: Whiteboard isolated server diagnosis (zero calls)
 on:
   push:
     branches: [ops/whiteboard-acceptance-20261220]
@@ -13,10 +13,10 @@ jobs:
     if: >-
       github.repository == 'grunvald91/Ai_growth_os' &&
       github.actor == github.repository_owner && github.run_attempt == 1 &&
-      github.event.before == '46fd41df11bcb565e6fe1dff6a66b544eb913383' &&
+      github.event.before == '4d63d5efe798da3ec985d27ceafd6d5b09ca0246' &&
       github.ref == 'refs/heads/ops/whiteboard-acceptance-20261220'
     runs-on: ubuntu-latest
-    timeout-minutes: 70
+    timeout-minutes: 12
     environment: production
     steps:
       - uses: actions/checkout@v4
@@ -32,9 +32,9 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$SSHPASS" || { echo "::error::Server credential unavailable"; exit 1; }
-          test "$(git rev-parse HEAD^)" = '46fd41df11bcb565e6fe1dff6a66b544eb913383'
+          test "$(git rev-parse HEAD^)" = '4d63d5efe798da3ec985d27ceafd6d5b09ca0246'
           test "$(git rev-parse '46fd41df11bcb565e6fe1dff6a66b544eb913383^{commit}')" = '46fd41df11bcb565e6fe1dff6a66b544eb913383'
-          python3 -m py_compile scripts/diagnostics/whiteboard_isolated_eval.py
+          python3 -m py_compile scripts/diagnostics/whiteboard_isolated_diagnosis.py
           sudo apt-get install -y -qq sshpass >/dev/null
           install -m 700 -d ~/.ssh
           ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkeys" || true
@@ -46,36 +46,35 @@ jobs:
             fi
           done < "$RUNNER_TEMP/hostkeys"
           test -s ~/.ssh/known_hosts
-      - name: Run isolated synthetic evaluation (no production writes)
+      - name: Zero-call transport and container diagnosis
         env:
           SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
           HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
         shell: bash
         run: |
-          set -uo pipefail
+          set -euo pipefail
+          mkdir -p whiteboard-server-report
           command="$(python3 - <<'PY'
           import shlex
           from pathlib import Path
-          print("python3 -c " + shlex.quote(Path("scripts/diagnostics/whiteboard_isolated_eval.py").read_text()))
+          print("python3 -c " + shlex.quote(Path("scripts/diagnostics/whiteboard_isolated_diagnosis.py").read_text()))
           PY
           )"
+          # Disable errexit only around the two-process pipe, and capture both
+          # exit codes before any other command. Always preserve diagnostics.
+          set +e
           git archive --format=tar.gz '46fd41df11bcb565e6fe1dff6a66b544eb913383' app tests | \
-            sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "$command" > report.tar
-          status=$?
-          mkdir -p whiteboard-server-report
-          if tar -tf report.tar >/dev/null 2>&1; then
-            tar -xf report.tar -C whiteboard-server-report --no-same-owner --no-same-permissions || exit 1
-            if [ -f whiteboard-server-report/server-status.json ]; then
-              cat whiteboard-server-report/server-status.json
-            fi
-            if [ -f whiteboard-server-report/run.json ]; then
-              cat whiteboard-server-report/run.json
-            fi
+            sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "$command" > whiteboard-server-report/diagnosis.json
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          printf '{"archive_exit_code":%s,"ssh_exit_code":%s}\n' "${codes[0]}" "${codes[1]}" > whiteboard-server-report/transport.json
+          cat whiteboard-server-report/transport.json
+          if [ -s whiteboard-server-report/diagnosis.json ]; then
+            python3 -m json.tool whiteboard-server-report/diagnosis.json
           else
-            echo "::error::No valid isolated evaluation archive"
-            exit 1
+            echo "::error::Remote diagnosis returned no result"
           fi
-          exit "$status"
+          test "${codes[0]}" = 0 && test "${codes[1]}" = 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
