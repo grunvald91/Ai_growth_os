@@ -1,0 +1,89 @@
+name: One-time owner storyboard diagnostic (read-only)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/owner-storyboard-audit-once.yml'
+      - 'scripts/diagnostics/owner_storyboard_audit_once.py'
+permissions:
+  contents: read
+concurrency:
+  group: owner-storyboard-audit-once
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.repository == 'grunvald91/Ai_growth_os' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: production
+    env:
+      SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+      HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+      HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate read-only script and pinned host identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m py_compile scripts/diagnostics/owner_storyboard_audit_once.py
+          test -n "${SSHPASS:-}" || { echo 'Missing production credentials'; exit 1; }
+          if ! command -v sshpass >/dev/null; then
+            sudo timeout 60 apt-get -qq update >/dev/null
+            sudo timeout 60 apt-get -y -qq install sshpass >/dev/null
+          fi
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkeys" || true
+          : > ~/.ssh/known_hosts
+          while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            printf '%s\n' "$line" > "$RUNNER_TEMP/onekey"
+            if ssh-keygen -lf "$RUNNER_TEMP/onekey" 2>/dev/null | grep -Fq "SHA256:$HOST_FP "; then
+              printf '%s\n' "$line" >> ~/.ssh/known_hosts
+            fi
+          done < "$RUNNER_TEMP/hostkeys"
+          test -s ~/.ssh/known_hosts
+      - name: Read matching storyboard, encrypt report before logging
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          # The certificate is public; no private key or clear report is stored on the runner.
+          cat > "$RUNNER_TEMP/recipient.crt" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEKzCCApOgAwIBAgIUVXTQ/icnUAaJs0UdqYOMY/WFE5YwDQYJKoZIhvcNAQEL
+          BQAwJTEjMCEGA1UEAwwaU2VydkdvIG9uZS10aW1lIGRpYWdub3N0aWMwHhcNMjYx
+          MjIwMDkwNTUwWhcNMjYxMjIyMDkwNTUwWjAlMSMwIQYDVQQDDBpTZXJ2R28gb25l
+          LXRpbWUgZGlhZ25vc3RpYzCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGB
+          ANnJiCjRkZQLUFSfOOgkCO+h1ia6ZyCJINxxFim1ivKMF8lyS6oDgn3R6DOeKhnw
+          lg4IseDRfjsiFcs4d8WUQQmFvLffgHHRRSjHdctXRBhaLenOLNkhekcpTf8U4e7g
+          ZQQXZPAjXAUH1WWqF9yeU1WAzZjLqcJm6s8OhhfQDHokYhrfOw28V/XQNiozYLpC
+          APBrxD6DYwVAfQu8rbU1lHzEjcC79pZxJ02SMbpGedeWOw1E2+cUsoXQTCvfrO9j
+          wYVxc+WJ3PTnpnuiUloieAlt37o9a/DQhLv50jgIj3F4xcZpRJH7tbzzki0PpQd2
+          yNDStyR8Yc94MXAOs+WnexqQiGBJiYEWGDqyZnGVhuAyI++WZ3qfv0un7bTAoQLY
+          VtwCDb2k1YAA1+INw54wbfu4RE1uHMnnJtqURB62UzKTcWCxyhUjMPleFVvwpcgt
+          N+9D0PZF866DpcFOblP//JE2TZfUEHJ91a7+0ZJjLsr8GAG1/0kWHs2aEqfiDbXI
+          UwIDAQABo1MwUTAdBgNVHQ4EFgQUlSdP0mmbKFS9395Hn02HCgYCgq4wHwYDVR0j
+          BBgwFoAUlSdP0mmbKFS9395Hn02HCgYCgq4wDwYDVR0TAQH/BAUwAwEB/zANBgkq
+          hkiG9w0BAQsFAAOCAYEAtoGFf3VCu0OYGWLXaMGyepxsrC6WgeEQyCXdicgCowdH
+          UXgR37RCbKg1Yzy3NDnnfk0VCk+fohyWO+fCoMZY/svlmDwMmC3x4l2uTUbW8fLM
+          AUIHKDf8YD4U/3/nWtilOEUJSMd9BPoV5MO3ULWBph5CgfLCmpuhdD6JkhkndBkp
+          3DGWgZKEfqZLsQ3MYqceXHwl+Ifj7VVc5ef0AJNMQG4MZdUiQyH4tzqerjPEs+S9
+          H4c4RSyTfBTVh91r24gP7YXr3JCEjoHuIkic7SHKmKmoxngtYD3SVfGAPnxdgK0r
+          Yoxe6ZtIbyRB3hf5TLxnB6fbi3akQn4URuXgy/0o8azMLccOMU/4IJgOg3DBCpTo
+          kk7xvKx2dJU0buUI2ixvua11SU2X9NGpezyXUm4cFFRSaZWLgde+Z6UuAyqaXmNr
+          Bl77J0kWuMYSrWq8UZQxj8hFY5cfQTKojWT9hVa3wNvB5RGt+VB/q6/okXKA+n3A
+          AH/yf0IYUMHnS7DAMfRx
+          -----END CERTIFICATE-----
+          CERT
+          # Raw stdout goes only to encryption; suppress remote stderr to avoid customer data in logs.
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o BatchMode=no "root@$HOST" \
+            'docker exec -i ai-growth-os-api-1 python -' \
+            < scripts/diagnostics/owner_storyboard_audit_once.py 2>/dev/null \
+            | openssl cms -encrypt -binary -aes-256-gcm -outform DER "$RUNNER_TEMP/recipient.crt" \
+            > "$RUNNER_TEMP/report.cms"
+          printf 'Encrypted result (AES-256-GCM; recipient key stays off GitHub):\n'
+          base64 -w 76 "$RUNNER_TEMP/report.cms" | sed 's/^/AUDIT_CMS:/'

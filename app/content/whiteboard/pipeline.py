@@ -146,6 +146,13 @@ class WhiteboardPipeline:
                 try:
                     candidate = await reviewer.review(draft, request)
                     validate_story(candidate)
+                    if draft.packaging is not None:
+                        if candidate.packaging is None:
+                            raise ValueError('Advisory editor removed the Shorts packaging')
+                        for field in ('roles', 'ending'):
+                            if (getattr(draft.packaging, field) is not None
+                                    and getattr(candidate.packaging, field) is None):
+                                raise ValueError('Advisory editor removed the story structure')
                     if request.duration_seconds == 'auto':
                         if len(candidate.scenes) > len(draft.scenes):
                             raise ValueError('Advisory editor increased the adaptive scene budget')
