@@ -225,7 +225,7 @@ def test_api_defaults_to_thirty_seconds_with_exactly_the_needed_calls(environmen
         state = create(browser, product).json()
         assert state['request']['scenes'] == 3 and state['request']['duration_seconds'] == 30
         assert state['max_api_calls'] == 15
-        assert state['request']['quality_policy_version'] == 1
+        assert state['request']['quality_policy_version'] == 2
         assert create(browser, product, visual_review=True).json()['max_api_calls'] == 20
 
 
@@ -236,7 +236,7 @@ def test_api_minute_video_has_six_scenes_and_a_larger_call_limit(environment):
         assert state['request']['scenes'] == 6 and state['request']['duration_seconds'] == 60
         assert state['request']['call_to_action'] == 'Напишите, что объяснить дальше'
         assert state['max_api_calls'] == 27
-        assert state['request']['quality_policy_version'] == 1
+        assert state['request']['quality_policy_version'] == 2
         assert create(browser, product, duration_seconds=60, visual_review=True).json()['max_api_calls'] == 35
 
 
@@ -325,7 +325,7 @@ async def test_worker_finishes_inside_the_calculated_limit(environment, seconds,
 
         return WhiteboardPipeline(storyboard=Planner(), images=FakeImages(), speech=Speech(), regions=Regions(),
                                   renderer=Renderer(), sanitizer=PrivacyGateway(), checkpoints=store,
-                                  max_api_calls=payload.max_api_calls)
+                                  max_api_calls=payload.max_api_calls, quality_reviewer=Planner())
 
     assert await run_whiteboard_once(factory, settings, factory=build, readiness=ready) == 1
     with factory() as db:
@@ -382,7 +382,7 @@ async def test_malformed_regions_do_not_exhaust_the_27_call_minute_video_budget(
         return WhiteboardPipeline(
             storyboard=Planner(), images=FakeImages(), speech=Speech(), regions=Regions(),
             renderer=Renderer(), sanitizer=PrivacyGateway(), checkpoints=store,
-            max_api_calls=payload.max_api_calls)
+            max_api_calls=payload.max_api_calls, quality_reviewer=Planner())
 
     assert await run_whiteboard_once(factory, settings, factory=build, readiness=ready) == 1
     with factory() as db:

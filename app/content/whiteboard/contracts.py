@@ -53,7 +53,7 @@ class WhiteboardRequest(Contract):
     science_mode: Literal["general", "auto", "scientific"] = "general"
     science_policy_version: int = Field(default=0, ge=0, le=2)
     # Opt-in on new approvals; legacy and explicitly tight budgets remain compatible.
-    quality_policy_version: Literal[0, 1] = 0
+    quality_policy_version: Literal[0, 1, 2] = 0
     # API execution must be manually approved. This is NOT a spending cap.
     request_generation: bool = False
 

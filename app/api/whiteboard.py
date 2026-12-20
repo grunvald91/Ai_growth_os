@@ -21,7 +21,7 @@ from app.content.whiteboard.selector_ui import topic_picker_html
 from app.content.whiteboard.image_recovery import IMAGE_RECOVERY_RESERVE
 from app.content.whiteboard.jobs import (AGENT, MAX_API_CALLS, TOP_UP_STEP, TOP_UP_TOTAL, approve_job, call_limit, can_resume, can_top_up, cancel_job,
                                          digest, job_directory, owner_task, queue_job, records, required_calls, with_storyboard_quality, resume_job, can_switch_to_fish, resume_with_fish, started_attempts, budgeted_attempts, not_sent_attempts, outage_attempts)
-from app.content.whiteboard.runtime import (MESSAGES, ReadinessError, generation_profile, preflight, scoped_settings,
+from app.content.whiteboard.runtime import (MESSAGES, ReadinessError, generation_profile, preflight, scoped_settings, storyboard_quality_model, WhiteboardModels,
                                             DEFAULT_IMAGE_MODEL, CLAUDEHUB_IMAGE_MODELS)
 from app.content.whiteboard.image_models import VideoImageModel, image_model_options
 from app.content.whiteboard.checkpoints import CheckpointError
@@ -250,8 +250,12 @@ def approval_card(state, product_id, error=None):
     )
     review = ('<p>Один проход визуального критика. Автор выбирает существенные исправления; '
               'каждая выбранная сцена перерисовывается максимум один раз.</p>' if state.get('visual_review_enabled') else '')
-    quality = ('<p>Одна проверка логики сценария; при сбое сохраняется исходный сценарий.</p>'
-               if inputs.get('quality_policy_version') == 1 else '<p>Без отдельного платного прохода редактора сценария.</p>')
+    quality_version = inputs.get('quality_policy_version', 0)
+    quality = ('<p>Без отдельного платного прохода редактора сценария.</p>')
+    if quality_version:
+        model = storyboard_quality_model(WhiteboardModels.model_validate(state['models']), quality_version)
+        independence = 'Независимая проверка' if quality_version == 2 else 'Проверка'
+        quality = f'<p>{independence} логики сценария: {esc(model)}; один проход. При сбое сохраняется исходный сценарий.</p>'
     recovery = (' До 105 дополнительных потенциально платных попыток при сбоях изображений; '
                 'резервная модель только после 24 часов непрерывной недоступности основной.' if state.get('image_recovery') else '')
     provider = (f'<p>Новые рисунки и перерисовки: {esc(state["models"]["image"])} через API ClaudeHub. '
@@ -831,7 +835,7 @@ async def studio_topic_quote(product_id: UUID, request: Request, db: Session = D
     return {'required_calls': needed, 'limit': limit, 'allowed': limit >= needed,
             'image_recovery_reserve': IMAGE_RECOVERY_RESERVE,
             'science_review': requires_science_review(draft),
-            'storyboard_quality': draft.quality_policy_version == 1}
+            'storyboard_quality': bool(draft.quality_policy_version)}
 
 
 @router.get('/studio/products/{product_id}/whiteboard', response_class=HTMLResponse)

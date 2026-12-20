@@ -52,7 +52,7 @@ class WhiteboardPipeline:
         speech: SpeechProvider, regions: RegionProvider, renderer: VideoRenderer,
         sanitizer=None, checkpoints=None, progress=None,
         critic=None, visual_author=None, visual_review=False, max_api_calls=25,
-        science_reviewer=None, storyboard_contract=WhiteboardStoryboard,
+        science_reviewer=None, storyboard_contract=WhiteboardStoryboard, quality_reviewer=None,
     ) -> None:
         if sanitizer is None or not callable(getattr(sanitizer, "sanitize_text", None)):
             raise ValueError("PrivacyGateway is required for outbound AI stages")
@@ -69,6 +69,7 @@ class WhiteboardPipeline:
         self.progress = progress
         self.critic, self.visual_author = critic, visual_author
         self.science_reviewer = science_reviewer
+        self.quality_reviewer = quality_reviewer
         self.visual_review, self.max_api_calls = visual_review, max_api_calls
         if visual_review and (critic is None or visual_author is None):
             raise ValueError('An advisory critic and primary visual author are required')
@@ -129,7 +130,7 @@ class WhiteboardPipeline:
                     self._check_text(text)
 
         quality_audit = None
-        if request.quality_policy_version == 1 and not getattr(self, 'cached_audio_only', False):
+        if request.quality_policy_version and not getattr(self, 'cached_audio_only', False):
             draft = (await self.checkpoints.json_stage('storyboard-draft',
                 lambda: self.storyboard.plan(request), self.storyboard_contract)
                 if self.checkpoints else await self.storyboard.plan(request))
@@ -189,6 +190,8 @@ class WhiteboardPipeline:
             storyboard = (await self.checkpoints.json_stage('storyboard', final_story, self.storyboard_contract)
                           if self.checkpoints else final)
             quality_audit = quality.audit()
+            if getattr(self, 'quality_model_info', None) is not None:
+                quality_audit.update(self.quality_model_info)
         else:
             storyboard = (await self.checkpoints.json_stage('storyboard',
                 lambda: self.storyboard.plan(request), self.storyboard_contract)

@@ -772,7 +772,7 @@ def test_unattended_headroom_is_explicitly_approved_at_creation(environment):
         _, _, approval_min, request_min = records(db, minimum)
         _, _, approval_robust, request_robust = records(db, robust)
         assert request_min.max_api_calls == 15
-        assert request_min.request.quality_policy_version == 1
+        assert request_min.request.quality_policy_version == 2
         assert request_robust.max_api_calls == 20
         assert minimum.status == TaskStatus.WAITING_APPROVAL
         assert robust.status == TaskStatus.WAITING_APPROVAL

@@ -18,7 +18,8 @@ def test_one_pass_budget_is_explicit_and_legacy_requests_do_not_change():
     assert 'quality_policy_version' not in legacy.model_dump()
     assert required_calls(legacy) == 13
     enabled = with_storyboard_quality(legacy, visual_review=False)
-    assert enabled.quality_policy_version == 1
+    assert enabled.quality_policy_version == 2
+    assert required_calls(legacy.model_copy(update={'quality_policy_version': 1})) == 14
     assert required_calls(enabled) == 14
     assert with_storyboard_quality(legacy, visual_review=False, explicit_limit=13) == legacy
     assert with_storyboard_quality(legacy, visual_review=True, explicit_limit=18) == legacy
@@ -62,6 +63,10 @@ async def test_worker_checks_logic_once_and_always_continues_to_media(environmen
                 return original
 
             async def review(self, draft, req):
+                pytest.fail('A v2 author cannot review its own story')
+
+        class Editor:
+            async def review(self, draft, req):
                 assert draft == original
                 events.append('review')
                 if outcome == 'provider_unavailable':
@@ -82,6 +87,7 @@ async def test_worker_checks_logic_once_and_always_continues_to_media(environmen
                 return await original_images.generate(scene, req)
 
         pipe.storyboard = Planner()
+        pipe.quality_reviewer = Editor()
         pipe.images = Images()
         return pipe
 
@@ -105,4 +111,79 @@ async def test_worker_checks_logic_once_and_always_continues_to_media(environmen
         runs = list(db.scalars(select(AgentRun).where(
             AgentRun.task_id == task_id, AgentRun.agent_name == 'whiteboard_storyboard_quality')))
         assert len(runs) == 1
+        assert runs[0].model == audit['reviewer_model'] == 'gemini-flash-3.8'
+        assert audit['author_model'] == 'kimi-2.7' and audit['independent_model_selected']
         assert runs[0].status == ('failed' if outcome == 'provider_unavailable' else 'completed')
+
+
+@pytest.mark.parametrize('author,regions,expected', [
+    ('kimi-2.7', 'gemini-flash-3.8', 'gemini-flash-3.8'),
+    ('gemini-flash-3.8', 'gemini-flash-3.8', 'grok-4.6'),
+    ('gemini-pro-test', 'gemini-flash-3.8', 'grok-4.6'),
+    ('grok-4.6', 'grok-4.6', 'gemini-flash-3.8'),
+    ('kimi-2.7', 'google/vision', 'gemini-flash-3.8'),
+])
+def test_versioned_quality_model_selection(author, regions, expected):
+    from app.content.whiteboard.runtime import WhiteboardModels, storyboard_quality_model
+    models = WhiteboardModels(storyboard=author, image='image-test', speech='speech-test', regions=regions)
+    assert storyboard_quality_model(models, 0) is None
+    assert storyboard_quality_model(models, 1) == author
+    assert storyboard_quality_model(models, 2) == expected
+    assert author != expected
+
+
+@pytest.mark.parametrize('motion', [False, True])
+def test_production_factory_constructs_separate_editor_without_provider_calls(environment, tmp_path, motion):
+    from types import SimpleNamespace
+    from app.content.whiteboard.worker import build_pipeline
+    factory, settings, product_id, _ = environment
+    settings = settings.model_copy(update={'motion_lite_enabled': True})
+    with factory() as db:
+        task = api._queue(db, db.get(Product, product_id), api.CreateJob(
+            topic='Проверка логики причин и следствий', visual_review=False,
+            video_format='motion_lite' if motion else 'whiteboard_marker'), settings)
+        _, _, _, payload = records(db, task)
+    pipeline = build_pipeline(settings, payload, SimpleNamespace(directory=tmp_path))
+    assert pipeline.storyboard is not pipeline.quality_reviewer
+    assert type(pipeline.storyboard) is type(pipeline.quality_reviewer)
+    assert pipeline.storyboard.model == payload.models.storyboard == 'kimi-2.7'
+    assert pipeline.quality_reviewer.model == 'gemini-flash-3.8'
+    assert required_calls(payload.request) == payload.max_api_calls
+    legacy = payload.model_copy(update={'request': payload.request.model_copy(update={'quality_policy_version': 1})})
+    assert build_pipeline(settings, legacy, SimpleNamespace(directory=tmp_path)).quality_reviewer is None
+
+
+@pytest.mark.asyncio
+async def test_v2_never_substitutes_author_for_missing_independent_editor(environment):
+    factory, settings, product_id, _ = environment
+    with factory() as db:
+        task = api._queue(db, db.get(Product, product_id), api.CreateJob(
+            topic='Проверка независимости редактора', cta_position='off', visual_review=False), settings)
+        task_id = task.id
+    approve(environment, task_id)
+
+    def build(settings, payload, store):
+        pipe = fake_factory(settings, payload, store)
+
+        class Author:
+            async def plan(self, req):
+                return storyboard()
+
+            async def review(self, draft, req):
+                pytest.fail('A v2 author must not review its own story')
+
+        pipe.storyboard = Author()
+        pipe.quality_reviewer = pipe.storyboard
+        return pipe
+
+    await run_whiteboard_once(factory, settings, factory=build, readiness=ready)
+    with factory() as db:
+        task = db.get(Task, task_id)
+        assert task.status == TaskStatus.COMPLETED
+        _, saved, _, _ = records(db, task)
+        state = json.loads(saved.content)
+        assert state['calls'] == 13
+        assert state['storyboard_quality_result']['status'] == 'unavailable'
+        assert state['storyboard_quality_result']['reason'] == 'reviewer_missing'
+        assert not list(db.scalars(select(AgentRun).where(
+            AgentRun.task_id == task_id, AgentRun.agent_name == 'whiteboard_storyboard_quality')))

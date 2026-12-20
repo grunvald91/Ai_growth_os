@@ -113,6 +113,7 @@ async def test_worker_uses_actual_scene_count_and_keeps_approved_ceiling(environ
                 return story(1)
 
         pipe.storyboard = Planner()
+        pipe.quality_reviewer = Planner()
         return pipe
 
     await run_whiteboard_once(factory, settings, factory=build, readiness=ready)
