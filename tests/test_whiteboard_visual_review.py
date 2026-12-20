@@ -322,11 +322,12 @@ async def test_primary_author_uses_own_model_and_cannot_rewrite_story():
 
 
 @pytest.mark.asyncio
-async def test_real_mp4_and_offline_rerender_keep_the_selected_redraw(environment, tmp_path, tone):
+@pytest.mark.parametrize('category', ['mechanics', 'spoiler'])
+async def test_real_mp4_and_offline_rerender_keep_the_selected_redraw(environment, tmp_path, tone, category):
     from PIL import Image
     from app.content.whiteboard.render import MarkerSweepRenderer
     factory,settings,product,_=environment;task=reviewed_job(environment);approve(environment,task);seen=[]
-    base=pipeline_factory(seen,review(issue()))
+    base=pipeline_factory(seen,review(issue(category=category)))
     def build(settings,payload,store):
         p=base(settings,payload,store)
         class Speech:
@@ -339,6 +340,11 @@ async def test_real_mp4_and_offline_rerender_keep_the_selected_redraw(environmen
         t=db.get(Task,task);assert t.status==TaskStatus.COMPLETED
     meta=json.loads((directory.parent/'output/video.json').read_text())
     assert meta['visual_review']['redrawn_scenes']==[0]
+    if category == 'spoiler':
+        assert meta['visual_review']['semantic_visual_findings'] == [
+            {'id':'s0-hook', 'scene_index':0, 'category':'spoiler', 'resolution':'redrawn_not_rechecked'}]
+    else:
+        assert 'semantic_visual_findings' not in meta['visual_review']
     before=list(seen)
     replay=render_checkpoint(directory,tmp_path/'replay.mp4',width=180,height=320,fps=5)
     assert replay['provider_calls']==0 and seen==before
@@ -596,3 +602,14 @@ async def test_semantic_visual_audit_never_claims_redraw_verified(environment, s
         assert state['calls'] == (17 if selected else 15)
         assert not audit['revised_images_reviewed_again']
     assert seen.count('critic') == seen.count('author') == 1
+
+
+def test_semantic_findings_distinguish_unchanged_redraw_and_rejected_advice():
+    from app.content.whiteboard.review import semantic_visual_findings
+
+    report = review(issue(0, category='subject'), issue(1, category='spoiler'), issue(2, category='payoff'))
+    accepted = decision(report)
+    accepted.decisions[2].accept = False
+    assert [f['resolution'] for f in semantic_visual_findings(report, accepted, [0,2])] == [
+        'redrawn_not_rechecked', 'not_corrected', 'not_corrected']
+    assert semantic_visual_findings(review(issue()), decision(review(issue())), [0]) == []

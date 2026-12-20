@@ -330,6 +330,21 @@ def _review_copies(images):
     return copies
 
 
+def semantic_visual_findings(review, decision, redrawn_scenes):
+    """Same audit for the worker and offline checkpoint replay.
+
+    A changed redraw is not a verified correction: no second critic call.
+    """
+    accepted_ids = {d.issue_id for d in decision.decisions if d.accept}
+    changed = set(redrawn_scenes)
+    return [
+        {'id': issue.id, 'scene_index': issue.scene_index, 'category': issue.category,
+         'resolution': ('redrawn_not_rechecked' if issue.id in accepted_ids and
+                        issue.scene_index in changed else 'not_corrected')}
+        for issue in review.issues if issue.eligible and issue.category in {'subject', 'spoiler', 'payoff'}
+    ]
+
+
 class OpenRouterVisualCritic(OpenRouterBase):
     supports_visual_context = True
 

@@ -453,14 +453,10 @@ class WhiteboardPipeline:
                     'original_sha256': hashlib.sha256(originals[index]).hexdigest(),
                     'final_sha256': hashlib.sha256(image).hexdigest()})
             visual_audit['redrawn_scenes'] = [i for i in chosen if i not in visual_audit.get('redraw_not_changed_scenes', [])]
-            accepted_ids = {d.issue_id for d in decision.decisions if d.accept}
-            # A changed redraw is not a verified correction: no second critic call.
-            visual_audit['semantic_visual_findings'] = [
-                {'id': issue.id, 'scene_index': issue.scene_index, 'category': issue.category,
-                 'resolution': ('redrawn_not_rechecked' if issue.id in accepted_ids and
-                                issue.scene_index in visual_audit['redrawn_scenes'] else 'not_corrected')}
-                for issue in review.issues if issue.eligible and issue.category in {'subject', 'spoiler', 'payoff'}
-            ]
+            from .review import semantic_visual_findings
+            findings = semantic_visual_findings(review, decision, visual_audit['redrawn_scenes'])
+            if findings:
+                visual_audit['semantic_visual_findings'] = findings
             if self.progress:
                 self.progress({'visual_review_result': visual_audit})
 
