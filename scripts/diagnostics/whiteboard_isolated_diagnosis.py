@@ -86,6 +86,21 @@ def diagnose(root):
                '/eval/tests/test_whiteboard_live_acceptance.py']
         result = invoke(cmd, 120)
         report['collect_exit_code'] = result.returncode
+        # The collection container has no credentials, no network and no
+        # production configuration. For Docker launch errors only, expose
+        # the bounded daemon diagnostic, never application logs.
+        if result.returncode == 125:
+            lines = result.stderr.decode(errors='replace').splitlines()
+            report['docker_launch_error'] = next((line[:500] for line in lines
+                if line.startswith(('docker:', 'Error response from daemon:'))), 'No CLI error line')
+        info = invoke(['docker', 'info', '--format', '{{json .}}'])
+        if info.returncode == 0:
+            try:
+                data = json.loads(info.stdout)
+                report['resource_support'] = {key: data.get(key) for key in
+                    ('MemoryLimit', 'SwapLimit', 'CpuCfsPeriod', 'CpuCfsQuota', 'CPUShares', 'CPUSet', 'PidsLimit', 'CgroupVersion')}
+            except (ValueError, TypeError):
+                pass
         # Output may contain arbitrary text. Expose only diagnostic markers.
         raw = (result.stdout + result.stderr).decode(errors='replace')
         patterns = {

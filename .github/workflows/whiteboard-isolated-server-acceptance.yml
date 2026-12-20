@@ -13,7 +13,7 @@ jobs:
     if: >-
       github.repository == 'grunvald91/Ai_growth_os' &&
       github.actor == github.repository_owner && github.run_attempt == 1 &&
-      github.event.before == '4d63d5efe798da3ec985d27ceafd6d5b09ca0246' &&
+      github.event.before == '747becdad218c91534851efa4c640677e5bf4b0b' &&
       github.ref == 'refs/heads/ops/whiteboard-acceptance-20261220'
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -32,7 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$SSHPASS" || { echo "::error::Server credential unavailable"; exit 1; }
-          test "$(git rev-parse HEAD^)" = '4d63d5efe798da3ec985d27ceafd6d5b09ca0246'
+          test "$(git rev-parse HEAD^)" = '747becdad218c91534851efa4c640677e5bf4b0b'
           test "$(git rev-parse '46fd41df11bcb565e6fe1dff6a66b544eb913383^{commit}')" = '46fd41df11bcb565e6fe1dff6a66b544eb913383'
           python3 -m py_compile scripts/diagnostics/whiteboard_isolated_diagnosis.py
           sudo apt-get install -y -qq sshpass >/dev/null
