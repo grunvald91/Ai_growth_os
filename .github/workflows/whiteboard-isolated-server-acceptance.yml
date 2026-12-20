@@ -1,0 +1,85 @@
+name: Whiteboard isolated server acceptance (one-time)
+on:
+  push:
+    branches: [ops/whiteboard-acceptance-20261220]
+    paths: ['.github/workflows/whiteboard-isolated-server-acceptance.yml']
+permissions:
+  contents: read
+concurrency:
+  group: whiteboard-isolated-server-acceptance
+  cancel-in-progress: false
+jobs:
+  evaluate:
+    if: >-
+      github.repository == 'grunvald91/Ai_growth_os' &&
+      github.actor == github.repository_owner && github.run_attempt == 1 &&
+      github.event.before == '46fd41df11bcb565e6fe1dff6a66b544eb913383' &&
+      github.ref == 'refs/heads/ops/whiteboard-acceptance-20261220'
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Validate source identity and pinned server host
+        env:
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+          HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS" || { echo "::error::Server credential unavailable"; exit 1; }
+          test "$(git rev-parse HEAD^)" = '46fd41df11bcb565e6fe1dff6a66b544eb913383'
+          test "$(git rev-parse '46fd41df11bcb565e6fe1dff6a66b544eb913383^{commit}')" = '46fd41df11bcb565e6fe1dff6a66b544eb913383'
+          python3 -m py_compile scripts/diagnostics/whiteboard_isolated_eval.py
+          sudo apt-get install -y -qq sshpass >/dev/null
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkeys" || true
+          : > ~/.ssh/known_hosts
+          while IFS= read -r line; do
+            printf '%s\n' "$line" > "$RUNNER_TEMP/onekey"
+            if ssh-keygen -lf "$RUNNER_TEMP/onekey" 2>/dev/null | grep -Fq "SHA256:$HOST_FP "; then
+              printf '%s\n' "$line" >> ~/.ssh/known_hosts
+            fi
+          done < "$RUNNER_TEMP/hostkeys"
+          test -s ~/.ssh/known_hosts
+      - name: Run isolated synthetic evaluation (no production writes)
+        env:
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          command="$(python3 - <<'PY'
+          import shlex
+          from pathlib import Path
+          print("python3 -c " + shlex.quote(Path("scripts/diagnostics/whiteboard_isolated_eval.py").read_text()))
+          PY
+          )"
+          git archive --format=tar.gz '46fd41df11bcb565e6fe1dff6a66b544eb913383' app tests | \
+            sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "$command" > report.tar
+          status=$?
+          mkdir -p whiteboard-server-report
+          if tar -tf report.tar >/dev/null 2>&1; then
+            tar -xf report.tar -C whiteboard-server-report --no-same-owner --no-same-permissions || exit 1
+            if [ -f whiteboard-server-report/server-status.json ]; then
+              cat whiteboard-server-report/server-status.json
+            fi
+            if [ -f whiteboard-server-report/run.json ]; then
+              cat whiteboard-server-report/run.json
+            fi
+          else
+            echo "::error::No valid isolated evaluation archive"
+            exit 1
+          fi
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: whiteboard-isolated-server-report
+          path: whiteboard-server-report/
+          retention-days: 7
+          if-no-files-found: warn
