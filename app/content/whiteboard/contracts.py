@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
-from .shorts import BeatRole, FormulaId, title_within_limit
+from .shorts import BeatRole, EndingType, FormulaId, title_within_limit
 
 
 class Contract(BaseModel):
@@ -114,12 +114,14 @@ class ShortsPackaging(Contract):
     visual_payoff: str = Field(min_length=6, max_length=500)
     youtube_title: str = Field(min_length=3, max_length=120)
     roles: list[BeatRole] | None = Field(default=None, min_length=1, max_length=12)
+    ending: EndingType | None = None
 
     @model_serializer(mode="wrap")
     def _legacy_packaging(self, handler):
         data = handler(self)
-        if self.roles is None:
-            data.pop("roles", None)
+        for field in ("roles", "ending"):
+            if data.get(field) is None:
+                data.pop(field, None)
         return data
 
 
@@ -147,6 +149,9 @@ def require_packaging(schema: dict) -> dict:
     roles = packaging["properties"]["roles"]
     packaging["properties"]["roles"] = next(option for option in roles["anyOf"] if option.get("type") == "array")
     packaging["required"].append("roles")
+    ending = packaging["properties"]["ending"]
+    packaging["properties"]["ending"] = next(option for option in ending["anyOf"] if option.get("type") == "string")
+    packaging["required"].append("ending")
     return schema
 
 

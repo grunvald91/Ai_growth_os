@@ -55,6 +55,27 @@ def opening_issues(label: str, narration: str, title: str) -> tuple[str, ...]:
     return tuple(issues)
 
 
+EndingType = Literal["demonstration", "visual_return", "question"]
+
+ENDING_GUIDANCE = (
+    "Set packaging.ending to exactly one ending type: demonstration (show the causal effect), "
+    "visual_return (revisit the opening object or comparison with the now-explained detail; no repeated "
+    "opening audio and no extra image or loop asset), or question (one brief relevant question after the answer). "
+    "Choose demonstration for physical mechanisms by default; visual_return is useful when the opening "
+    "puzzle is visibly resolved. A question is allowed only with CTA off and only if enough content fits "
+    "naturally. Never ask for likes, subscriptions or comments when CTA is off. "
+    "With any scheduled CTA, use demonstration or visual_return; the exact owner CTA is inserted separately. "
+    "For one scene prefer a single demonstrated REVEAL rather than spending a beat on an extra ending. "
+    "Answer the central question once; do not conclude, add a tangent and conclude again. "
+    "Do not repeat the opening question or mechanism as a recap. The final visual must show the answer "
+    "using the same objects and relationships as the opening. The final narrated beat should finish "
+    "the explanation, not introduce new causes, fresh claims or a generic sign-off. "
+    "The Auto mode should remove redundant ending beats/scenes when the explanation remains complete; "
+    "preserve exactly two authored beats per remaining scene, no extra model calls or media assets. "
+    "For fixed lengths preserve the approved scene count; use substantive steps of the same mechanism "
+    "instead of filler. Recheck ending and roles after any edit. "
+)
+
 BeatRole = Literal["HOOK", "QUESTION", "CLUE", "TENSION", "MECHANISM", "REVEAL", "PAYOFF", "ENDING"]
 
 # These are instructions for a semantic editorial review, not assertions that
@@ -103,6 +124,24 @@ def story_issues(beats, packaging, *, position: str, cut: int | None, owner_cta:
                 issues.append("FALSE_ENDING")
             if cut < len(roles) and roles[cut] == "HOOK":
                 issues.append("RESTART_AFTER_CTA")
+    if packaging.ending is not None:
+        if packaging.ending == "question":
+            if position != "off":
+                issues.append("QUESTION_WITH_CTA")
+            if not beats[-1].narration.rstrip().endswith("?"):
+                issues.append("ENDING_QUESTION_MISSING")
+            if roles is not None and len(roles) == len(beats) and roles[-1] != "ENDING":
+                issues.append("ENDING_ROLE")
+        elif roles is not None and len(roles) == len(beats) and roles[-1] not in ("REVEAL", "PAYOFF"):
+            issues.append("ENDING_ROLE")
+        if roles is not None and len(roles) == len(beats) and "REVEAL" in roles:
+            reveal_at = roles.index("REVEAL")
+            if any(role in ("HOOK", "QUESTION", "CLUE", "TENSION", "MECHANISM", "ENDING") for role in roles[reveal_at+1:-1]):
+                issues.append("POST_REVEAL_TANGENT")
+            if roles[-1] in ("HOOK", "QUESTION", "CLUE", "TENSION", "MECHANISM"):
+                issues.append("POST_REVEAL_TANGENT")
+        if packaging.ending is not None and packaging.ending != "question" and beats[-1].narration.rstrip().endswith("?"):
+            issues.append("UNRESOLVED_FINAL_QUESTION")
     # Only detect a literal multiword answer. Semantic equivalents and visuals
     # require the existing editor; an absent finding is not proof of quality.
     answer = normalize(packaging.central_answer)

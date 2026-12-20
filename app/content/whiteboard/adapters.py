@@ -22,7 +22,7 @@ from app.content.whiteboard.contracts import (
     DEFAULT_CALL_TO_ACTION, DEFAULT_MIDDLE_CALL_TO_ACTION, DEFAULT_CALL_TO_ACTION_VISUAL, WhiteboardBeat, cta_location,
     WhiteboardRegionPlan, WhiteboardRequest, WhiteboardScene, WhiteboardStoryboard, require_packaging,
 )
-from .shorts import STORY_REVIEW_RULES, formula_guidance, opening_issues, story_issues
+from .shorts import ENDING_GUIDANCE, STORY_REVIEW_RULES, formula_guidance, opening_issues, story_issues
 from app.llm.schemas import LLMMessage, LLMRequest
 from app.llm.service import LLMService
 
@@ -200,7 +200,7 @@ def story_direction(request: WhiteboardRequest, draft: WhiteboardStoryboard | No
     opening_task = ("For the first two seconds, compare three distinct openings and output only the strongest one. "
                     if draft is None else
                     "Check that the opening works muted and the voice adds information. Fix material repetition. ")
-    direction = STORYTELLING_GUIDANCE + opening_task + SHORTS_OPENING + formula_guidance() + STORY_REVIEW_RULES
+    direction = STORYTELLING_GUIDANCE + opening_task + SHORTS_OPENING + formula_guidance() + STORY_REVIEW_RULES + ENDING_GUIDANCE
     direction += ("Fill packaging with the selected formula ID, central question, answer, visual payoff "
                   "and separate YouTube title. These are editorial metadata, never text to speak or draw. "
                   "First determine the factual causal chain; compare three different approaches on curiosity, "
@@ -219,11 +219,11 @@ def story_direction(request: WhiteboardRequest, draft: WhiteboardStoryboard | No
         if defects:
             direction += "Advisory story checks: " + ", ".join(defects) + ". Correct substantial defects. "
     if request.cta_position == 'off':
-        return direction + "No CTA is scheduled. "
+        return direction + "No CTA is scheduled. An optional short topical question is allowed only after the answer. "
     if request.cta_position == 'end':
-        return direction + "The local CTA follows the complete answer. No extra sign-off. "
+        return direction + "The local CTA follows the complete answer. Use demonstration or visual_return. No extra sign-off. "
     if request.cta_position == 'start':
-        return direction + "The local CTA follows beat 1. Leave the puzzle open there; resume with evidence. "
+        return direction + "The local CTA follows beat 1. Leave the puzzle open there; resume with evidence. Use demonstration or visual_return. "
 
     # Each returned scene contains exactly two authored beats. Even N cuts between
     # scenes; odd N cuts inside one. The editor sees a draft with the CTA removed.
@@ -248,7 +248,7 @@ def story_direction(request: WhiteboardRequest, draft: WhiteboardStoryboard | No
         "in narration, titles, labels or drawings. End the last pre-CTA beat on a specific missing link, "
         "not a conclusion, a sentence fragment or a teaser about subscribing. "
         "After it, resume immediately with the missing causal step, without restarting the question. "
-        "Demonstrate the answer exactly once after the CTA. No unrelated facts, second answer or recap. "
+        "Demonstrate the answer exactly once after the CTA. Use demonstration or visual_return. No unrelated facts, second answer or recap. "
         "If the supplied script answers early, move the explanation intact without changing its meaning. "
         "Check both halves as if played separately. An early reveal or repeated conclusion, even paraphrased, "
         "is a material defect: replace it with a relevant clue and keep the single payoff after the cut. "
@@ -262,7 +262,7 @@ class LLMStoryboardProvider:
         self.service, self.model = service, model
 
     format_instruction = (
-        'Return exactly one JSON object: {"packaging":{"formula":"F01","central_question":"...","central_answer":"...","visual_payoff":"...","youtube_title":"...","roles":["HOOK","REVEAL"]},"scenes":[{"title":"...","beats":[{"label":"...","narration":"...","visual":"..."}]}]}. '
+        'Return exactly one JSON object: {"packaging":{"formula":"F01","central_question":"...","central_answer":"...","visual_payoff":"...","youtube_title":"...","roles":["HOOK","REVEAL"],"ending":"demonstration"},"scenes":[{"title":"...","beats":[{"label":"...","narration":"...","visual":"..."}]}]}. '
         "Use these exact keys; no headings, prose or Markdown outside the JSON. "
         "Write a natural Russian-language whiteboard explainer. "
     )

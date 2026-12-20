@@ -66,7 +66,7 @@ class MotionStoryboardProvider(LLMStoryboardProvider):
     """Same privacy boundary, model and token cap; one structured response."""
 
     format_instruction = (
-        'Return exactly one JSON object: {"packaging":{"formula":"F01","central_question":"...","central_answer":"...","visual_payoff":"...","youtube_title":"...","roles":["HOOK","REVEAL"]},"scenes":[{"title":"...","beats":'
+        'Return exactly one JSON object: {"packaging":{"formula":"F01","central_question":"...","central_answer":"...","visual_payoff":"...","youtube_title":"...","roles":["HOOK","REVEAL"],"ending":"demonstration"},"scenes":[{"title":"...","beats":'
         '[{"label":"...","narration":"...","visual":"...","motion":"fade"}]}]}. '
         "Use these exact keys, no Markdown or prose outside JSON. "
         "Write a natural Russian-language animated explainer. "
