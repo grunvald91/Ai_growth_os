@@ -434,7 +434,10 @@ class OpenRouterBase:
 class OpenRouterImageProvider(OpenRouterBase):
     """Documented POST /images endpoint, PNG or JPEG must be inspected per model."""
 
-    async def generate(self, scene: WhiteboardScene, request: WhiteboardRequest, *, corrections=()) -> bytes:
+    supports_visual_context = True
+
+    async def generate(self, scene: WhiteboardScene, request: WhiteboardRequest, *, corrections=(),
+                       scene_context=None) -> bytes:
         elements = "; ".join(
             f"{index + 1}: narration: {b.narration}; visual: {b.visual} (label: {b.label})"
             for index, b in enumerate(scene.beats)
@@ -484,6 +487,17 @@ class OpenRouterImageProvider(OpenRouterBase):
                    "The scene title and topic are metadata, not visible text. Use each short Russian label "
                    "only inside its own diagram, large and legible on a phone. Keep later clues, labels and "
                    "solutions out of earlier diagrams, including when a CTA separates them.")
+        if scene_context is not None:
+            prompt += (
+                " Phase map for this scene (0-based beat_index, metadata only, do not draw these keys): "
+                + json.dumps(scene_context, ensure_ascii=False) +
+                " Each panel must demonstrate only its own spoken claim. In start/middle CTA videos, "
+                "before_cta panels show the question or relevant evidence, not the answer; the cta panel "
+                "contains only the call to action, never an explanatory mechanism. After it, show the causal "
+                "step and the actual visible resolution, not decorative objects. REVEAL/PAYOFF roles indicate "
+                "where to demonstrate the answer when consistent with the spoken claim. Do not copy the final "
+                "diagram into earlier panels. End CTA follows the answer, so before_cta there may show it. "
+                "Unknown phase means follow the local narration, never guess a boundary. ")
         if corrections:
             prompt += ('\nThe primary author accepted ONLY these necessary corrections. Redraw this same scene, '
                        'preserving topic, labels, diagram order and other correct elements: ' +
@@ -533,10 +547,10 @@ class OpenRouterImageProvider(OpenRouterBase):
             raise ValueError("Image API returned invalid base64") from exc
         return as_png(image)
 
-    async def revise(self, scene, request, corrections):
+    async def revise(self, scene, request, corrections, *, scene_context=None):
         if not corrections:
             raise ValueError('Explicit accepted corrections required')
-        return await self.generate(scene, request, corrections=corrections)
+        return await self.generate(scene, request, corrections=corrections, scene_context=scene_context)
 
 
 IMAGE_TIMEOUT = httpx.Timeout(600.0, connect=15.0)
@@ -593,8 +607,8 @@ class ClaudeHubGeminiImageProvider(OpenRouterImageProvider):
         response.raise_for_status()
         return response
 
-    async def generate(self, scene, request, *, corrections=()):
-        image = await super().generate(scene, request, corrections=corrections)
+    async def generate(self, scene, request, *, corrections=(), scene_context=None):
+        image = await super().generate(scene, request, corrections=corrections, scene_context=scene_context)
         from PIL import Image
         with Image.open(io.BytesIO(image)) as source:
             width, height = source.size

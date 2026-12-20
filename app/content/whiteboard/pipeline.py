@@ -16,6 +16,7 @@ from .adapters import InvalidRegionResponse, closing_beat
 from .shorts import blocking_story_issues, story_issues
 from .runtime import TRANSIENT_STATUSES, ProviderRequestNotSent
 from .quality import QualityReviewResult
+from .visual_context import visual_story_context, visual_context_kwargs
 
 from app.content.whiteboard.contracts import (
     WhiteboardOutput, WhiteboardRegionPlan, WhiteboardRequest,
@@ -258,6 +259,12 @@ class WhiteboardPipeline:
                 raise ReadinessError('science_unsupported')
             completed += 1
 
+        visual_context = visual_story_context(storyboard, request)
+
+        async def generate_scene(index, scene):
+            return await self.images.generate(scene, request, **visual_context_kwargs(
+                self.images, scene_context=visual_context['scenes'][index]))
+
         reviewed_images = {}
         visual_audit = None
         layout_repairs = []
@@ -281,7 +288,7 @@ class WhiteboardPipeline:
             for index, scene in enumerate(storyboard.scenes):
                 self._report('image', completed, total, scene=index)
                 async def generate():
-                    return await self.images.generate(scene, request)
+                    return await generate_scene(index, scene)
                 image = (await self.checkpoints.bytes_stage(f'scene-{index:02}-image', generate)
                          if self.checkpoints else await generate())
                 if not isinstance(image, bytes) or not image.startswith(b'\x89PNG\r\n\x1a\n'):
@@ -291,9 +298,9 @@ class WhiteboardPipeline:
             repair_job = getattr(self, 'cached_audio_only', False)
             async def review_images():
                 if repair_job:
-                    return await self.critic.review(storyboard, tuple(originals))
+                    return await self.critic.review(storyboard, tuple(originals), **visual_context_kwargs(self.critic, visual_context=visual_context))
                 try:
-                    candidate = await self.critic.review(storyboard, tuple(originals))
+                    candidate = await self.critic.review(storyboard, tuple(originals), **visual_context_kwargs(self.critic, visual_context=visual_context))
                     candidate.check_for(storyboard)
                     for issue in candidate.issues:
                         self._check_text(issue.evidence)
@@ -353,7 +360,7 @@ class WhiteboardPipeline:
                     reason='Нет подтверждённого существенного дефекта; платная перерисовка не требуется.')
                     for i in review.issues])
             async def initial_decision():
-                return await decide(lambda: self.visual_author.decide(storyboard, review))
+                return await decide(lambda: self.visual_author.decide(storyboard, review, **visual_context_kwargs(self.visual_author, visual_context=visual_context)))
 
             decision = (await self.checkpoints.json_stage('visual-decision', initial_decision, VisualDecision)
                         if self.checkpoints else await initial_decision())
@@ -371,6 +378,7 @@ class WhiteboardPipeline:
                 async def recover_decision():
                     recovered = await decide(lambda: recovery_author.recover(
                         storyboard, review, _minimum_remaining=minimum_remaining,
+                            **visual_context_kwargs(recovery_author, visual_context=visual_context),
                     ))
                     recovered.check_for(review)
                     return recovered
@@ -420,9 +428,9 @@ class WhiteboardPipeline:
                     async def revise():
                         provider = getattr(self, 'revision_images', self.images)
                         if repair_job:
-                            return await provider.revise(scene, request, corrections)
+                            return await provider.revise(scene, request, corrections, **visual_context_kwargs(provider, scene_context=visual_context['scenes'][index]))
                         try:
-                            revised = await provider.revise(scene, request, corrections)
+                            revised = await provider.revise(scene, request, corrections, **visual_context_kwargs(provider, scene_context=visual_context['scenes'][index]))
                             if not isinstance(revised, bytes) or not revised.startswith(b'\x89PNG\r\n\x1a\n'):
                                 raise ValueError('Revised image provider returned invalid PNG bytes')
                             return revised
@@ -445,6 +453,14 @@ class WhiteboardPipeline:
                     'original_sha256': hashlib.sha256(originals[index]).hexdigest(),
                     'final_sha256': hashlib.sha256(image).hexdigest()})
             visual_audit['redrawn_scenes'] = [i for i in chosen if i not in visual_audit.get('redraw_not_changed_scenes', [])]
+            accepted_ids = {d.issue_id for d in decision.decisions if d.accept}
+            # A changed redraw is not a verified correction: no second critic call.
+            visual_audit['semantic_visual_findings'] = [
+                {'id': issue.id, 'scene_index': issue.scene_index, 'category': issue.category,
+                 'resolution': ('redrawn_not_rechecked' if issue.id in accepted_ids and
+                                issue.scene_index in visual_audit['redrawn_scenes'] else 'not_corrected')}
+                for issue in review.issues if issue.eligible and issue.category in {'subject', 'spoiler', 'payoff'}
+            ]
             if self.progress:
                 self.progress({'visual_review_result': visual_audit})
 
@@ -458,11 +474,11 @@ class WhiteboardPipeline:
             elif self.checkpoints is not None:
                 self._report('image', completed, total, scene=scene_index)
                 image = await self.checkpoints.bytes_stage(
-                    prefix + '-image', lambda: self.images.generate(scene, request),
+                    prefix + '-image', lambda: generate_scene(scene_index, scene),
                 )
             else:
                 self._report('image', completed, total, scene=scene_index)
-                image = await self.images.generate(scene, request)
+                image = await generate_scene(scene_index, scene)
             if not isinstance(image, bytes) or not image.startswith(b"\x89PNG\r\n\x1a\n"):
                 raise ValueError("Image provider returned invalid PNG bytes")
             if not self.visual_review:

@@ -496,3 +496,103 @@ async def test_initial_author_accepts_exact_compact_ids_without_requesting_a_ret
     assert result.accepted(report, 0) == (report.issues[0],)
     assert not result.accepted(report, 1)
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize('position', ['start','middle','end','off'])
+@pytest.mark.parametrize('count', [1,2,3,6])
+@pytest.mark.parametrize('style', ['whiteboard_marker','motion_lite'])
+def test_visual_phase_map_matches_selected_storyboard(position, count, style):
+    from app.content.whiteboard.adapters import with_call_to_action
+    from app.content.whiteboard.contracts import ShortsPackaging
+    from app.content.whiteboard.visual_context import visual_story_context
+    from test_whiteboard_length_and_cta import story, long_request
+
+    req = long_request(duration_seconds='auto', cta_position=position, visual_style=style,
+                       topic='Почему у колы фигурное дно?', call_to_action='Подпишитесь на наш канал!')
+    raw = story(count)
+    roles = ['HOOK'] + ['CLUE'] * (2 * count - 2) + ['REVEAL']
+    raw.packaging = ShortsPackaging(formula='F01', central_question=req.topic,
+        central_answer='Контрольный ответ о механизме.', visual_payoff='Контрольная демонстрация механизма.',
+        youtube_title=req.topic, roles=roles, ending='demonstration')
+    result = with_call_to_action(raw, req)
+    context = visual_story_context(result, req)
+    assert context['topic'] == req.topic and context['cta_position_verified']
+    assert context['central_question'] == req.topic
+    assert context['central_answer'] == raw.packaging.central_answer
+    flat = [b for scene in context['scenes'] for b in scene['beats']]
+    assert [b['role'] for b in flat if b['phase'] != 'cta'] == roles
+    assert sum(b['last_authored_beat'] for b in flat) == 1
+    assert [b['role'] for b in flat if b['last_authored_beat']] == ['REVEAL']
+    if position == 'off':
+        assert [b['phase'] for b in flat] == ['uninterrupted'] * (2 * count)
+    else:
+        cut = {'start':1, 'middle':count, 'end':2*count}[position]
+        assert [b['phase'] for b in flat] == ['before_cta'] * cut + ['cta'] + ['after_cta'] * (2*count-cut)
+        assert flat[cut]['role'] is None
+        unknown = visual_story_context(raw, req)
+        assert not unknown['cta_position_verified']
+        assert all(b['phase'] == 'unknown' and b['role'] is None
+                   for scene in unknown['scenes'] for b in scene['beats'])
+    for i, scene in enumerate(context['scenes']):
+        assert scene['scene_index'] == i
+        assert [b['beat_index'] for b in scene['beats']] == list(range(len(result.scenes[i].beats)))
+        assert raw.packaging.central_answer not in json.dumps(scene, ensure_ascii=False)
+        assert raw.packaging.visual_payoff not in json.dumps(scene, ensure_ascii=False)
+
+
+@pytest.mark.asyncio
+async def test_visual_adapters_receive_phase_metadata_without_extra_requests():
+    import base64
+    from app.content.whiteboard.adapters import OpenRouterImageProvider, with_call_to_action
+    from app.content.whiteboard.visual_context import visual_story_context
+    from test_whiteboard_length_and_cta import story, long_request
+
+    req = long_request(duration_seconds=30, scenes=3, cta_position='middle',
+                       topic='Почему у колы фигурное дно?')
+    draft = with_call_to_action(story(3), req)
+    context = visual_story_context(draft, req)
+    seen = []
+    finding = issue(category='spoiler')
+
+    def handler(http_request):
+        body = json.loads(http_request.content)
+        seen.append(body)
+        if 'prompt' in body:
+            return httpx.Response(200, json={'data':[{'b64_json':base64.b64encode(PNG).decode()}]})
+        return httpx.Response(200, json={'choices':[{'message':{'content':review(finding).model_dump_json()}}]})
+
+    async with httpx.AsyncClient(base_url='https://openrouter.ai/api/v1/', transport=httpx.MockTransport(handler)) as c:
+        images = OpenRouterImageProvider(api_key='test', model='fixture', client=c)
+        await images.generate(draft.scenes[0], req, scene_context=context['scenes'][0])
+        await images.revise(draft.scenes[0], req, (finding,), scene_context=context['scenes'][0])
+        critic = OpenRouterVisualCritic(api_key='test', model='vision', client=c)
+        report = await critic.review(draft, (PNG,)*3, visual_context=context)
+    assert len(seen) == 3 and report.issues[0].category == 'spoiler'
+    for body in seen[:2]:
+        assert req.topic in body['prompt'] and '"phase": "before_cta"' in body['prompt']
+    prompt = next(x['text'] for x in seen[2]['messages'][0]['content'] if x['type']=='text')
+    assert req.topic in prompt and 'A later panel existing on the same static canvas is expected' in prompt
+    assert 'Do not claim to have inspected rendered timestamps' in prompt
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('selected', [True, False])
+async def test_semantic_visual_audit_never_claims_redraw_verified(environment, selected):
+    factory, settings, product, _ = environment
+    task = reviewed_job(environment)
+    approve(environment, task)
+    seen = []
+    report = review(issue(0, category='spoiler'), issue(1, category='subject', confidence='uncertain'),
+                    issue(2, category='payoff'))
+    await run_whiteboard_once(factory, settings, factory=pipeline_factory(seen, report, selected=selected), readiness=ready)
+    with factory() as db:
+        saved = db.get(Task, task)
+        assert saved.status == TaskStatus.COMPLETED
+        state = json.loads(records(db, saved)[1].content)
+        audit = state['visual_review_result']
+        expected = 'redrawn_not_rechecked' if selected else 'not_corrected'
+        assert [(x['scene_index'], x['category'], x['resolution']) for x in audit['semantic_visual_findings']] == [
+            (0, 'spoiler', expected), (2, 'payoff', expected)]
+        assert state['calls'] == (17 if selected else 15)
+        assert not audit['revised_images_reviewed_again']
+    assert seen.count('critic') == seen.count('author') == 1

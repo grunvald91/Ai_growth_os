@@ -501,6 +501,10 @@ def job_html(state, product_id, *, error=None):
             body += ('<p class="sg-warning" role="status">ИИ-автор не смог выдать корректное решение '
                      'по замечаниям критика. Исходные рисунки сохранены без перерисовки; '
                      'проверьте их перед публикацией. Повторные платные вызовы для этого решения не нужны.</p>')
+        if review.get('semantic_visual_findings'):
+            body += ('<p class="sg-warning" role="status">Критик нашёл существенные замечания к предмету, '
+                     'порядку раскрытия ответа или финальной демонстрации. Проверьте итоговые рисунки перед публикацией: '
+                     'после перерисовки повторной проверки не было.</p>')
         body += '<details><summary>Замечания критика и решение автора</summary>'
         decisions = {d['issue_id']: d for d in review.get('author_decision', {}).get('decisions', [])}
         issues = review.get('review', {}).get('issues', [])
