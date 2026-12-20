@@ -118,3 +118,64 @@ async def test_editor_receives_role_defects_and_rebuilds_after_auto_shortening(m
     assert len(reviewed.scenes) == 1 and len(reviewed.scenes[0].beats) == 3
     assert reviewed.scenes[0].beats[1].narration == closing_beat(req).narration
     assert len(seen) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("motion", [False, True])
+@pytest.mark.parametrize("has_source", [False, True])
+async def test_original_topic_is_authoritative_even_for_self_consistent_wrong_draft(motion, has_source):
+    """Provider fixtures verify the request contract, not live semantic accuracy."""
+    topic = "Почему у бутылки газировки пятилепестковое дно?"
+    req = long_request(duration_seconds="auto", scenes=6, cta_position="off",
+                       visual_style="motion_lite" if motion else "whiteboard_marker",
+                       topic=topic, source_script="Объяснить конструкцию дна бутылки." if has_source else "",
+                       background_notes="Рассмотреть геометрию бутылки.",
+                       reference_materials="Заметки для проверки", science_mode="auto")
+    calls = []
+
+    class Service:
+        async def generate(self, call, **kwargs):
+            calls.append(call)
+            raw = story(1).model_dump()
+            wrong = len(calls) == 1
+            raw["packaging"] = {
+                "formula": "F01",
+                "central_question": "Почему стеклянный бокал преломляет свет?" if wrong else
+                                    "Зачем бутылке газировки пять опор?",
+                "central_answer": "Стекло изменяет направление лучей." if wrong else
+                                  "Нужно рассмотреть конструкцию дна под давлением.",
+                "visual_payoff": "Схема прохождения луча через бокал." if wrong else
+                                 "Схема профиля дна пластиковой бутылки.",
+                "youtube_title": "Оптика бокала" if wrong else "Зачем бутылке пять опор?",
+                "roles": ["HOOK", "REVEAL"], "ending": "demonstration",
+            }
+            scene = raw["scenes"][0]
+            scene["title"] = raw["packaging"]["youtube_title"]
+            for index, beat in enumerate(scene["beats"]):
+                beat["label"] = ("Бокал и свет" if wrong else "Дно бутылки") if index == 0 else (
+                    "Лучи в стекле" if wrong else "Профиль дна")
+                beat["narration"] = raw["packaging"]["central_question"] if index == 0 else raw["packaging"]["central_answer"]
+                beat["visual"] = raw["packaging"]["visual_payoff"]
+                if motion:
+                    beat["motion"] = "fade"
+            return LLMResponse(model="fixture", content=json.dumps(raw))
+
+    provider = (MotionStoryboardProvider if motion else LLMStoryboardProvider)(Service(), model="test")
+    draft = await provider.plan(req)
+    reviewed = await provider.review(draft, req)
+    assert len(calls) == 2
+    initial, editorial = [json.loads(c.messages[0].content) for c in calls]
+    assert editorial.pop("draft") == draft.model_dump()
+    assert initial == editorial
+    assert initial["topic"] == topic
+    assert initial["existing_script"] == req.source_script
+    assert initial["science_mode"] == "auto"
+    for call in calls:
+        assert "authoritative scope" in call.system_prompt
+        assert "A true but unrelated fact is still a defect" in call.system_prompt
+        assert "A shorter or clearer paraphrase is allowed" in call.system_prompt
+        assert "original topic, not merely the generated opening" in call.system_prompt
+    assert "TOPIC_DRIFT" in calls[1].system_prompt
+    assert "agree with each other" in calls[1].system_prompt
+    assert reviewed.packaging.central_question == "Зачем бутылке газировки пять опор?"
+    assert req.topic == topic
