@@ -5,11 +5,16 @@ import re
 from pathlib import Path
 
 
-def topic_match(value):
+def topic_score(value):
     value = str(value or '').casefold().replace('ё', 'е')
-    return (any(word in value for word in ('дно', 'днищ', 'дна', 'дне', 'доныш'))
-            and any(word in value for word in ('лепест', 'ножек', 'выступ', 'пять', 'пяти', '5 '))
-            and any(word in value for word in ('кола', 'колы', 'коле', 'coca', 'cola', 'бутыл', 'газиров')))
+    bottom = bool(re.search(r'\bдн[оауе]|днищ|доныш|снизу|основани', value))
+    shape = bool(re.search(r'лепест|нож[екк]|выступ|углублен|бугор|выпукл|ребр|впадин|пятилуч|пятиконеч', value))
+    five = bool(re.search(r'пять|пяти|\b5\b', value))
+    cola = bool(re.search(r'\bкол[аыуеой]|кока|coca|cola|пепси', value))
+    bottle = bool(re.search(r'бутыл|газиров|газирован|\bпэт\b', value))
+    if not ((cola or bottle) and (bottom or shape) and (shape or five or bottom)):
+        return 0
+    return 3 * cola + 2 * bottle + 2 * bottom + 2 * shape + five
 
 
 def json_file(path, limit):
@@ -59,20 +64,36 @@ def collect():
         if not products or len(products) > 2 or len({p.name.casefold() for p in products}) != len(products):
             return {'status': 'scope_unresolved'}
         allowed = {p.id for p in products}
-        tasks = list(db.scalars(select(Task).where(Task.product_id.in_(allowed), Task.assigned_agent == AGENT)
+        tasks = list(db.scalars(select(Task).where(Task.product_id.in_(allowed))
                                 .order_by(Task.created_at.desc()).limit(500)))
-        matches = [t for t in tasks if topic_match(t.description)]
-        if len(matches) != 1:
-            return {'status': 'no_unique_match', 'count': len(matches),
-                    'candidates': [{'task_id': str(t.id), 'product_id': str(t.product_id),
-                                    'topic': t.description, 'created_at': str(t.created_at)} for t in matches[:10]]}
-        t = matches[0]
-        items = list(db.scalars(select(Artifact).where(Artifact.product_id == t.product_id,
-                     Artifact.task_id == t.id, Artifact.kind.in_(['whiteboard_request','whiteboard_job_state']))))
-        rows = {a.kind: json.loads(a.content) for a in items}
-        req = rows.get('whiteboard_request', {}).get('request', {})
-        if not topic_match(req.get('topic')) or req.get('product_id') != str(t.product_id):
-            return {'status':'request_mismatch'}
+        candidates = []
+        close_titles = []
+        for t in tasks:
+            score = topic_score(f'{t.title} {t.description or ""}')
+            if score < 2:
+                continue
+            close_titles.append(t.description or t.title)
+            items = list(db.scalars(select(Artifact).where(
+                Artifact.product_id == t.product_id, Artifact.task_id == t.id,
+                Artifact.kind.in_(['whiteboard_request', 'whiteboard_job_state', 'video_script']))))
+            source = next((a for a in items if a.kind == 'whiteboard_request'), None)
+            req = json.loads(source.content).get('request', {}) if source is not None else {}
+            scripts = [a for a in items if a.kind == 'video_script']
+            if source is not None and req.get('product_id') != str(t.product_id):
+                continue
+            if source is None and not scripts:
+                continue
+            if max(score, topic_score(req.get('topic'))) >= 4:
+                candidates.append((max(score, topic_score(req.get('topic'))), t, req, items, scripts))
+        if not candidates:
+            return {'status': 'no_match', 'nearby_titles': close_titles[:15],
+                    'recent_whiteboard_titles': [t.description for t in tasks if t.assigned_agent == AGENT][:12]}
+        score, t, req, items, scripts = max(candidates, key=lambda row: row[0])
+        if scripts and not req:
+            return {'status':'video_script', 'title':t.description or t.title, 'task_id':str(t.id),
+                    'scripts':[{'version':a.version,'content':a.content[:24000]}
+                               for a in sorted(scripts,key=lambda a:a.version)[-3:]]}
+        rows = {a.kind: json.loads(a.content) for a in items if a.kind != 'video_script'}
         directory = job_directory(settings.products_root, t.product_id, t.id) / 'stages'
         if directory.is_symlink():
             return {'status':'invalid_directory'}
