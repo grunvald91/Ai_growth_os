@@ -72,7 +72,7 @@ def diagnose(root):
         # No keys, no production network, no test execution.
         cmd = ['docker', 'run', '--rm', '--name', name, '--read-only',
                '--cap-drop=ALL', '--security-opt=no-new-privileges', '--pids-limit=256',
-               '--memory=2g', '--cpus=1.5', '--network=none',
+               '--memory=2g', '--cpus=0.5', '--network=none',
                '--mount', f'type=bind,src={source},dst=/eval,readonly',
                '--mount', f'type=bind,src={work},dst=/work',
                '--mount', f'type=bind,src={scratch},dst=/tmp',

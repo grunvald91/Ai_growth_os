@@ -56,7 +56,7 @@ def execute(root):
             # Only isolated source/read-only + temporary scratch and outputs.
             cmd = ['docker', 'run', '--rm', '--name', name, '--read-only',
                    '--cap-drop=ALL', '--security-opt=no-new-privileges', '--pids-limit=256',
-                   '--memory=2g', '--cpus=1.5', '--network=bridge',
+                   '--memory=2g', '--cpus=0.5', '--network=bridge',
                    '--mount', f'type=bind,src={source},dst=/eval,readonly',
                    '--mount', f'type=bind,src={work},dst=/work',
                    '--mount', f'type=bind,src={scratch},dst=/tmp',
