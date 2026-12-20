@@ -168,12 +168,17 @@ def cta_location(storyboard: WhiteboardStoryboard, position: str):
     return (len(storyboard.scenes) - 1, None)
 
 
-def factual_narrations(storyboard: WhiteboardStoryboard, request: WhiteboardRequest):
+def factual_beats(storyboard: WhiteboardStoryboard, request: WhiteboardRequest):
+    """Align narration and its visual context, excluding only the inserted CTA."""
     location = cta_location(storyboard, request.cta_position)
-    return [beat.narration for i, scene in enumerate(storyboard.scenes)
+    return [(scene, beat) for i, scene in enumerate(storyboard.scenes)
             for j, beat in enumerate(scene.beats)
             if location is None or i != location[0]
             or j != (len(scene.beats) - 1 if location[1] is None else location[1])]
+
+
+def factual_narrations(storyboard: WhiteboardStoryboard, request: WhiteboardRequest):
+    return [beat.narration for _, beat in factual_beats(storyboard, request)]
 
 
 class WhiteboardRegion(Contract):

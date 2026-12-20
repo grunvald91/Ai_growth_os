@@ -225,14 +225,18 @@ class WhiteboardPipeline:
                 return await self.science_reviewer.review(storyboard, request)
             assessment = (await self.checkpoints.json_stage('science-review', review_facts, FactReview)
                           if self.checkpoints else await review_facts())
+            supported = evidence_supported(assessment, request, storyboard)
             science_audit = assessment.model_dump()
+            # Distinguish the model's verdict from the actual server evidence gate.
+            science_audit['model_status'] = assessment.status
+            science_audit['status'] = 'supported' if supported else 'blocked'
             science_audit['source_ids'] = [
                 item for item in assessment.verified_source_ids
             ]
             science_audit['check_type'] = 'curated_reference_ai_review'
             if self.progress is not None:
                 self.progress({'science_review_result': science_audit})
-            if not evidence_supported(assessment, request, storyboard):
+            if not supported:
                 raise ReadinessError('science_unsupported')
             completed += 1
 
