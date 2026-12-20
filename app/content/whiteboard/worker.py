@@ -350,7 +350,8 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                         'science_review': output.science_review,
                         'storyboard_quality': output.storyboard_quality}, ensure_ascii=False))
                 db.add(result); db.flush()
-                value = json.loads(state.content); value.update(stage='completed', error=None, artifact_id=str(result.id))
+                value = json.loads(state.content); value.update(stage='completed', error=None, artifact_id=str(result.id),
+                             suggested_youtube_title=output.storyboard.suggested_title())
                 if payload.request.duration_seconds == 'auto':
                     value.update(actual_duration_seconds=output.duration_seconds, actual_scene_count=output.scene_count)
                 if value.get('progress_total') is not None:

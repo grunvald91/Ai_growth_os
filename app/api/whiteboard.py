@@ -318,7 +318,9 @@ def job_html(state, product_id, *, error=None):
                  f'<source src="{base}/files/video.mp4" type="video/mp4">'
                  f'<track kind="subtitles" srclang="ru" label="Русский" src="{base}/files/video.vtt">'
                  'Ваш браузер не поддерживает воспроизведение MP4.</video></div>'
-                 '<p class="wb-result-notice">Перед публикацией проверьте рисунки, факты, озвучку и субтитры.</p>'
+                 + (f'<p><strong>Заголовок для YouTube</strong><br>{esc(state["suggested_youtube_title"])}</p>'
+                    if state.get("suggested_youtube_title") else '')
+                 + '<p class="wb-result-notice">Перед публикацией проверьте рисунки, факты, озвучку и субтитры.</p>'
                  '<nav class="wb-downloads" aria-label="Скачать материалы видео">' + ''.join(
                      f'<a class="btn {"primary" if name == "video.mp4" else "secondary"}" '
                      f'href="{base}/files/{name}?download=true" download>'

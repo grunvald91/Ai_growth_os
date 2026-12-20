@@ -85,4 +85,3 @@ class MotionStoryboardProvider(LLMStoryboardProvider):
 
     def decode(self, content: str, request: WhiteboardRequest) -> MotionStoryboard:
         return parse_motion_storyboard(content, request)
-

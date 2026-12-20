@@ -313,3 +313,51 @@ def test_empty_opening_region_uses_existing_label_without_showing_future(tmp_pat
     manifest = json.loads(destination.with_suffix(".json").read_text())
     assert manifest["opening_fallback"] == "label_only"
     assert len(manifest["beats"]) == 6
+
+
+
+@pytest.mark.parametrize("kind", ["marker", "styled"])
+def test_opening_cover_and_middle_cta_never_show_future_art(tmp_path, kind, tone):
+    from app.content.whiteboard.motion_style import MotionStyledRenderer
+    renderer = (MarkerSweepRenderer if kind == "marker" else MotionStyledRenderer)(
+        width=180, height=320, fps=10)
+    long_tone = subprocess.check_output(["ffmpeg", "-v", "error", "-f", "lavfi",
+        "-i", "sine=frequency=440:sample_rate=24000", "-t", "2.5", "-c:a", "libmp3lame",
+        "-f", "mp3", "pipe:1"])
+    scene = WhiteboardScene(title="Почему корабль плавает?", beats=[
+        WhiteboardBeat(label="Сталь тонет. Корабль плавает?", narration="Масса большая, а корабль плавает.", visual="Красный квадрат"),
+        WhiteboardBeat(label="Подписка и лайк", narration="Подпишитесь и поставьте лайк!", visual="Зелёный квадрат"),
+        WhiteboardBeat(label="Ответ", narration="Корабль вытесняет достаточно воды.", visual="Синий квадрат"),
+    ])
+    image = Image.new("RGB", (180, 320), "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((30, 25, 100, 75), fill="red")
+    draw.rectangle((30, 115, 100, 165), fill="green")
+    draw.rectangle((30, 225, 100, 275), fill="blue")
+    out = io.BytesIO()
+    image.save(out, format="PNG")
+    regions = WhiteboardRegionPlan(regions=[
+        WhiteboardRegion(beat_index=0, box=(0, 0, 1000, 300)),
+        WhiteboardRegion(beat_index=1, box=(0, 350, 1000, 600)),
+        WhiteboardRegion(beat_index=2, box=(0, 650, 1000, 1000)),
+    ])
+    item = WhiteboardSceneAssets(scene, out.getvalue(), (long_tone, tone, tone), regions)
+    request = WhiteboardRequest(product_id=uuid4(), topic="Почему корабль плавает?",
+        duration_seconds="auto", scenes=6, cta_position="middle",
+        visual_style="motion_lite" if kind == "styled" else "whiteboard_marker")
+    path = tmp_path / "middle.mp4"
+    renderer.render_sync((item,), path, request)
+    metadata = json.loads(path.with_suffix(".json").read_text())
+    def blue(frame):
+        return sum(b > 180 and r < 80 and g < 80 for r, g, b in frame.getdata())
+    def read_at(t):
+        data = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", str(t),
+            "-i", str(path), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
+        return Image.frombytes("RGB", (180, 320), data)
+    with Image.open(path.with_suffix(".png")) as cover:
+        assert blue(cover.convert("RGB")) == 0
+        assert sum(r > 180 and g < 80 and b < 80 for r,g,b in cover.convert("RGB").getdata()) > 200
+        assert cover.getpixel((0, 319)) == (18, 35, 54)
+    for t in (0, .5, 1, 2, metadata["beats"][1]["start"] + .1):
+        assert blue(read_at(t)) < 10
+    assert blue(read_at(metadata["beats"][2]["end"] + .1)) > 200

@@ -205,4 +205,3 @@ class WhiteboardOutput:
     visual_review: dict | None = None
     science_review: dict | None = None
     storyboard_quality: dict | None = None
-

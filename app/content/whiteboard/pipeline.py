@@ -542,4 +542,3 @@ class WhiteboardPipeline:
                     meta['storyboard_quality'] = quality_audit
                 meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2))
         return WhiteboardOutput(destination, storyboard, len(assets), duration, visual_audit, science_audit, quality_audit)
-
