@@ -13,13 +13,13 @@ import httpx
 
 from app.content.whiteboard.science import FactReview, evidence_supported, requires_science_review
 from .adapters import InvalidRegionResponse, closing_beat
-from .shorts import story_issues
+from .shorts import blocking_story_issues, story_issues
 from .runtime import TRANSIENT_STATUSES, ProviderRequestNotSent
 from .quality import QualityReviewResult
 
 from app.content.whiteboard.contracts import (
     WhiteboardOutput, WhiteboardRegionPlan, WhiteboardRequest,
-    WhiteboardScene, WhiteboardSceneAssets, WhiteboardStoryboard, cta_location,
+    WhiteboardScene, WhiteboardSceneAssets, WhiteboardStoryboard, cta_location, factual_beats,
 )
 
 
@@ -129,6 +129,13 @@ class WhiteboardPipeline:
                              *(b.narration for b in scene.beats), *(b.visual for b in scene.beats)):
                     self._check_text(text)
 
+        def story_checks(story, check):
+            authored = [beat for _, beat in factual_beats(story, request)]
+            cut = {"start": 1, "middle": len(story.scenes),
+                   "end": len(authored), "off": None}[request.cta_position]
+            return check(authored, story.packaging, position=request.cta_position,
+                         cut=cut, owner_cta=closing_beat(request).narration)
+
         quality_audit = None
         if request.quality_policy_version and not getattr(self, 'cached_audio_only', False):
             draft = (await self.checkpoints.json_stage('storyboard-draft',
@@ -178,10 +185,19 @@ class WhiteboardPipeline:
                     return keep('provider_unavailable')
                 except (ValueError, TypeError, KeyError, IndexError):
                     return keep('invalid_reply')
+                if request.quality_policy_version == 2:
+                    before = set(story_checks(draft, blocking_story_issues))
+                    after = set(story_checks(candidate, blocking_story_issues))
+                    if after - before:
+                        return keep('regressed')
                 return QualityReviewResult(status='accepted' if candidate == draft else 'revised',
                                            reason='none', storyboard=candidate.model_dump())
 
-            quality = (await self.checkpoints.json_stage('storyboard-quality', review_once, QualityReviewResult)
+            fallback = (QualityReviewResult(status='unavailable', reason='already_attempted',
+                                            storyboard=draft.model_dump())
+                        if request.quality_policy_version == 2 else None)
+            quality = (await self.checkpoints.json_stage('storyboard-quality', review_once, QualityReviewResult,
+                                                        **({'interrupted_value': fallback} if fallback else {}))
                        if self.checkpoints else await review_once())
             final = self.storyboard_contract.model_validate(quality.storyboard)
             validate_story(final)
@@ -198,18 +214,17 @@ class WhiteboardPipeline:
                 if self.checkpoints else await self.storyboard.plan(request))
         validate_story(storyboard)
         if quality_audit is not None:
-            location = cta_location(storyboard, request.cta_position)
-            authored = [b for i, scene in enumerate(storyboard.scenes)
-                        for j, b in enumerate(scene.beats)
-                        if location is None or i != location[0]
-                        or j != (len(scene.beats)-1 if location[1] is None else location[1])]
-            cut = {"start": 1, "middle": len(storyboard.scenes),
-                   "end": len(authored), "off": None}[request.cta_position]
-            quality_audit["advisory_story_issues"] = list(story_issues(
-                authored, storyboard.packaging, position=request.cta_position,
-                cut=cut, owner_cta=closing_beat(request).narration))
+            quality_audit["advisory_story_issues"] = list(story_checks(storyboard, story_issues))
+            blocking = (list(story_checks(storyboard, blocking_story_issues))
+                        if request.quality_policy_version == 2 else [])
+            quality_audit['blocking_story_issues'] = blocking
+            quality_audit['media_blocked'] = bool(blocking)
             if self.progress:
                 self.progress({'storyboard_quality_result': quality_audit})
+            if blocking:
+                # The review/selected story is already checkpointed. No image,
+                # speech or new editorial call is bought for a known literal defect.
+                raise ReadinessError('storyboard_unresolved')
         total = 2 + 2 * len(storyboard.scenes) + sum(len(scene.beats) for scene in storyboard.scenes)
         if science_required:
             total += 1

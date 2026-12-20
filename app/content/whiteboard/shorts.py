@@ -151,3 +151,22 @@ def story_issues(beats, packaging, *, position: str, cut: int | None, owner_cta:
                 issues.append("EARLY_ANSWER_LITERAL")
                 break
     return tuple(dict.fromkeys(issues))
+
+
+def blocking_story_issues(beats, packaging, *, position: str, cut: int | None,
+                          owner_cta: str) -> tuple[str, ...]:
+    """Narrow literal checks only; metadata roles and semantic hints stay advisory."""
+    issues = []
+    lines = [normalize(b.narration) for b in beats]
+    if position != "off" and owner_cta and normalize(owner_cta) in lines:
+        issues.append("DUPLICATE_CTA")
+    if packaging is not None and position in ("start", "middle") and cut is not None:
+        answer = normalize(packaging.central_answer)
+        if len(answer.split()) >= 3:
+            # Require exact *whole spoken statements* on both sides, not keyword
+            # matches in a question, visual, analogy or a predicted role.
+            statements = [normalize(b.narration) if not b.narration.rstrip().endswith("?") else ""
+                          for b in beats]
+            if answer in statements[:cut] and answer in statements[cut:]:
+                issues.append("REPEATED_ANSWER_ACROSS_CTA")
+    return tuple(issues)

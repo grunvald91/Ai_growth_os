@@ -477,9 +477,18 @@ def job_html(state, product_id, *, error=None):
             body += ('<p class="sg-warning" role="status"><strong>Задание на перерисовку создано.</strong> '
                      'Для запуска новых рисунков подтвердите дополнительные платные вызовы ниже.</p>')
     quality = state.get('storyboard_quality_result')
-    if isinstance(quality, dict) and quality.get('status') == 'unavailable':
-        body += ('<p class="sg-warning" role="status">Не удалось проверить логику сценария. '
-                 'Используется исходный сценарий; проверьте его перед публикацией.</p>')
+    if isinstance(quality, dict):
+        if quality.get('media_blocked') and code == 'storyboard_unresolved':
+            pass  # The main error message already explains the block.
+        elif quality.get('media_blocked'):
+            body += ('<p class="sg-warning" role="alert">В сценарии осталось дословное повторение ответа или призыва. '
+                     'Рисунки и озвучка не запускались. Создайте исправленное задание.</p>')
+        elif quality.get('status') == 'unavailable':
+            body += ('<p class="sg-warning" role="status">Не удалось проверить логику сценария. '
+                     'Используется исходный сценарий; проверьте его перед публикацией.</p>')
+        elif quality.get('advisory_story_issues'):
+            body += ('<p class="sg-warning" role="status">После редакторской проверки остались замечания к структуре сценария. '
+                     'Проверьте последовательность объяснения перед публикацией.</p>')
     review = state.get('visual_review_result')
     if isinstance(review, dict):
         if review.get('critic_unavailable_reason'):

@@ -143,7 +143,10 @@ class CheckpointStore:
         """Forget failed/interrupted stages; only on an owner-confirmed resume."""
         with self._lock():
             state = self._read_manifest()
-            names = [name for name, stage in state['stages'].items() if stage.get('status') != 'complete']
+            names = [name for name, stage in state['stages'].items()
+                     if stage.get('status') != 'complete'
+                     and not (name == 'storyboard-quality' and
+                              self.identity['request'].get('quality_policy_version') == 2)]
             for name in names:
                 del state['stages'][name]
             if names:
@@ -196,12 +199,26 @@ class CheckpointStore:
         if not re.fullmatch(r'[a-z][a-z0-9-]{0,79}', name):
             raise ValueError('Invalid stage name')
 
-    async def _perform(self, name: str, callback, *, encode, decode, limit: int, before_start=None):
+    async def _perform(self, name: str, callback, *, encode, decode, limit: int, before_start=None,
+                       interrupted_value=None):
         self._validate_name(name)
         with self._lock():
             state = self._read_manifest()
             stage = state['stages'].get(name)
             if stage is not None:
+                if interrupted_value is not None and stage.get('status') in ('running', 'interrupted_or_failed'):
+                    # Do not retry an optional paid editorial stage whose billing
+                    # may be unknown. Preserve its provenance and replace only
+                    # the missing result with an explicitly unavailable review.
+                    data = encode(interrupted_value)
+                    if not isinstance(data, bytes) or not 0 < len(data) <= limit:
+                        raise ValueError('Invalid interrupted-stage fallback')
+                    checked = decode(data)
+                    self._atomic_write(self._path(name + '.data'), data)
+                    stage.update(status='complete', size_bytes=len(data), sha256=hashlib.sha256(data).hexdigest(),
+                                 recovered_without_provider=True)
+                    self._write_manifest(state)
+                    return checked
                 return decode(self._cached(name, stage, limit=limit))
             stage_count = len(state['stages'])
             # A late redraw keeps all six old region plans for provenance and
@@ -230,9 +247,14 @@ class CheckpointStore:
                 self._write_manifest(state)
                 raise
 
-    async def json_stage(self, name: str, callback, model, *, before_start=None):
+    async def json_stage(self, name: str, callback, model, *, before_start=None, interrupted_value=None):
+        if interrupted_value is not None and (
+            name != 'storyboard-quality' or self.identity['request'].get('quality_policy_version') != 2
+        ):
+            raise CheckpointError('Interrupted fallback is restricted to v2 advisory storyboard review')
         return await self._perform(name, callback, encode=lambda value: value.model_dump_json().encode(),
-            decode=model.model_validate_json, limit=64_000, before_start=before_start)
+            decode=model.model_validate_json, limit=64_000, before_start=before_start,
+            interrupted_value=interrupted_value)
 
     async def bytes_stage(self, name: str, callback, *, limit: int = 12_000_000):
         return await self._perform(name, callback, encode=lambda value: value, decode=lambda value: value, limit=limit)

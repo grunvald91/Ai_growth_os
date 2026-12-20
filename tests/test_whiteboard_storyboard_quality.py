@@ -187,3 +187,136 @@ async def test_v2_never_substitutes_author_for_missing_independent_editor(enviro
         assert state['storyboard_quality_result']['reason'] == 'reviewer_missing'
         assert not list(db.scalars(select(AgentRun).where(
             AgentRun.task_id == task_id, AgentRun.agent_name == 'whiteboard_storyboard_quality')))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['regressed', 'unresolved', 'fixed', 'advisory', 'duplicate_cta', 'question'])
+async def test_v2_literal_gate_and_advisory_fallback_before_media(tmp_path, case):
+    from app.content.whiteboard.adapters import with_call_to_action, closing_beat
+    from app.content.whiteboard.pipeline import WhiteboardPipeline
+    from app.content.whiteboard.runtime import ReadinessError
+    from app.privacy import PrivacyGateway
+    from test_whiteboard import FakeSpeech, FakeRegions, FakeRenderer
+    from test_whiteboard_length_and_cta import story
+
+    req = request(quality_policy_version=2, cta_position='middle', request_generation=True)
+    raw = story(3)
+    answer = 'Это точный финальный ответ.'
+    raw.packaging = ShortsPackaging(formula='F01', central_question='Зачем нужен тестовый объект?',
+        central_answer=answer, visual_payoff='Схема тестового объекта.', youtube_title='Зачем нужен объект?',
+        roles=['HOOK', 'CLUE', 'TENSION', 'MECHANISM', 'MECHANISM', 'REVEAL'], ending='demonstration')
+    raw.scenes[-1].beats[-1].narration = answer
+    if case in ('unresolved', 'fixed'):
+        raw.scenes[0].beats[0].narration = answer
+    if case == 'duplicate_cta':
+        raw.scenes[0].beats[0].narration = closing_beat(req).narration
+    if case == 'question':
+        raw.scenes[0].beats[0].narration = answer.rstrip('.') + '?'
+    if case == 'advisory':
+        raw.packaging.roles = ['HOOK', 'REVEAL', 'TENSION', 'MECHANISM', 'MECHANISM', 'REVEAL']
+    draft = with_call_to_action(raw, req)
+    candidate = draft.model_copy(deep=True)
+    if case == 'regressed':
+        candidate.scenes[0].beats[0].narration = answer
+    elif case == 'fixed':
+        candidate.scenes[0].beats[0].narration = 'Посмотрим на исходный объект.'
+    calls, progress = [], []
+
+    class MediaStarted(Exception):
+        pass
+
+    class Author:
+        async def plan(self, req):
+            calls.append('draft')
+            return draft
+
+    class Editor:
+        async def review(self, draft, req):
+            calls.append('review')
+            return candidate
+
+    class Images:
+        async def generate(self, scene, req):
+            calls.append('image')
+            assert scene == (draft if case == 'regressed' else candidate).scenes[0]
+            raise MediaStarted()
+
+    pipe = WhiteboardPipeline(storyboard=Author(), quality_reviewer=Editor(), images=Images(),
+        speech=FakeSpeech(), regions=FakeRegions(), renderer=FakeRenderer(), sanitizer=PrivacyGateway(),
+        progress=progress.append)
+    blocked = case in ('unresolved', 'duplicate_cta')
+    if blocked:
+        with pytest.raises(ReadinessError, match='storyboard_unresolved'):
+            await pipe.produce(req, tmp_path/'video.mp4', approval_verified=True)
+        assert calls == ['draft', 'review']
+    else:
+        with pytest.raises(MediaStarted):
+            await pipe.produce(req, tmp_path/'video.mp4', approval_verified=True)
+        assert calls == ['draft', 'review', 'image']
+    audit = next(item['storyboard_quality_result'] for item in progress if 'storyboard_quality_result' in item)
+    assert audit['media_blocked'] is blocked
+    if case == 'regressed':
+        assert audit['status'] == 'unavailable' and audit['reason'] == 'regressed'
+    if case == 'unresolved':
+        assert audit['blocking_story_issues'] == ['REPEATED_ANSWER_ACROSS_CTA']
+    if case == 'duplicate_cta':
+        assert audit['blocking_story_issues'] == ['DUPLICATE_CTA']
+    if case == 'advisory':
+        assert 'EARLY_REVEAL' in audit['advisory_story_issues'] and not audit['blocking_story_issues']
+
+
+@pytest.mark.asyncio
+async def test_interrupted_v2_editor_uses_cached_draft_without_repeat(tmp_path):
+    from app.content.whiteboard.checkpoints import CheckpointStore, CheckpointError
+    from app.content.whiteboard.contracts import WhiteboardStoryboard
+    from app.content.whiteboard.quality import QualityReviewResult
+    from app.content.whiteboard.pipeline import WhiteboardPipeline
+    from app.privacy import PrivacyGateway
+    from test_whiteboard import FakeSpeech, FakeRegions, FakeRenderer
+
+    req = request(quality_policy_version=2, cta_position='off', request_generation=True)
+    draft = storyboard()
+    models = dict(storyboard='writer', image='image', speech='speech', regions='editor')
+    store = CheckpointStore(tmp_path/'stages', req, models=models)
+    async def save_draft():
+        return draft
+    async def interrupted():
+        raise TimeoutError('simulated interruption after paid stage began')
+
+    await store.json_stage('storyboard-draft', save_draft, WhiteboardStoryboard)
+    with pytest.raises(TimeoutError):
+        await store.json_stage('storyboard-quality', interrupted, QualityReviewResult)
+    assert store.reset_unfinished() == []
+    with pytest.raises(CheckpointError):
+        store.load('storyboard-quality')
+
+    progress = []
+    class MediaStarted(Exception):
+        pass
+    class Author:
+        async def plan(self, req):
+            pytest.fail('A finished draft must never be regenerated')
+    class Editor:
+        async def review(self, draft, req):
+            pytest.fail('An interrupted advisory review must never be repeated')
+    class Images:
+        async def generate(self, scene, req):
+            assert scene == draft.scenes[0]
+            raise MediaStarted()
+
+    pipe = WhiteboardPipeline(storyboard=Author(), quality_reviewer=Editor(), images=Images(),
+        speech=FakeSpeech(), regions=FakeRegions(), renderer=FakeRenderer(), sanitizer=PrivacyGateway(),
+        progress=progress.append, checkpoints=store)
+    with pytest.raises(MediaStarted):
+        await pipe.produce(req, tmp_path/'video.mp4', approval_verified=True)
+    saved = QualityReviewResult.model_validate_json(store.load('storyboard-quality'))
+    assert saved.status == 'unavailable' and saved.reason == 'already_attempted'
+    assert saved.storyboard == draft.model_dump()
+    manifest = json.loads((store.directory/'manifest.json').read_text())
+    stage = manifest['stages']['storyboard-quality']
+    assert stage['recovered_without_provider'] is True and stage['billing_status'] == 'unknown'
+    audit = next(item['storyboard_quality_result'] for item in progress if 'storyboard_quality_result' in item)
+    assert audit['reason'] == 'already_attempted' and not audit['media_blocked']
+    # Unfinished mandatory stages retain the previous protection.
+    with pytest.raises(CheckpointError):
+        await store.json_stage('storyboard', save_draft, WhiteboardStoryboard, interrupted_value=draft)
