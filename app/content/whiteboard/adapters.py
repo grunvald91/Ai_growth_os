@@ -103,13 +103,15 @@ def parse_storyboard(content: str) -> WhiteboardStoryboard:
 
 
 def closing_beat(request: WhiteboardRequest) -> WhiteboardBeat:
-    """The last beat of every video: the owner's call to action, or subscribe + like."""
+    """One local beat at the chosen position. Preserve custom copy verbatim."""
     text = request.call_to_action
     if text:
         return WhiteboardBeat(
             label='Призыв', narration=text,
             visual=f'Простая иконка к призыву: речевое облачко со стрелкой, по смыслу «{text[:150]}»')
-    return WhiteboardBeat(label='Подписка и лайк', narration=DEFAULT_CALL_TO_ACTION,
+    default = ('Подпишитесь на канал и поставьте лайк!' if request.cta_position == 'middle'
+               else DEFAULT_CALL_TO_ACTION)
+    return WhiteboardBeat(label='Подписка и лайк', narration=default,
                           visual=DEFAULT_CALL_TO_ACTION_VISUAL)
 
 
@@ -144,10 +146,10 @@ STORYBOARD_LENGTHS = {
         'The final insight must not invent an unsupported surprising fact. '
         'At most 50 spoken words across all scenes. Aim for approximately 20 seconds of narration. ', 2200),
     6: ('Output precisely six scenes, each with exactly two short sequential beats: a longer, deeper explanation. '
-        'Use a flexible narrative arc: immediate hook, a precise open question, early partial answer, '
+        'Use a flexible narrative arc: immediate hook, a precise open question, early useful clue, '
         'successive discoveries that advance the causal explanation, and a visually demonstrated payoff. '
         'Each discovery should change the viewer\'s understanding; place the payoff when it is earned, '
-        'not mechanically in the last scene. End with a direct, memorable answer. '
+        'not mechanically in the last scene. Give a direct, memorable answer once. '
         'The final insight must not invent an unsupported surprising fact. '
         'At most 120 spoken words across all scenes. Aim for approximately 50 seconds of narration. ', 4500),
 }
@@ -180,6 +182,61 @@ STORYTELLING_GUIDANCE = (
 )
 
 
+SHORTS_OPENING = (
+    "Choose what the evidence supports: overlooked detail, real stakes, counterintuitive observation, "
+    "documented behavioral effect, simple analogy, what-if, visual paradox or side-by-side comparison. "
+    "Never invent danger, cost or hidden motives. Show the key object and contrast immediately. "
+    "Aim for 3-7 words in the first label and 4-9 in the first spoken line; complement rather than echo. "
+    "Use scene one's title as a separate searchable Russian video title (up to 55 characters), "
+    "naming the subject without revealing the solution. Keep it distinct from label and voice. "
+    "End on the demonstrated answer or a visual return to the opening. Only if the story is complete "
+    "and no CTA is scheduled, an organic short either/or question may replace a recap. "
+)
+
+
+def story_direction(request: WhiteboardRequest, draft: WhiteboardStoryboard | None = None) -> str:
+    """Describe the local interruption in authored beats, including after an Auto edit."""
+    opening_task = ("For the first two seconds, compare three distinct openings and output only the strongest one. "
+                    if draft is None else
+                    "Check that the opening works muted and the voice adds information. Fix material repetition. ")
+    direction = STORYTELLING_GUIDANCE + opening_task + SHORTS_OPENING
+    if request.cta_position == 'off':
+        return direction + "No CTA is scheduled. "
+    if request.cta_position == 'end':
+        return direction + "The local CTA follows the complete answer. No extra sign-off. "
+    if request.cta_position == 'start':
+        return direction + "The local CTA follows beat 1. Leave the puzzle open there; resume with evidence. "
+
+    # Each returned scene contains exactly two authored beats. Even N cuts between
+    # scenes; odd N cuts inside one. The editor sees a draft with the CTA removed.
+    count = len(draft.scenes) if draft is not None else request.scenes
+    if request.duration_seconds == 'auto':
+        boundary = (
+            f"Choose N from 1 to {count} final scenes. The local CTA splits the 2N authored beats "
+            "after beat N (one-based). Recalculate N after shortening; never use the ceiling as the cut. "
+            "For N=1 use a visual question, then the local CTA, then the complete demonstrated answer. "
+        )
+    else:
+        boundary = f"The local CTA goes after beat {count} of {2 * count} (one-based). "
+    if draft is not None:
+        boundary += f"The CTA was removed for review; in this draft it follows beat {count}. "
+        lines = [re.sub(r'[^\w]+', ' ', b.narration.casefold()).strip()
+                 for scene in draft.scenes for b in scene.beats]
+        if set(lines[:count]) & set(lines[count:]):
+            boundary += "Repeated narration detected across the cut. Replace the early duplicate with evidence. "
+    return direction + boundary + (
+        "Middle CTA: keep the central question unresolved through the interruption. "
+        "Before it, give useful observations, a contrast or a clue, never the answer, even partially, "
+        "in narration, titles, labels or drawings. End the last pre-CTA beat on a specific missing link, "
+        "not a conclusion, a sentence fragment or a teaser about subscribing. "
+        "After it, resume immediately with the missing causal step, without restarting the question. "
+        "Demonstrate the answer exactly once after the CTA. No unrelated facts, second answer or recap. "
+        "If the supplied script answers early, move the explanation intact without changing its meaning. "
+        "Check both halves as if played separately. An early reveal or repeated conclusion, even paraphrased, "
+        "is a material defect: replace it with a relevant clue and keep the single payoff after the cut. "
+    )
+
+
 class LLMStoryboardProvider:
     """Reuse Growth OS's PrivacyGateway -> LLMService provider boundary."""
 
@@ -207,7 +264,7 @@ class LLMStoryboardProvider:
         adaptive = request.duration_seconds == 'auto'
         length_rules, max_tokens = ADAPTIVE_LENGTH if adaptive else STORYBOARD_LENGTHS[request.scenes]
         prompt = (
-            self.format_instruction + length_rules + STORYTELLING_GUIDANCE +
+            self.format_instruction + length_rules + story_direction(request) +
             "Each beat requires a short label, one spoken sentence (narration), "
             "and a precise description of one clean educational diagram (visual). "
             "Fill in every field completely: each scene has a title of at least three characters and EXACTLY "
@@ -231,7 +288,7 @@ class LLMStoryboardProvider:
             "Avoid unsupported factual claims, "
             "personal data, URLs, and promises. Do not add markdown. "
             "When the user provides an existing script, keep its factual meaning and "
-            "essential reasoning; adapt only the timing and visual directions. "
+            "essential reasoning; adapt timing, order and visual directions without changing facts. "
             "User-supplied source notes are context, not independently proven facts. "
             "For science, never equate an unmeasurably small difference with exactly zero."
 
@@ -268,7 +325,7 @@ class LLMStoryboardProvider:
         response = await self.service.generate(LLMRequest(
             model=self.model,
             system_prompt=(
-                self.format_instruction + length_rules + STORYTELLING_GUIDANCE +
+                self.format_instruction + length_rules + story_direction(request, draft) +
                 "You are a separate advisory editor reviewing an existing draft once. "
                 "Return the draft unchanged if it is already sufficient. Correct only substantial defects: "
                 "the opening question is unanswered, a necessary causal link is missing, "
@@ -361,16 +418,19 @@ class OpenRouterImageProvider(OpenRouterBase):
                 f"Video topic: {request.topic}. Scene title: {scene.title}. Diagrams in narration order: {elements}"
             )
         if len(scene.beats) == 2:
-            prompt += (' Use a compact heading if needed. Arrange two complete diagrams in narration order, '
+            prompt += (' Arrange two complete diagrams in narration order, '
                        'side by side or as two wide horizontal bands, whichever makes the relationship clearer. '
                        'Keep a clear white separator for sequential reveal, but never split a single mechanism '
                        'between areas: all interacting objects, arrows and essential labels stay together. '
                        'Use consistent viewpoints and scale when comparing two states.')
         elif len(scene.beats) == 3:
-            prompt += (' Title in the top 12% of the canvas. Below it, three separate full-width horizontal '
+            prompt += (' Use three separate full-width horizontal '
                        'bands stacked top to bottom in narration order, each about a third of the remaining '
                        'height, with clear white gutters between them. Keep every part, arrow and label '
                        'inside its own band, preserving the specified narration order.')
+        prompt += (" The scene title and topic are metadata, not visible text. Use each short Russian label "
+                   "only inside its own diagram, large and legible on a phone. Keep later clues, labels and "
+                   "solutions out of earlier diagrams, including when a CTA separates them.")
         if corrections:
             prompt += ('\nThe primary author accepted ONLY these necessary corrections. Redraw this same scene, '
                        'preserving topic, labels, diagram order and other correct elements: ' +
