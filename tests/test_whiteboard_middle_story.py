@@ -65,3 +65,56 @@ def test_middle_rules_and_default_are_scoped(position):
     assert ("Middle CTA:" in story_direction(req)) == (position == "middle")
     assert closing_beat(req).narration == (
         "Подпишитесь на канал и поставьте лайк!" if position == "middle" else DEFAULT_CALL_TO_ACTION)
+
+
+def test_explicit_roles_flag_an_unresolved_editor_defect_without_blocking():
+    from app.content.whiteboard.contracts import ShortsPackaging
+    from app.content.whiteboard.shorts import story_issues
+    draft = story(2)
+    beats = [b for scene in draft.scenes for b in scene.beats]
+    answer = "Вода вытесняет воздух из трубки."
+    beats[1] = beats[1].model_copy(update={"narration": answer})
+    beats[3] = beats[3].model_copy(update={"narration": answer})
+    packaging = ShortsPackaging(formula="F07", central_question="Почему вода движется?",
+        central_answer=answer, visual_payoff="Схема движения воды.", youtube_title="Почему вода движется?",
+        roles=["HOOK", "REVEAL", "HOOK", "REVEAL"])
+    issues = story_issues(beats, packaging, position="middle", cut=2, owner_cta="Подпишитесь на канал!")
+    assert set(issues) == {"REPEATED_NARRATION", "DUPLICATE_ANSWER", "EARLY_REVEAL",
+                           "RESTART_AFTER_CTA", "EARLY_ANSWER_LITERAL"}
+    assert "ROLE_COUNT" in story_issues(beats, packaging.model_copy(update={"roles": ["HOOK"]}),
+                                       position="middle", cut=2, owner_cta="")
+    assert story_issues(beats, None, position="off", cut=None, owner_cta="") == ("REPEATED_NARRATION",)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("motion", [False, True])
+async def test_editor_receives_role_defects_and_rebuilds_after_auto_shortening(motion):
+    seen = []
+    req = long_request(duration_seconds="auto", scenes=6, cta_position="middle",
+                       visual_style="motion_lite" if motion else "whiteboard_marker")
+    meta = {"formula": "F07", "central_question": "Почему вода движется?",
+            "central_answer": "Вода вытесняет воздух из трубки.",
+            "visual_payoff": "Схема движения воды.", "youtube_title": "Почему вода движется?"}
+
+    class Service:
+        async def generate(self, call, **kwargs):
+            seen.append(call)
+            raw = story(2 if len(seen) == 1 else 1).model_dump()
+            raw["packaging"] = meta | {"roles": (["HOOK", "REVEAL", "CLUE", "REVEAL"]
+                                                     if len(seen) == 1 else ["HOOK", "REVEAL"])}
+            if motion:
+                for scene in raw["scenes"]:
+                    for beat in scene["beats"]:
+                        beat["motion"] = "fade"
+            return LLMResponse(model="fixture", content=json.dumps(raw))
+
+    provider = (MotionStoryboardProvider if motion else LLMStoryboardProvider)(Service(), model="test")
+    draft = await provider.plan(req)
+    reviewed = await provider.review(draft, req)
+    assert "Advisory story checks: " in seen[1].system_prompt
+    assert "DUPLICATE_ANSWER, EARLY_REVEAL" in seen[1].system_prompt
+    assert "roles" in seen[0].response_schema["$defs"]["ShortsPackaging"]["required"]
+    assert reviewed.packaging.roles == ["HOOK", "REVEAL"]
+    assert len(reviewed.scenes) == 1 and len(reviewed.scenes[0].beats) == 3
+    assert reviewed.scenes[0].beats[1].narration == closing_beat(req).narration
+    assert len(seen) == 2

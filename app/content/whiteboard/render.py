@@ -21,7 +21,8 @@ from functools import lru_cache
 
 from PIL import Image, ImageDraw, ImageFont
 
-from .contracts import WhiteboardRequest, WhiteboardSceneAssets
+from .contracts import (DEFAULT_CALL_TO_ACTION, DEFAULT_MIDDLE_CALL_TO_ACTION,
+                        WhiteboardRequest, WhiteboardSceneAssets)
 
 SAMPLE_RATE = 24000
 MAX_IMAGE_BYTES = 12_000_000
@@ -105,6 +106,31 @@ def draw_opening_caption(draw, label: str, width: int, top: int, height: int):
     # Pathological long unbroken words at minimum test dimensions: fit safely.
     label, font = _fit_label(draw, label, available, 8)
     draw.text((width//2, top+height//2), label, font=font, fill=(244, 249, 253), anchor="mm")
+
+
+def measured_cta_timing(scenes, timeline, request):
+    """Report actual audio cut separately from the approved position and scene count."""
+    position = request.cta_position
+    if position == "off":
+        return {"position": position, "status": "off"}
+    n = len(scenes)
+    index = {"start": 1, "middle": n, "end": 2*n}[position]
+    beats = [b for item in scenes for b in item.scene.beats]
+    # Do not infer CTA timing for historical or synthetic stories lacking the
+    # expected local beat, or claim a time based on the configured scene index.
+    expected = ({request.call_to_action} if request.call_to_action else
+                {DEFAULT_CALL_TO_ACTION, DEFAULT_MIDDLE_CALL_TO_ACTION})
+    if len(beats) != 2*n+1 or len(timeline) != len(beats) or beats[index].narration not in expected:
+        return {"position": position, "status": "unavailable"}
+    start, end = timeline[index]["start"], timeline[index]["end"]
+    content_seconds = timeline[-1]["end"] - (end-start)
+    if content_seconds <= 0:
+        return {"position": position, "status": "unavailable"}
+    fraction = start/content_seconds
+    return {"position": position, "status": "measured", "start_seconds": start,
+            "end_seconds": end, "content_fraction": fraction,
+            "advisory": ("CTA_OUTSIDE_MIDDLE_RANGE"
+                         if position == "middle" and not .4 <= fraction <= .6 else None)}
 
 
 class MarkerSweepRenderer:
@@ -376,7 +402,7 @@ class MarkerSweepRenderer:
                 (request.logo_position in ("end", "end_card") and not card_enabled and seconds <= 3))
             first = self._stamp_logo(opening_frame, stamp) if logo_at_zero else opening_frame
             first.save(cover, format="PNG")
-            manifest.write_text(json.dumps({"renderer": self.renderer_id, "completion_policy": self.completion_policy, "opening_policy": "first_beat_visible_from_frame_zero_v1", "opening_fallback": "label_only" if opening_missing else None, **({"duration_mode": "auto", "scene_count": len(scenes)} if request.duration_seconds == "auto" else {}), "product_id": str(request.product_id), "duration_seconds": duration, "narration_seconds": total_samples / SAMPLE_RATE, "width": self.size[0], "height": self.size[1], "fps": self.fps, "beats": timeline, **({"logo_position": request.logo_position, "logo_sha256": request.logo_sha256, "logo_end_card": card_enabled} if stamp is not None else {}), "video_sha256": hashlib.sha256(rendered.read_bytes()).hexdigest()}, ensure_ascii=False, indent=2), encoding="utf-8")
+            manifest.write_text(json.dumps({"renderer": self.renderer_id, "completion_policy": self.completion_policy, "opening_policy": "first_beat_visible_from_frame_zero_v1", "opening_fallback": "label_only" if opening_missing else None, **({"duration_mode": "auto", "scene_count": len(scenes)} if request.duration_seconds == "auto" else {}), "product_id": str(request.product_id), "duration_seconds": duration, "narration_seconds": total_samples / SAMPLE_RATE, "width": self.size[0], "height": self.size[1], "fps": self.fps, "beats": timeline, "cta_timing": measured_cta_timing(scenes, timeline, request), **({"logo_position": request.logo_position, "logo_sha256": request.logo_sha256, "logo_end_card": card_enabled} if stamp is not None else {}), "video_sha256": hashlib.sha256(rendered.read_bytes()).hexdigest()}, ensure_ascii=False, indent=2), encoding="utf-8")
             try:
                 # Same-filesystem hard links publish complete files without overwrite.
                 for source, target in zip((rendered, srt, cover, manifest), targets, strict=True):

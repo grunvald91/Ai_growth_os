@@ -343,8 +343,14 @@ async def test_real_mp4_and_offline_rerender_keep_the_selected_redraw(environmen
     replay=render_checkpoint(directory,tmp_path/'replay.mp4',width=180,height=320,fps=5)
     assert replay['provider_calls']==0 and seen==before
     assert json.loads((tmp_path/'replay.json').read_text())['visual_review']==meta['visual_review']
-    with Image.open(tmp_path/'replay.png') as cover:
-        assert cover.convert('RGB').getpixel((12,20))==(221,221,221)
+    with (Image.open(tmp_path/'replay.png') as cover,
+          Image.open(directory.parent/'output/video.png') as original_cover):
+        # Both routes must retain the selected redraw and render the same
+        # spoiler-free opening composition, not the full gray scene.
+        replay_rgb = cover.convert('RGB')
+        assert replay_rgb.tobytes() == original_cover.convert('RGB').tobytes()
+        gray = sum(pixel == (221,221,221) for pixel in replay_rgb.getdata())
+        assert 100 < gray < replay_rgb.width * replay_rgb.height * .8
 
 
 @pytest.mark.asyncio

@@ -12,7 +12,8 @@ import json
 import httpx
 
 from app.content.whiteboard.science import FactReview, evidence_supported, requires_science_review
-from .adapters import InvalidRegionResponse
+from .adapters import InvalidRegionResponse, closing_beat
+from .shorts import story_issues
 from .runtime import TRANSIENT_STATUSES, ProviderRequestNotSent
 from .quality import QualityReviewResult
 
@@ -120,7 +121,8 @@ class WhiteboardPipeline:
                     raise ValueError('Motion storyboard does not match the approved beat budget')
             if story.packaging is not None:
                 for text in story.packaging.model_dump().values():
-                    self._check_text(text)
+                    if isinstance(text, str):
+                        self._check_text(text)
             for scene in story.scenes:
                 for text in (scene.title, *(b.label for b in scene.beats),
                              *(b.narration for b in scene.beats), *(b.visual for b in scene.beats)):
@@ -180,13 +182,24 @@ class WhiteboardPipeline:
             storyboard = (await self.checkpoints.json_stage('storyboard', final_story, self.storyboard_contract)
                           if self.checkpoints else final)
             quality_audit = quality.audit()
-            if self.progress:
-                self.progress({'storyboard_quality_result': quality_audit})
         else:
             storyboard = (await self.checkpoints.json_stage('storyboard',
                 lambda: self.storyboard.plan(request), self.storyboard_contract)
                 if self.checkpoints else await self.storyboard.plan(request))
         validate_story(storyboard)
+        if quality_audit is not None:
+            location = cta_location(storyboard, request.cta_position)
+            authored = [b for i, scene in enumerate(storyboard.scenes)
+                        for j, b in enumerate(scene.beats)
+                        if location is None or i != location[0]
+                        or j != (len(scene.beats)-1 if location[1] is None else location[1])]
+            cut = {"start": 1, "middle": len(storyboard.scenes),
+                   "end": len(authored), "off": None}[request.cta_position]
+            quality_audit["advisory_story_issues"] = list(story_issues(
+                authored, storyboard.packaging, position=request.cta_position,
+                cut=cut, owner_cta=closing_beat(request).narration))
+            if self.progress:
+                self.progress({'storyboard_quality_result': quality_audit})
         total = 2 + 2 * len(storyboard.scenes) + sum(len(scene.beats) for scene in storyboard.scenes)
         if science_required:
             total += 1

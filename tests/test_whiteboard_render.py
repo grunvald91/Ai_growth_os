@@ -344,10 +344,16 @@ def test_opening_cover_and_middle_cta_never_show_future_art(tmp_path, kind, tone
     item = WhiteboardSceneAssets(scene, out.getvalue(), (long_tone, tone, tone), regions)
     request = WhiteboardRequest(product_id=uuid4(), topic="Почему корабль плавает?",
         duration_seconds="auto", scenes=6, cta_position="middle",
+        call_to_action="Подпишитесь и поставьте лайк!",
         visual_style="motion_lite" if kind == "styled" else "whiteboard_marker")
     path = tmp_path / "middle.mp4"
     renderer.render_sync((item,), path, request)
     metadata = json.loads(path.with_suffix(".json").read_text())
+    cta = metadata["cta_timing"]
+    assert cta["status"] == "measured"
+    assert cta["start_seconds"] == metadata["beats"][1]["start"]
+    assert cta["end_seconds"] == metadata["beats"][1]["end"]
+    assert cta["advisory"] == "CTA_OUTSIDE_MIDDLE_RANGE"
     def blue(frame):
         return sum(b > 180 and r < 80 and g < 80 for r, g, b in frame.getdata())
     def read_at(t):

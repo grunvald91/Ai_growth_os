@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
-from .shorts import FormulaId, title_within_limit
+from .shorts import BeatRole, FormulaId, title_within_limit
 
 
 class Contract(BaseModel):
@@ -26,6 +26,7 @@ def parse_video_duration(value) -> VideoDuration:
 
 # Spoken when the owner leaves the call-to-action field empty.
 DEFAULT_CALL_TO_ACTION = 'Подпишитесь на канал и поставьте лайк, если было интересно!'
+DEFAULT_MIDDLE_CALL_TO_ACTION = 'Подпишитесь на канал и поставьте лайк!'
 DEFAULT_CALL_TO_ACTION_VISUAL = ('Крупная кнопка «Подписаться» с колокольчиком и рядом большой палец вверх (лайк)')
 
 
@@ -112,6 +113,14 @@ class ShortsPackaging(Contract):
     central_answer: str = Field(min_length=6, max_length=600)
     visual_payoff: str = Field(min_length=6, max_length=500)
     youtube_title: str = Field(min_length=3, max_length=120)
+    roles: list[BeatRole] | None = Field(default=None, min_length=1, max_length=12)
+
+    @model_serializer(mode="wrap")
+    def _legacy_packaging(self, handler):
+        data = handler(self)
+        if self.roles is None:
+            data.pop("roles", None)
+        return data
 
 
 class WhiteboardStoryboard(Contract):
@@ -134,6 +143,10 @@ def require_packaging(schema: dict) -> dict:
     # Provider emits one complete result; stored legacy checkpoints may omit packaging.
     schema["properties"]["packaging"] = {"$ref": "#/$defs/ShortsPackaging"}
     schema["required"].append("packaging")
+    packaging = schema["$defs"]["ShortsPackaging"]
+    roles = packaging["properties"]["roles"]
+    packaging["properties"]["roles"] = next(option for option in roles["anyOf"] if option.get("type") == "array")
+    packaging["required"].append("roles")
     return schema
 
 

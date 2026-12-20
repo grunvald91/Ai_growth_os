@@ -19,10 +19,10 @@ import httpx
 from .provider_trace import traced_post
 
 from app.content.whiteboard.contracts import (
-    DEFAULT_CALL_TO_ACTION, DEFAULT_CALL_TO_ACTION_VISUAL, WhiteboardBeat, cta_location,
+    DEFAULT_CALL_TO_ACTION, DEFAULT_MIDDLE_CALL_TO_ACTION, DEFAULT_CALL_TO_ACTION_VISUAL, WhiteboardBeat, cta_location,
     WhiteboardRegionPlan, WhiteboardRequest, WhiteboardScene, WhiteboardStoryboard, require_packaging,
 )
-from .shorts import formula_guidance, opening_issues
+from .shorts import STORY_REVIEW_RULES, formula_guidance, opening_issues, story_issues
 from app.llm.schemas import LLMMessage, LLMRequest
 from app.llm.service import LLMService
 
@@ -110,7 +110,7 @@ def closing_beat(request: WhiteboardRequest) -> WhiteboardBeat:
         return WhiteboardBeat(
             label='Призыв', narration=text,
             visual=f'Простая иконка к призыву: речевое облачко со стрелкой, по смыслу «{text[:150]}»')
-    default = ('Подпишитесь на канал и поставьте лайк!' if request.cta_position == 'middle'
+    default = (DEFAULT_MIDDLE_CALL_TO_ACTION if request.cta_position == 'middle'
                else DEFAULT_CALL_TO_ACTION)
     return WhiteboardBeat(label='Подписка и лайк', narration=default,
                           visual=DEFAULT_CALL_TO_ACTION_VISUAL)
@@ -200,7 +200,7 @@ def story_direction(request: WhiteboardRequest, draft: WhiteboardStoryboard | No
     opening_task = ("For the first two seconds, compare three distinct openings and output only the strongest one. "
                     if draft is None else
                     "Check that the opening works muted and the voice adds information. Fix material repetition. ")
-    direction = STORYTELLING_GUIDANCE + opening_task + SHORTS_OPENING + formula_guidance()
+    direction = STORYTELLING_GUIDANCE + opening_task + SHORTS_OPENING + formula_guidance() + STORY_REVIEW_RULES
     direction += ("Fill packaging with the selected formula ID, central question, answer, visual payoff "
                   "and separate YouTube title. These are editorial metadata, never text to speak or draw. "
                   "First determine the factual causal chain; compare three different approaches on curiosity, "
@@ -212,6 +212,12 @@ def story_direction(request: WhiteboardRequest, draft: WhiteboardStoryboard | No
         issues = opening_issues(first.label, first.narration, title)
         if issues:
             direction += "Advisory opening checks: " + ", ".join(issues) + ". Correct material issues only. "
+        beats = [b for scene in draft.scenes for b in scene.beats]
+        cut = {"start": 1, "middle": len(draft.scenes), "end": len(beats), "off": None}[request.cta_position]
+        defects = story_issues(beats, draft.packaging, position=request.cta_position,
+                               cut=cut, owner_cta=closing_beat(request).narration)
+        if defects:
+            direction += "Advisory story checks: " + ", ".join(defects) + ". Correct substantial defects. "
     if request.cta_position == 'off':
         return direction + "No CTA is scheduled. "
     if request.cta_position == 'end':
@@ -256,7 +262,7 @@ class LLMStoryboardProvider:
         self.service, self.model = service, model
 
     format_instruction = (
-        'Return exactly one JSON object: {"packaging":{"formula":"F01","central_question":"...","central_answer":"...","visual_payoff":"...","youtube_title":"..."},"scenes":[{"title":"...","beats":[{"label":"...","narration":"...","visual":"..."}]}]}. '
+        'Return exactly one JSON object: {"packaging":{"formula":"F01","central_question":"...","central_answer":"...","visual_payoff":"...","youtube_title":"...","roles":["HOOK","REVEAL"]},"scenes":[{"title":"...","beats":[{"label":"...","narration":"...","visual":"..."}]}]}. '
         "Use these exact keys; no headings, prose or Markdown outside the JSON. "
         "Write a natural Russian-language whiteboard explainer. "
     )
