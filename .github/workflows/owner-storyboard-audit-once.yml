@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/owner-storyboard-audit-once.yml'
+      - 'scripts/diagnostics/owner_storyboard_audit_once.py'
 permissions:
   contents: read
 concurrency:
