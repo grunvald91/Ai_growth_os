@@ -367,3 +367,44 @@ def test_opening_cover_and_middle_cta_never_show_future_art(tmp_path, kind, tone
     for t in (0, .5, 1, 2, metadata["beats"][1]["start"] + .1):
         assert blue(read_at(t)) < 10
     assert blue(read_at(metadata["beats"][2]["end"] + .1)) > 200
+
+
+@pytest.mark.parametrize("kind", ["marker", "styled"])
+def test_subframe_final_beat_does_not_spoil_answer_before_cta_ends(tmp_path, tone, kind):
+    from app.content.whiteboard.motion_style import MotionStyledRenderer
+    import wave
+    renderer = (MarkerSweepRenderer if kind == "marker" else MotionStyledRenderer)(
+        width=180, height=320, fps=5)
+    # Exact decoded durations: CTA ends at 2.05s, the answer at 2.1s.
+    def audio(samples):
+        out = io.BytesIO()
+        with wave.open(out, "wb") as stream:
+            stream.setnchannels(1)
+            stream.setsampwidth(2)
+            stream.setframerate(24000)
+            stream.writeframes(b"\x00\x00" * samples)
+        return out.getvalue()
+    item = assets(tone)
+    scene = WhiteboardScene(title=item.scene.title, beats=[item.scene.beats[0],
+        WhiteboardBeat(label="Подписка и лайк", narration="Подпишитесь и поставьте лайк!", visual="Белая область"),
+        item.scene.beats[1]])
+    plan = WhiteboardRegionPlan(regions=[item.regions.regions[0],
+        WhiteboardRegion(beat_index=1, box=(0, 320, 1000, 550)),
+        WhiteboardRegion(beat_index=2, box=item.regions.regions[1].box)])
+    extended = WhiteboardSceneAssets(scene, item.image_png,
+        (audio(24000), audio(25200), audio(1200)), plan)
+    request = WhiteboardRequest(product_id=uuid4(), topic="Проверка короткой разгадки",
+        duration_seconds="auto", scenes=6, cta_position="middle",
+        call_to_action="Подпишитесь и поставьте лайк!")
+    path = tmp_path / "subframe.mp4"
+    renderer.render_sync((extended,), path, request)
+    metadata = json.loads(path.with_suffix(".json").read_text())
+    assert metadata["cta_timing"]["end_seconds"] == pytest.approx(2.05)
+    data = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path),
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
+    frame_bytes = 180 * 320 * 3
+    def blue(index):
+        frame = Image.frombytes("RGB", (180, 320), data[index*frame_bytes:(index+1)*frame_bytes])
+        return sum(b > 180 and r < 80 and g < 80 for r, g, b in frame.getdata())
+    assert blue(10) < 10  # t=2.0, still CTA
+    assert blue(11) > 200  # t=2.2, answer visible in final hold

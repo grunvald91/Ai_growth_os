@@ -36,7 +36,7 @@ def motion_storyboard_schema(scenes: int, *, adaptive: bool = False) -> dict:
     schema["properties"]["scenes"].update(minItems=1 if adaptive else scenes, maxItems=scenes)
     # The request budget includes exactly two model-authored beats per scene.
     schema["$defs"]["MotionScene"]["properties"]["beats"].update(minItems=2, maxItems=2)
-    return require_packaging(schema)
+    return require_packaging(schema, scenes=scenes, adaptive=adaptive)
 
 
 def parse_motion_storyboard(content: str, request: WhiteboardRequest) -> MotionStoryboard:

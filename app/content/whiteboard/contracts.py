@@ -141,13 +141,14 @@ class WhiteboardStoryboard(Contract):
         return title_within_limit(self.packaging.youtube_title if self.packaging else self.scenes[0].title)
 
 
-def require_packaging(schema: dict) -> dict:
+def require_packaging(schema: dict, *, scenes: int, adaptive: bool) -> dict:
     # Provider emits one complete result; stored legacy checkpoints may omit packaging.
     schema["properties"]["packaging"] = {"$ref": "#/$defs/ShortsPackaging"}
     schema["required"].append("packaging")
     packaging = schema["$defs"]["ShortsPackaging"]
     roles = packaging["properties"]["roles"]
     packaging["properties"]["roles"] = next(option for option in roles["anyOf"] if option.get("type") == "array")
+    packaging["properties"]["roles"].update(minItems=2 if adaptive else 2 * scenes, maxItems=2 * scenes)
     packaging["required"].append("roles")
     ending = packaging["properties"]["ending"]
     packaging["properties"]["ending"] = next(option for option in ending["anyOf"] if option.get("type") == "string")

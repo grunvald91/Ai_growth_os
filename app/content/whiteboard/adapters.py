@@ -136,7 +136,7 @@ def storyboard_schema(scenes: int, *, adaptive: bool = False) -> dict:
     schema['properties']['scenes'].update(minItems=1 if adaptive else scenes, maxItems=scenes)
     # The provider-authored story has two beats; the local CTA is inserted later.
     schema['$defs']['WhiteboardScene']['properties']['beats'].update(minItems=2, maxItems=2)
-    return require_packaging(schema)
+    return require_packaging(schema, scenes=scenes, adaptive=adaptive)
 
 
 # What differs between the two video lengths: how many scenes and how much is said.
@@ -274,8 +274,8 @@ class LLMStoryboardProvider:
         draft = parse_storyboard(content)
         if not request.accepts_scene_count(len(draft.scenes)):
             raise ValueError("Storyboard scene count mismatch")
-        if request.duration_seconds == "auto" and any(len(scene.beats) != 2 for scene in draft.scenes):
-            raise ValueError("Adaptive storyboard requires exactly two authored beats per scene")
+        if any(len(scene.beats) != 2 for scene in draft.scenes):
+            raise ValueError("Storyboard requires exactly two authored beats per scene")
         return with_call_to_action(draft, request)
 
     async def plan(self, request: WhiteboardRequest) -> WhiteboardStoryboard:

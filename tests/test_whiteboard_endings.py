@@ -93,3 +93,23 @@ def test_advisory_final_defects():
     assert "ENDING_ROLE" in story_issues(beats, packaging, position="off", cut=None, owner_cta="")
     # Earlier stored metadata still serializes without an invented ending.
     assert "ending" not in ShortsPackaging.model_validate(CORE).model_dump()
+
+
+@pytest.mark.parametrize("duration", [30, 60, "auto"])
+@pytest.mark.parametrize("motion", [False, True])
+def test_provider_cannot_exceed_approved_authored_beat_budget(duration, motion):
+    n = 3 if duration == 30 else 6
+    req = long_request(duration_seconds=duration, scenes=n,
+                       visual_style="motion_lite" if motion else "whiteboard_marker")
+    provider = (MotionStoryboardProvider if motion else LLMStoryboardProvider)(None, model="fixture")
+    raw = story(n).model_dump()
+    if motion:
+        for scene in raw["scenes"]:
+            for beat in scene["beats"]:
+                beat["motion"] = "fade"
+    raw["scenes"][0]["beats"].append(dict(raw["scenes"][0]["beats"][-1]))
+    with pytest.raises(ValueError, match="exactly two authored beats"):
+        provider.decode(json.dumps(raw), req)
+    roles = provider.response_schema(n, adaptive=duration == "auto")["$defs"]["ShortsPackaging"]["properties"]["roles"]
+    assert roles["minItems"] == (2 if duration == "auto" else 2 * n)
+    assert roles["maxItems"] == 2 * n

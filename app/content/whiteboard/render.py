@@ -360,7 +360,9 @@ class MarkerSweepRenderer:
                             continue
                         # Frame sampling can skip the final 15% of a short beat.
                         # Keep one complete frame immediately before each switch.
-                        if elapsed + 1 / self.fps >= ends[scene_index]:
+                        # Do not reveal a future final diagram during a preceding beat.
+                        final_beat_start = ends[scene_index] - durations[scene_index][-1]
+                        if elapsed >= final_beat_start and elapsed + 1 / self.fps >= ends[scene_index]:
                             if held_scene != scene_index or held_logo != show_logo:
                                 frame = self.complete_frame(images[scene_index], scenes[scene_index])
                                 held_bytes = (self._stamp_logo(frame, stamp) if show_logo else frame).tobytes()
