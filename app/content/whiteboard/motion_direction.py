@@ -11,7 +11,7 @@ from typing import Literal
 from pydantic import Field
 
 from .adapters import LLMStoryboardProvider, closing_beat
-from .contracts import WhiteboardBeat, WhiteboardRequest, WhiteboardScene, WhiteboardStoryboard, cta_location
+from .contracts import WhiteboardBeat, WhiteboardRequest, WhiteboardScene, WhiteboardStoryboard, cta_location, require_packaging
 
 
 MotionEffect = Literal["fade", "camera", "focus", "pointer", "layer"]
@@ -36,7 +36,7 @@ def motion_storyboard_schema(scenes: int, *, adaptive: bool = False) -> dict:
     schema["properties"]["scenes"].update(minItems=1 if adaptive else scenes, maxItems=scenes)
     # The request budget includes exactly two model-authored beats per scene.
     schema["$defs"]["MotionScene"]["properties"]["beats"].update(minItems=2, maxItems=2)
-    return schema
+    return require_packaging(schema)
 
 
 def parse_motion_storyboard(content: str, request: WhiteboardRequest) -> MotionStoryboard:
@@ -59,14 +59,14 @@ def parse_motion_storyboard(content: str, request: WhiteboardRequest) -> MotionS
     beats.insert(len(beats) if insert_at is None else insert_at,
                  MotionBeat(**closing_beat(request).model_dump(), motion="fade"))
     scenes[index] = MotionScene(title=scene.title, beats=beats)
-    return MotionStoryboard(scenes=scenes)
+    return storyboard.model_copy(update={"scenes": scenes})
 
 
 class MotionStoryboardProvider(LLMStoryboardProvider):
     """Same privacy boundary, model and token cap; one structured response."""
 
     format_instruction = (
-        'Return exactly one JSON object: {"scenes":[{"title":"...","beats":'
+        'Return exactly one JSON object: {"packaging":{"formula":"F01","central_question":"...","central_answer":"...","visual_payoff":"...","youtube_title":"..."},"scenes":[{"title":"...","beats":'
         '[{"label":"...","narration":"...","visual":"...","motion":"fade"}]}]}. '
         "Use these exact keys, no Markdown or prose outside JSON. "
         "Write a natural Russian-language animated explainer. "
@@ -85,3 +85,4 @@ class MotionStoryboardProvider(LLMStoryboardProvider):
 
     def decode(self, content: str, request: WhiteboardRequest) -> MotionStoryboard:
         return parse_motion_storyboard(content, request)
+

@@ -8,6 +8,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
+from .shorts import FormulaId, title_within_limit
+
 
 class Contract(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -104,8 +106,35 @@ class WhiteboardScene(Contract):
     beats: list[WhiteboardBeat] = Field(min_length=2, max_length=6)
 
 
+class ShortsPackaging(Contract):
+    formula: FormulaId
+    central_question: str = Field(min_length=6, max_length=400)
+    central_answer: str = Field(min_length=6, max_length=600)
+    visual_payoff: str = Field(min_length=6, max_length=500)
+    youtube_title: str = Field(min_length=3, max_length=120)
+
+
 class WhiteboardStoryboard(Contract):
+    packaging: ShortsPackaging | None = None
     scenes: list[WhiteboardScene] = Field(min_length=1, max_length=6)
+
+
+    @model_serializer(mode="wrap")
+    def _legacy_storyboard(self, handler):
+        data = handler(self)
+        if self.packaging is None:
+            data.pop("packaging", None)
+        return data
+
+    def suggested_title(self) -> str:
+        return title_within_limit(self.packaging.youtube_title if self.packaging else self.scenes[0].title)
+
+
+def require_packaging(schema: dict) -> dict:
+    # Provider emits one complete result; stored legacy checkpoints may omit packaging.
+    schema["properties"]["packaging"] = {"$ref": "#/$defs/ShortsPackaging"}
+    schema["required"].append("packaging")
+    return schema
 
 
 def cta_location(storyboard: WhiteboardStoryboard, position: str):
@@ -176,3 +205,4 @@ class WhiteboardOutput:
     visual_review: dict | None = None
     science_review: dict | None = None
     storyboard_quality: dict | None = None
+

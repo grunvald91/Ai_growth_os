@@ -118,6 +118,9 @@ class WhiteboardPipeline:
                     expected[location[0]] += 1
                 if [len(scene.beats) for scene in story.scenes] != expected:
                     raise ValueError('Motion storyboard does not match the approved beat budget')
+            if story.packaging is not None:
+                for text in story.packaging.model_dump().values():
+                    self._check_text(text)
             for scene in story.scenes:
                 for text in (scene.title, *(b.label for b in scene.beats),
                              *(b.narration for b in scene.beats), *(b.visual for b in scene.beats)):
@@ -539,3 +542,4 @@ class WhiteboardPipeline:
                     meta['storyboard_quality'] = quality_audit
                 meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2))
         return WhiteboardOutput(destination, storyboard, len(assets), duration, visual_audit, science_audit, quality_audit)
+

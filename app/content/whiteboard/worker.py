@@ -342,7 +342,7 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                     title=('Анимационное видео: ' if payload.request.visual_style == 'motion_lite' else 'Рисованное видео: ') + payload.request.topic[:180], status=ArtifactStatus.AWAITING_APPROVAL,
                     content=json.dumps({'task_id': str(task_id), 'duration_seconds': output.duration_seconds,
                         'scene_count': output.scene_count, 'storyboard': output.storyboard.model_dump(),
-                        'suggested_youtube_title': output.storyboard.scenes[0].title[:55].rstrip(),
+                        'suggested_youtube_title': output.storyboard.suggested_title(),
                         'cost_usd': None, 'cost_known': False, 'human_review_required': True,
                          'primary_image_model': payload.models.image, 'final_image_model': active_model,
                         'primary_speech_model': payload.models.speech, 'final_speech_model': speech_model,

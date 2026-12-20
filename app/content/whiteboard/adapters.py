@@ -20,8 +20,9 @@ from .provider_trace import traced_post
 
 from app.content.whiteboard.contracts import (
     DEFAULT_CALL_TO_ACTION, DEFAULT_CALL_TO_ACTION_VISUAL, WhiteboardBeat, cta_location,
-    WhiteboardRegionPlan, WhiteboardRequest, WhiteboardScene, WhiteboardStoryboard,
+    WhiteboardRegionPlan, WhiteboardRequest, WhiteboardScene, WhiteboardStoryboard, require_packaging,
 )
+from .shorts import formula_guidance, opening_issues
 from app.llm.schemas import LLMMessage, LLMRequest
 from app.llm.service import LLMService
 
@@ -126,7 +127,7 @@ def with_call_to_action(storyboard: WhiteboardStoryboard, request: WhiteboardReq
     beats = list(scene.beats[:5])
     beats.insert(len(beats) if insert_at is None else insert_at, closing_beat(request))
     scenes[index] = WhiteboardScene(title=scene.title, beats=beats)
-    return WhiteboardStoryboard(scenes=scenes)
+    return storyboard.model_copy(update={"scenes": scenes})
 
 
 def storyboard_schema(scenes: int, *, adaptive: bool = False) -> dict:
@@ -135,7 +136,7 @@ def storyboard_schema(scenes: int, *, adaptive: bool = False) -> dict:
     schema['properties']['scenes'].update(minItems=1 if adaptive else scenes, maxItems=scenes)
     # The provider-authored story has two beats; the local CTA is inserted later.
     schema['$defs']['WhiteboardScene']['properties']['beats'].update(minItems=2, maxItems=2)
-    return schema
+    return require_packaging(schema)
 
 
 # What differs between the two video lengths: how many scenes and how much is said.
@@ -187,7 +188,7 @@ SHORTS_OPENING = (
     "documented behavioral effect, simple analogy, what-if, visual paradox or side-by-side comparison. "
     "Never invent danger, cost or hidden motives. Show the key object and contrast immediately. "
     "Aim for 3-7 words in the first label and 4-9 in the first spoken line; complement rather than echo. "
-    "Use scene one's title as a separate searchable Russian video title (up to 55 characters), "
+    "Use packaging.youtube_title as a separate searchable Russian video title (up to 55 characters), "
     "naming the subject without revealing the solution. Keep it distinct from label and voice. "
     "End on the demonstrated answer or a visual return to the opening. Only if the story is complete "
     "and no CTA is scheduled, an organic short either/or question may replace a recap. "
@@ -199,7 +200,18 @@ def story_direction(request: WhiteboardRequest, draft: WhiteboardStoryboard | No
     opening_task = ("For the first two seconds, compare three distinct openings and output only the strongest one. "
                     if draft is None else
                     "Check that the opening works muted and the voice adds information. Fix material repetition. ")
-    direction = STORYTELLING_GUIDANCE + opening_task + SHORTS_OPENING
+    direction = STORYTELLING_GUIDANCE + opening_task + SHORTS_OPENING + formula_guidance()
+    direction += ("Fill packaging with the selected formula ID, central question, answer, visual payoff "
+                  "and separate YouTube title. These are editorial metadata, never text to speak or draw. "
+                  "First determine the factual causal chain; compare three different approaches on curiosity, "
+                  "muted clarity, visual strength, simplicity, specificity and factual fit. "
+                  "Reject unsupported claims. Return only the chosen approach and its scenes. ")
+    if draft is not None:
+        first = draft.scenes[0].beats[0]
+        title = draft.packaging.youtube_title if draft.packaging else draft.scenes[0].title
+        issues = opening_issues(first.label, first.narration, title)
+        if issues:
+            direction += "Advisory opening checks: " + ", ".join(issues) + ". Correct material issues only. "
     if request.cta_position == 'off':
         return direction + "No CTA is scheduled. "
     if request.cta_position == 'end':
@@ -244,7 +256,7 @@ class LLMStoryboardProvider:
         self.service, self.model = service, model
 
     format_instruction = (
-        'Return exactly one JSON object: {"scenes":[{"title":"...","beats":[{"label":"...","narration":"...","visual":"..."}]}]}. '
+        'Return exactly one JSON object: {"packaging":{"formula":"F01","central_question":"...","central_answer":"...","visual_payoff":"...","youtube_title":"..."},"scenes":[{"title":"...","beats":[{"label":"...","narration":"...","visual":"..."}]}]}. '
         "Use these exact keys; no headings, prose or Markdown outside the JSON. "
         "Write a natural Russian-language whiteboard explainer. "
     )
