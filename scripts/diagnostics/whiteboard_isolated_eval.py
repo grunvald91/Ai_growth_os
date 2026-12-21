@@ -52,7 +52,7 @@ def local_ledger(scratch):
         answer = {'begun_operations': count, 'ledger_available': True}
         if len(rows) == 1:
             state = json.loads(rows[0][0])
-            for key in ('stage', 'error'):
+            for key in ('stage', 'error', 'retry_reason', 'failed_stage'):
                 value = state.get(key)
                 if isinstance(value, str) and re.fullmatch(r'[a-z0-9_]{1,80}', value):
                     answer[key] = value
@@ -77,6 +77,18 @@ def execute(root):
         shutil.copyfileobj(sys.stdin.buffer, out)
     subprocess.run(['tar', '-xzf', str(archive), '-C', str(source)], check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    # Change only the isolated test configuration; the CI-tested app tree
+    # remains byte-for-byte unchanged.
+    test_file = source / 'tests/test_whiteboard_live_acceptance.py'
+    code = test_file.read_text()
+    old_proxy = "'whiteboard_proxy_url': None"
+    old_image = "image='gemini-3.1-flash-image'"
+    if code.count(old_proxy) != 1 or code.count(old_image) != 1:
+        raise ValueError('Unexpected pinned test configuration')
+    code = code.replace(old_proxy, "'whiteboard_proxy_url': os.environ['WHITEBOARD_EVAL_PROXY']")
+    code = code.replace(old_image, "image='gpt-image-2.6'")
+    compile(code, str(test_file), 'exec')
+    test_file.write_text(code)
     output = work / 'whiteboard-eval-output'
     name = 'whiteboard-isolated-eval-' + uuid.uuid4().hex
     report = {'status': 'not_started', 'semantic_acceptance': 'manual_review_required'}
@@ -86,16 +98,16 @@ def execute(root):
         # is captured on the host, never sent through SSH or written to disk.
         raw = capture(['docker', 'exec', WORKER, 'python', '-c',
             'import json; from app.core.config import get_settings; s=get_settings(); '
-            'print(json.dumps([s.xai_api_key,s.openrouter_api_key]))'])
+            'print(json.dumps([s.xai_api_key,s.openrouter_api_key,s.whiteboard_proxy_url]))'])
         keys = json.loads(raw)
-        if not isinstance(keys, list) or len(keys) != 2 or not all(isinstance(k, str) and k for k in keys):
+        if not isinstance(keys, list) or len(keys) != 3 or not all(isinstance(k, str) and k for k in keys):
             report['status'] = 'server_credentials_missing'
         else:
             image = capture(['docker', 'inspect', '--format', '{{.Image}}', WORKER]).decode().strip()
             if not re.fullmatch(r'sha256:[a-f0-9]{64}', image):
                 raise ValueError('Unexpected image identity')
             env = dict(os.environ, WHITEBOARD_EVAL_CLAUDEHUB_KEY=keys[0],
-                       WHITEBOARD_EVAL_OPENROUTER_KEY=keys[1])
+                       WHITEBOARD_EVAL_OPENROUTER_KEY=keys[1], WHITEBOARD_EVAL_PROXY=keys[2])
             del keys, raw
             # Deliberately do not use --env-file from production, production
             # volumes, the service network, Docker socket or the production DB.
@@ -113,7 +125,7 @@ def execute(root):
                    '--env', 'WHITEBOARD_EVAL_LIVE=1',
                    '--env', 'WHITEBOARD_EVAL_STYLE=whiteboard_marker',
                    '--env', 'WHITEBOARD_EVAL_CLAUDEHUB_KEY',
-                   '--env', 'WHITEBOARD_EVAL_OPENROUTER_KEY',
+                   '--env', 'WHITEBOARD_EVAL_OPENROUTER_KEY', '--env', 'WHITEBOARD_EVAL_PROXY',
                    '--entrypoint', 'python', image, '-m', 'pytest', '-q',
                    '-p', 'eval_attempt_cap', '-p', 'no:cacheprovider', '--basetemp=/tmp/eval-test',
                    '/eval/tests/test_whiteboard_live_acceptance.py']
@@ -132,6 +144,8 @@ def execute(root):
     # returned archive. Only known synthetic artifacts and a status report.
     report.update(local_ledger(scratch))
     report['hard_attempt_limit'] = 20
+    report['image_model'] = 'gpt-image-2.6'
+    report['speech_route'] = 'configured_proxy'
     report_path = root / 'server-status.json'
     report_path.write_text(json.dumps(report, ensure_ascii=False))
     with tarfile.open(fileobj=sys.stdout.buffer, mode='w|') as bundle:
