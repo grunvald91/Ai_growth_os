@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -16,6 +17,50 @@ ARTIFACTS = ('run.json', 'storyboard-draft.json', 'storyboard.json', 'storyboard
              'video.png', 'video.srt', 'video.vtt')
 
 
+# Extra test-only hard stop on begun operations, including refundable errors.
+# Production source is unmodified; no more than one synthetic job runs.
+CAP_PLUGIN = """
+from sqlalchemy import func, select
+from app.content.whiteboard.jobs import CallLedger
+from app.content.whiteboard.runtime import ReadinessError
+from app.models.domain import AgentRun
+
+original_begin = CallLedger.begin
+
+def capped_begin(self, stage, *, minimum_remaining=1, check_only=False, **kwargs):
+    with self.session_factory() as db:
+        begun = db.scalar(select(func.count()).select_from(AgentRun).where(
+            AgentRun.task_id == self.task_id))
+    if begun + minimum_remaining > 20:
+        raise ReadinessError('call_limit')
+    return original_begin(self, stage, minimum_remaining=minimum_remaining,
+                          check_only=check_only, **kwargs)
+
+def pytest_configure(config):
+    CallLedger.begin = capped_begin
+"""
+
+def local_ledger(scratch):
+    # Read only the single isolated SQLite test database, never host data.
+    candidates = [p for p in scratch.rglob('jobs.db') if p.is_file() and not p.is_symlink()]
+    if len(candidates) != 1:
+        return {'begun_operations': None, 'ledger_available': False}
+    try:
+        with sqlite3.connect(candidates[0].as_uri() + '?mode=ro', uri=True) as db:
+            count = db.execute('SELECT count(*) FROM agent_runs').fetchone()[0]
+            rows = db.execute("SELECT content FROM artifacts WHERE kind = 'whiteboard_job_state'").fetchall()
+        answer = {'begun_operations': count, 'ledger_available': True}
+        if len(rows) == 1:
+            state = json.loads(rows[0][0])
+            for key in ('stage', 'error'):
+                value = state.get(key)
+                if isinstance(value, str) and re.fullmatch(r'[a-z0-9_]{1,80}', value):
+                    answer[key] = value
+        return answer
+    except (sqlite3.Error, ValueError, OSError):
+        return {'begun_operations': None, 'ledger_available': False}
+
+
 def capture(args):
     return subprocess.run(args, check=True, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, timeout=30).stdout
@@ -25,6 +70,7 @@ def execute(root):
     source, work, scratch = (root / p for p in ('source', 'work', 'scratch'))
     for path in (source, work, scratch):
         path.mkdir(mode=0o700)
+    (scratch / 'eval_attempt_cap.py').write_text(CAP_PLUGIN)
     # Input is a git archive of the exact CI-tested commit, created by the workflow.
     archive = root / 'source.tar.gz'
     with archive.open('wb') as out:
@@ -60,7 +106,7 @@ def execute(root):
                    '--mount', f'type=bind,src={source},dst=/eval,readonly',
                    '--mount', f'type=bind,src={work},dst=/work',
                    '--mount', f'type=bind,src={scratch},dst=/tmp',
-                   '--workdir', '/work', '--env', 'PYTHONPATH=/eval',
+                   '--workdir', '/work', '--env', 'PYTHONPATH=/tmp:/eval',
                    '--env', 'PYTHONDONTWRITEBYTECODE=1',
                    '--env', 'DATABASE_URL=sqlite+pysqlite:////tmp/isolated.db',
                    '--env', 'PRODUCTS_ROOT=/tmp/products',
@@ -69,7 +115,7 @@ def execute(root):
                    '--env', 'WHITEBOARD_EVAL_CLAUDEHUB_KEY',
                    '--env', 'WHITEBOARD_EVAL_OPENROUTER_KEY',
                    '--entrypoint', 'python', image, '-m', 'pytest', '-q',
-                   '-p', 'no:cacheprovider', '--basetemp=/tmp/eval-test',
+                   '-p', 'eval_attempt_cap', '-p', 'no:cacheprovider', '--basetemp=/tmp/eval-test',
                    '/eval/tests/test_whiteboard_live_acceptance.py']
             report['status'] = 'test_invoked'
             rc = subprocess.run(cmd, env=env, stdout=subprocess.DEVNULL,
@@ -84,6 +130,8 @@ def execute(root):
                        stderr=subprocess.DEVNULL, timeout=30)
     # No raw stderr, env, DB, checkpoint trace, or external credentials in the
     # returned archive. Only known synthetic artifacts and a status report.
+    report.update(local_ledger(scratch))
+    report['hard_attempt_limit'] = 20
     report_path = root / 'server-status.json'
     report_path.write_text(json.dumps(report, ensure_ascii=False))
     with tarfile.open(fileobj=sys.stdout.buffer, mode='w|') as bundle:
