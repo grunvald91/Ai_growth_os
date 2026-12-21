@@ -1,4 +1,4 @@
-name: Whiteboard isolated acceptance (verified provider configuration)
+name: Whiteboard isolated result recovery (no generation)
 on:
   push:
     branches: [ops/whiteboard-acceptance-20261220]
@@ -13,7 +13,7 @@ jobs:
     if: >-
       github.repository == 'grunvald91/Ai_growth_os' &&
       github.actor == github.repository_owner && github.run_attempt == 1 &&
-      github.event.before == '14ddc8e84d9babe856dcf6ba4a5eb3fee01bb95e' &&
+      github.event.before == '9592b0420775132d88ee3c1435741f5ad5bab36c' &&
       github.ref == 'refs/heads/ops/whiteboard-acceptance-20261220'
     runs-on: ubuntu-latest
     timeout-minutes: 70
@@ -32,9 +32,9 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$SSHPASS" || { echo "::error::Server credential unavailable"; exit 1; }
-          test "$(git rev-parse HEAD^)" = '14ddc8e84d9babe856dcf6ba4a5eb3fee01bb95e'
+          test "$(git rev-parse HEAD^)" = '9592b0420775132d88ee3c1435741f5ad5bab36c'
           test "$(git rev-parse '7cfde738b1637b10411bb1ad3942719bc52c775e^{commit}')" = '7cfde738b1637b10411bb1ad3942719bc52c775e'
-          python3 -m py_compile scripts/diagnostics/whiteboard_isolated_eval.py
+          python3 -m py_compile scripts/diagnostics/whiteboard_isolated_recover.py
           sudo apt-get install -y -qq sshpass >/dev/null
           install -m 700 -d ~/.ssh
           ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkeys" || true
@@ -46,7 +46,7 @@ jobs:
             fi
           done < "$RUNNER_TEMP/hostkeys"
           test -s ~/.ssh/known_hosts
-      - name: Run isolated synthetic evaluation with 20-call ceiling
+      - name: Recover interrupted isolated result without model calls
         env:
           SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
           HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
@@ -57,12 +57,12 @@ jobs:
           command="$(python3 - <<'PY'
           import shlex
           from pathlib import Path
-          print("python3 -c " + shlex.quote(Path("scripts/diagnostics/whiteboard_isolated_eval.py").read_text()))
+          print("python3 -c " + shlex.quote(Path("scripts/diagnostics/whiteboard_isolated_recover.py").read_text()))
           PY
           )"
           set +e
-          git archive --format=tar.gz '7cfde738b1637b10411bb1ad3942719bc52c775e' app tests | \
-            sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "$command" > report.tar
+          true | \
+            sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 "root@$HOST" "$command" > report.tar
           codes=("${PIPESTATUS[@]}")
           set -e
           printf '{"archive_exit_code":%s,"ssh_exit_code":%s}\n' "${codes[0]}" "${codes[1]}" > whiteboard-server-report/transport.json
