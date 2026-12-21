@@ -13,7 +13,7 @@ jobs:
     if: >-
       github.repository == 'grunvald91/Ai_growth_os' &&
       github.actor == github.repository_owner && github.run_attempt == 1 &&
-      github.event.before == 'ddad0feb05489881ed3160c290e1d750ca9be90e' &&
+      github.event.before == '10b2f442f2e8e1bcaafdb99bb50f4decb3c83972' &&
       github.ref == 'refs/heads/ops/whiteboard-acceptance-20261220'
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -32,7 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$SSHPASS" || { echo "::error::Server credential unavailable"; exit 1; }
-          test "$(git rev-parse HEAD^)" = 'ddad0feb05489881ed3160c290e1d750ca9be90e'
+          test "$(git rev-parse HEAD^)" = '10b2f442f2e8e1bcaafdb99bb50f4decb3c83972'
           test "$(git rev-parse '46fd41df11bcb565e6fe1dff6a66b544eb913383^{commit}')" = '46fd41df11bcb565e6fe1dff6a66b544eb913383'
           python3 -m py_compile scripts/diagnostics/whiteboard_provider_catalogue.py
           sudo apt-get install -y -qq sshpass >/dev/null
