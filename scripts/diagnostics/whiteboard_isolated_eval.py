@@ -123,7 +123,7 @@ def execute(root):
                    '--env', 'DATABASE_URL=sqlite+pysqlite:////tmp/isolated.db',
                    '--env', 'PRODUCTS_ROOT=/tmp/products',
                    '--env', 'WHITEBOARD_EVAL_LIVE=1',
-                   '--env', 'WHITEBOARD_EVAL_STYLE=whiteboard_marker',
+                   '--env', 'WHITEBOARD_EVAL_STYLE=motion_lite',
                    '--env', 'WHITEBOARD_EVAL_CLAUDEHUB_KEY',
                    '--env', 'WHITEBOARD_EVAL_OPENROUTER_KEY', '--env', 'WHITEBOARD_EVAL_PROXY',
                    '--entrypoint', 'python', image, '-m', 'pytest', '-q',

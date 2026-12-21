@@ -13,7 +13,7 @@ jobs:
     if: >-
       github.repository == 'grunvald91/Ai_growth_os' &&
       github.actor == github.repository_owner && github.run_attempt == 1 &&
-      github.event.before == 'a67007950002161be8782fe2a8179715669871d0' &&
+      github.event.before == '14ddc8e84d9babe856dcf6ba4a5eb3fee01bb95e' &&
       github.ref == 'refs/heads/ops/whiteboard-acceptance-20261220'
     runs-on: ubuntu-latest
     timeout-minutes: 70
@@ -32,8 +32,8 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$SSHPASS" || { echo "::error::Server credential unavailable"; exit 1; }
-          test "$(git rev-parse HEAD^)" = 'a67007950002161be8782fe2a8179715669871d0'
-          test "$(git rev-parse '46fd41df11bcb565e6fe1dff6a66b544eb913383^{commit}')" = '46fd41df11bcb565e6fe1dff6a66b544eb913383'
+          test "$(git rev-parse HEAD^)" = '14ddc8e84d9babe856dcf6ba4a5eb3fee01bb95e'
+          test "$(git rev-parse '7cfde738b1637b10411bb1ad3942719bc52c775e^{commit}')" = '7cfde738b1637b10411bb1ad3942719bc52c775e'
           python3 -m py_compile scripts/diagnostics/whiteboard_isolated_eval.py
           sudo apt-get install -y -qq sshpass >/dev/null
           install -m 700 -d ~/.ssh
@@ -61,7 +61,7 @@ jobs:
           PY
           )"
           set +e
-          git archive --format=tar.gz '46fd41df11bcb565e6fe1dff6a66b544eb913383' app tests | \
+          git archive --format=tar.gz '7cfde738b1637b10411bb1ad3942719bc52c775e' app tests | \
             sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "$command" > report.tar
           codes=("${PIPESTATUS[@]}")
           set -e
