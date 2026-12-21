@@ -66,9 +66,13 @@ class MotionStoryboardProvider(LLMStoryboardProvider):
     """Same privacy boundary, model and token cap; one structured response."""
 
     format_instruction = (
-        'Return exactly one JSON object: {"packaging":{"formula":"F01","central_question":"...","central_answer":"...","visual_payoff":"...","youtube_title":"...","roles":["HOOK","REVEAL"],"ending":"demonstration"},"scenes":[{"title":"...","beats":'
-        '[{"label":"...","narration":"...","visual":"...","motion":"fade"}]}]}. '
-        "Use these exact keys, no Markdown or prose outside JSON. "
+        "Return exactly one JSON object matching the supplied response schema. "
+        "Required top-level keys: packaging and scenes. Packaging contains formula, central_question, "
+        "central_answer, visual_payoff, youtube_title, roles and ending. Each scene contains title and beats; "
+        "each beat contains label, narration, visual and motion. Fill every field with final topic-specific "
+        "content; never output ellipsis placeholders, field names as values, or unfinished instructions. "
+        "Select the actual formula, role sequence and ending from the allowed values. "
+        "No Markdown or prose outside JSON. "
         "Write a natural Russian-language animated explainer. "
         "For each narration beat select exactly one motion: fade (gradual reveal for a new concept), "
         "camera (gentle non-cropping movement toward a detail), focus (outline emphasizing a region), pointer (a locator pointing to the current detail, not a process arrow), or layer (gently move one isolated illustration region). "

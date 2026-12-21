@@ -408,3 +408,52 @@ def test_subframe_final_beat_does_not_spoil_answer_before_cta_ends(tmp_path, ton
         return sum(b > 180 and r < 80 and g < 80 for r, g, b in frame.getdata())
     assert blue(10) < 10  # t=2.0, still CTA
     assert blue(11) > 200  # t=2.2, answer visible in final hold
+
+
+@pytest.mark.parametrize("kind", ["marker", "styled"])
+@pytest.mark.parametrize("target,scene_count", [(30, 3), (60, 6), ("auto", 3)])
+def test_quality_v2_finishes_after_narration_not_preset(tmp_path, tone, kind, target, scene_count):
+    from app.content.whiteboard.motion_style import MotionStyledRenderer
+    renderer = (MotionStyledRenderer if kind == "styled" else MarkerSweepRenderer)(
+        width=180, height=320, fps=5)
+    request = req().model_copy(update={
+        "duration_seconds": target, "scenes": 6 if target == "auto" else scene_count,
+        "quality_policy_version": 2,
+        "visual_style": "motion_lite" if kind == "styled" else "whiteboard_marker",
+    })
+    path = tmp_path / "short.mp4"
+    renderer.render_sync((assets(tone),) * scene_count, path, request)
+    metadata = json.loads(path.with_suffix(".json").read_text())
+    narration = metadata["narration_seconds"]
+    tail = metadata["duration_seconds"] - narration
+    assert 0.49 <= tail <= 0.5 + 1 / renderer.fps + 0.02
+    assert metadata["beats"][-1]["end"] == narration
+    assert metadata["duration_seconds"] < 30
+    assert path.with_suffix(".srt").is_file()
+
+
+@pytest.mark.parametrize("kind", ["marker", "styled"])
+def test_quality_v2_preserves_two_second_logo_card(tmp_path, tone, kind):
+    import hashlib
+    from app.content.whiteboard.motion_style import MotionStyledRenderer
+    renderer = (MotionStyledRenderer if kind == "styled" else MarkerSweepRenderer)(
+        width=180, height=320, fps=5)
+    out = io.BytesIO()
+    Image.new("RGBA", (90, 50), (255, 0, 0, 255)).save(out, format="PNG")
+    logo = out.getvalue()
+    renderer.logo_bytes = logo
+    request = req().model_copy(update={
+        "quality_policy_version": 2, "logo_position": "end_card",
+        "logo_asset_id": uuid4(), "logo_sha256": hashlib.sha256(logo).hexdigest(),
+        "visual_style": "motion_lite" if kind == "styled" else "whiteboard_marker",
+    })
+    path = tmp_path / "card.mp4"
+    renderer.render_sync((assets(tone),) * 3, path, request)
+    metadata = json.loads(path.with_suffix(".json").read_text())
+    assert metadata["logo_end_card"] is True
+    assert 1.99 <= metadata["duration_seconds"] - metadata["narration_seconds"] <= 2.22
+    frame = subprocess.check_output(["ffmpeg", "-v", "error", "-ss",
+        str(metadata["duration_seconds"] - 0.5), "-i", str(path),
+        "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"])
+    r, g, b = Image.open(io.BytesIO(frame)).convert("RGB").getpixel((90, 160))
+    assert r > 200 and g < 40 and b < 40

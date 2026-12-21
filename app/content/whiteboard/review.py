@@ -393,6 +393,10 @@ class OpenRouterVisualCritic(OpenRouterBase):
                 'the role conflicts with narration, do not invent a timeline; report only clearly visible defects. '
                 'Check the final REVEAL/PAYOFF depiction against packaging and actual narration: visible causal '
                 'relations, relevant contrast, or explained outcome; not merely a repeated label or icon. '
+                'Flag a payoff defect if an essential causal difference or geometric feature is not actually '
+                'visible or is distorted, even if the correct object and caption are present. Accept a simple '
+                'diagram, related inset or cutaway if it communicates the necessary relationship. Do not require '
+                'hidden features to be visible simultaneously in a physically impossible projection. '
                 'No change to the story, no demand for elaborate illustration. ')
         content = [{'type': 'text', 'text': prompt}]
         for index, (mime, image) in enumerate(await self.review_images(images)):

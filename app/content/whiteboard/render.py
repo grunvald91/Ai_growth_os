@@ -136,9 +136,10 @@ def measured_cta_timing(scenes, timeline, request):
 class MarkerSweepRenderer:
     """Stream RGB frames to FFmpeg, retaining only current images and PCM.
 
-    Speech is never sped up or cut to fit. Shorter narration holds the final
-    frame with silence until the 30-second target; longer narration extends
-    the video to the narration plus a short tail, up to MAX_VIDEO_SECONDS.
+    Speech is never sped up or cut to fit. Legacy fixed-duration requests
+    hold the final frame until the selected target. Auto and quality-v2
+    requests finish after the narration plus a short tail (or logo card),
+    bounded by the existing duration limit.
     The async entry point uses a thread; it is not a cancelable job worker.
     """
 
@@ -320,7 +321,8 @@ class MarkerSweepRenderer:
             narration = total_samples / SAMPLE_RATE
             card_enabled = request.logo_position == "end_card" and narration <= limit_seconds - 2
             tail = 2 if card_enabled else 0.5
-            if request.duration_seconds == "auto":
+            if request.duration_seconds == "auto" or request.quality_policy_version == 2:
+                # The preset guides script length, not silent padding, for new jobs.
                 frame_count = min(limit_seconds * self.fps, math.ceil((narration + tail) * self.fps))
                 seconds = frame_count / self.fps
             else:

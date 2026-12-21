@@ -143,6 +143,11 @@ async def test_storyboard_request_matches_the_chosen_length(scenes, seconds, wor
     assert 'fix only material storytelling gaps' in review_request.system_prompt
     assert 'Do not demand a dramatic twist' in review_request.system_prompt
     assert review_request.response_schema == asked.response_schema
+    for prompt in (asked.system_prompt, review_request.system_prompt):
+        assert 'visible cause-to-result difference' in prompt
+        assert 'inset or cross-section' in prompt
+        assert 'never output ellipsis placeholders' in prompt
+        assert '"central_answer":"..."' not in prompt
 
 
 def test_storyboard_schema_has_exact_scene_count():

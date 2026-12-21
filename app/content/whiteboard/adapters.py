@@ -195,6 +195,10 @@ STORYTELLING_GUIDANCE = (
     "Reveal useful information throughout rather than withholding the answer artificially. "
     "Use the strongest relevant demonstration (comparison, cause and effect, or before/after) as the payoff, "
     "so the viewer can see why the answer follows; avoid invented physical movement or unsupported claims. "
+    "Specify the visible cause-to-result difference, not just the object or a label naming the result. "
+    "For an essential comparison use the same scale and viewpoint; where one projection hides essential "
+    "geometry, use a clearly related inset or cross-section in that same beat, never impossible visibility. "
+    "Do not switch to a new topic to create a stronger ending. "
     "Connect the final insight to the opening question. Finish when the promise is fulfilled; no recap of every fact, "
     "filler, fake suspense, sensationalism or extra ending. Adapt the arc naturally to the topic and any owner-supplied script. "
 )
@@ -297,8 +301,13 @@ class LLMStoryboardProvider:
         self.service, self.model = service, model
 
     format_instruction = (
-        'Return exactly one JSON object: {"packaging":{"formula":"F01","central_question":"...","central_answer":"...","visual_payoff":"...","youtube_title":"...","roles":["HOOK","REVEAL"],"ending":"demonstration"},"scenes":[{"title":"...","beats":[{"label":"...","narration":"...","visual":"..."}]}]}. '
-        "Use these exact keys; no headings, prose or Markdown outside the JSON. "
+        "Return exactly one JSON object matching the supplied response schema. "
+        "Required top-level keys: packaging and scenes. Packaging contains formula, central_question, "
+        "central_answer, visual_payoff, youtube_title, roles and ending. Each scene contains title and beats; "
+        "each beat contains label, narration and visual. Fill every field with final topic-specific content; "
+        "never output ellipsis placeholders, field names as values, or unfinished instructions. "
+        "Select the actual formula, role sequence and ending from the allowed values. "
+        "No headings, prose or Markdown outside the JSON. "
         "Write a natural Russian-language whiteboard explainer. "
     )
 
@@ -496,7 +505,11 @@ class OpenRouterImageProvider(OpenRouterBase):
                 "contains only the call to action, never an explanatory mechanism. After it, show the causal "
                 "step and the actual visible resolution, not decorative objects. REVEAL/PAYOFF roles indicate "
                 "where to demonstrate the answer when consistent with the spoken claim. Do not copy the final "
-                "diagram into earlier panels. End CTA follows the answer, so before_cta there may show it. "
+                "diagram into earlier panels. In the answer panel make the essential causal relationship or "
+                "comparison visibly understandable: depict the actual difference, not just a caption or arrow "
+                "asserting it. Where essential geometry is hidden from the main view, use a clearly related "
+                "inset or cutaway within the same beat area, never distort geometry to show hidden parts. "
+                "End CTA follows the answer, so before_cta there may show it. "
                 "Unknown phase means follow the local narration, never guess a boundary. ")
         if corrections:
             prompt += ('\nThe primary author accepted ONLY these necessary corrections. Redraw this same scene, '
