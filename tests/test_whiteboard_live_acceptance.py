@@ -12,7 +12,7 @@ from app.content.whiteboard.jobs import budgeted_attempts, job_directory, queue_
 from app.content.whiteboard.runtime import WhiteboardModels
 from app.content.whiteboard.worker import run_whiteboard_once
 from app.models.domain import Task, TaskStatus
-from test_whiteboard_jobs import approve, environment
+from test_whiteboard_jobs import approve, client, environment
 
 
 @pytest.mark.asyncio
@@ -69,8 +69,15 @@ async def test_live_bottle_acceptance(environment):
                             visual_review=True, image_provider='claudehub')
     for stage in ('storyboard-draft', 'storyboard', 'storyboard-quality', 'visual-review', 'visual-decision'):
         (output / (stage + '.json')).write_bytes(store.load(stage, limit=64_000))
-    for filename in ('video.mp4', 'video.json', 'video.png', 'video.srt', 'video.vtt'):
+    for filename in ('video.mp4', 'video.json', 'video.png', 'video.srt'):
         shutil.copyfile(directory / 'output' / filename, output / filename)
+    # VTT is synthesized by the authenticated download endpoint, not
+    # a file produced by the renderer. Exercise the real interface.
+    with client() as browser:
+        subtitles = browser.get(f'/studio/products/{product}/whiteboard/{task_id}/files/video.vtt')
+        assert subtitles.status_code == 200 and subtitles.text.startswith('WEBVTT\n\n')
+        assert 'text/vtt' in subtitles.headers['content-type']
+        (output / 'video.vtt').write_bytes(subtitles.content)
     metadata = json.loads((output / 'video.json').read_text())
     assert metadata['storyboard_quality']['status'] in {'accepted', 'revised'}, 'Independent editor unavailable'
     assert metadata['visual_review']['critic_passes'] == 1, 'Visual critic unavailable'
