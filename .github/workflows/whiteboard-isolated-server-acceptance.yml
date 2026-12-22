@@ -1,4 +1,4 @@
-name: Whiteboard isolated result recovery (no generation)
+name: Whiteboard SSH incident diagnostic (read-only)
 on:
   push:
     branches: [ops/whiteboard-acceptance-20261220]
@@ -13,7 +13,7 @@ jobs:
     if: >-
       github.repository == 'grunvald91/Ai_growth_os' &&
       github.actor == github.repository_owner && github.run_attempt == 1 &&
-      github.event.before == '9592b0420775132d88ee3c1435741f5ad5bab36c' &&
+      github.event.before == '81b388ae09098172d8c52ce8a3ed9a836a30f069' &&
       github.ref == 'refs/heads/ops/whiteboard-acceptance-20261220'
     runs-on: ubuntu-latest
     timeout-minutes: 70
@@ -32,9 +32,9 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$SSHPASS" || { echo "::error::Server credential unavailable"; exit 1; }
-          test "$(git rev-parse HEAD^)" = '9592b0420775132d88ee3c1435741f5ad5bab36c'
+          test "$(git rev-parse HEAD^)" = '81b388ae09098172d8c52ce8a3ed9a836a30f069'
           test "$(git rev-parse '7cfde738b1637b10411bb1ad3942719bc52c775e^{commit}')" = '7cfde738b1637b10411bb1ad3942719bc52c775e'
-          python3 -m py_compile scripts/diagnostics/whiteboard_isolated_recover.py
+          python3 -m py_compile scripts/diagnostics/whiteboard_ssh_incident_summary.py
           sudo apt-get install -y -qq sshpass >/dev/null
           install -m 700 -d ~/.ssh
           ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkeys" || true
@@ -46,7 +46,7 @@ jobs:
             fi
           done < "$RUNNER_TEMP/hostkeys"
           test -s ~/.ssh/known_hosts
-      - name: Recover interrupted isolated result without model calls
+      - name: Summarize SSH incident system journal without model calls
         env:
           SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
           HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
@@ -57,7 +57,7 @@ jobs:
           command="$(python3 - <<'PY'
           import shlex
           from pathlib import Path
-          print("python3 -c " + shlex.quote(Path("scripts/diagnostics/whiteboard_isolated_recover.py").read_text()))
+          print("python3 -c " + shlex.quote(Path("scripts/diagnostics/whiteboard_ssh_incident_summary.py").read_text()))
           PY
           )"
           set +e
