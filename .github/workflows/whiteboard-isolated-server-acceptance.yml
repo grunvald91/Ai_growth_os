@@ -1,4 +1,4 @@
-name: Whiteboard detached Motion Lite acceptance (20-call ceiling)
+name: Whiteboard targeted Motion Lite repair (4 remaining calls)
 on:
   push:
     branches: [ops/whiteboard-acceptance-20261220]
@@ -13,7 +13,7 @@ jobs:
     if: >-
       github.repository == 'grunvald91/Ai_growth_os' &&
       github.actor == github.repository_owner && github.run_attempt == 1 &&
-      github.event.before == 'ded037ff858eb9f4552451f8311cda748d3f2d86' &&
+      github.event.before == '16211905c6fe71f9fd935a8b3e891979c56c374f' &&
       github.ref == 'refs/heads/ops/whiteboard-acceptance-20261220'
     runs-on: ubuntu-latest
     timeout-minutes: 70
@@ -32,9 +32,9 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$SSHPASS" || { echo "::error::Server credential unavailable"; exit 1; }
-          test "$(git rev-parse HEAD^)" = 'ded037ff858eb9f4552451f8311cda748d3f2d86'
+          test "$(git rev-parse HEAD^)" = '16211905c6fe71f9fd935a8b3e891979c56c374f'
           test "$(git rev-parse '7cfde738b1637b10411bb1ad3942719bc52c775e^{commit}')" = '7cfde738b1637b10411bb1ad3942719bc52c775e'
-          python3 -m py_compile scripts/diagnostics/whiteboard_detached_eval.py scripts/diagnostics/whiteboard_isolated_eval.py
+          python3 -m py_compile scripts/diagnostics/whiteboard_detached_eval.py scripts/diagnostics/whiteboard_targeted_repair.py
           sudo apt-get install -y -qq sshpass >/dev/null
           install -m 700 -d ~/.ssh
           ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkeys" || true
@@ -57,7 +57,7 @@ jobs:
           mkdir -p whiteboard-server-report "$RUNNER_TEMP/whiteboard-input"
           [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]
           cp scripts/diagnostics/whiteboard_detached_eval.py "$RUNNER_TEMP/whiteboard-input/controller.py"
-          cp scripts/diagnostics/whiteboard_isolated_eval.py "$RUNNER_TEMP/whiteboard-input/eval.py"
+          cp scripts/diagnostics/whiteboard_targeted_repair.py "$RUNNER_TEMP/whiteboard-input/eval.py"
           git archive --format=tar.gz '7cfde738b1637b10411bb1ad3942719bc52c775e' app tests > "$RUNNER_TEMP/whiteboard-input/source.tar.gz"
           tar -cf "$RUNNER_TEMP/whiteboard-input.tar" -C "$RUNNER_TEMP/whiteboard-input" controller.py eval.py source.tar.gz
           command="$(python3 - <<'PY'
