@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'grunvald91/Ai_growth_os' &&
       github.actor == github.repository_owner &&
-      github.event.before == 'bb87e702a8263738f67d4f08927d80a182b27295' &&
+      github.event.before == '8736a7c2862b45dfb7876cbf8f8e9a31f13e7eb5' &&
       github.ref == 'refs/heads/ops/whiteboard-acceptance-20261220'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -28,7 +28,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 'bb87e702a8263738f67d4f08927d80a182b27295'
+          test "$(git rev-parse HEAD^)" = '8736a7c2862b45dfb7876cbf8f8e9a31f13e7eb5'
           test -n "$SSHPASS"
           sudo apt-get install -y -qq sshpass >/dev/null
           install -m 700 -d ~/.ssh
@@ -51,18 +51,16 @@ jobs:
           sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
           target=/var/tmp/servgo-whiteboard-eval-51097533421
-          prior=/var/tmp/servgo-whiteboard-eval-51058784155
+          prior=/var/tmp/servgo-whiteboard-eval-51058784155/eval
           test -d "$target"
           test -d "$prior"
-          echo "TARGET_FILES"
-          find "$target" -maxdepth 4 -type f -printf "%p %s bytes\n" | sort
+          echo "TARGET_TREE"
+          find "$target" -maxdepth 4 -printf "%y %p %s bytes\n" | sort
+          echo "PRIOR_REQUIRED_TREE"
+          find "$prior" -maxdepth 2 -printf "%y %p %s bytes\n" | sort | sed -n '1,160p'
           echo "TARGET_MARKER"
-          if test -f "$prior/eval/targeted-repair-started"; then
-            stat -c "%n %s bytes" "$prior/eval/targeted-repair-started"
-            sed -n '1p' "$prior/eval/targeted-repair-started"
-          else
-            echo absent
-          fi
+          stat -c "%n %s bytes" "$prior/targeted-repair-started"
+          sed -n '1p' "$prior/targeted-repair-started"
           echo "PRIOR_STATUS"
           python3 - <<'PY'
           import json
@@ -72,7 +70,7 @@ jobs:
           print({k:d.get(k) for k in ("stage","ledger_available","begun_operations","model_calls")})
           PY
           echo "CREDENTIAL_SHAPES"
-          docker exec ai-growth-os-worker-1 python - <<'PY'
+          docker exec -i ai-growth-os-worker-1 python - <<'PY'
           import json
           from app.core.config import get_settings
           s=get_settings()
@@ -83,7 +81,7 @@ jobs:
           image="$(docker inspect --format '{{.Image}}' ai-growth-os-worker-1)"
           case "$image" in sha256:[0-9a-f]*) ;; *) exit 2;; esac
           test "${#image}" = 71
-          docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges --network=none             --tmpfs /tmp:rw,noexec,nosuid,size=64m             --mount type=bind,src="$prior/source",dst=/eval,readonly             --mount type=bind,src="$prior",dst=/previous,readonly             --env PYTHONPATH=/eval --entrypoint python "$image" - <<'PY'
+          docker run -i --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges --network=none             --tmpfs /tmp:rw,noexec,nosuid,size=64m             --mount type=bind,src="$prior/source",dst=/eval,readonly             --mount type=bind,src="$prior",dst=/previous,readonly             --env PYTHONPATH=/eval --entrypoint python "$image" - <<'PY'
           from pathlib import Path
           import app.content.whiteboard.adapters
           import app.content.whiteboard.motion_style
