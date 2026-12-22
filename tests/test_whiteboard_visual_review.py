@@ -576,6 +576,9 @@ async def test_visual_adapters_receive_phase_metadata_without_extra_requests():
     assert len(seen) == 3 and report.issues[0].category == 'spoiler'
     for body in seen[:2]:
         assert req.topic in body['prompt'] and '"phase": "before_cta"' in body['prompt']
+        assert 'explicit quantity' in body['prompt']
+        assert 'exactly that number' in body['prompt']
+        assert 'count those elements and correct any mismatch' in body['prompt']
     prompt = next(x['text'] for x in seen[2]['messages'][0]['content'] if x['type']=='text')
     assert req.topic in prompt and 'A later panel existing on the same static canvas is expected' in prompt
     assert 'Do not claim to have inspected rendered timestamps' in prompt

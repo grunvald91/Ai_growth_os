@@ -496,6 +496,9 @@ class OpenRouterImageProvider(OpenRouterBase):
                        'bands stacked top to bottom in narration order, each about a third of the remaining '
                        'height, with clear white gutters between them. Keep every part, arrow and label '
                        'inside its own band, preserving the specified narration order.')
+        prompt += (" Treat every explicit quantity in the narration or visual specification as a hard visual constraint. "
+                   "Show exactly that number of repeated parts, supports, petals, arrows or objects—never an approximate "
+                   "or extra symmetric count. Before returning the image, count those elements and correct any mismatch.")
         prompt += (" Keep each diagram on the original video subject. Do not substitute a different object "
                    "with a similar name, material or shape; depict analogies only as specified, not as the main subject. "
                    "The scene title and topic are metadata, not visible text. Use each short Russian label "
