@@ -199,6 +199,11 @@ STORYTELLING_GUIDANCE = (
     "For an essential comparison use the same scale and viewpoint; where one projection hides essential "
     "geometry, use a clearly related inset or cross-section in that same beat, never impossible visibility. "
     "Do not switch to a new topic to create a stronger ending. "
+    "Do not assert a comparative manufacturing cost, design origin, or secondary performance advantage "
+    "without supporting evidence in the supplied material. Prefer an observable question to such an assumption. "
+    "The final beat must demonstrate the central answer, not introduce another benefit merely to fill time. "
+    "For an explanatory comparison, make the final visual show the relevant contrasting outcomes under "
+    "the same stated conditions; do not introduce a different load or mechanism at the payoff. "
     "Connect the final insight to the opening question. Finish when the promise is fulfilled; no recap of every fact, "
     "filler, fake suspense, sensationalism or extra ending. Adapt the arc naturally to the topic and any owner-supplied script. "
 )
