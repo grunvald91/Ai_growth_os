@@ -1,4 +1,4 @@
-name: Whiteboard targeted Motion Lite repair (4 remaining calls)
+name: Whiteboard corrected targeted Motion Lite repair (4 remaining calls)
 on:
   push:
     branches: [ops/whiteboard-acceptance-20261220]
@@ -13,7 +13,7 @@ jobs:
     if: >-
       github.repository == 'grunvald91/Ai_growth_os' &&
       github.actor == github.repository_owner && github.run_attempt == 1 &&
-      github.event.before == '16211905c6fe71f9fd935a8b3e891979c56c374f' &&
+      github.event.before == 'a5e7a021c60b50565c6c089ef382ec7f32434e8c' &&
       github.ref == 'refs/heads/ops/whiteboard-acceptance-20261220'
     runs-on: ubuntu-latest
     timeout-minutes: 70
@@ -32,7 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$SSHPASS" || { echo "::error::Server credential unavailable"; exit 1; }
-          test "$(git rev-parse HEAD^)" = '16211905c6fe71f9fd935a8b3e891979c56c374f'
+          test "$(git rev-parse HEAD^)" = 'a5e7a021c60b50565c6c089ef382ec7f32434e8c'
           test "$(git rev-parse '7cfde738b1637b10411bb1ad3942719bc52c775e^{commit}')" = '7cfde738b1637b10411bb1ad3942719bc52c775e'
           python3 -m py_compile scripts/diagnostics/whiteboard_detached_eval.py scripts/diagnostics/whiteboard_targeted_repair.py
           sudo apt-get install -y -qq sshpass >/dev/null
