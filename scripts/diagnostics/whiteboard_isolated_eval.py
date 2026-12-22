@@ -160,5 +160,9 @@ def execute(root):
 
 if __name__ == '__main__':
     os.umask(0o077)
+    if len(sys.argv) == 2:
+        root = Path(sys.argv[1])
+        root.mkdir(mode=0o700)
+        sys.exit(execute(root))
     with tempfile.TemporaryDirectory(prefix='whiteboard-isolated-eval-') as name:
         sys.exit(execute(Path(name)))

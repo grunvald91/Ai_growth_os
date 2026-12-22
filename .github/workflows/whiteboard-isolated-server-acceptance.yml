@@ -1,4 +1,4 @@
-name: Whiteboard SSH incident diagnostic (read-only)
+name: Whiteboard detached acceptance transport smoke (no model calls)
 on:
   push:
     branches: [ops/whiteboard-acceptance-20261220]
@@ -13,7 +13,7 @@ jobs:
     if: >-
       github.repository == 'grunvald91/Ai_growth_os' &&
       github.actor == github.repository_owner && github.run_attempt == 1 &&
-      github.event.before == '81b388ae09098172d8c52ce8a3ed9a836a30f069' &&
+      github.event.before == '9bb4847b8a8b26ae7f2da6918775959c34eaa025' &&
       github.ref == 'refs/heads/ops/whiteboard-acceptance-20261220'
     runs-on: ubuntu-latest
     timeout-minutes: 70
@@ -32,9 +32,9 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$SSHPASS" || { echo "::error::Server credential unavailable"; exit 1; }
-          test "$(git rev-parse HEAD^)" = '81b388ae09098172d8c52ce8a3ed9a836a30f069'
+          test "$(git rev-parse HEAD^)" = '9bb4847b8a8b26ae7f2da6918775959c34eaa025'
           test "$(git rev-parse '7cfde738b1637b10411bb1ad3942719bc52c775e^{commit}')" = '7cfde738b1637b10411bb1ad3942719bc52c775e'
-          python3 -m py_compile scripts/diagnostics/whiteboard_ssh_incident_summary.py
+          python3 -m py_compile scripts/diagnostics/whiteboard_detached_eval.py scripts/diagnostics/whiteboard_isolated_eval.py
           sudo apt-get install -y -qq sshpass >/dev/null
           install -m 700 -d ~/.ssh
           ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkeys" || true
@@ -46,40 +46,66 @@ jobs:
             fi
           done < "$RUNNER_TEMP/hostkeys"
           test -s ~/.ssh/known_hosts
-      - name: Summarize SSH incident system journal without model calls
+      - name: Launch once and collect independently of SSH
         env:
           SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
           HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+          EVAL_MODE: smoke
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p whiteboard-server-report
+          mkdir -p whiteboard-server-report "$RUNNER_TEMP/whiteboard-input"
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]
+          cp scripts/diagnostics/whiteboard_detached_eval.py "$RUNNER_TEMP/whiteboard-input/controller.py"
+          cp scripts/diagnostics/whiteboard_isolated_eval.py "$RUNNER_TEMP/whiteboard-input/eval.py"
+          git archive --format=tar.gz '7cfde738b1637b10411bb1ad3942719bc52c775e' app tests > "$RUNNER_TEMP/whiteboard-input/source.tar.gz"
+          tar -cf "$RUNNER_TEMP/whiteboard-input.tar" -C "$RUNNER_TEMP/whiteboard-input" controller.py eval.py source.tar.gz
           command="$(python3 - <<'PY'
-          import shlex
+          import os, shlex
           from pathlib import Path
-          print("python3 -c " + shlex.quote(Path("scripts/diagnostics/whiteboard_ssh_incident_summary.py").read_text()))
+          print("python3 -c " + shlex.quote(Path("scripts/diagnostics/whiteboard_detached_eval.py").read_text())
+                + " start " + shlex.quote(os.environ["GITHUB_RUN_ID"]) + " " + shlex.quote(os.environ["EVAL_MODE"]))
           PY
           )"
+          ssh_cmd=(sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 "root@$HOST")
           set +e
-          true | \
-            sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 "root@$HOST" "$command" > report.tar
-          codes=("${PIPESTATUS[@]}")
+          "${ssh_cmd[@]}" "$command" < "$RUNNER_TEMP/whiteboard-input.tar"
+          launch_rc=$?
           set -e
-          printf '{"archive_exit_code":%s,"ssh_exit_code":%s}\n' "${codes[0]}" "${codes[1]}" > whiteboard-server-report/transport.json
-          cat whiteboard-server-report/transport.json
-          if tar -tf report.tar >/dev/null 2>&1; then
-            tar -xf report.tar -C whiteboard-server-report --no-same-owner --no-same-permissions
-            for file in server-status.json run.json; do
-              if [ -f "whiteboard-server-report/$file" ]; then
-                cat "whiteboard-server-report/$file"
-                echo
-              fi
-            done
-          else
-            echo "::error::No valid isolated evaluation archive"
-            exit 1
+          printf 'Launch returned %s; never resubmit on transport error\n' "$launch_rc"
+          if [ "$EVAL_MODE" = smoke ]; then
+            test "$launch_rc" = 0
+            set +e
+            "${ssh_cmd[@]}" "$command" < /dev/null
+            duplicate_rc=$?
+            set -e
+            test "$duplicate_rc" = 17
+            echo "Duplicate launch refused"
           fi
-          test "${codes[0]}" = 0 && test "${codes[1]}" = 0
+          remote="/var/tmp/servgo-whiteboard-eval-$GITHUB_RUN_ID/report.tar"
+          deadline=$((SECONDS + 3900))
+          if [ "$EVAL_MODE" = smoke ]; then deadline=$((SECONDS + 90)); fi
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            if "${ssh_cmd[@]}" "test -f '$remote' && cat '$remote'" < /dev/null > report.tar.part && tar -tf report.tar.part >/dev/null 2>&1; then
+              mv report.tar.part report.tar
+              break
+            fi
+            sleep 10
+          done
+          test -f report.tar
+          tar -xf report.tar -C whiteboard-server-report --no-same-owner --no-same-permissions
+          cat whiteboard-server-report/server-status.json
+          if [ -f whiteboard-server-report/run.json ]; then cat whiteboard-server-report/run.json; fi
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          status = json.loads(Path("whiteboard-server-report/server-status.json").read_text())
+          if os.environ["EVAL_MODE"] == "smoke":
+              assert status == {"status": "smoke_completed", "run_id": os.environ["GITHUB_RUN_ID"], "begun_operations": 0, "model_calls": 0}
+          else:
+              assert status["status"] == "test_completed"
+              assert status["ledger_available"] and status["begun_operations"] <= 20
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
