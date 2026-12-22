@@ -1,4 +1,4 @@
-name: Whiteboard detached acceptance transport smoke (no model calls)
+name: Whiteboard detached Motion Lite acceptance (20-call ceiling)
 on:
   push:
     branches: [ops/whiteboard-acceptance-20261220]
@@ -13,7 +13,7 @@ jobs:
     if: >-
       github.repository == 'grunvald91/Ai_growth_os' &&
       github.actor == github.repository_owner && github.run_attempt == 1 &&
-      github.event.before == '9bb4847b8a8b26ae7f2da6918775959c34eaa025' &&
+      github.event.before == 'ded037ff858eb9f4552451f8311cda748d3f2d86' &&
       github.ref == 'refs/heads/ops/whiteboard-acceptance-20261220'
     runs-on: ubuntu-latest
     timeout-minutes: 70
@@ -32,7 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$SSHPASS" || { echo "::error::Server credential unavailable"; exit 1; }
-          test "$(git rev-parse HEAD^)" = '9bb4847b8a8b26ae7f2da6918775959c34eaa025'
+          test "$(git rev-parse HEAD^)" = 'ded037ff858eb9f4552451f8311cda748d3f2d86'
           test "$(git rev-parse '7cfde738b1637b10411bb1ad3942719bc52c775e^{commit}')" = '7cfde738b1637b10411bb1ad3942719bc52c775e'
           python3 -m py_compile scripts/diagnostics/whiteboard_detached_eval.py scripts/diagnostics/whiteboard_isolated_eval.py
           sudo apt-get install -y -qq sshpass >/dev/null
@@ -50,7 +50,7 @@ jobs:
         env:
           SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
           HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
-          EVAL_MODE: smoke
+          EVAL_MODE: live
         shell: bash
         run: |
           set -euo pipefail
