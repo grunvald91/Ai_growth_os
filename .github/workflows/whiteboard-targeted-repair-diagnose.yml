@@ -1,0 +1,94 @@
+name: Whiteboard targeted repair preflight diagnosis
+on:
+  push:
+    branches: [ops/whiteboard-acceptance-20261220]
+    paths: ['.github/workflows/whiteboard-targeted-repair-diagnose.yml']
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    if: >-
+      github.repository == 'grunvald91/Ai_growth_os' &&
+      github.actor == github.repository_owner &&
+      github.event.before == 'bb87e702a8263738f67d4f08927d80a182b27295' &&
+      github.ref == 'refs/heads/ops/whiteboard-acceptance-20261220'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Validate source and host
+        env:
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+          HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'bb87e702a8263738f67d4f08927d80a182b27295'
+          test -n "$SSHPASS"
+          sudo apt-get install -y -qq sshpass >/dev/null
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkeys" || true
+          : > ~/.ssh/known_hosts
+          while IFS= read -r line; do
+            printf '%s\n' "$line" > "$RUNNER_TEMP/onekey"
+            if ssh-keygen -lf "$RUNNER_TEMP/onekey" 2>/dev/null | grep -Fq "SHA256:$HOST_FP "; then
+              printf '%s\n' "$line" >> ~/.ssh/known_hosts
+            fi
+          done < "$RUNNER_TEMP/hostkeys"
+          test -s ~/.ssh/known_hosts
+      - name: Read failed preflight state without model calls
+        env:
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          target=/var/tmp/servgo-whiteboard-eval-51097533421
+          prior=/var/tmp/servgo-whiteboard-eval-51058784155
+          test -d "$target"
+          test -d "$prior"
+          echo "TARGET_FILES"
+          find "$target" -maxdepth 4 -type f -printf "%p %s bytes\n" | sort
+          echo "TARGET_MARKER"
+          if test -f "$prior/eval/targeted-repair-started"; then
+            stat -c "%n %s bytes" "$prior/eval/targeted-repair-started"
+            sed -n '1p' "$prior/eval/targeted-repair-started"
+          else
+            echo absent
+          fi
+          echo "PRIOR_STATUS"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path("/var/tmp/servgo-whiteboard-eval-51058784155/eval/server-status.json")
+          d=json.loads(p.read_text())
+          print({k:d.get(k) for k in ("stage","ledger_available","begun_operations","model_calls")})
+          PY
+          echo "CREDENTIAL_SHAPES"
+          docker exec ai-growth-os-worker-1 python - <<'PY'
+          import json
+          from app.core.config import get_settings
+          s=get_settings()
+          vals=[s.xai_api_key,s.openrouter_api_key,s.whiteboard_proxy_url]
+          print(json.dumps([{"type":type(v).__name__,"present":isinstance(v,str) and bool(v),"length":len(v) if isinstance(v,str) else None} for v in vals]))
+          PY
+          echo "CONTAINER_PREFLIGHT"
+          image="$(docker inspect --format '{{.Image}}' ai-growth-os-worker-1)"
+          case "$image" in sha256:[0-9a-f]*) ;; *) exit 2;; esac
+          test "${#image}" = 71
+          docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges --network=none             --tmpfs /tmp:rw,noexec,nosuid,size=64m             --mount type=bind,src="$prior/source",dst=/eval,readonly             --mount type=bind,src="$prior",dst=/previous,readonly             --env PYTHONPATH=/eval --entrypoint python "$image" - <<'PY'
+          from pathlib import Path
+          import app.content.whiteboard.adapters
+          import app.content.whiteboard.motion_style
+          previous=Path("/previous")
+          candidates=[p for p in (previous/"scratch").rglob("manifest.json") if p.parent.name=="stages"]
+          print({"imports":True,"manifest_candidates":len(candidates),"source":Path("/eval/app").is_dir()})
+          PY
+          REMOTE
