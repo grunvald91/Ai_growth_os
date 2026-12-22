@@ -812,7 +812,13 @@ async def whiteboard_video(ctx: Context, params: VideoParams) -> Outcome:
 
 
 def whiteboard_confirmation(task_id, state):
+    from app.content.whiteboard.runtime import WhiteboardModels, storyboard_quality_model
     request = state["request"]
+    version = request.get("quality_policy_version", 0)
+    quality_model = storyboard_quality_model(WhiteboardModels.model_validate(state["models"]), version) if version else None
+    quality_text = (f"один проход · {quality_model}" if quality_model else "без отдельного вызова")
+    if version == 2:
+        quality_text = "независимая модель · " + quality_text
     return Confirmation(
         title=("Запустить анимационное видео?" if request.get("visual_style") == "motion_lite" else "Запустить рисованное видео?"),
         details=[f"Тема: {request['topic']}" + ("" if request["topic"].endswith((".", "?", "!")) else "."),
@@ -828,7 +834,7 @@ def whiteboard_confirmation(task_id, state):
                  f"Озвучка: {state['models']['speech']} · {state['request']['voice']}.",
                  f"Научное подтверждение: {'включено' if state['request'].get('science_mode') == 'scientific' else 'выключено'}.",
                  f"Проверка рисунков: {'да' if state['visual_review_enabled'] else 'нет'}.",
-                 f"Проверка логики: {'один проход' if request.get('quality_policy_version') == 1 else 'без отдельного вызова'}.",
+                 f"Проверка логики: {quality_text}.",
                  f"Это платная генерация: до {state['max_api_calls']} обращений к ИИ.",
                  "Пока вы не подтвердите, ничего не списывается."],
         params={"task_id": str(task_id), "request_digest": state["request_digest"]},

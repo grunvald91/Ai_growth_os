@@ -11,7 +11,7 @@ from typing import Literal
 from pydantic import Field
 
 from .adapters import LLMStoryboardProvider, closing_beat
-from .contracts import WhiteboardBeat, WhiteboardRequest, WhiteboardScene, WhiteboardStoryboard, cta_location
+from .contracts import WhiteboardBeat, WhiteboardRequest, WhiteboardScene, WhiteboardStoryboard, cta_location, require_packaging
 
 
 MotionEffect = Literal["fade", "camera", "focus", "pointer", "layer"]
@@ -36,7 +36,7 @@ def motion_storyboard_schema(scenes: int, *, adaptive: bool = False) -> dict:
     schema["properties"]["scenes"].update(minItems=1 if adaptive else scenes, maxItems=scenes)
     # The request budget includes exactly two model-authored beats per scene.
     schema["$defs"]["MotionScene"]["properties"]["beats"].update(minItems=2, maxItems=2)
-    return schema
+    return require_packaging(schema, scenes=scenes, adaptive=adaptive)
 
 
 def parse_motion_storyboard(content: str, request: WhiteboardRequest) -> MotionStoryboard:
@@ -59,16 +59,20 @@ def parse_motion_storyboard(content: str, request: WhiteboardRequest) -> MotionS
     beats.insert(len(beats) if insert_at is None else insert_at,
                  MotionBeat(**closing_beat(request).model_dump(), motion="fade"))
     scenes[index] = MotionScene(title=scene.title, beats=beats)
-    return MotionStoryboard(scenes=scenes)
+    return storyboard.model_copy(update={"scenes": scenes})
 
 
 class MotionStoryboardProvider(LLMStoryboardProvider):
     """Same privacy boundary, model and token cap; one structured response."""
 
     format_instruction = (
-        'Return exactly one JSON object: {"scenes":[{"title":"...","beats":'
-        '[{"label":"...","narration":"...","visual":"...","motion":"fade"}]}]}. '
-        "Use these exact keys, no Markdown or prose outside JSON. "
+        "Return exactly one JSON object matching the supplied response schema. "
+        "Required top-level keys: packaging and scenes. Packaging contains formula, central_question, "
+        "central_answer, visual_payoff, youtube_title, roles and ending. Each scene contains title and beats; "
+        "each beat contains label, narration, visual and motion. Fill every field with final topic-specific "
+        "content; never output ellipsis placeholders, field names as values, or unfinished instructions. "
+        "Select the actual formula, role sequence and ending from the allowed values. "
+        "No Markdown or prose outside JSON. "
         "Write a natural Russian-language animated explainer. "
         "For each narration beat select exactly one motion: fade (gradual reveal for a new concept), "
         "camera (gentle non-cropping movement toward a detail), focus (outline emphasizing a region), pointer (a locator pointing to the current detail, not a process arrow), or layer (gently move one isolated illustration region). "

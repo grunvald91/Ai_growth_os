@@ -51,6 +51,32 @@ STORYBOARD_ROLE = 'whiteboard_storyboard'
 CLAUDEHUB_VISION_MODEL = 'gemini-flash-3.8'
 CLAUDEHUB_VISION_RESERVE = 'grok-4.6'
 
+
+# Frozen for v2 approvals. A change to these IDs requires a new policy version.
+QUALITY_V2_PRIMARY = 'gemini-flash-3.8'
+QUALITY_V2_ALTERNATE = 'grok-4.6'
+
+
+def storyboard_quality_model(models: WhiteboardModels, policy_version: int) -> str | None:
+    """Versioned, deterministic selection from existing public ClaudeHub model IDs.
+
+    V1 approvals retain the author-model editor. V2 uses a different model family
+    where the author is Gemini or Grok; no mutable router override or silent fallback.
+    """
+    if policy_version == 0:
+        return None
+    if policy_version == 1:
+        return models.storyboard
+    if policy_version != 2:
+        raise ValueError('Unknown storyboard quality policy')
+    author = models.storyboard.casefold().split('/')[-1]
+    if author.startswith('gemini'):
+        return QUALITY_V2_ALTERNATE
+    if author.startswith('grok'):
+        return QUALITY_V2_PRIMARY
+    return (models.regions if models.regions in (QUALITY_V2_PRIMARY, QUALITY_V2_ALTERNATE)
+            else QUALITY_V2_PRIMARY)
+
 def repair_image_model(models):
     return models.image if models.image in CLAUDEHUB_IMAGE_MODELS else DEFAULT_IMAGE_MODEL
 
@@ -139,6 +165,7 @@ MESSAGES = {
     'interrupted': 'Worker был остановлен. Готовые этапы сохранены; можно продолжить с места остановки.',
     'cancelled': 'Задание остановлено. Начатый API-вызов мог завершиться и быть оплачен; следующие вызовы запрещены.',
     'review_budget': 'В сценарии больше реплик, чем предусмотрено лимитом проверки рисунков. Генерация остановлена до изображений; автоматического повтора нет.',
+    'storyboard_unresolved': 'В сценарии осталось дословное повторение ответа или призыва. Рисунки и озвучка не запускались. Исправьте сценарий в новом задании; автоматического повтора нет.',
     'science_unsupported': 'Научные утверждения не подтверждены источниками. Создание рисунков и озвучки остановлено. Уточните сценарий и добавьте ссылки на опубликованные научные материалы.',
     'science_reviewer_missing': 'Не удалось подключить научную проверку. Генерация изображений не началась.',
     'science_sources_missing': 'Не удалось найти подходящие научные источники. Нейросети и изображения не запускались. Добавьте ссылку на научную публикацию или уточните тему.',

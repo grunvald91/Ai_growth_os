@@ -158,7 +158,8 @@ def test_picker_paid_start_rejects_unlisted_topic_without_creating_job(environme
 
 
 @pytest.mark.asyncio
-async def test_science_disagreement_stops_before_images_and_voice(tmp_path):
+@pytest.mark.parametrize("model_status", ["blocked", "supported"])
+async def test_science_disagreement_stops_before_images_and_voice(tmp_path, model_status):
     from app.content.whiteboard.pipeline import WhiteboardPipeline
     from app.content.whiteboard.runtime import ReadinessError
     from app.privacy import PrivacyGateway
@@ -169,11 +170,11 @@ async def test_science_disagreement_stops_before_images_and_voice(tmp_path):
         async def review(self, storyboard, request):
             calls.append("review")
             return FactReview(
-                status="blocked", summary="Не подтверждено утверждение о постоянной массе.",
+                status=model_status, summary="Результат проверки с неполным покрытием реплик.",
                 verified_source_ids=["SEP"],
                 findings=[FactFinding(
                     claim="При нагревании масса остаётся точно такой же.",
-                    verdict="contradicted",
+                    verdict="contradicted" if model_status == "blocked" else "supported",
                     explanation="Энергия нагрева увеличивает массу тела.",
                     reference_id="SEP",
                 )])
@@ -185,13 +186,16 @@ async def test_science_disagreement_stops_before_images_and_voice(tmp_path):
             pytest.fail("Speech generation must not start before science review")
 
     out = tmp_path / "video.mp4"
+    progress = []
     pipeline = WhiteboardPipeline(storyboard=FakePlanner(), science_reviewer=Reviewer(),
         images=NoImages(), speech=NoVoice(), regions=FakeRegions(), renderer=FakeRenderer(),
-        sanitizer=PrivacyGateway())
+        sanitizer=PrivacyGateway(), progress=progress.append)
     with pytest.raises(ReadinessError, match="science_unsupported"):
         await pipeline.produce(science_request(science_mode="scientific", request_generation=True),
                                out, approval_verified=True)
     assert calls == ["review"] and not out.exists()
+    audit = next(item["science_review_result"] for item in progress if "science_review_result" in item)
+    assert audit["status"] == "blocked" and audit["model_status"] == model_status
 
 
 @pytest.mark.asyncio
@@ -674,3 +678,77 @@ def test_fact_review_positive_status_alias_does_not_weaken_evidence_gate():
     data['findings'][0]['verdict'] = 'unverified'
     with pytest.raises(ValidationError):
         parse_fact_review(json.dumps(data))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("position", ["start", "middle", "end", "off"])
+@pytest.mark.parametrize("motion", [False, True])
+async def test_science_scope_matches_authored_beats_and_cannot_reuse_changed_story(position, motion):
+    """Synthetic evidence checks alignment and provenance, not real-world truth."""
+    from types import SimpleNamespace
+    from app.content.whiteboard.adapters import with_call_to_action
+    from app.content.whiteboard.contracts import ShortsPackaging
+    from app.content.whiteboard.motion_direction import parse_motion_storyboard
+    from app.content.whiteboard.science import FactReviewer
+    from test_whiteboard_length_and_cta import story
+
+    req = science_request(topic="Проверка конструкции тестового объекта", science_mode="scientific",
+                          cta_position=position,
+                          visual_style="motion_lite" if motion else "whiteboard_marker")
+    raw = story(3)
+    raw.packaging = ShortsPackaging(formula="F01", central_question="Как работает тестовый объект?",
+        central_answer="Тестовое объяснение механизма.", visual_payoff="Схема тестового объекта.",
+        youtube_title="Конструкция тестового объекта")
+    expected = []
+    for scene in raw.scenes:
+        for beat in scene.beats:
+            expected.append({"scene_title": scene.title, "narration": beat.narration,
+                             "label": beat.label, "visual": beat.visual})
+    if motion:
+        payload = raw.model_dump()
+        for scene in payload["scenes"]:
+            for beat in scene["beats"]:
+                beat["motion"] = "fade"
+        draft = parse_motion_storyboard(json.dumps(payload), req)
+    else:
+        draft = with_call_to_action(raw, req)
+    calls = []
+    source = {"id": "CR1", "url": "https://doi.org/10.1234/fixture",
+              "claim": " ".join(b["narration"] for b in expected)}
+
+    class Provider:
+        async def generate(self, query):
+            calls.append(query)
+            return SimpleNamespace(content=json.dumps({
+                "status": "supported", "summary": "Синтетическая проверка контракта.",
+                "findings": [{"claim": b["narration"], "verdict": "supported",
+                              "explanation": "Текст синтетического источника совпадает.",
+                              "reference_id": "CR1", "evidence_quote": b["narration"]}
+                             for b in expected],
+                "evidence_story_digest": "untrusted-model-value"
+            }))
+
+    reviewer = FactReviewer(Provider(), "fixture")
+    reviewer._sources = [source]
+    result = await reviewer.review(draft, req)
+    assert len(calls) == 1
+    data = json.loads(calls[0].messages[0].content)
+    assert data["authored_beats"] == expected
+    assert data["narration"] == [b["narration"] for b in expected]
+    assert data["packaging_unverified"] == raw.packaging.model_dump()
+    assert "связь причины со следствием" in calls[0].system_prompt
+    assert "даже если озвучка сама по себе верна" in calls[0].system_prompt
+    assert len(result.evidence_story_digest) == 64
+    assert evidence_supported(result, req, draft)
+    assert evidence_supported(FactReview.model_validate_json(result.model_dump_json()), req, draft)
+    for field in ("visual", "label"):
+        changed = draft.model_copy(deep=True)
+        setattr(changed.scenes[0].beats[0], field, "Подменённое описание")
+        assert not evidence_supported(result, req, changed)
+    changed = draft.model_copy(deep=True)
+    changed.packaging.central_answer = "Другой неподтверждённый ответ."
+    assert not evidence_supported(result, req, changed)
+    # Previously recorded reviews remain readable, without inventing scope evidence.
+    legacy = result.model_copy(update={"evidence_story_digest": ""})
+    assert "evidence_story_digest" not in legacy.model_dump()
+    assert evidence_supported(legacy, req, draft)

@@ -8,6 +8,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
+from .shorts import BeatRole, EndingType, FormulaId, title_within_limit
+
 
 class Contract(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -24,6 +26,7 @@ def parse_video_duration(value) -> VideoDuration:
 
 # Spoken when the owner leaves the call-to-action field empty.
 DEFAULT_CALL_TO_ACTION = 'Подпишитесь на канал и поставьте лайк, если было интересно!'
+DEFAULT_MIDDLE_CALL_TO_ACTION = 'Подпишитесь на канал и поставьте лайк!'
 DEFAULT_CALL_TO_ACTION_VISUAL = ('Крупная кнопка «Подписаться» с колокольчиком и рядом большой палец вверх (лайк)')
 
 
@@ -50,7 +53,7 @@ class WhiteboardRequest(Contract):
     science_mode: Literal["general", "auto", "scientific"] = "general"
     science_policy_version: int = Field(default=0, ge=0, le=2)
     # Opt-in on new approvals; legacy and explicitly tight budgets remain compatible.
-    quality_policy_version: Literal[0, 1] = 0
+    quality_policy_version: Literal[0, 1, 2] = 0
     # API execution must be manually approved. This is NOT a spending cap.
     request_generation: bool = False
 
@@ -104,8 +107,53 @@ class WhiteboardScene(Contract):
     beats: list[WhiteboardBeat] = Field(min_length=2, max_length=6)
 
 
+class ShortsPackaging(Contract):
+    formula: FormulaId
+    central_question: str = Field(min_length=6, max_length=400)
+    central_answer: str = Field(min_length=6, max_length=600)
+    visual_payoff: str = Field(min_length=6, max_length=500)
+    youtube_title: str = Field(min_length=3, max_length=120)
+    roles: list[BeatRole] | None = Field(default=None, min_length=1, max_length=12)
+    ending: EndingType | None = None
+
+    @model_serializer(mode="wrap")
+    def _legacy_packaging(self, handler):
+        data = handler(self)
+        for field in ("roles", "ending"):
+            if data.get(field) is None:
+                data.pop(field, None)
+        return data
+
+
 class WhiteboardStoryboard(Contract):
+    packaging: ShortsPackaging | None = None
     scenes: list[WhiteboardScene] = Field(min_length=1, max_length=6)
+
+
+    @model_serializer(mode="wrap")
+    def _legacy_storyboard(self, handler):
+        data = handler(self)
+        if self.packaging is None:
+            data.pop("packaging", None)
+        return data
+
+    def suggested_title(self) -> str:
+        return title_within_limit(self.packaging.youtube_title if self.packaging else self.scenes[0].title)
+
+
+def require_packaging(schema: dict, *, scenes: int, adaptive: bool) -> dict:
+    # Provider emits one complete result; stored legacy checkpoints may omit packaging.
+    schema["properties"]["packaging"] = {"$ref": "#/$defs/ShortsPackaging"}
+    schema["required"].append("packaging")
+    packaging = schema["$defs"]["ShortsPackaging"]
+    roles = packaging["properties"]["roles"]
+    packaging["properties"]["roles"] = next(option for option in roles["anyOf"] if option.get("type") == "array")
+    packaging["properties"]["roles"].update(minItems=2 if adaptive else 2 * scenes, maxItems=2 * scenes)
+    packaging["required"].append("roles")
+    ending = packaging["properties"]["ending"]
+    packaging["properties"]["ending"] = next(option for option in ending["anyOf"] if option.get("type") == "string")
+    packaging["required"].append("ending")
+    return schema
 
 
 def cta_location(storyboard: WhiteboardStoryboard, position: str):
@@ -120,12 +168,17 @@ def cta_location(storyboard: WhiteboardStoryboard, position: str):
     return (len(storyboard.scenes) - 1, None)
 
 
-def factual_narrations(storyboard: WhiteboardStoryboard, request: WhiteboardRequest):
+def factual_beats(storyboard: WhiteboardStoryboard, request: WhiteboardRequest):
+    """Align narration and its visual context, excluding only the inserted CTA."""
     location = cta_location(storyboard, request.cta_position)
-    return [beat.narration for i, scene in enumerate(storyboard.scenes)
+    return [(scene, beat) for i, scene in enumerate(storyboard.scenes)
             for j, beat in enumerate(scene.beats)
             if location is None or i != location[0]
             or j != (len(scene.beats) - 1 if location[1] is None else location[1])]
+
+
+def factual_narrations(storyboard: WhiteboardStoryboard, request: WhiteboardRequest):
+    return [beat.narration for _, beat in factual_beats(storyboard, request)]
 
 
 class WhiteboardRegion(Contract):

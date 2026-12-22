@@ -7,7 +7,7 @@ from .contracts import Contract
 class QualityReviewResult(Contract):
     status: Literal["accepted", "revised", "unavailable"]
     reason: Literal["none", "reviewer_missing", "provider_unavailable",
-                    "invalid_reply", "budget", "already_attempted"]
+                    "invalid_reply", "budget", "already_attempted", "regressed"]
     storyboard: dict
 
     def audit(self):

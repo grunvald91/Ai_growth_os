@@ -12,13 +12,15 @@ import json
 import httpx
 
 from app.content.whiteboard.science import FactReview, evidence_supported, requires_science_review
-from .adapters import InvalidRegionResponse
+from .adapters import InvalidRegionResponse, closing_beat
+from .shorts import blocking_story_issues, story_issues
 from .runtime import TRANSIENT_STATUSES, ProviderRequestNotSent
 from .quality import QualityReviewResult
+from .visual_context import visual_story_context, visual_context_kwargs
 
 from app.content.whiteboard.contracts import (
     WhiteboardOutput, WhiteboardRegionPlan, WhiteboardRequest,
-    WhiteboardScene, WhiteboardSceneAssets, WhiteboardStoryboard, cta_location,
+    WhiteboardScene, WhiteboardSceneAssets, WhiteboardStoryboard, cta_location, factual_beats,
 )
 
 
@@ -51,7 +53,7 @@ class WhiteboardPipeline:
         speech: SpeechProvider, regions: RegionProvider, renderer: VideoRenderer,
         sanitizer=None, checkpoints=None, progress=None,
         critic=None, visual_author=None, visual_review=False, max_api_calls=25,
-        science_reviewer=None, storyboard_contract=WhiteboardStoryboard,
+        science_reviewer=None, storyboard_contract=WhiteboardStoryboard, quality_reviewer=None,
     ) -> None:
         if sanitizer is None or not callable(getattr(sanitizer, "sanitize_text", None)):
             raise ValueError("PrivacyGateway is required for outbound AI stages")
@@ -68,6 +70,7 @@ class WhiteboardPipeline:
         self.progress = progress
         self.critic, self.visual_author = critic, visual_author
         self.science_reviewer = science_reviewer
+        self.quality_reviewer = quality_reviewer
         self.visual_review, self.max_api_calls = visual_review, max_api_calls
         if visual_review and (critic is None or visual_author is None):
             raise ValueError('An advisory critic and primary visual author are required')
@@ -118,13 +121,24 @@ class WhiteboardPipeline:
                     expected[location[0]] += 1
                 if [len(scene.beats) for scene in story.scenes] != expected:
                     raise ValueError('Motion storyboard does not match the approved beat budget')
+            if story.packaging is not None:
+                for text in story.packaging.model_dump().values():
+                    if isinstance(text, str):
+                        self._check_text(text)
             for scene in story.scenes:
                 for text in (scene.title, *(b.label for b in scene.beats),
                              *(b.narration for b in scene.beats), *(b.visual for b in scene.beats)):
                     self._check_text(text)
 
+        def story_checks(story, check):
+            authored = [beat for _, beat in factual_beats(story, request)]
+            cut = {"start": 1, "middle": len(story.scenes),
+                   "end": len(authored), "off": None}[request.cta_position]
+            return check(authored, story.packaging, position=request.cta_position,
+                         cut=cut, owner_cta=closing_beat(request).narration)
+
         quality_audit = None
-        if request.quality_policy_version == 1 and not getattr(self, 'cached_audio_only', False):
+        if request.quality_policy_version and not getattr(self, 'cached_audio_only', False):
             draft = (await self.checkpoints.json_stage('storyboard-draft',
                 lambda: self.storyboard.plan(request), self.storyboard_contract)
                 if self.checkpoints else await self.storyboard.plan(request))
@@ -141,6 +155,13 @@ class WhiteboardPipeline:
                 try:
                     candidate = await reviewer.review(draft, request)
                     validate_story(candidate)
+                    if draft.packaging is not None:
+                        if candidate.packaging is None:
+                            raise ValueError('Advisory editor removed the Shorts packaging')
+                        for field in ('roles', 'ending'):
+                            if (getattr(draft.packaging, field) is not None
+                                    and getattr(candidate.packaging, field) is None):
+                                raise ValueError('Advisory editor removed the story structure')
                     if request.duration_seconds == 'auto':
                         if len(candidate.scenes) > len(draft.scenes):
                             raise ValueError('Advisory editor increased the adaptive scene budget')
@@ -165,10 +186,19 @@ class WhiteboardPipeline:
                     return keep('provider_unavailable')
                 except (ValueError, TypeError, KeyError, IndexError):
                     return keep('invalid_reply')
+                if request.quality_policy_version == 2:
+                    before = set(story_checks(draft, blocking_story_issues))
+                    after = set(story_checks(candidate, blocking_story_issues))
+                    if after - before:
+                        return keep('regressed')
                 return QualityReviewResult(status='accepted' if candidate == draft else 'revised',
                                            reason='none', storyboard=candidate.model_dump())
 
-            quality = (await self.checkpoints.json_stage('storyboard-quality', review_once, QualityReviewResult)
+            fallback = (QualityReviewResult(status='unavailable', reason='already_attempted',
+                                            storyboard=draft.model_dump())
+                        if request.quality_policy_version == 2 else None)
+            quality = (await self.checkpoints.json_stage('storyboard-quality', review_once, QualityReviewResult,
+                                                        **({'interrupted_value': fallback} if fallback else {}))
                        if self.checkpoints else await review_once())
             final = self.storyboard_contract.model_validate(quality.storyboard)
             validate_story(final)
@@ -177,13 +207,25 @@ class WhiteboardPipeline:
             storyboard = (await self.checkpoints.json_stage('storyboard', final_story, self.storyboard_contract)
                           if self.checkpoints else final)
             quality_audit = quality.audit()
-            if self.progress:
-                self.progress({'storyboard_quality_result': quality_audit})
+            if getattr(self, 'quality_model_info', None) is not None:
+                quality_audit.update(self.quality_model_info)
         else:
             storyboard = (await self.checkpoints.json_stage('storyboard',
                 lambda: self.storyboard.plan(request), self.storyboard_contract)
                 if self.checkpoints else await self.storyboard.plan(request))
         validate_story(storyboard)
+        if quality_audit is not None:
+            quality_audit["advisory_story_issues"] = list(story_checks(storyboard, story_issues))
+            blocking = (list(story_checks(storyboard, blocking_story_issues))
+                        if request.quality_policy_version == 2 else [])
+            quality_audit['blocking_story_issues'] = blocking
+            quality_audit['media_blocked'] = bool(blocking)
+            if self.progress:
+                self.progress({'storyboard_quality_result': quality_audit})
+            if blocking:
+                # The review/selected story is already checkpointed. No image,
+                # speech or new editorial call is bought for a known literal defect.
+                raise ReadinessError('storyboard_unresolved')
         total = 2 + 2 * len(storyboard.scenes) + sum(len(scene.beats) for scene in storyboard.scenes)
         if science_required:
             total += 1
@@ -202,16 +244,26 @@ class WhiteboardPipeline:
                 return await self.science_reviewer.review(storyboard, request)
             assessment = (await self.checkpoints.json_stage('science-review', review_facts, FactReview)
                           if self.checkpoints else await review_facts())
+            supported = evidence_supported(assessment, request, storyboard)
             science_audit = assessment.model_dump()
+            # Distinguish the model's verdict from the actual server evidence gate.
+            science_audit['model_status'] = assessment.status
+            science_audit['status'] = 'supported' if supported else 'blocked'
             science_audit['source_ids'] = [
                 item for item in assessment.verified_source_ids
             ]
             science_audit['check_type'] = 'curated_reference_ai_review'
             if self.progress is not None:
                 self.progress({'science_review_result': science_audit})
-            if not evidence_supported(assessment, request, storyboard):
+            if not supported:
                 raise ReadinessError('science_unsupported')
             completed += 1
+
+        visual_context = visual_story_context(storyboard, request)
+
+        async def generate_scene(index, scene):
+            return await self.images.generate(scene, request, **visual_context_kwargs(
+                self.images, scene_context=visual_context['scenes'][index]))
 
         reviewed_images = {}
         visual_audit = None
@@ -236,7 +288,7 @@ class WhiteboardPipeline:
             for index, scene in enumerate(storyboard.scenes):
                 self._report('image', completed, total, scene=index)
                 async def generate():
-                    return await self.images.generate(scene, request)
+                    return await generate_scene(index, scene)
                 image = (await self.checkpoints.bytes_stage(f'scene-{index:02}-image', generate)
                          if self.checkpoints else await generate())
                 if not isinstance(image, bytes) or not image.startswith(b'\x89PNG\r\n\x1a\n'):
@@ -246,9 +298,9 @@ class WhiteboardPipeline:
             repair_job = getattr(self, 'cached_audio_only', False)
             async def review_images():
                 if repair_job:
-                    return await self.critic.review(storyboard, tuple(originals))
+                    return await self.critic.review(storyboard, tuple(originals), **visual_context_kwargs(self.critic, visual_context=visual_context))
                 try:
-                    candidate = await self.critic.review(storyboard, tuple(originals))
+                    candidate = await self.critic.review(storyboard, tuple(originals), **visual_context_kwargs(self.critic, visual_context=visual_context))
                     candidate.check_for(storyboard)
                     for issue in candidate.issues:
                         self._check_text(issue.evidence)
@@ -308,7 +360,7 @@ class WhiteboardPipeline:
                     reason='Нет подтверждённого существенного дефекта; платная перерисовка не требуется.')
                     for i in review.issues])
             async def initial_decision():
-                return await decide(lambda: self.visual_author.decide(storyboard, review))
+                return await decide(lambda: self.visual_author.decide(storyboard, review, **visual_context_kwargs(self.visual_author, visual_context=visual_context)))
 
             decision = (await self.checkpoints.json_stage('visual-decision', initial_decision, VisualDecision)
                         if self.checkpoints else await initial_decision())
@@ -326,6 +378,7 @@ class WhiteboardPipeline:
                 async def recover_decision():
                     recovered = await decide(lambda: recovery_author.recover(
                         storyboard, review, _minimum_remaining=minimum_remaining,
+                            **visual_context_kwargs(recovery_author, visual_context=visual_context),
                     ))
                     recovered.check_for(review)
                     return recovered
@@ -375,9 +428,9 @@ class WhiteboardPipeline:
                     async def revise():
                         provider = getattr(self, 'revision_images', self.images)
                         if repair_job:
-                            return await provider.revise(scene, request, corrections)
+                            return await provider.revise(scene, request, corrections, **visual_context_kwargs(provider, scene_context=visual_context['scenes'][index]))
                         try:
-                            revised = await provider.revise(scene, request, corrections)
+                            revised = await provider.revise(scene, request, corrections, **visual_context_kwargs(provider, scene_context=visual_context['scenes'][index]))
                             if not isinstance(revised, bytes) or not revised.startswith(b'\x89PNG\r\n\x1a\n'):
                                 raise ValueError('Revised image provider returned invalid PNG bytes')
                             return revised
@@ -400,6 +453,10 @@ class WhiteboardPipeline:
                     'original_sha256': hashlib.sha256(originals[index]).hexdigest(),
                     'final_sha256': hashlib.sha256(image).hexdigest()})
             visual_audit['redrawn_scenes'] = [i for i in chosen if i not in visual_audit.get('redraw_not_changed_scenes', [])]
+            from .review import semantic_visual_findings
+            findings = semantic_visual_findings(review, decision, visual_audit['redrawn_scenes'])
+            if findings:
+                visual_audit['semantic_visual_findings'] = findings
             if self.progress:
                 self.progress({'visual_review_result': visual_audit})
 
@@ -413,11 +470,11 @@ class WhiteboardPipeline:
             elif self.checkpoints is not None:
                 self._report('image', completed, total, scene=scene_index)
                 image = await self.checkpoints.bytes_stage(
-                    prefix + '-image', lambda: self.images.generate(scene, request),
+                    prefix + '-image', lambda: generate_scene(scene_index, scene),
                 )
             else:
                 self._report('image', completed, total, scene=scene_index)
-                image = await self.images.generate(scene, request)
+                image = await generate_scene(scene_index, scene)
             if not isinstance(image, bytes) or not image.startswith(b"\x89PNG\r\n\x1a\n"):
                 raise ValueError("Image provider returned invalid PNG bytes")
             if not self.visual_review:

@@ -18,7 +18,7 @@ from .contracts import Contract, WhiteboardRequest
 from .provider_trace import attempts as provider_attempts
 from .science import requires_science_review
 from .runtime import TRANSIENT_STATUSES, ReadinessError, WhiteboardModels, regions_on_claudehub, CLAUDEHUB_IMAGE_MODELS, FISH_SPEECH_MODEL, speech_on_fish
-from .runtime import CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE, ProviderRequestNotSent
+from .runtime import CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE, ProviderRequestNotSent, storyboard_quality_model
 from .image_recovery import IMAGE_RECOVERY_RESERVE, MAX_UNSENT_IMAGE_STREAK, image_recovery_enabled, schedule_image_recovery, effective_image_model
 from pydantic import Field, model_validator
 
@@ -41,12 +41,12 @@ def required_calls(request: WhiteboardRequest, *, visual_review: bool = False) -
     beats = 2 * request.scenes + int(request.cta_position != "off")
     calls = 1 + 2 * request.scenes + beats
     return (calls + (2 + request.scenes if visual_review else 0)
-            + (1 if requires_science_review(request) else 0) + int(request.quality_policy_version == 1))
+            + (1 if requires_science_review(request) else 0) + int(request.quality_policy_version != 0))
 
 
 def with_storyboard_quality(request, *, visual_review, explicit_limit=None):
     """One advisory text pass, never increase an explicit owner call limit."""
-    candidate = request.model_copy(update={'quality_policy_version': 1})
+    candidate = request.model_copy(update={'quality_policy_version': 2})
     if explicit_limit is not None and required_calls(candidate, visual_review=visual_review) > explicit_limit:
         return request
     return candidate
@@ -630,7 +630,7 @@ class CallLedger:
                 raise ReadinessError('approval_invalid')
             revision_attempts = None
             if stage == 'storyboard_quality':
-                if payload.request.quality_policy_version != 1 or payload.visual_repair_from is not None:
+                if not payload.request.quality_policy_version or payload.visual_repair_from is not None:
                     raise ReadinessError('approval_invalid')
                 if db.scalar(select(AgentRun.id).where(AgentRun.task_id == task.id,
                         AgentRun.agent_name == 'whiteboard_storyboard_quality').limit(1)) is not None:
@@ -711,6 +711,7 @@ class CallLedger:
                            provider=provider_name,
                            model=(effective_image_model(value, payload) if model_stage == 'image' else
                                   speech_model if model_stage == 'speech' else
+                                  storyboard_quality_model(payload.models, payload.request.quality_policy_version) if stage == 'storyboard_quality' else
                                   science_review_model(value, payload) if stage == 'science_review' else
                                   actual_vision_model(value, payload, stage) if stage in {'regions', 'visual_review'} else
                                   getattr(payload.models, model_stage)), status='running',

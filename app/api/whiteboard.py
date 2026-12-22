@@ -21,7 +21,7 @@ from app.content.whiteboard.selector_ui import topic_picker_html
 from app.content.whiteboard.image_recovery import IMAGE_RECOVERY_RESERVE
 from app.content.whiteboard.jobs import (AGENT, MAX_API_CALLS, TOP_UP_STEP, TOP_UP_TOTAL, approve_job, call_limit, can_resume, can_top_up, cancel_job,
                                          digest, job_directory, owner_task, queue_job, records, required_calls, with_storyboard_quality, resume_job, can_switch_to_fish, resume_with_fish, started_attempts, budgeted_attempts, not_sent_attempts, outage_attempts)
-from app.content.whiteboard.runtime import (MESSAGES, ReadinessError, generation_profile, preflight, scoped_settings,
+from app.content.whiteboard.runtime import (MESSAGES, ReadinessError, generation_profile, preflight, scoped_settings, storyboard_quality_model, WhiteboardModels,
                                             DEFAULT_IMAGE_MODEL, CLAUDEHUB_IMAGE_MODELS)
 from app.content.whiteboard.image_models import VideoImageModel, image_model_options
 from app.content.whiteboard.checkpoints import CheckpointError
@@ -250,8 +250,12 @@ def approval_card(state, product_id, error=None):
     )
     review = ('<p>Один проход визуального критика. Автор выбирает существенные исправления; '
               'каждая выбранная сцена перерисовывается максимум один раз.</p>' if state.get('visual_review_enabled') else '')
-    quality = ('<p>Одна проверка логики сценария; при сбое сохраняется исходный сценарий.</p>'
-               if inputs.get('quality_policy_version') == 1 else '<p>Без отдельного платного прохода редактора сценария.</p>')
+    quality_version = inputs.get('quality_policy_version', 0)
+    quality = ('<p>Без отдельного платного прохода редактора сценария.</p>')
+    if quality_version:
+        model = storyboard_quality_model(WhiteboardModels.model_validate(state['models']), quality_version)
+        independence = 'Независимая проверка' if quality_version == 2 else 'Проверка'
+        quality = f'<p>{independence} логики сценария: {esc(model)}; один проход. При сбое сохраняется исходный сценарий.</p>'
     recovery = (' До 105 дополнительных потенциально платных попыток при сбоях изображений; '
                 'резервная модель только после 24 часов непрерывной недоступности основной.' if state.get('image_recovery') else '')
     provider = (f'<p>Новые рисунки и перерисовки: {esc(state["models"]["image"])} через API ClaudeHub. '
@@ -318,7 +322,9 @@ def job_html(state, product_id, *, error=None):
                  f'<source src="{base}/files/video.mp4" type="video/mp4">'
                  f'<track kind="subtitles" srclang="ru" label="Русский" src="{base}/files/video.vtt">'
                  'Ваш браузер не поддерживает воспроизведение MP4.</video></div>'
-                 '<p class="wb-result-notice">Перед публикацией проверьте рисунки, факты, озвучку и субтитры.</p>'
+                 + (f'<p><strong>Заголовок для YouTube</strong><br>{esc(state["suggested_youtube_title"])}</p>'
+                    if state.get("suggested_youtube_title") else '')
+                 + '<p class="wb-result-notice">Перед публикацией проверьте рисунки, факты, озвучку и субтитры.</p>'
                  '<nav class="wb-downloads" aria-label="Скачать материалы видео">' + ''.join(
                      f'<a class="btn {"primary" if name == "video.mp4" else "secondary"}" '
                      f'href="{base}/files/{name}?download=true" download>'
@@ -471,9 +477,18 @@ def job_html(state, product_id, *, error=None):
             body += ('<p class="sg-warning" role="status"><strong>Задание на перерисовку создано.</strong> '
                      'Для запуска новых рисунков подтвердите дополнительные платные вызовы ниже.</p>')
     quality = state.get('storyboard_quality_result')
-    if isinstance(quality, dict) and quality.get('status') == 'unavailable':
-        body += ('<p class="sg-warning" role="status">Не удалось проверить логику сценария. '
-                 'Используется исходный сценарий; проверьте его перед публикацией.</p>')
+    if isinstance(quality, dict):
+        if quality.get('media_blocked') and code == 'storyboard_unresolved':
+            pass  # The main error message already explains the block.
+        elif quality.get('media_blocked'):
+            body += ('<p class="sg-warning" role="alert">В сценарии осталось дословное повторение ответа или призыва. '
+                     'Рисунки и озвучка не запускались. Создайте исправленное задание.</p>')
+        elif quality.get('status') == 'unavailable':
+            body += ('<p class="sg-warning" role="status">Не удалось проверить логику сценария. '
+                     'Используется исходный сценарий; проверьте его перед публикацией.</p>')
+        elif quality.get('advisory_story_issues'):
+            body += ('<p class="sg-warning" role="status">После редакторской проверки остались замечания к структуре сценария. '
+                     'Проверьте последовательность объяснения перед публикацией.</p>')
     review = state.get('visual_review_result')
     if isinstance(review, dict):
         if review.get('critic_unavailable_reason'):
@@ -486,6 +501,10 @@ def job_html(state, product_id, *, error=None):
             body += ('<p class="sg-warning" role="status">ИИ-автор не смог выдать корректное решение '
                      'по замечаниям критика. Исходные рисунки сохранены без перерисовки; '
                      'проверьте их перед публикацией. Повторные платные вызовы для этого решения не нужны.</p>')
+        if review.get('semantic_visual_findings'):
+            body += ('<p class="sg-warning" role="status">Критик нашёл существенные замечания к предмету, '
+                     'порядку раскрытия ответа или финальной демонстрации. Проверьте итоговые рисунки перед публикацией: '
+                     'после перерисовки повторной проверки не было.</p>')
         body += '<details><summary>Замечания критика и решение автора</summary>'
         decisions = {d['issue_id']: d for d in review.get('author_decision', {}).get('decisions', [])}
         issues = review.get('review', {}).get('issues', [])
@@ -829,7 +848,7 @@ async def studio_topic_quote(product_id: UUID, request: Request, db: Session = D
     return {'required_calls': needed, 'limit': limit, 'allowed': limit >= needed,
             'image_recovery_reserve': IMAGE_RECOVERY_RESERVE,
             'science_review': requires_science_review(draft),
-            'storyboard_quality': draft.quality_policy_version == 1}
+            'storyboard_quality': bool(draft.quality_policy_version)}
 
 
 @router.get('/studio/products/{product_id}/whiteboard', response_class=HTMLResponse)

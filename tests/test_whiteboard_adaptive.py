@@ -113,6 +113,7 @@ async def test_worker_uses_actual_scene_count_and_keeps_approved_ceiling(environ
                 return story(1)
 
         pipe.storyboard = Planner()
+        pipe.quality_reviewer = Planner()
         return pipe
 
     await run_whiteboard_once(factory, settings, factory=build, readiness=ready)
@@ -123,6 +124,12 @@ async def test_worker_uses_actual_scene_count_and_keeps_approved_ceiling(environ
         state = json.loads(saved.content)
         assert state["calls"] == prior_attempts + 6  # draft, editor, image, regions, two speech clips
         assert state["actual_scene_count"] == 1
+        assert state["suggested_youtube_title"] == story(1).suggested_title()
+        public_state = api.job_state(db, product_id, task_id)
+        assert public_state["suggested_youtube_title"] == state["suggested_youtube_title"]
+        assert "Заголовок для YouTube" in api.job_html(public_state, product_id)
+        public_state["suggested_youtube_title"] = "<script>alert(1)</script>"
+        assert "<script>alert(1)</script>" not in api.job_html(public_state, product_id)
         assert state["storyboard_quality_result"]["status"] == "revised"
         assert payload.request.scenes == 6 and payload.max_api_calls == 26
 

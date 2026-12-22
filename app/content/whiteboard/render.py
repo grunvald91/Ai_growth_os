@@ -21,7 +21,8 @@ from functools import lru_cache
 
 from PIL import Image, ImageDraw, ImageFont
 
-from .contracts import WhiteboardRequest, WhiteboardSceneAssets
+from .contracts import (DEFAULT_CALL_TO_ACTION, DEFAULT_MIDDLE_CALL_TO_ACTION,
+                        WhiteboardRequest, WhiteboardSceneAssets)
 
 SAMPLE_RATE = 24000
 MAX_IMAGE_BYTES = 12_000_000
@@ -82,12 +83,63 @@ def _fit_label(draw, label, width, max_size):
     return (label + suffix if label else ""), font
 
 
+def draw_opening_caption(draw, label: str, width: int, top: int, height: int):
+    available = round(width * .86)
+    words = label.split()
+    candidates = [label] + ["\n".join((" ".join(words[:i]), " ".join(words[i:])))
+                            for i in range(1, len(words))]
+    for size in range(max(8, width // 13), 7, -1):
+        font = _font(size)
+        fitting = []
+        for candidate in candidates:
+            spacing = max(1, size // 5)
+            bounds = draw.multiline_textbbox((0, 0), candidate, font=font, spacing=spacing)
+            if bounds[2]-bounds[0] <= available and bounds[3]-bounds[1] <= height * .8:
+                fitting.append((candidate.count("\n"), bounds[2]-bounds[0], candidate, bounds))
+        if fitting:
+            _, _, candidate, bounds = min(fitting)
+            x = (width - (bounds[2]-bounds[0]))/2 - bounds[0]
+            y = top + (height - (bounds[3]-bounds[1]))/2 - bounds[1]
+            draw.multiline_text((x, y), candidate, font=font, spacing=spacing,
+                                fill=(244, 249, 253), align="center")
+            return
+    # Pathological long unbroken words at minimum test dimensions: fit safely.
+    label, font = _fit_label(draw, label, available, 8)
+    draw.text((width//2, top+height//2), label, font=font, fill=(244, 249, 253), anchor="mm")
+
+
+def measured_cta_timing(scenes, timeline, request):
+    """Report actual audio cut separately from the approved position and scene count."""
+    position = request.cta_position
+    if position == "off":
+        return {"position": position, "status": "off"}
+    n = len(scenes)
+    index = {"start": 1, "middle": n, "end": 2*n}[position]
+    beats = [b for item in scenes for b in item.scene.beats]
+    # Do not infer CTA timing for historical or synthetic stories lacking the
+    # expected local beat, or claim a time based on the configured scene index.
+    expected = ({request.call_to_action} if request.call_to_action else
+                {DEFAULT_CALL_TO_ACTION, DEFAULT_MIDDLE_CALL_TO_ACTION})
+    if len(beats) != 2*n+1 or len(timeline) != len(beats) or beats[index].narration not in expected:
+        return {"position": position, "status": "unavailable"}
+    start, end = timeline[index]["start"], timeline[index]["end"]
+    content_seconds = timeline[-1]["end"] - (end-start)
+    if content_seconds <= 0:
+        return {"position": position, "status": "unavailable"}
+    fraction = start/content_seconds
+    return {"position": position, "status": "measured", "start_seconds": start,
+            "end_seconds": end, "content_fraction": fraction,
+            "advisory": ("CTA_OUTSIDE_MIDDLE_RANGE"
+                         if position == "middle" and not .4 <= fraction <= .6 else None)}
+
+
 class MarkerSweepRenderer:
     """Stream RGB frames to FFmpeg, retaining only current images and PCM.
 
-    Speech is never sped up or cut to fit. Shorter narration holds the final
-    frame with silence until the 30-second target; longer narration extends
-    the video to the narration plus a short tail, up to MAX_VIDEO_SECONDS.
+    Speech is never sped up or cut to fit. Legacy fixed-duration requests
+    hold the final frame until the selected target. Auto and quality-v2
+    requests finish after the narration plus a short tail (or logo card),
+    bounded by the existing duration limit.
     The async entry point uses a thread; it is not a cancelable job worker.
     """
 
@@ -145,6 +197,20 @@ class MarkerSweepRenderer:
                 xl = left if row % 2 == 0 else right - span
                 draw.rectangle((xl, y, xl + span - 1, min(bottom, y + stripe) - 1), fill=255)
         return Image.composite(image, Image.new("RGB", image.size, "white"), mask)
+
+    def opening_card(self, artwork: Image.Image, assets: WhiteboardSceneAssets) -> Image.Image:
+        """Reserve a readable local caption without covering or exposing diagrams."""
+        w, h = artwork.size
+        footer = round(h * 0.18)
+        content_h = h - footer
+        width = round(w * content_h / h)
+        canvas = Image.new("RGB", artwork.size, "white")
+        canvas.paste(artwork.resize((width, content_h), Image.Resampling.BILINEAR),
+                     ((w - width) // 2, 0))
+        draw = ImageDraw.Draw(canvas)
+        draw.rectangle((0, content_h, w - 1, h - 1), fill=(18, 35, 54))
+        draw_opening_caption(draw, assets.scene.beats[0].label, w, content_h, footer)
+        return canvas
 
     def _opening_label_frame(self, assets: WhiteboardSceneAssets) -> Image.Image:
         """Local fallback if the first assigned drawing is missing; no later beat is exposed."""
@@ -249,11 +315,14 @@ class MarkerSweepRenderer:
             opening_missing = opening_art.convert("L").point(lambda value: 255 if value < 245 else 0).getbbox() is None
             opening_frame = (self._opening_label_frame(scenes[0]) if opening_missing else
                              self.frame(images[0], scenes[0], durations[0], 0.0, opening=True))
+            if not opening_missing:
+                opening_frame = self.opening_card(opening_frame, scenes[0])
             opening_end = durations[0][0]
             narration = total_samples / SAMPLE_RATE
             card_enabled = request.logo_position == "end_card" and narration <= limit_seconds - 2
             tail = 2 if card_enabled else 0.5
-            if request.duration_seconds == "auto":
+            if request.duration_seconds == "auto" or request.quality_policy_version == 2:
+                # The preset guides script length, not silent padding, for new jobs.
                 frame_count = min(limit_seconds * self.fps, math.ceil((narration + tail) * self.fps))
                 seconds = frame_count / self.fps
             else:
@@ -293,7 +362,9 @@ class MarkerSweepRenderer:
                             continue
                         # Frame sampling can skip the final 15% of a short beat.
                         # Keep one complete frame immediately before each switch.
-                        if elapsed + 1 / self.fps >= ends[scene_index]:
+                        # Do not reveal a future final diagram during a preceding beat.
+                        final_beat_start = ends[scene_index] - durations[scene_index][-1]
+                        if elapsed >= final_beat_start and elapsed + 1 / self.fps >= ends[scene_index]:
                             if held_scene != scene_index or held_logo != show_logo:
                                 frame = self.complete_frame(images[scene_index], scenes[scene_index])
                                 held_bytes = (self._stamp_logo(frame, stamp) if show_logo else frame).tobytes()
@@ -305,6 +376,8 @@ class MarkerSweepRenderer:
                             held_scene = -1
                             frame = self.frame(images[scene_index], scenes[scene_index], durations[scene_index],
                                                elapsed - offset, opening=scene_index == 0)
+                            if scene_index == 0 and elapsed < opening_end:
+                                frame = self.opening_card(frame, scenes[0])
                             process.stdin.write((self._stamp_logo(frame, stamp) if show_logo else frame).tobytes())
                     process.stdin.close()
                     if process.wait(timeout=10) != 0:
@@ -326,9 +399,14 @@ class MarkerSweepRenderer:
                 raise RuntimeError("Encoded video failed media verification")
             srt, cover, manifest = root / "captions.srt", root / "cover.png", root / "manifest.json"
             srt.write_text("\n".join(subtitles), encoding="utf-8")
-            first = self._stamp_logo(images[0], stamp) if stamp is not None and request.logo_position in ("start", "throughout") else images[0]
+            # Match the actual frame-zero composition, including the empty-region
+            # fallback. A full first-scene canvas can expose the answer too early.
+            logo_at_zero = stamp is not None and (
+                request.logo_position in ("start", "throughout") or
+                (request.logo_position in ("end", "end_card") and not card_enabled and seconds <= 3))
+            first = self._stamp_logo(opening_frame, stamp) if logo_at_zero else opening_frame
             first.save(cover, format="PNG")
-            manifest.write_text(json.dumps({"renderer": self.renderer_id, "completion_policy": self.completion_policy, "opening_policy": "first_beat_visible_from_frame_zero_v1", "opening_fallback": "label_only" if opening_missing else None, **({"duration_mode": "auto", "scene_count": len(scenes)} if request.duration_seconds == "auto" else {}), "product_id": str(request.product_id), "duration_seconds": duration, "narration_seconds": total_samples / SAMPLE_RATE, "width": self.size[0], "height": self.size[1], "fps": self.fps, "beats": timeline, **({"logo_position": request.logo_position, "logo_sha256": request.logo_sha256, "logo_end_card": card_enabled} if stamp is not None else {}), "video_sha256": hashlib.sha256(rendered.read_bytes()).hexdigest()}, ensure_ascii=False, indent=2), encoding="utf-8")
+            manifest.write_text(json.dumps({"renderer": self.renderer_id, "completion_policy": self.completion_policy, "opening_policy": "first_beat_visible_from_frame_zero_v1", "opening_fallback": "label_only" if opening_missing else None, **({"duration_mode": "auto", "scene_count": len(scenes)} if request.duration_seconds == "auto" else {}), "product_id": str(request.product_id), "duration_seconds": duration, "narration_seconds": total_samples / SAMPLE_RATE, "width": self.size[0], "height": self.size[1], "fps": self.fps, "beats": timeline, "cta_timing": measured_cta_timing(scenes, timeline, request), **({"logo_position": request.logo_position, "logo_sha256": request.logo_sha256, "logo_end_card": card_enabled} if stamp is not None else {}), "video_sha256": hashlib.sha256(rendered.read_bytes()).hexdigest()}, ensure_ascii=False, indent=2), encoding="utf-8")
             try:
                 # Same-filesystem hard links publish complete files without overwrite.
                 for source, target in zip((rendered, srt, cover, manifest), targets, strict=True):

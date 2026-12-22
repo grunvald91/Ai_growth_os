@@ -23,7 +23,7 @@ from .image_recovery import effective_image_model, image_recovery_enabled
 from .render import MarkerSweepRenderer
 from .review import ClaudeHubVisualCritic, LLMVisualAuthor, OpenRouterVisualCritic
 from .science import FactReviewer, requires_science_review
-from .runtime import ReadinessError, SingleCallStoryboardLLM, preflight, regions_on_claudehub, speech_on_fish, safe_error, scoped_settings, CLAUDEHUB_IMAGE_MODELS, CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE
+from .runtime import ReadinessError, SingleCallStoryboardLLM, preflight, regions_on_claudehub, speech_on_fish, safe_error, scoped_settings, storyboard_quality_model, CLAUDEHUB_IMAGE_MODELS, CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE
 
 
 class CachedAudioOnlySpeech:
@@ -59,8 +59,11 @@ def build_pipeline(settings, payload, store, *, critic_model=None, science_model
         from .motion_direction import MotionStoryboard, MotionStoryboardProvider
         from .motion_style import MotionStyledRenderer
     from .contracts import WhiteboardStoryboard
+    planner_cls = MotionStoryboardProvider if motion else LLMStoryboardProvider
+    quality_model = storyboard_quality_model(payload.models, payload.request.quality_policy_version)
     return WhiteboardPipeline(
-        storyboard=(MotionStoryboardProvider if motion else LLMStoryboardProvider)(service, model=payload.models.storyboard),
+        storyboard=planner_cls(service, model=payload.models.storyboard),
+        quality_reviewer=planner_cls(service, model=quality_model) if quality_model and payload.request.quality_policy_version == 2 else None,
         storyboard_contract=MotionStoryboard if motion else WhiteboardStoryboard,
         images=ClaudeHubGeminiImageProvider(api_key=settings.xai_api_key, base_url=settings.xai_base_url, model=payload.models.image),
         speech=(CachedAudioOnlySpeech() if payload.repair_regenerate_images else
@@ -312,10 +315,20 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
             ledger = CallLedger(session_factory, product_id, task_id)
             for attribute, stage in (('storyboard', 'storyboard'), ('images', 'image'), ('speech', 'speech'), ('regions', 'regions')):
                 setattr(pipeline, attribute, GuardedStage(getattr(pipeline, attribute), stage, ledger))
-            if payload.request.quality_policy_version == 1 and not pipeline.cached_audio_only:
+            if payload.request.quality_policy_version and not pipeline.cached_audio_only:
                 author = pipeline.storyboard.provider
-                if callable(getattr(author, 'review', None)):
-                    pipeline.quality_reviewer = GuardedStage(author, 'storyboard_quality', ledger)
+                version = payload.request.quality_policy_version
+                model = storyboard_quality_model(payload.models, version)
+                reviewer = author if version == 1 else getattr(pipeline, 'quality_reviewer', None)
+                # A v2 task must not silently fall back to the author.
+                if version == 2 and (reviewer is author or getattr(reviewer, 'model', model) != model):
+                    reviewer = None
+                pipeline.quality_model_info = {
+                    'author_model': payload.models.storyboard, 'reviewer_model': model,
+                    'independent_model_selected': version == 2,
+                }
+                pipeline.quality_reviewer = (GuardedStage(reviewer, 'storyboard_quality', ledger)
+                    if callable(getattr(reviewer, 'review', None)) else None)
             if requires_science_review(payload.request):
                 if pipeline.science_reviewer is None:
                     raise ReadinessError('science_reviewer_missing')
@@ -342,6 +355,7 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                     title=('Анимационное видео: ' if payload.request.visual_style == 'motion_lite' else 'Рисованное видео: ') + payload.request.topic[:180], status=ArtifactStatus.AWAITING_APPROVAL,
                     content=json.dumps({'task_id': str(task_id), 'duration_seconds': output.duration_seconds,
                         'scene_count': output.scene_count, 'storyboard': output.storyboard.model_dump(),
+                        'suggested_youtube_title': output.storyboard.suggested_title(),
                         'cost_usd': None, 'cost_known': False, 'human_review_required': True,
                          'primary_image_model': payload.models.image, 'final_image_model': active_model,
                         'primary_speech_model': payload.models.speech, 'final_speech_model': speech_model,
@@ -349,7 +363,8 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                         'science_review': output.science_review,
                         'storyboard_quality': output.storyboard_quality}, ensure_ascii=False))
                 db.add(result); db.flush()
-                value = json.loads(state.content); value.update(stage='completed', error=None, artifact_id=str(result.id))
+                value = json.loads(state.content); value.update(stage='completed', error=None, artifact_id=str(result.id),
+                             suggested_youtube_title=output.storyboard.suggested_title())
                 if payload.request.duration_seconds == 'auto':
                     value.update(actual_duration_seconds=output.duration_seconds, actual_scene_count=output.scene_count)
                 if value.get('progress_total') is not None:

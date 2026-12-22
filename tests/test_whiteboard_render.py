@@ -313,3 +313,147 @@ def test_empty_opening_region_uses_existing_label_without_showing_future(tmp_pat
     manifest = json.loads(destination.with_suffix(".json").read_text())
     assert manifest["opening_fallback"] == "label_only"
     assert len(manifest["beats"]) == 6
+
+
+
+@pytest.mark.parametrize("kind", ["marker", "styled"])
+def test_opening_cover_and_middle_cta_never_show_future_art(tmp_path, kind, tone):
+    from app.content.whiteboard.motion_style import MotionStyledRenderer
+    renderer = (MarkerSweepRenderer if kind == "marker" else MotionStyledRenderer)(
+        width=180, height=320, fps=10)
+    long_tone = subprocess.check_output(["ffmpeg", "-v", "error", "-f", "lavfi",
+        "-i", "sine=frequency=440:sample_rate=24000", "-t", "2.5", "-c:a", "libmp3lame",
+        "-f", "mp3", "pipe:1"])
+    scene = WhiteboardScene(title="Почему корабль плавает?", beats=[
+        WhiteboardBeat(label="Сталь тонет. Корабль плавает?", narration="Масса большая, а корабль плавает.", visual="Красный квадрат"),
+        WhiteboardBeat(label="Подписка и лайк", narration="Подпишитесь и поставьте лайк!", visual="Зелёный квадрат"),
+        WhiteboardBeat(label="Ответ", narration="Корабль вытесняет достаточно воды.", visual="Синий квадрат"),
+    ])
+    image = Image.new("RGB", (180, 320), "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((30, 25, 100, 75), fill="red")
+    draw.rectangle((30, 115, 100, 165), fill="green")
+    draw.rectangle((30, 225, 100, 275), fill="blue")
+    out = io.BytesIO()
+    image.save(out, format="PNG")
+    regions = WhiteboardRegionPlan(regions=[
+        WhiteboardRegion(beat_index=0, box=(0, 0, 1000, 300)),
+        WhiteboardRegion(beat_index=1, box=(0, 350, 1000, 600)),
+        WhiteboardRegion(beat_index=2, box=(0, 650, 1000, 1000)),
+    ])
+    item = WhiteboardSceneAssets(scene, out.getvalue(), (long_tone, tone, tone), regions)
+    request = WhiteboardRequest(product_id=uuid4(), topic="Почему корабль плавает?",
+        duration_seconds="auto", scenes=6, cta_position="middle",
+        call_to_action="Подпишитесь и поставьте лайк!",
+        visual_style="motion_lite" if kind == "styled" else "whiteboard_marker")
+    path = tmp_path / "middle.mp4"
+    renderer.render_sync((item,), path, request)
+    metadata = json.loads(path.with_suffix(".json").read_text())
+    cta = metadata["cta_timing"]
+    assert cta["status"] == "measured"
+    assert cta["start_seconds"] == metadata["beats"][1]["start"]
+    assert cta["end_seconds"] == metadata["beats"][1]["end"]
+    assert cta["advisory"] == "CTA_OUTSIDE_MIDDLE_RANGE"
+    def blue(frame):
+        return sum(b > 180 and r < 80 and g < 80 for r, g, b in frame.getdata())
+    def read_at(t):
+        data = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", str(t),
+            "-i", str(path), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
+        return Image.frombytes("RGB", (180, 320), data)
+    with Image.open(path.with_suffix(".png")) as cover:
+        assert blue(cover.convert("RGB")) == 0
+        assert sum(r > 180 and g < 80 and b < 80 for r,g,b in cover.convert("RGB").getdata()) > 200
+        assert cover.getpixel((0, 319)) == (18, 35, 54)
+    for t in (0, .5, 1, 2, metadata["beats"][1]["start"] + .1):
+        assert blue(read_at(t)) < 10
+    assert blue(read_at(metadata["beats"][2]["end"] + .1)) > 200
+
+
+@pytest.mark.parametrize("kind", ["marker", "styled"])
+def test_subframe_final_beat_does_not_spoil_answer_before_cta_ends(tmp_path, tone, kind):
+    from app.content.whiteboard.motion_style import MotionStyledRenderer
+    import wave
+    renderer = (MarkerSweepRenderer if kind == "marker" else MotionStyledRenderer)(
+        width=180, height=320, fps=5)
+    # Exact decoded durations: CTA ends at 2.05s, the answer at 2.1s.
+    def audio(samples):
+        out = io.BytesIO()
+        with wave.open(out, "wb") as stream:
+            stream.setnchannels(1)
+            stream.setsampwidth(2)
+            stream.setframerate(24000)
+            stream.writeframes(b"\x00\x00" * samples)
+        return out.getvalue()
+    item = assets(tone)
+    scene = WhiteboardScene(title=item.scene.title, beats=[item.scene.beats[0],
+        WhiteboardBeat(label="Подписка и лайк", narration="Подпишитесь и поставьте лайк!", visual="Белая область"),
+        item.scene.beats[1]])
+    plan = WhiteboardRegionPlan(regions=[item.regions.regions[0],
+        WhiteboardRegion(beat_index=1, box=(0, 320, 1000, 550)),
+        WhiteboardRegion(beat_index=2, box=item.regions.regions[1].box)])
+    extended = WhiteboardSceneAssets(scene, item.image_png,
+        (audio(24000), audio(25200), audio(1200)), plan)
+    request = WhiteboardRequest(product_id=uuid4(), topic="Проверка короткой разгадки",
+        duration_seconds="auto", scenes=6, cta_position="middle",
+        call_to_action="Подпишитесь и поставьте лайк!")
+    path = tmp_path / "subframe.mp4"
+    renderer.render_sync((extended,), path, request)
+    metadata = json.loads(path.with_suffix(".json").read_text())
+    assert metadata["cta_timing"]["end_seconds"] == pytest.approx(2.05)
+    data = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path),
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
+    frame_bytes = 180 * 320 * 3
+    def blue(index):
+        frame = Image.frombytes("RGB", (180, 320), data[index*frame_bytes:(index+1)*frame_bytes])
+        return sum(b > 180 and r < 80 and g < 80 for r, g, b in frame.getdata())
+    assert blue(10) < 10  # t=2.0, still CTA
+    assert blue(11) > 200  # t=2.2, answer visible in final hold
+
+
+@pytest.mark.parametrize("kind", ["marker", "styled"])
+@pytest.mark.parametrize("target,scene_count", [(30, 3), (60, 6), ("auto", 3)])
+def test_quality_v2_finishes_after_narration_not_preset(tmp_path, tone, kind, target, scene_count):
+    from app.content.whiteboard.motion_style import MotionStyledRenderer
+    renderer = (MotionStyledRenderer if kind == "styled" else MarkerSweepRenderer)(
+        width=180, height=320, fps=5)
+    request = req().model_copy(update={
+        "duration_seconds": target, "scenes": 6 if target == "auto" else scene_count,
+        "quality_policy_version": 2,
+        "visual_style": "motion_lite" if kind == "styled" else "whiteboard_marker",
+    })
+    path = tmp_path / "short.mp4"
+    renderer.render_sync((assets(tone),) * scene_count, path, request)
+    metadata = json.loads(path.with_suffix(".json").read_text())
+    narration = metadata["narration_seconds"]
+    tail = metadata["duration_seconds"] - narration
+    assert 0.49 <= tail <= 0.5 + 1 / renderer.fps + 0.02
+    assert metadata["beats"][-1]["end"] == narration
+    assert metadata["duration_seconds"] < 30
+    assert path.with_suffix(".srt").is_file()
+
+
+@pytest.mark.parametrize("kind", ["marker", "styled"])
+def test_quality_v2_preserves_two_second_logo_card(tmp_path, tone, kind):
+    import hashlib
+    from app.content.whiteboard.motion_style import MotionStyledRenderer
+    renderer = (MotionStyledRenderer if kind == "styled" else MarkerSweepRenderer)(
+        width=180, height=320, fps=5)
+    out = io.BytesIO()
+    Image.new("RGBA", (90, 50), (255, 0, 0, 255)).save(out, format="PNG")
+    logo = out.getvalue()
+    renderer.logo_bytes = logo
+    request = req().model_copy(update={
+        "quality_policy_version": 2, "logo_position": "end_card",
+        "logo_asset_id": uuid4(), "logo_sha256": hashlib.sha256(logo).hexdigest(),
+        "visual_style": "motion_lite" if kind == "styled" else "whiteboard_marker",
+    })
+    path = tmp_path / "card.mp4"
+    renderer.render_sync((assets(tone),) * 3, path, request)
+    metadata = json.loads(path.with_suffix(".json").read_text())
+    assert metadata["logo_end_card"] is True
+    assert 1.99 <= metadata["duration_seconds"] - metadata["narration_seconds"] <= 2.22
+    frame = subprocess.check_output(["ffmpeg", "-v", "error", "-ss",
+        str(metadata["duration_seconds"] - 0.5), "-i", str(path),
+        "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"])
+    r, g, b = Image.open(io.BytesIO(frame)).convert("RGB").getpixel((90, 160))
+    assert r > 200 and g < 40 and b < 40
