@@ -73,12 +73,11 @@ async def inside():
         'показана точно, опорные ножки касаются горизонтального стола, центральная часть выше стола. '
         'Стрелки изнутри по нормали к стенке показывают давление; не рисовать силы давления как силы тяжести.')
     scenes[2].beats[1].narration = 'Изогнутое дно сопротивляется выпучиванию, а пять ножек дают бутылке устойчивую опору.'
-    scenes[2].beats[1].visual = ('Сравнение двух нижних частей одинаковых бутылок под давлением, в одном масштабе: '
-        'слева условное плоское дно выпучилось ниже плоскости опоры и бутылка качается, справа пятилепестковое '
-        'дно сохраняет опору на горизонтальной линии стола. Рядом с правой бутылкой отдельный небольшой вид '
-        'снизу с ровно пятью опорными выступами, чтобы их можно было сосчитать. '
-        'Никаких штабелей, посторонних бутылок, дополнительных преимуществ или физически невозможных ракурсов. '
-        'Наглядное различие в устойчивости должно быть видно без подписи.')
+    scenes[2].beats[1].visual = ('Сравнение двух нижних частей одинаковых бутылок под одинаковым давлением и в одном масштабе. '
+        'Слева условное плоское дно выпучилось ниже линии стола, поэтому бутылка качается. Справа '
+        'пятилепестковое дно сохраняет пять точек опоры. Рядом отдельный небольшой вид снизу с ровно '
+        'пятью выступами. Никаких штабелей, посторонних бутылок или других преимуществ. '
+        'Различие должно быть видно без подписи.')
     story.packaging.central_answer = 'Изогнутая форма дна сопротивляется деформации от внутреннего давления, а пять ножек обеспечивают устойчивую опору.'
     story.packaging.visual_payoff = 'При одинаковом внутреннем давлении условное плоское дно выпучивается, а пятилепестковое сохраняет устойчивую опору; отдельный вид снизу показывает пять ножек.'
     story = MotionStoryboard.model_validate(story.model_dump())
@@ -87,6 +86,8 @@ async def inside():
               'manual_story_edit': True, 'manual_review_required': True, 'calls': []}
     def save():
         (output / 'repair.json').write_text(json.dumps(report, ensure_ascii=False, indent=2))
+    # Persist a bounded status before constructing adapters so every failure is diagnosable.
+    save()
     async def once(name, fn):
         if len(report['calls']) >= 4 or any(c['stage'] == name for c in report['calls']):
             raise RuntimeError('additional call ceiling or duplicate')
@@ -148,9 +149,23 @@ def host(root):
         raise ValueError('previous attempt count not verified')
     work = root / 'work'
     work.mkdir(mode=0o700)
-    # One additional run for this original acceptance, even under a different GitHub run ID.
-    with (OLD / 'targeted-repair-started').open('x') as marker:
-        marker.write(str(root.parent.name))
+    # The first targeted launch failed in local validation before any provider call.
+    # Permit exactly one corrected continuation only after verifying that immutable report.
+    started = OLD / 'targeted-repair-started'
+    resumed = OLD / 'targeted-repair-resumed'
+    if started.is_file():
+        if started.read_text() != 'servgo-whiteboard-eval-51097533421':
+            raise ValueError('unexpected first targeted run marker')
+        failed = read_json(Path('/var/tmp/servgo-whiteboard-eval-51097533421/eval/server-status.json'))
+        if failed != {'status': 'test_failed', 'ledger_available': True, 'prior_attempts': 16,
+                      'additional_attempts': 0, 'begun_operations': 16, 'hard_attempt_limit': 20,
+                      'semantic_acceptance': 'manual_review_required', 'critic_status': None}:
+            raise ValueError('first targeted run was not a zero-call preflight failure')
+        with resumed.open('x') as marker:
+            marker.write(str(root.parent.name))
+    else:
+        with started.open('x') as marker:
+            marker.write(str(root.parent.name))
     name = 'whiteboard-targeted-repair-' + uuid.uuid4().hex
     rc = 1
     try:
