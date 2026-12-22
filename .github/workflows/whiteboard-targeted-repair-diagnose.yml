@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'grunvald91/Ai_growth_os' &&
       github.actor == github.repository_owner &&
-      github.event.before == '8736a7c2862b45dfb7876cbf8f8e9a31f13e7eb5' &&
+      github.event.before == '5d9dec967d530fd6331a25dfd9350c9086762820' &&
       github.ref == 'refs/heads/ops/whiteboard-acceptance-20261220'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -28,7 +28,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = '8736a7c2862b45dfb7876cbf8f8e9a31f13e7eb5'
+          test "$(git rev-parse HEAD^)" = '5d9dec967d530fd6331a25dfd9350c9086762820'
           test -n "$SSHPASS"
           sudo apt-get install -y -qq sshpass >/dev/null
           install -m 700 -d ~/.ssh
@@ -41,7 +41,7 @@ jobs:
             fi
           done < "$RUNNER_TEMP/hostkeys"
           test -s ~/.ssh/known_hosts
-      - name: Read failed preflight state without model calls
+      - name: Parse the exact checkpoint without network or model calls
         env:
           SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
           HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
@@ -52,41 +52,34 @@ jobs:
           set -euo pipefail
           target=/var/tmp/servgo-whiteboard-eval-51097533421
           prior=/var/tmp/servgo-whiteboard-eval-51058784155/eval
-          test -d "$target"
-          test -d "$prior"
-          echo "TARGET_TREE"
-          find "$target" -maxdepth 4 -printf "%y %p %s bytes\n" | sort
-          echo "PRIOR_REQUIRED_TREE"
-          find "$prior" -maxdepth 2 -printf "%y %p %s bytes\n" | sort | sed -n '1,160p'
-          echo "TARGET_MARKER"
-          stat -c "%n %s bytes" "$prior/targeted-repair-started"
-          sed -n '1p' "$prior/targeted-repair-started"
-          echo "PRIOR_STATUS"
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          p=Path("/var/tmp/servgo-whiteboard-eval-51058784155/eval/server-status.json")
-          d=json.loads(p.read_text())
-          print({k:d.get(k) for k in ("stage","ledger_available","begun_operations","model_calls")})
-          PY
-          echo "CREDENTIAL_SHAPES"
-          docker exec -i ai-growth-os-worker-1 python - <<'PY'
-          import json
-          from app.core.config import get_settings
-          s=get_settings()
-          vals=[s.xai_api_key,s.openrouter_api_key,s.whiteboard_proxy_url]
-          print(json.dumps([{"type":type(v).__name__,"present":isinstance(v,str) and bool(v),"length":len(v) if isinstance(v,str) else None} for v in vals]))
-          PY
-          echo "CONTAINER_PREFLIGHT"
           image="$(docker inspect --format '{{.Image}}' ai-growth-os-worker-1)"
-          case "$image" in sha256:[0-9a-f]*) ;; *) exit 2;; esac
-          test "${#image}" = 71
-          docker run -i --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges --network=none             --tmpfs /tmp:rw,noexec,nosuid,size=64m             --mount type=bind,src="$prior/source",dst=/eval,readonly             --mount type=bind,src="$prior",dst=/previous,readonly             --env PYTHONPATH=/eval --entrypoint python "$image" - <<'PY'
+          docker run -i --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges             --pids-limit=256 --memory=2g --cpus=0.5 --network=none             --tmpfs /tmp:rw,noexec,nosuid,size=64m             --mount type=bind,src="$prior/source",dst=/eval,readonly             --mount type=bind,src="$prior",dst=/previous,readonly             --mount type=bind,src="$target/eval.py",dst=/repair.py,readonly             --workdir /tmp --env PYTHONPATH=/eval --env PYTHONDONTWRITEBYTECODE=1             --entrypoint python "$image" - <<'PY'
+          import runpy
           from pathlib import Path
-          import app.content.whiteboard.adapters
-          import app.content.whiteboard.motion_style
-          previous=Path("/previous")
-          candidates=[p for p in (previous/"scratch").rglob("manifest.json") if p.parent.name=="stages"]
-          print({"imports":True,"manifest_candidates":len(candidates),"source":Path("/eval/app").is_dir()})
+          ns=runpy.run_path('/repair.py')
+          read_json, cached=ns['read_json'],ns['cached']
+          from app.content.whiteboard.contracts import WhiteboardRequest, WhiteboardRegionPlan
+          from app.content.whiteboard.motion_direction import MotionStoryboard
+          previous=Path('/previous')
+          candidates=[p for p in (previous/'scratch').rglob('manifest.json') if p.parent.name=='stages']
+          print({'checkpoint_candidates':len(candidates)})
+          assert len(candidates)==1
+          stages=candidates[0].parent
+          manifest=read_json(candidates[0])
+          request=WhiteboardRequest.model_validate(manifest['request'])
+          print({'topic':request.topic,'visual_style':request.visual_style,
+                 'quality_policy_version':request.quality_policy_version,'voice':request.voice})
+          story=MotionStoryboard.model_validate_json(cached(stages,manifest,'storyboard',64000))
+          print({'beat_shape':[len(s.beats) for s in story.scenes],
+                 'opening_second':story.scenes[0].beats[1].narration,
+                 'final_second':story.scenes[2].beats[1].narration})
+          images=[cached(stages,manifest,f'scene-{i:02}-image') for i in range(3)]
+          audio=[[cached(stages,manifest,f'scene-{i:02}-beat-{j:02}-speech',10_000_000)
+                  for j in range(len(scene.beats))] for i,scene in enumerate(story.scenes)]
+          regions=[WhiteboardRegionPlan.model_validate_json(
+                  cached(stages,manifest,f'scene-{i:02}-regions',64000)) for i in range(3)]
+          print({'images':[len(x) for x in images],
+                 'audio_shape':[len(x) for x in audio],
+                 'region_count':len(regions),'checkpoint_parse':'complete'})
           PY
           REMOTE
