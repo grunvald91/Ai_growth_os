@@ -573,8 +573,8 @@ class FactReviewer:
             return ScienceSources(sources=sources)
         # Evidence lookup is free of model calls, but its result is immutable
         # and reused after interruption: no dependency on a second live search.
-        if checkpoints is not None and request.science_policy_version < 2:
-            checkpoints.reset_empty_science_sources()
+        if checkpoints is not None:
+            checkpoints.reset_empty_science_sources(keep_completed_empty=request.science_policy_version >= 2)
         result = (await checkpoints.json_stage("science-sources", gather, ScienceSources)
                   if checkpoints is not None else await gather())
         # Supplement legacy checkpoints with exact-topic, vendor-verified
