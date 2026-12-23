@@ -1,0 +1,73 @@
+name: ServGo Search Console read only
+on:
+  push:
+    branches: [ops/servgo-search-report-20261223]
+    paths: [.github/workflows/servgo-search-report-20261223.yml]
+permissions:
+  contents: read
+concurrency: servgo-search-audit-20261223
+jobs:
+  inspect:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+      HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+      HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+    steps:
+      - name: Validate pinned remote identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS" || { echo "::error::SERVER_SSH_PASSWORD is not configured"; exit 1; }
+          sudo apt-get install -y -qq sshpass >/dev/null
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > /tmp/seo-audit-host-keys
+          while IFS= read -r line; do
+            printf '%s\n' "$line" > /tmp/seo-audit-key
+            if ssh-keygen -lf /tmp/seo-audit-key 2>/dev/null | grep -q "SHA256:$HOST_FP "; then
+              printf '%s\n' "$line" >> ~/.ssh/known_hosts
+            fi
+          done < /tmp/seo-audit-host-keys
+          test -s ~/.ssh/known_hosts || { echo "::error::Server key does not match pinned fingerprint"; exit 1; }
+      - name: Read ServGo article performance
+        shell: bash
+        env:
+          SERVGO_GSC_READONLY_TOKEN: ${{ secrets.SERVGO_GSC_READONLY_TOKEN || secrets.GSC_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/report.py" <<'PY'
+          import os, json, urllib.request as req, urllib.error, urllib.parse, hashlib, re
+          def run():
+              token=os.getenv("SERVGO_GSC_READONLY_TOKEN")
+              print("GSC_TOKEN_SET",int(bool(token)),"YANDEX_SET",int(bool(os.getenv("SERVGO_YANDEX_WEBMASTER_TOKEN"))))
+              if not token: return
+              prop=os.getenv("SERVGO_GSC_SITE_URL") or "sc-domain:servgo.ru"
+              if prop not in ("sc-domain:servgo.ru","https://servgo.ru/"):
+                  print("PROPERTY_MISMATCH")
+                  return
+              base="https://www.googleapis.com/webmasters/v3/sites/"+urllib.parse.quote(prop,safe="")
+              def get(path,payload=None):
+                  request=req.Request(base+path,data=None if payload is None else json.dumps(payload).encode(),headers={"Content-Type":"application/json","Authorization":"Bearer "+token})
+                  with req.urlopen(request,timeout=20) as res:return json.load(res)
+              for start,end in [("2026-11-23","2026-12-20"),("2026-10-26","2026-11-22"),("2026-10-01","2026-12-20")]:
+                  args=dict(startDate=start,endDate=end,dimensions=["page"],type="web",dataState="final",rowLimit=25000,dimensionFilterGroups=[dict(filters=[dict(dimension="page",operator="contains",expression="https://servgo.ru/blog/")])])
+                  rows=get("/searchAnalytics/query",args).get("rows",[])
+                  print("REPORT",start,end,len(rows))
+                  for r in rows:
+                      url=r["keys"][0]
+                      if re.fullmatch("https://servgo[.]ru/blog/[a-z0-9-]+",url):
+                          print("PAGE",hashlib.sha256(url.encode()).hexdigest()[:12],int(r["impressions"]),int(r["clicks"]),round(float(r["position"]),2))
+              for m in get("/sitemaps").get("sitemap",[]):
+                  if m["path"] in ("https://servgo.ru/sitemap.xml","https://servgo.ru/blog/sitemap.xml"):
+                      print("MAP",int("/blog/" in m["path"]),int(m.get("errors",0)),int(m.get("warnings",0)))
+          try:run()
+          except urllib.error.HTTPError as e:print("GSC_HTTP",int(e.code))
+          except Exception as e:print("GSC_ERROR",type(e).__name__)
+          PY
+          python "$RUNNER_TEMP/report.py"
+          for role in api worker; do
+            echo "ROLE $role"
+            sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "docker exec -i ai-growth-os-$role-1 python -" < "$RUNNER_TEMP/report.py"
+          done
