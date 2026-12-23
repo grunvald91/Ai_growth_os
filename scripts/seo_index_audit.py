@@ -375,8 +375,8 @@ def google_audit(urls, env, query=api_json, token_provider=google_token):
             if verdict == "PASS":
                 canonical = index.get("googleCanonical")
                 status = "indexed" if canonical == url else "canonical_other" if canonical else "unknown"
-            elif verdict in ("FAIL", "NEUTRAL"):
-                coverage = index.get("coverageState", "")
+            elif verdict in ("FAIL", "NEUTRAL") and isinstance(index.get("coverageState"), str) and index["coverageState"]:
+                coverage = index["coverageState"]
                 status = {
                     "Crawled - currently not indexed": "crawled_not_indexed",
                     "Discovered - currently not indexed": "discovered_not_indexed",
@@ -385,6 +385,8 @@ def google_audit(urls, env, query=api_json, token_provider=google_token):
             else:
                 status = "unknown"
             result["pages"][page_id(url)] = status
+            if status == "unknown":
+                result["status"] = "partial"
         except ProbeError as exc:
             result["pages"][page_id(url)] = str(exc)
             result["status"] = "partial"
@@ -438,10 +440,21 @@ def audit(env=None, fetch=request, query=api_json, token_provider=google_token):
     tech_errors = (len(public["issues"]) + sum(x["status"] != "ok" for x in public["maps"].values())
                    + sum(bool(x["issues"]) for x in public["articles"])
                    + sum(x["status"] != "ok" for x in public["root_pages"]))
-    gsc_map_errors = sum(x.get("errors", 0) for x in google["maps"].values() if isinstance(x, dict))
+    reported_maps = [row for row in google["maps"].values()
+                     if isinstance(row, dict) and row.get("status") == "reported"]
+    # Preserve the distinction between zero observed errors and an unavailable
+    # or partial report. Known error counts are still useful for diagnostics.
+    known_map_errors = sum(row["errors"] for row in reported_maps)
+    maps_complete = all(
+        isinstance(google["maps"].get(path), dict)
+        and google["maps"][path].get("status") == "reported"
+        for path in MAPS[:2])
+    gsc_map_errors = known_map_errors if maps_complete else None
     summary = {"catalog": public["catalog_count"], "checked": len(urls), "technical_errors": tech_errors,
                "google": google["status"], "google_counts": dict(Counter(x["google"] for x in public["articles"])),
-               "gsc_map_errors": gsc_map_errors, "yandex": yandex["status"],
+               "gsc_map_errors": gsc_map_errors,
+               "gsc_map_known_errors": known_map_errors if reported_maps else None,
+               "gsc_map_reports": len(reported_maps), "yandex": yandex["status"],
                "yandex_counts": dict(Counter(x["yandex"] for x in public["articles"]))}
     return {"measured_at": datetime.now(timezone.utc).isoformat(), "summary": summary,
             "public": public, "google_maps": google["maps"]}
