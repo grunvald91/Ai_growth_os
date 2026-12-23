@@ -1070,16 +1070,8 @@ async def blog_handler(request: web.Request) -> web.Response:
         if article is None:
             raise web.HTTPNotFound()
         articles = []
-        # Prefer the same topic while keeping related links useful.
-        related = [
-            item for item in everything
-            if item["slug"] != slug and item["topic"] == article["topic"]
-        ][:2]
-        if len(related) < 2:
-            related += [
-                item for item in everything
-                if item["slug"] != slug and item not in related
-            ][:2 - len(related)]
+        from webapp.blog_related import related_articles
+        related = related_articles(article, everything)
         canonical = f"{BLOG_PUBLIC_ORIGIN}/blog/{article['slug']}"
     else:
         query = request.query.get("q", "").strip()[:120]
