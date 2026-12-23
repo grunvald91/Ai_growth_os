@@ -9,20 +9,22 @@ concurrency: servgo-search-audit-20261223
 jobs:
   inspect:
     if: github.actor == github.repository_owner
+    environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Check Search Console configuration
         id: check
         env:
+          READONLY: ${{ secrets.SERVGO_GSC_READONLY_TOKEN != '' || secrets.GSC_ACCESS_TOKEN != '' }}
           SERVICE: ${{ secrets.GSC_SERVICE_ACCOUNT_JSON != '' }}
           SERVGO_SERVICE: ${{ secrets.SERVGO_GSC_SERVICE_ACCOUNT_JSON != '' }}
           GOOGLE_SERVICE: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON != '' }}
           GSC_OAUTH: ${{ secrets.GSC_REFRESH_TOKEN != '' && secrets.GSC_CLIENT_ID != '' && secrets.GSC_CLIENT_SECRET != '' }}
           SITE: ${{ vars.GSC_SITE_URL == 'sc-domain:servgo.ru' }}
         run: |
-          if [[ "$SERVICE" == true || "$SERVGO_SERVICE" == true ]]; then echo "present=true" >> "$GITHUB_OUTPUT"; fi
-          echo "GSC_SERVICE=$SERVICE SERVGO_SERVICE=$SERVGO_SERVICE GOOGLE_SERVICE=$GOOGLE_SERVICE GSC_OAUTH=$GSC_OAUTH GSC_SITE=$SITE"
+          if [[ "$READONLY" == true || "$SERVICE" == true || "$SERVGO_SERVICE" == true ]]; then echo "present=true" >> "$GITHUB_OUTPUT"; fi
+          echo "GSC_READONLY=$READONLY GSC_SERVICE=$SERVICE SERVGO_SERVICE=$SERVGO_SERVICE GOOGLE_SERVICE=$GOOGLE_SERVICE GSC_OAUTH=$GSC_OAUTH GSC_SITE=$SITE"
       - name: Install Google auth
         if: steps.check.outputs.present == 'true'
         run: python -m pip install -q 'google-auth[requests]>=2.35,<3'
@@ -30,19 +32,22 @@ jobs:
         if: steps.check.outputs.present == 'true'
         shell: bash
         env:
+          SERVGO_GSC_READONLY_TOKEN: ${{ secrets.SERVGO_GSC_READONLY_TOKEN || secrets.GSC_ACCESS_TOKEN }}
           SERVICE_JSON: ${{ secrets.SERVGO_GSC_SERVICE_ACCOUNT_JSON || secrets.GSC_SERVICE_ACCOUNT_JSON }}
         run: |
           set -euo pipefail
           python - <<'PY'
           import os, json, urllib.request as req, urllib.error, urllib.parse, hashlib, re
           def run():
-              from google.oauth2.service_account import Credentials
-              from google.auth.transport.requests import Request
-              info=json.loads(os.environ["SERVICE_JSON"])
-              if info["token_uri"]!="https://oauth2.googleapis.com/token":return
-              auth=Credentials.from_service_account_info(info,scopes=["https://www.googleapis.com/auth/webmasters.readonly"])
-              auth.refresh(Request())
-              token=auth.token
+              token=os.getenv("SERVGO_GSC_READONLY_TOKEN")
+              if not token:
+                  from google.oauth2.service_account import Credentials
+                  from google.auth.transport.requests import Request
+                  info=json.loads(os.environ["SERVICE_JSON"])
+                  if info["token_uri"]!="https://oauth2.googleapis.com/token":return
+                  auth=Credentials.from_service_account_info(info,scopes=["https://www.googleapis.com/auth/webmasters.readonly"])
+                  auth.refresh(Request())
+                  token=auth.token
               print("GSC_TOKEN_SET",int(bool(token)),"YANDEX_SET",int(bool(os.getenv("SERVGO_YANDEX_WEBMASTER_TOKEN"))))
               if not token: return
               prop=os.getenv("SERVGO_GSC_SITE_URL") or "sc-domain:servgo.ru"
