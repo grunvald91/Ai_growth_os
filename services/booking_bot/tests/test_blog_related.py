@@ -1,5 +1,12 @@
 import unittest
-from webapp.blog_related import related_articles
+import importlib.util
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / "webapp" / "blog_related.py"
+spec = importlib.util.spec_from_file_location("blog_related", SCRIPT)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+related_articles = module.related_articles
 
 
 def post(slug, title, lead="", primary_query=""):
