@@ -752,3 +752,164 @@ async def test_science_scope_matches_authored_beats_and_cannot_reuse_changed_sto
     legacy = result.model_copy(update={"evidence_story_digest": ""})
     assert "evidence_story_digest" not in legacy.model_dump()
     assert evidence_supported(legacy, req, draft)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source_type,verdict,expected", [
+    ("none", "unverified", "editorial_fallback"),
+    ("official", "supported", "editorial_fallback"),
+    ("official", "unverified", "editorial_fallback"),
+    ("research", "supported", "supported"),
+    ("none", "contradicted", "blocked"),
+    ("official", "invented_quote", "blocked"),
+])
+async def test_explicit_science_uses_cautious_fallback_before_media(
+        tmp_path, monkeypatch, source_type, verdict, expected):
+    from types import SimpleNamespace
+    from app.content.whiteboard import science
+    from app.content.whiteboard.pipeline import WhiteboardPipeline
+    from app.content.whiteboard.runtime import ReadinessError
+    from app.privacy import PrivacyGateway
+    from test_whiteboard import FakePlanner, FakeImages, FakeSpeech, FakeRegions, FakeRenderer
+
+    req = science_request(topic="Почему у грузовых контейнеров гофрированные стенки?",
+        science_mode="scientific", science_policy_version=2, request_generation=True)
+    source = {"id": "CR1" if source_type == "research" else "WEB1",
+              "url": "https://doi.org/10.1234/fixture" if source_type == "research"
+                     else "https://imo.org/technical/fixture",
+              "claim": "This fixture only tests evidence transport, not physical mechanisms."}
+    sources = [] if source_type == "none" else [source]
+    async def lookup(request):
+        assert request == req
+        return sources
+    monkeypatch.setattr(science, "retrieved_references", lookup)
+    calls = []
+
+    class Planner(FakePlanner):
+        def configure_science_context(self, value):
+            self.evidence = value
+        async def plan(self, request):
+            assert request == req
+            assert self.evidence["sources_found"] is bool(sources)
+            calls.append("plan")
+            return await super().plan(request)
+
+    class Reviewer:
+        async def generate(self, query):
+            calls.append("review")
+            data = json.loads(query.messages[0].content)
+            assert data["trusted_references"] == sources
+            assert "не выдаёт себя за доказанный" in query.system_prompt
+            status = "supported" if verdict in {"supported", "invented_quote"} else "blocked"
+            return SimpleNamespace(content=json.dumps({
+                "status": status, "summary": "Проверка синтетического тестового сценария.",
+                "findings": [{
+                    "claim": line,
+                    "verdict": "supported" if verdict == "invented_quote" else verdict,
+                    "explanation": "Тестовое пояснение критика по этой реплике.",
+                    "reference_id": source["id"] if status == "supported" else None,
+                    "evidence_quote": ("invented" if verdict == "invented_quote" else source["claim"])
+                        if status == "supported" else None,
+                } for line in data["narration"]],
+            }))
+
+    speech, planner, progress = FakeSpeech(), Planner(), []
+    pipeline = WhiteboardPipeline(storyboard=planner, science_reviewer=science.FactReviewer(Reviewer(), "fixture"),
+        images=FakeImages(), speech=speech, regions=FakeRegions(), renderer=FakeRenderer(),
+        sanitizer=PrivacyGateway(), progress=progress.append)
+    out = tmp_path / "video.mp4"
+    if expected == "blocked":
+        with pytest.raises(ReadinessError, match="science_unsupported"):
+            await pipeline.produce(req, out, approval_verified=True)
+        assert not out.exists() and not speech.seen
+    else:
+        output = await pipeline.produce(req, out, approval_verified=True)
+        assert out.is_file() and speech.seen
+        assert output.science_review["status"] == expected
+        if expected == "editorial_fallback":
+            assert "Научн" in output.science_review["warning"] or "научное" in output.science_review["warning"]
+        else:
+            assert "warning" not in output.science_review
+    assert calls == ["plan", "review"]
+    assert next(item["science_review_result"] for item in progress
+                if "science_review_result" in item)["status"] == expected
+
+
+@pytest.mark.asyncio
+async def test_empty_new_science_snapshot_survives_resume(tmp_path, monkeypatch):
+    from app.content.whiteboard import science
+    from app.content.whiteboard.checkpoints import CheckpointStore
+    req = science_request(science_mode="scientific", science_policy_version=2, request_generation=True)
+    store = CheckpointStore(tmp_path/"fallback", req,
+         models={"storyboard":"test", "image":"test", "speech":"test", "regions":"test"})
+    # A previous release could leave the free lookup interrupted by
+    # science_sources_missing. It must not strand an existing approved job.
+    async def interrupted():
+        raise RuntimeError("old failed source lookup")
+    with pytest.raises(RuntimeError):
+        await store.json_stage("science-sources", interrupted, science.ScienceSources)
+    calls = []
+    async def lookup(request):
+        calls.append(request)
+        return []
+    monkeypatch.setattr(science, "retrieved_references", lookup)
+    for _ in range(2):
+        result = await science.FactReviewer(None, "fixture").prepare_sources(req, checkpoints=store)
+        assert result.sources == []
+    assert len(calls) == 1
+    assert json.loads(store.load("science-sources")) == {"sources": []}
+
+
+def test_science_fallback_ready_notice_is_scoped(environment):
+    from app.api.content_studio_activity import notice_items
+    from app.models.domain import Artifact, ArtifactStatus, Task, TaskStatus
+    factory, _, product_id, other_id = environment
+    with factory() as db:
+        task = Task(product_id=product_id, title="WHITEBOARD: Стенки контейнеров",
+                    description="Тест", assigned_agent="whiteboard_renderer", status=TaskStatus.COMPLETED)
+        db.add(task)
+        db.flush()
+        video = Artifact(product_id=product_id, task_id=task.id, kind="whiteboard_video",
+            title="Рисованное видео: Стенки контейнеров",
+            status=ArtifactStatus.AWAITING_APPROVAL,
+            content=json.dumps({"science_review": {"status": "editorial_fallback",
+                "warning": "Научное подтверждение не найдено."}}))
+        db.add(video)
+        db.commit()
+        notes = notice_items(db, product_id)
+        assert any("Научное подтверждение не найдено" in note["text"]
+                   and note["resource_status"] == "Без полного научного подтверждения"
+                   and note["url"].endswith(str(task.id)) for note in notes)
+        assert not any(note["url"].endswith(str(task.id)) for note in notice_items(db, other_id))
+
+
+@pytest.mark.asyncio
+async def test_official_source_search_is_bounded_and_reads_page_not_snippet(monkeypatch):
+    from types import SimpleNamespace
+    import httpx
+    from app.content.whiteboard import science
+    from app.content import viral_content_research
+    allowed = "https://imo.org/technical/fixture"
+    monkeypatch.setattr(viral_content_research, "parse_duckduckgo_html", lambda *args: [
+        SimpleNamespace(url="https://imo.org.evil.invalid/fixture", title="Fake domain"),
+        SimpleNamespace(url=allowed, title="Official technical guidance"),
+    ])
+    hits = []
+    def transport(req):
+        hits.append((req.method, req.url.host))
+        if req.url.host == "api.crossref.org":
+            return httpx.Response(200, json={"message": {"items": []}})
+        if req.url.host == "html.duckduckgo.com":
+            return httpx.Response(200, text="results")
+        if str(req.url) == allowed:
+            return httpx.Response(200, headers={"content-type":"text/html"},
+                text="<html><body>" + ("The retrieved official technical page contains an actual excerpt. " * 5) + "</body></html>")
+        pytest.fail("Unexpected host: " + req.url.host)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+        rows = await science.retrieved_references(science_request(
+            topic="Почему у контейнеров гофрированные стенки?", science_mode="scientific",
+            science_policy_version=2), client=client)
+    assert len(rows) == 1 and rows[0]["id"] == "WEB1" and rows[0]["url"] == allowed
+    assert "actual excerpt" in rows[0]["claim"]
+    assert hits.count(("GET", "imo.org")) == 1
+    assert hits.count(("POST", "html.duckduckgo.com")) <= 3

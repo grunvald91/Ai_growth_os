@@ -439,11 +439,15 @@ def job_html(state, product_id, *, error=None):
     science = state.get('science_review_result')
     if isinstance(science, dict):
         summary = esc(science.get('summary', ''))
-        label = 'Научная проверка пройдена' if science.get('status') == 'supported' else 'Научные факты требуют исправления'
+        label = {'supported': 'Научная проверка пройдена',
+                 'editorial_fallback': 'Видео без полного научного подтверждения'}.get(
+                     science.get('status'), 'Научные факты требуют исправления')
+        if science.get('status') == 'editorial_fallback':
+            body += f'<p class="sg-warning" role="status">{esc(science.get("warning", "Научное подтверждение не найдено."))}</p>'
         body += f'<p><strong>{label}</strong>: {summary}</p>'
         sources = science.get('source_links') or []
         if sources:
-            body += '<details><summary>Источники научной проверки</summary><ul>'
+            body += '<details><summary>Источники проверки</summary><ul>'
             for item in sources[:5]:
                 url = str(item.get('url', ''))
                 if url.startswith('https://'):

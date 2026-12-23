@@ -12,7 +12,7 @@ from .contracts import WhiteboardStoryboard
 from .jobs import (AGENT, ACTION, JobRequest, can_resume, can_top_up, digest,
                    records, owner_task, job_directory, started_attempts)
 from .runtime import ReadinessError, CLAUDEHUB_VISION_MODEL, repair_image_model, CLAUDEHUB_IMAGE_MODELS
-from .science import FactReview, ScienceSources, evidence_supported, requires_science_review
+from .science import FactReview, ScienceSources, evidence_supported, requires_science_review, science_fallback
 
 
 def source_store(db, settings, product_id, source_id):
@@ -164,7 +164,9 @@ async def reuse_verified_science(original_store, destination, *, request, storyb
         original_store.load('science-sources', limit=64_000))
     original_review = FactReview.model_validate_json(
         original_store.load('science-review', limit=64_000))
-    if not original_sources.sources or not evidence_supported(original_review, request, storyboard):
+    verified = bool(original_sources.sources) and evidence_supported(original_review, request, storyboard)
+    fallback = science_fallback(original_review, request, storyboard, original_sources)
+    if not verified and not fallback:
         raise ReadinessError('repair_source_invalid')
     async def cached_sources():
         return original_sources
