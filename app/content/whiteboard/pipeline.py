@@ -11,7 +11,8 @@ import hashlib
 import json
 import httpx
 
-from app.content.whiteboard.science import FactReview, evidence_supported, requires_science_review
+from app.content.whiteboard.science import (FactReview, ScienceSources, evidence_supported,
+    requires_science_review, science_context, science_fallback)
 from .adapters import InvalidRegionResponse, closing_beat
 from .shorts import blocking_story_issues, story_issues
 from .runtime import TRANSIENT_STATUSES, ProviderRequestNotSent
@@ -101,11 +102,20 @@ class WhiteboardPipeline:
         if self.checkpoints is not None and bool(self.checkpoints.identity.get('visual_review')) != self.visual_review:
             raise ValueError('Checkpoint visual review policy does not match this job')
         science_required = requires_science_review(request)
+        prepared_sources = None
         if science_required and self.science_reviewer is not None:
             reviewer = getattr(self.science_reviewer, 'provider', self.science_reviewer)
             prepare = getattr(reviewer, 'prepare_sources', None)
             if callable(prepare):
-                await prepare(request, checkpoints=self.checkpoints)  # Zero paid model calls.
+                prepared_sources = await prepare(request, checkpoints=self.checkpoints)  # Zero paid model calls.
+                if request.science_policy_version >= 2 and isinstance(prepared_sources, ScienceSources):
+                    for stage in (self.storyboard, self.quality_reviewer):
+                        if stage is None:
+                            continue
+                        model = getattr(stage, 'provider', stage)
+                        configure = getattr(model, 'configure_science_context', None)
+                        if callable(configure):
+                            configure(science_context(prepared_sources))
         self._report('storyboard', 0)
         from .runtime import ReadinessError
         if self.checkpoints is not None and self.checkpoints.identity['request'] != request.model_dump(mode='json'):
@@ -248,14 +258,18 @@ class WhiteboardPipeline:
             science_audit = assessment.model_dump()
             # Distinguish the model's verdict from the actual server evidence gate.
             science_audit['model_status'] = assessment.status
-            science_audit['status'] = 'supported' if supported else 'blocked'
+            fallback = (science_fallback(assessment, request, storyboard, prepared_sources)
+                        if isinstance(prepared_sources, ScienceSources) else None)
+            science_audit['status'] = 'editorial_fallback' if fallback else ('supported' if supported else 'blocked')
+            if fallback:
+                science_audit['warning'] = fallback
             science_audit['source_ids'] = [
                 item for item in assessment.verified_source_ids
             ]
             science_audit['check_type'] = 'curated_reference_ai_review'
             if self.progress is not None:
                 self.progress({'science_review_result': science_audit})
-            if not supported:
+            if not supported and not fallback:
                 raise ReadinessError('science_unsupported')
             completed += 1
 
