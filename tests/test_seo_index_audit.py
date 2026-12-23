@@ -60,6 +60,7 @@ class IndexAuditTest(unittest.TestCase):
         report = audit.audit(self.env, self.fetch, self.query)
         s = report["summary"]
         self.assertEqual(s["technical_errors"], 0)
+        self.assertEqual(s["gsc_map_errors"], 0)
         self.assertEqual(s["catalog"], 2)
         self.assertEqual(s["google_counts"], {"indexed": 1, "crawled_not_indexed": 1})
         self.assertEqual(s["yandex_counts"], {"in_search": 1, "not_confirmed": 1})
@@ -72,6 +73,8 @@ class IndexAuditTest(unittest.TestCase):
             self.fail("provider called without auth")
         r = audit.audit({}, self.fetch, forbidden)
         self.assertEqual(r["summary"]["google"], "not_configured")
+        self.assertIsNone(r["summary"]["gsc_map_errors"])
+        self.assertIsNone(r["summary"]["gsc_map_known_errors"])
         self.assertEqual(r["summary"]["google_counts"], {"not_measured": 2})
         self.assertEqual(r["summary"]["yandex_counts"], {"not_measured": 2})
 
@@ -121,7 +124,8 @@ class IndexAuditTest(unittest.TestCase):
             return {"inspectionResult": {"indexStatusResult": {"verdict": "PASS", "googleCanonical": ROOT}}}
         r = audit.audit(self.env, self.fetch, query)
         self.assertEqual(r["summary"]["google_counts"], {"canonical_other": 2})
-        self.assertEqual(r["summary"]["gsc_map_errors"], 1)
+        self.assertIsNone(r["summary"]["gsc_map_errors"])
+        self.assertEqual(r["summary"]["gsc_map_known_errors"], 1)
 
     def test_yandex_paginates_and_scope_is_exact(self):
         calls = []
