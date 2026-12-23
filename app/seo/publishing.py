@@ -215,10 +215,23 @@ def servgo_buyer_intent_problems(db: Session, row: Artifact, article: ArticleArt
     product = db.get(Product, row.product_id)
     if product is None or product.slug != "servgo":
         return []
-    from app.seo.planner import consumer_appointment_query
-    if consumer_appointment_query(article.seo.primary_query):
+    from app.seo.planner import _named_platforms, consumer_appointment_query
+    query = article.seo.primary_query
+    if consumer_appointment_query(query):
         return ["ServGo buyer-intent mismatch: consumer appointment query"]
-    return []
+    reader = article.reader_article
+    if reader is None:
+        return []  # static_problems reports incomplete reader content
+    # Narrow deterministic checks for explicit modifiers found in the query.
+    # The critic still judges meaning and synonyms; no exact-keyword threshold.
+    opening = " ".join((reader.title, reader.lead, reader.direct_answer or ""))
+    problems = []
+    if not _named_platforms(query) <= _named_platforms(opening):
+        problems.append("ServGo search-intent mismatch: requested platform absent from opening")
+    free = re.compile(r"\b(?:бесплат[а-яё]*|free)\b", re.IGNORECASE)
+    if free.search(query) and not free.search(opening):
+        problems.append("ServGo search-intent mismatch: free-price question unanswered in opening")
+    return problems
 
 
 def publication_query_key(db: Session, product_id):
