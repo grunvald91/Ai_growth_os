@@ -569,3 +569,40 @@ def test_servgo_pilot_does_not_change_other_company_selection():
     assert _topic_key("автоматизация записи клиентов") != _topic_key("как автоматизировать запись клиентов")
     assert _topic_key("как автоматизировать онлайн-запись клиентов", servgo_pilot=True) != _topic_key(
         "как автоматизировать запись клиентов", servgo_pilot=True)
+
+
+@pytest.mark.parametrize("queries", [
+    ["автоматизация записи клиентов", "автоматизация запись", "автоматизация бронирования",
+     "как автоматизировать запись клиентов"],
+    ["ведение клиентской базы", "как правильно вести базу клиентов", "как вести клиентскую базу"],
+    ["ведение записей", "журнал записей клиентов", "как вести журнал записей клиентов"],
+])
+def test_servgo_observed_generic_query_duplicates_share_topic(queries):
+    from app.seo.planner import _topic_key
+    assert len({_topic_key(q, servgo_pilot=True) for q in queries}) == 1
+    assert len({_topic_key(q, servgo_pilot=False) for q in queries}) > 1
+
+
+@pytest.mark.parametrize(("generic", "specific"), [
+    ("автоматизация бронирования", "автоматизация бронирования катеров"),
+    ("автоматизация запись", "автоматизация онлайн-записи клиентов"),
+    ("ведение клиентской базы", "программа для ведения клиентской базы салона красоты"),
+    ("ведение записей", "журнал записей клиентов бесплатно"),
+    ("ведение записей", "журнал записей клиентов в автосервисе"),
+])
+def test_servgo_alias_does_not_remove_search_modifiers(generic, specific):
+    from app.seo.planner import _topic_key
+    assert _topic_key(generic, servgo_pilot=True) != _topic_key(specific, servgo_pilot=True)
+
+
+def test_servgo_fresh_core_skips_existing_generic_topic_only():
+    from app.seo.planner import fresh_core
+    source = core()
+    base = source.clusters[0]
+    source = source.model_copy(update={"clusters": [
+        base.model_copy(update={"head_query": "ведение клиентской базы",
+                                "queries": ["ведение клиентской базы", "как правильно вести базу клиентов",
+                                            "программа для ведения клиентской базы салона красоты"]}),
+    ]})
+    fresh = fresh_core(source, {"ведение клиентской базы"}, servgo_pilot=True)
+    assert fresh.clusters[0].queries == ["программа для ведения клиентской базы салона красоты"]
