@@ -698,6 +698,20 @@ def notice_items(db: Session, product_id: UUID, limit: int = 8) -> list[dict]:
         Artifact.kind.in_(RESULT_KINDS - {"editorial_plan"}),
     ).options(defer(Artifact.content))
      .order_by(Artifact.created_at.desc(), Artifact.id.desc()).limit(limit)))
+    # Only inspect the bounded set of the current company's ready videos.
+    video_ids = [row.id for row in candidates if row.kind == "whiteboard_video"]
+    evidence_warnings = {}
+    if video_ids:
+        for artifact_id, content in db.execute(select(Artifact.id, Artifact.content).where(
+            Artifact.product_id == product_id, Artifact.id.in_(video_ids),
+        )):
+            try:
+                audit = json.loads(content or "{}").get("science_review") or {}
+                if audit.get("status") == "editorial_fallback":
+                    evidence_warnings[artifact_id] = str(audit.get("warning") or
+                        "Научное подтверждение не найдено.")[:250]
+            except (TypeError, ValueError, AttributeError):
+                continue
     for row in candidates:
         is_animator = row.kind == "whiteboard_video"
         format_key = video_format(row.title) if is_animator else None
@@ -709,11 +723,12 @@ def notice_items(db: Session, product_id: UUID, limit: int = 8) -> list[dict]:
                 f"{video_label(format_key)} готово: " if is_animator else
                 "Готов MP4: " if row.kind == "video_render" else
                 "Материал готов к проверке: "
-            ) + readable_title[:95],
+            ) + readable_title[:95] + (
+                " · " + evidence_warnings[row.id] if row.id in evidence_warnings else ""),
             "resource_kind": resource_kind,
             **({"video_format": format_key} if format_key else {}),
             "resource_title": readable_title,
-            "resource_status": "Готово · проверить",
+            "resource_status": "Без полного научного подтверждения" if row.id in evidence_warnings else "Готово · проверить",
             "url": (f"/studio/products/{product_id}/whiteboard/{row.task_id}"
                      if is_animator else f"/studio/products/{product_id}/materials/{row.id}"),
             "id": str(row.id), "created_at": created_stamp(row),
