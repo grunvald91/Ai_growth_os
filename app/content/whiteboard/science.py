@@ -275,6 +275,8 @@ async def _trusted_web_discover(client: httpx.AsyncClient, request: WhiteboardRe
         url = str(candidate.url)
         if url in seen or not _source_url_allowed(url):
             continue
+        if len(seen) >= 8:
+            break
         seen.add(url)
         excerpt = await _read_public_html(client, url)
         if len(excerpt) < 180:
@@ -634,7 +636,7 @@ class FactReviewer:
                "ссылки, уверенно сообщает ложные сведения или содержит неверную схему, отметь противоречие "
                "verdict=contradicted, объясни дефект. Не объявляй гипотезу доказанной. "
                if request.science_policy_version >= 2 else "") +
-            
+
             "Не путай изменение массы и возможность измерить его обычными весами. "
             "Не включай рекламную просьбу подписаться в факты. "
             "Верни JSON status, findings, summary."
