@@ -1,0 +1,73 @@
+name: ServGo SEO index audit
+on:
+  pull_request:
+    paths:
+      - 'scripts/seo_index_audit.py'
+      - 'tests/test_seo_index_audit.py'
+      - '.github/workflows/seo-index-audit.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '20 5 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seo-index-audit-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  regressions:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Deterministic monitor tests (no secrets or live APIs)
+        run: python -m unittest discover -s tests -p test_seo_index_audit.py -v
+
+  public:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor == github.repository_owner
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read-only public catalog and sitemap audit
+        run: python3 scripts/seo_index_audit.py --public-only --out seo-index-public.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seo-index-public
+          path: seo-index-public.json
+          retention-days: 14
+          if-no-files-found: warn
+
+  daily:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install official Google auth client
+        run: python -m pip install --disable-pip-version-check 'google-auth[requests]>=2.35,<3'
+      - name: Audit public articles and read-only search providers
+        env:
+          SERVGO_GSC_SERVICE_ACCOUNT_JSON: ${{ secrets.SERVGO_GSC_SERVICE_ACCOUNT_JSON || secrets.GSC_SERVICE_ACCOUNT_JSON }}
+          SERVGO_GSC_READONLY_TOKEN: ${{ secrets.SERVGO_GSC_READONLY_TOKEN }}
+          SERVGO_GSC_SITE_URL: ${{ vars.SERVGO_GSC_SITE_URL || 'sc-domain:servgo.ru' }}
+          SERVGO_YANDEX_WEBMASTER_TOKEN: ${{ secrets.SERVGO_YANDEX_WEBMASTER_TOKEN }}
+          SERVGO_YANDEX_WEBMASTER_USER_ID: ${{ vars.SERVGO_YANDEX_WEBMASTER_USER_ID || secrets.SERVGO_YANDEX_WEBMASTER_USER_ID }}
+          SERVGO_YANDEX_WEBMASTER_HOST_ID: ${{ vars.SERVGO_YANDEX_WEBMASTER_HOST_ID || 'https:servgo.ru:443' }}
+        run: python scripts/seo_index_audit.py --out seo-index-daily.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seo-index-daily
+          path: seo-index-daily.json
+          retention-days: 30
+          if-no-files-found: warn
