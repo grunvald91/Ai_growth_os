@@ -842,6 +842,12 @@ async def test_empty_new_science_snapshot_survives_resume(tmp_path, monkeypatch)
     req = science_request(science_mode="scientific", science_policy_version=2, request_generation=True)
     store = CheckpointStore(tmp_path/"fallback", req,
          models={"storyboard":"test", "image":"test", "speech":"test", "regions":"test"})
+    # A previous release could leave the free lookup interrupted by
+    # science_sources_missing. It must not strand an existing approved job.
+    async def interrupted():
+        raise RuntimeError("old failed source lookup")
+    with pytest.raises(RuntimeError):
+        await store.json_stage("science-sources", interrupted, science.ScienceSources)
     calls = []
     async def lookup(request):
         calls.append(request)
@@ -875,3 +881,35 @@ def test_science_fallback_ready_notice_is_scoped(environment):
                    and note["resource_status"] == "Без полного научного подтверждения"
                    and note["url"].endswith(str(task.id)) for note in notes)
         assert not any(note["url"].endswith(str(task.id)) for note in notice_items(db, other_id))
+
+
+@pytest.mark.asyncio
+async def test_official_source_search_is_bounded_and_reads_page_not_snippet(monkeypatch):
+    from types import SimpleNamespace
+    import httpx
+    from app.content.whiteboard import science
+    from app.content import viral_content_research
+    allowed = "https://imo.org/technical/fixture"
+    monkeypatch.setattr(viral_content_research, "parse_duckduckgo_html", lambda *args: [
+        SimpleNamespace(url="https://imo.org.evil.invalid/fixture", title="Fake domain"),
+        SimpleNamespace(url=allowed, title="Official technical guidance"),
+    ])
+    hits = []
+    def transport(req):
+        hits.append((req.method, req.url.host))
+        if req.url.host == "api.crossref.org":
+            return httpx.Response(200, json={"message": {"items": []}})
+        if req.url.host == "html.duckduckgo.com":
+            return httpx.Response(200, text="results")
+        if str(req.url) == allowed:
+            return httpx.Response(200, headers={"content-type":"text/html"},
+                text="<html><body>" + ("The retrieved official technical page contains an actual excerpt. " * 5) + "</body></html>")
+        pytest.fail("Unexpected host: " + req.url.host)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+        rows = await science.retrieved_references(science_request(
+            topic="Почему у контейнеров гофрированные стенки?", science_mode="scientific",
+            science_policy_version=2), client=client)
+    assert len(rows) == 1 and rows[0]["id"] == "WEB1" and rows[0]["url"] == allowed
+    assert "actual excerpt" in rows[0]["claim"]
+    assert hits.count(("GET", "imo.org")) == 1
+    assert hits.count(("POST", "html.duckduckgo.com")) <= 3
