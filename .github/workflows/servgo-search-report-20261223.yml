@@ -11,36 +11,38 @@ jobs:
     if: github.actor == github.repository_owner
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
-      HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
-      HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
     steps:
-      - name: Validate pinned remote identity
-        shell: bash
+      - name: Check Search Console configuration
+        id: check
+        env:
+          SERVICE: ${{ secrets.GSC_SERVICE_ACCOUNT_JSON != '' }}
+          SERVGO_SERVICE: ${{ secrets.SERVGO_GSC_SERVICE_ACCOUNT_JSON != '' }}
+          GOOGLE_SERVICE: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON != '' }}
+          GSC_OAUTH: ${{ secrets.GSC_REFRESH_TOKEN != '' && secrets.GSC_CLIENT_ID != '' && secrets.GSC_CLIENT_SECRET != '' }}
+          SITE: ${{ vars.GSC_SITE_URL == 'sc-domain:servgo.ru' }}
         run: |
-          set -euo pipefail
-          test -n "$SSHPASS" || { echo "::error::SERVER_SSH_PASSWORD is not configured"; exit 1; }
-          sudo apt-get install -y -qq sshpass >/dev/null
-          install -m 700 -d ~/.ssh
-          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > /tmp/seo-audit-host-keys
-          while IFS= read -r line; do
-            printf '%s\n' "$line" > /tmp/seo-audit-key
-            if ssh-keygen -lf /tmp/seo-audit-key 2>/dev/null | grep -q "SHA256:$HOST_FP "; then
-              printf '%s\n' "$line" >> ~/.ssh/known_hosts
-            fi
-          done < /tmp/seo-audit-host-keys
-          test -s ~/.ssh/known_hosts || { echo "::error::Server key does not match pinned fingerprint"; exit 1; }
+          if [[ "$SERVICE" == true || "$SERVGO_SERVICE" == true ]]; then echo "present=true" >> "$GITHUB_OUTPUT"; fi
+          echo "GSC_SERVICE=$SERVICE SERVGO_SERVICE=$SERVGO_SERVICE GOOGLE_SERVICE=$GOOGLE_SERVICE GSC_OAUTH=$GSC_OAUTH GSC_SITE=$SITE"
+      - name: Install Google auth
+        if: steps.check.outputs.present == 'true'
+        run: python -m pip install -q 'google-auth[requests]>=2.35,<3'
       - name: Read ServGo article performance
+        if: steps.check.outputs.present == 'true'
         shell: bash
         env:
-          SERVGO_GSC_READONLY_TOKEN: ${{ secrets.SERVGO_GSC_READONLY_TOKEN || secrets.GSC_ACCESS_TOKEN }}
+          SERVICE_JSON: ${{ secrets.SERVGO_GSC_SERVICE_ACCOUNT_JSON || secrets.GSC_SERVICE_ACCOUNT_JSON }}
         run: |
           set -euo pipefail
-          cat > "$RUNNER_TEMP/report.py" <<'PY'
+          python - <<'PY'
           import os, json, urllib.request as req, urllib.error, urllib.parse, hashlib, re
           def run():
-              token=os.getenv("SERVGO_GSC_READONLY_TOKEN")
+              from google.oauth2.service_account import Credentials
+              from google.auth.transport.requests import Request
+              info=json.loads(os.environ["SERVICE_JSON"])
+              if info["token_uri"]!="https://oauth2.googleapis.com/token":return
+              auth=Credentials.from_service_account_info(info,scopes=["https://www.googleapis.com/auth/webmasters.readonly"])
+              auth.refresh(Request())
+              token=auth.token
               print("GSC_TOKEN_SET",int(bool(token)),"YANDEX_SET",int(bool(os.getenv("SERVGO_YANDEX_WEBMASTER_TOKEN"))))
               if not token: return
               prop=os.getenv("SERVGO_GSC_SITE_URL") or "sc-domain:servgo.ru"
@@ -66,8 +68,3 @@ jobs:
           except urllib.error.HTTPError as e:print("GSC_HTTP",int(e.code))
           except Exception as e:print("GSC_ERROR",type(e).__name__)
           PY
-          python "$RUNNER_TEMP/report.py"
-          for role in api worker; do
-            echo "ROLE $role"
-            sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "docker exec -i ai-growth-os-$role-1 python -" < "$RUNNER_TEMP/report.py"
-          done
