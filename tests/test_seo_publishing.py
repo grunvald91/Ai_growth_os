@@ -820,3 +820,36 @@ async def test_servgo_legacy_draft_cannot_publish_just_by_rephrasing_booking_aut
     assert duplicate_page_problems(db, repeated, article) == [
         "search query already has a published page for this company"]
     assert not publish_if_clear(db, repeated.id).published
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("query", "reason"), [
+    ("дикиди онлайн запись для клиентов", "requested platform absent"),
+    ("бесплатная программа для записи клиентов", "free-price question unanswered"),
+])
+async def test_servgo_explicit_query_modifier_cannot_disappear(env, tmp_path, query, reason):
+    from app.content.review import approve_material
+    db, company = env
+    article_id = await make_article(db, company, tmp_path)
+    row = db.get(Artifact, article_id)
+    article = ArticleArtifact.model_validate_json(row.content)
+    article.seo.primary_query = query
+    article.seo_brief.primary_query = query
+    row.content = article.model_dump_json()
+    db.commit()
+    outcome = publish_if_clear(db, article_id)
+    assert not outcome.published and reason in outcome.reason
+    approve_material(db, tmp_path, company.id, article_id)
+    assert publish_owner_approved(db) == 0
+    assert db.scalar(select(Publication).where(Publication.artifact_id == article_id)) is None
+
+
+@pytest.mark.asyncio
+async def test_servgo_can_address_free_query_without_promising_free_product(env, tmp_path):
+    from app.seo.publishing import servgo_buyer_intent_problems
+    db, company = env
+    row = db.get(Artifact, await make_article(db, company, tmp_path))
+    article = ArticleArtifact.model_validate_json(row.content)
+    article.seo.primary_query = "бесплатная программа для записи клиентов"
+    article.reader_article.direct_answer = "Проверьте ограничения бесплатной версии и необходимость платных функций."
+    assert servgo_buyer_intent_problems(db, row, article) == []
