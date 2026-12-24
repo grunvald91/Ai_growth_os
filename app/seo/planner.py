@@ -168,8 +168,30 @@ _STOCK_READER_PROBLEMS = frozenset({
 })
 
 
+# Exact unqualified variants observed in the public ServGo catalog. Do not
+# remove modifiers such as online, industry, price or a particular use case.
+# The same key is used by planning and by the publication duplicate guard.
+_SERVGO_EXACT_TOPIC_ALIASES = {
+    "автоматизация запись": "автоматизация записи клиентов",
+    "автоматизация записи": "автоматизация записи клиентов",
+    "автоматизация записей": "автоматизация записи клиентов",
+    "автоматизация бронирования": "автоматизация записи клиентов",
+    "автоматизация бронирования записей": "автоматизация записи клиентов",
+    "как автоматизировать бронирование": "автоматизация записи клиентов",
+    "как правильно вести базу клиентов": "ведение клиентской базы",
+    "как вести базу клиентов": "ведение клиентской базы",
+    "как вести клиентскую базу": "ведение клиентской базы",
+    "ведение базы клиентов": "ведение клиентской базы",
+    "ведение записей": "журнал записей клиентов",
+    "как вести журнал записей клиентов": "журнал записей клиентов",
+    "ведение журнала записей клиентов": "журнал записей клиентов",
+}
+
+
 def _topic_key(query: str, *, servgo_pilot: bool = False) -> str:
     words = _terms(query)
+    if servgo_pilot and words in _SERVGO_EXACT_TOPIC_ALIASES:
+        return _SERVGO_EXACT_TOPIC_ALIASES[words]
     if servgo_pilot and (automation := _AUTOMATION_QUERY.fullmatch(words)):
         return f"автоматизация {automation['online'] or ''}записи клиентов{automation['qualifiers']}"
     match = _BOOKING_QUERY.fullmatch(words)
