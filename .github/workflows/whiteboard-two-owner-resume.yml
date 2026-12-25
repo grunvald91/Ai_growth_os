@@ -1,5 +1,10 @@
 name: Resume exactly two owner videos (one-time)
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/whiteboard-two-owner-resume.yml'
+      - 'scripts/operations/whiteboard_two_owner_resume.py'
+      - 'scripts/operations/growth_rotate_provider_key.py'
   push:
     branches: [main]
     paths:
@@ -12,8 +17,41 @@ concurrency:
   group: whiteboard-two-owner-resume-20261225
   cancel-in-progress: false
 jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test isolated operator code
+        run: |
+          python -m py_compile scripts/operations/whiteboard_two_owner_resume.py scripts/operations/growth_rotate_provider_key.py
+          python - <<'PY'
+          import sys, tempfile
+          from pathlib import Path
+          sys.path.insert(0,'scripts/operations')
+          import growth_rotate_provider_key as r
+          sample=b'OTHER=unchanged\nXAI_API_KEY="sk-fake-old-token"\r\nSEO_SERVGO_AUTORUN_ENABLED=false\n'
+          key='sk-fake-new-token-123'
+          expected=b'OTHER=unchanged\nXAI_API_KEY='+key.encode()+b'\r\nSEO_SERVGO_AUTORUN_ENABLED=false\n'
+          assert r.replace_key(sample,key)==expected
+          assert r.replace_key(expected,key)==expected
+          for bad in (b'OTHER=value\n',sample+sample,b'XAI_API_KEY="multiline\nabc"\n'):
+              try: r.replace_key(bad,key)
+              except RuntimeError: pass
+              else: raise AssertionError('unsafe format accepted')
+          with tempfile.TemporaryDirectory() as d:
+              r.ENV=Path(d)/'.env'
+              r.ENV.write_bytes(sample); r.ENV.chmod(0o600); meta=r.ENV.stat()
+              r.replace_file(sample,expected,meta)
+              assert r.ENV.read_bytes()==expected and (r.ENV.stat().st_mode&0o777)==0o600
+              r.replace_file(expected,sample,meta)
+              assert r.ENV.read_bytes()==sample
+          print('operator test PASS: unchanged bytes, atomic update/rollback, idempotency, ambiguous keys rejected')
+          PY
   resume:
-    if: github.repository == 'grunvald91/Ai_growth_os' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.run_attempt == 1
+    needs: offline
+    if: github.event_name == 'push' && github.repository == 'grunvald91/Ai_growth_os' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.run_attempt == 1
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 40
