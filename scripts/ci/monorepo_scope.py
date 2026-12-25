@@ -22,6 +22,8 @@ RELEASE_GATE_FILES = {
     ".github/workflows/ci.yml",
     ".github/workflows/deploy-growth.yml",
     ".github/workflows/seo-pause-new-topics.yml",
+    ".github/workflows/seo-article-stage-audit.yml",
+    "scripts/diagnostics/seo_article_stage_audit.py",
     "scripts/ci/monorepo_scope.py",
 }
 
@@ -57,6 +59,8 @@ def self_test() -> None:
         (["docs/architecture/bookingbot-source-import.md"], (False, True)),
         ([".github/workflows/ci.yml", ".github/workflows/deploy-growth.yml"], (False, False)),
         ([".github/workflows/seo-pause-new-topics.yml", "scripts/ci/monorepo_scope.py"], (False, False)),
+        ([".github/workflows/seo-article-stage-audit.yml", "scripts/diagnostics/seo_article_stage_audit.py"], (False, False)),
+        (["scripts/diagnostics/unrelated.py"], (True, False)),
         (["app/main.py"], (True, False)),
         (["products/servgo/README.md"], (True, False)),
         (["tests/test_growth.py"], (True, False)),
