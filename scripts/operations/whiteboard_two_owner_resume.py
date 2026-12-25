@@ -35,6 +35,8 @@ def summarize(db, product, tid, index):
     say(index, 'state', status=status, stage=value.get('stage'), failed_stage=value.get('failed_stage'),
         error=value.get('error'), http_status=(value.get('diagnostic') or {}).get('http_status'),
         recent_http=[x for x in errors if type(x) is int][-4:],
+        recent_provider_errors=[{k: x.get(k) for k in ('stage','model','http_status')} for x in value.get('errors', []) if isinstance(x, dict) and x.get('http_status') in EXPECTED_ERRORS][-3:],
+        configured_models=payload.models.model_dump(), image_provider=payload.image_provider,
         calls=budgeted_attempts(value), limit=call_limit(value, payload),
         output_verified=output)
     return task, source, approval, payload, value, errors, output
