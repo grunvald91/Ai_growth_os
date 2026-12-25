@@ -22,7 +22,7 @@ from app.content.whiteboard.image_recovery import IMAGE_RECOVERY_RESERVE
 from app.content.whiteboard.jobs import (AGENT, MAX_API_CALLS, TOP_UP_STEP, TOP_UP_TOTAL, approve_job, call_limit, can_resume, can_top_up, cancel_job,
                                          digest, job_directory, owner_task, queue_job, records, required_calls, with_storyboard_quality, resume_job, can_switch_to_fish, resume_with_fish, started_attempts, budgeted_attempts, not_sent_attempts, outage_attempts)
 from app.content.whiteboard.runtime import (MESSAGES, ReadinessError, generation_profile, preflight, scoped_settings, storyboard_quality_model, WhiteboardModels,
-                                            DEFAULT_IMAGE_MODEL, CLAUDEHUB_IMAGE_MODELS)
+                                            DEFAULT_IMAGE_MODEL, CLAUDEHUB_IMAGE_MODELS, SingleCallStoryboardLLM)
 from app.content.whiteboard.image_models import VideoImageModel, image_model_options
 from app.content.whiteboard.checkpoints import CheckpointError
 from app.content.durations import duration_notice, task_durations
@@ -75,6 +75,7 @@ def job_state(db, product_id, task_id):
     source, state, approval, payload = records(db, task)
     return {'task_id': str(task.id), 'status': task.status.value, 'request': payload.request.model_dump(mode='json'),
             'models': payload.models.model_dump(), 'max_api_calls': payload.max_api_calls,
+            'storyboard_reserves': payload.storyboard_reserves,
             'visual_review_enabled': payload.visual_review,
             'image_provider': payload.image_provider,
             'image_recovery': payload.image_recovery,
@@ -139,7 +140,8 @@ def _queue(db, product, body, settings):
     limit = body.max_api_calls or min(MAX_API_CALLS, needed + (5 if body.recovery_budget else 0))
     try:
         return queue_job(db, request, models, max_api_calls=limit,
-                         visual_review=body.visual_review, image_provider='claudehub')
+                         visual_review=body.visual_review, image_provider='claudehub',
+                         storyboard_reserves=SingleCallStoryboardLLM(settings).fallback_models(models.storyboard)[:3])
     except ValueError:
         raise HTTPException(422, 'Проверьте тему, призыв и лимит вызовов. Ключи и персональные данные нельзя включать в видео.') from None
 
@@ -236,6 +238,8 @@ def approval_card(state, product_id, error=None):
     duration = 'По содержанию' if adaptive else ('Около минуты' if scenes == 6 else 'Около 30 секунд')
     scene_label = '1–6 сцен' if adaptive else f'{scenes} сцен'
     models = ''.join(f'<li>{esc(value)}</li>' for value in state['models'].values())
+    if state.get('storyboard_reserves'):
+        models += '<li>Резерв сценариста (после отказов, в пределах лимита): ' + ' → '.join(esc(m) for m in state['storyboard_reserves']) + '</li>'
     warning = f'<p class="sg-warning" role="alert">{esc(error)}</p>' if error else ''
     cta = state['request'].get('call_to_action')
     position = state['request'].get('cta_position', 'end')

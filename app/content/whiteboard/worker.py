@@ -17,7 +17,7 @@ from .adapters import (ClaudeHubGeminiImageProvider, ClaudeHubRegionProvider, LL
 from .speechify import SpeechifySpeechProvider
 from .checkpoints import CheckpointStore, CheckpointError, _Lock
 from .jobs import (AGENT, CallLedger, GuardedStage, job_directory, owner_task, record_error, records, refund_unanswered,
-                   retry_due, schedule_auto_resume, effective_speech, vision_fallback_allowed, prefers_vision_reserve, science_review_model)
+                   retry_due, schedule_auto_resume, effective_speech, vision_fallback_allowed, prefers_vision_reserve, science_review_model, effective_storyboard_model)
 from .pipeline import WhiteboardPipeline
 from .image_recovery import effective_image_model, image_recovery_enabled
 from .render import MarkerSweepRenderer
@@ -122,6 +122,11 @@ def _failure(session_factory, product_id, task_id, code, *, exception=None, dire
                 details['model'] = value['critic_model']
             if value.get('failed_stage') == 'science_review' and value.get('science_review_model'):
                 details['model'] = value['science_review_model']
+            if value.get('failed_stage') == 'storyboard':
+                run = db.scalar(select(AgentRun).where(AgentRun.task_id == task.id,
+                    AgentRun.agent_name == 'whiteboard_storyboard').order_by(AgentRun.created_at.desc(), AgentRun.id.desc()).limit(1))
+                if run is not None:
+                    details['model'] = run.model
             entry = record_error(value, code, details=details)
             refund_unanswered(value)
             value.update(stage='failed', error=code)
@@ -232,7 +237,8 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
             # The immutable approved request owns this job's model/voice choice.
             # Copy only these public fields; never alter shared settings or .env.
             active_model = effective_image_model(value, payload)
-            execution_models = payload.models.model_copy(update={'image': active_model, 'speech': speech_model})
+            active_storyboard = effective_storyboard_model(value, payload)
+            execution_models = payload.models.model_copy(update={'image': active_model, 'speech': speech_model, 'storyboard': active_storyboard})
             execution_payload = payload.model_copy(update={'models': execution_models})
             job_settings = scoped_settings(settings, execution_models, speech_voice)
             critic_model = execution_models.regions
@@ -318,13 +324,13 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
             if payload.request.quality_policy_version and not pipeline.cached_audio_only:
                 author = pipeline.storyboard.provider
                 version = payload.request.quality_policy_version
-                model = storyboard_quality_model(payload.models, version)
+                model = storyboard_quality_model(execution_models, version)
                 reviewer = author if version == 1 else getattr(pipeline, 'quality_reviewer', None)
                 # A v2 task must not silently fall back to the author.
                 if version == 2 and (reviewer is author or getattr(reviewer, 'model', model) != model):
                     reviewer = None
                 pipeline.quality_model_info = {
-                    'author_model': payload.models.storyboard, 'reviewer_model': model,
+                    'author_model': active_storyboard, 'reviewer_model': model,
                     'independent_model_selected': version == 2,
                 }
                 pipeline.quality_reviewer = (GuardedStage(reviewer, 'storyboard_quality', ledger)
@@ -358,6 +364,7 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                         'suggested_youtube_title': output.storyboard.suggested_title(),
                         'cost_usd': None, 'cost_known': False, 'human_review_required': True,
                          'primary_image_model': payload.models.image, 'final_image_model': active_model,
+                         'primary_storyboard_model': payload.models.storyboard, 'final_storyboard_model': active_storyboard,
                         'primary_speech_model': payload.models.speech, 'final_speech_model': speech_model,
                         'visual_review': output.visual_review,
                         'science_review': output.science_review,
