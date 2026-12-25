@@ -1,0 +1,87 @@
+name: Whiteboard cost history read-only audit
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/whiteboard-cost-history-audit.yml'
+      - 'scripts/diagnostics/whiteboard_cost_history_audit.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/whiteboard-cost-history-audit.yml'
+      - 'scripts/diagnostics/whiteboard_cost_history_audit.py'
+permissions:
+  contents: read
+concurrency:
+  group: whiteboard-cost-history-readonly
+  cancel-in-progress: false
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -m py_compile scripts/diagnostics/whiteboard_cost_history_audit.py
+  audit:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'grunvald91/Ai_growth_os'
+    needs: offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: production
+    env:
+      SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+      HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+      HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pinned host and encrypted read-only summary
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$SSHPASS" || { echo "missing operator credential"; exit 1; }
+          sudo apt-get install -y -qq sshpass >/dev/null
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > "$RUNNER_TEMP/whiteboard-host-keys"
+          while IFS= read -r line; do
+            printf '%s\n' "$line" > "$RUNNER_TEMP/whiteboard-one-key"
+            if ssh-keygen -lf "$RUNNER_TEMP/whiteboard-one-key" 2>/dev/null | grep -q "SHA256:$HOST_FP "; then
+              printf '%s\n' "$line" >> ~/.ssh/known_hosts
+            fi
+          done < "$RUNNER_TEMP/whiteboard-host-keys"
+          test -s ~/.ssh/known_hosts || { echo "pinned host identity mismatch"; exit 1; }
+          trap 'rm -f "$RUNNER_TEMP/audit.json" "$RUNNER_TEMP/audit.err" "$RUNNER_TEMP/audit.der" "$RUNNER_TEMP/audit.crt"' EXIT
+          if ! sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' < scripts/diagnostics/whiteboard_cost_history_audit.py > "$RUNNER_TEMP/audit.json" 2> "$RUNNER_TEMP/audit.err"; then
+            echo "Read-only query failed; private stderr withheld"
+            exit 1
+          fi
+          test -s "$RUNNER_TEMP/audit.json"
+          cat > "$RUNNER_TEMP/audit.crt" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIELTCCApWgAwIBAgIUOKkIrxfTc8sAGh4NGidw0XQzjR4wDQYJKoZIhvcNAQEL
+          BQAwJjEkMCIGA1UEAwwbU2VydkdvLXJlYWRvbmx5LXZpZGVvLWF1ZGl0MB4XDTI2
+          MTIyNTE3MTQxNloXDTI3MDEwMTE3MTQxNlowJjEkMCIGA1UEAwwbU2VydkdvLXJl
+          YWRvbmx5LXZpZGVvLWF1ZGl0MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKC
+          AYEAroxbnKUhV7YY1yDP1uqwRbjp0L4JVv7mj1zCziXopbbas1y3tI/v0ZnlvqDG
+          FJ5o87QYi0c95Ea4lELFXwh8aqGVbvuyCtHykbz76xkyb71ZD9EAW0P9zdsOsU86
+          rZes0SjALQXQoTOorq+QaJFLN+IclJmIoee7UAkRK1uB8OtveGCV/dDLjojrRp+c
+          C8yHfYUI9vcTvwHAql04HGzb9/VEKRY1QcWlS8MIvzPw7SJG/W+pFpjn2v0Kb+Gz
+          QQ3hBSNJIhTlx/scW1bb2btEv+5N6oziWc4Tj7xHfuemnu9gD4MhpT+DZ9aWK0LO
+          uLrfrfJks6AUBIEnoUT63CdIBCDgWD7GsMBqKBarKRqIk1nx1TybVWF+pr/NcwOE
+          D4WCZu/IhOJURi2I4fk74shBzkUlNfJOFQ2ge2pFSJIEvdalA6Sv32Uehkz8CTp8
+          MRFwyPZUJl/AnFLrnOZ3AN14eRczsuSlKetqcbD+2Qu/P/6rYGS3kjfNRwykmGLV
+          +8DhAgMBAAGjUzBRMB0GA1UdDgQWBBThWqw9zgDIl+Xtj+zrOlvdNRdTkTAfBgNV
+          HSMEGDAWgBThWqw9zgDIl+Xtj+zrOlvdNRdTkTAPBgNVHRMBAf8EBTADAQH/MA0G
+          CSqGSIb3DQEBCwUAA4IBgQA2SlB5m9SMzgJHRumj93I4U29RJ/Y+JDLojK9WLE4x
+          R/jrbgsaybuFU81pRxPwAnW0ebNtGskDCMKLh3BA8+AwePmYD0q4S04lBQonsJhq
+          zR5BVGIL9nHjG4oF1Cnzaj4zfG+8v8jXVHU/sg5xO5C3MOc95FUr0UcqHXpORXaj
+          A/PjW3ZGYYzmM9bAuaZDqDGR3MR+D9sYOptJg0vbWNTt/l6wBn36yaSyAnZVbVIF
+          lcUpW7K6ye/l97BkFchvoUi4x1sR79uOtlv4p9vtGa9GjQgJ2JKpYxLQpWgaa4Da
+          KVAa/cIfEM3+jjQG1Vhdc1HvIyhaMKj3rJxQa04rr9xIrqwieqj/hval7gYiiV/v
+          VQ3XN164R/qsx6YYNo0FGCk25du7VdMncjyXVRnMwG3x6QhgDYIuQI7vH0I9+hoq
+          u+vYX5QEEultTnoEUifT8pLld0B0fVX4KkomkmBErVFv8jIepPEq0MwAeOMp9Kzw
+          9xwXv6hzpzDfxSTUkdmOn0A=
+          -----END CERTIFICATE-----
+          CERT
+          openssl cms -encrypt -binary -aes256 -in "$RUNNER_TEMP/audit.json" -outform DER -out "$RUNNER_TEMP/audit.der" "$RUNNER_TEMP/audit.crt"
+          echo "ENCRYPTED_AUDIT_BEGIN"
+          base64 -w 100 "$RUNNER_TEMP/audit.der"
+          echo "ENCRYPTED_AUDIT_END"
