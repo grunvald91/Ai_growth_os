@@ -163,7 +163,29 @@ def main():
         if any(flags(s)!='False,False' for s in ('api','worker')):
             raise RuntimeError('expected_seo_pause_missing')
         phase='compose-plans'
-        plans=get_plans(services)
+        # Production release manager obtains its authoritative Compose set
+        # from API labels; a historical Telegram container can have stale labels.
+        # Only reuse that known set when it defines the exact live Telegram image
+        # and command. Do not invent a service or update an orphan's code.
+        plans=get_plans(['api','worker'])
+        orphan_telegram=False
+        if 'telegram' in services:
+            try:
+                plans.update(get_plans(['telegram']))
+            except RuntimeError as err:
+                if str(err) != 'service_absent':
+                    raise
+                compose,cwd=plans['api']
+                rendered=json.loads(cmd(compose+['config','--format','json'],cwd=cwd))
+                candidate=rendered.get('services',{}).get('telegram',{})
+                live=inspect(cname('telegram'))['Config']
+                if candidate.get('image')==live.get('Image') and candidate.get('command')==live.get('Cmd'):
+                    plans['telegram']=(compose,cwd)
+                    print('GROWTH_ROTATE_TELEGRAM_PLAN=authoritative_api_compose_same_image_command',flush=True)
+                else:
+                    orphan_telegram=True
+                    services.remove('telegram')
+                    print('GROWTH_ROTATE_TELEGRAM_PLAN=orphan_unchanged',flush=True)
         phase='runtime-key-comparison'
         mismatch=[s for s in services if not live_key_matches(s,digest)]
         print('GROWTH_ROTATE_INITIAL '+json.dumps({s:s not in mismatch for s in services}),flush=True)
@@ -182,7 +204,7 @@ def main():
             recreate(plans,mismatch)
         phase='verification'
         verify_health(services,digest)
-        print('GROWTH_ROTATE_VERIFIED '+json.dumps({'services':services,'key_match':True,'seo_pause':True,'health':200,'changed':bool(persisted or mismatch)}),flush=True)
+        print('GROWTH_ROTATE_VERIFIED '+json.dumps({'services':services,'key_match':True,'seo_pause':True,'health':200,'changed':bool(persisted or mismatch),'telegram_orphan_unchanged':orphan_telegram}),flush=True)
     except Exception as exc:
         safe_reason = str(exc) if isinstance(exc, RuntimeError) and re.fullmatch(r'[a-z_]{1,80}',str(exc)) else type(exc).__name__
         print('GROWTH_ROTATE_BLOCKED phase='+phase+' reason='+safe_reason,flush=True)
