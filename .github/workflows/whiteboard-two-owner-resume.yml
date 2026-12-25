@@ -47,7 +47,24 @@ jobs:
               assert r.ENV.read_bytes()==expected and (r.ENV.stat().st_mode&0o777)==0o600
               r.replace_file(expected,sample,meta)
               assert r.ENV.read_bytes()==sample
-          print('operator test PASS: unchanged bytes, atomic update/rollback, idempotency, ambiguous keys rejected')
+          import json
+          sample_config=b'{"base_image":"fake-image","overlay_env":{"OTHER":"keep","XAI_API_KEY":"old-fake"}}'
+          config=json.loads(r.deploy_reference_config(sample_config))
+          assert config=={"base_image":"fake-image","overlay_env":{"OTHER":"keep","XAI_API_KEY":r.REFERENCE}}
+          encoded=r.deploy_reference_config(sample_config)
+          assert r.deploy_reference_config(encoded)==encoded
+          with tempfile.TemporaryDirectory() as d:
+              r.DEPLOY_CONFIG=Path(d)/'deploy.json'
+              created=[]
+              plans={'api':(['docker','compose','-f','base.yml'],d),'worker':(['docker','compose','-f','base.yml'],d)}
+              result=r.explicit_reference_plans(plans,created)
+              assert len(created)==1 and result['api']==result['worker'] and str(created[0]) in result['api'][0]
+              layer=json.loads(created[0].read_bytes())
+              assert layer=={'services':{name:{'environment':{'XAI_API_KEY':r.REFERENCE}} for name in ('api','worker')}}
+              extra=[]
+              r.explicit_reference_plans(plans,extra)
+              assert not extra
+          print('operator test PASS: unchanged bytes, atomic update/rollback, idempotency, ambiguous keys rejected, durable reference layer')
           PY
   resume:
     needs: offline
