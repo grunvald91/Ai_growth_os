@@ -105,7 +105,73 @@ def main():
                 "explicit_known_amounts": {k: str(v) for k,v in verified_cost.items()},
                 "input_tokens": tokens_in, "output_tokens": tokens_out,
             })
+
+        # Platform-wide operational totals only: no company IDs/names, prompts, content,
+        # request identifiers or customer records. This separates video from other usage.
+        report["other_usage"] = []
+        groups = {}
+        for created, product_id, category, provider, amount, currency, inp, out, details, agent, model, task_agent in db.execute(
+            select(CostRecord.incurred_at, CostRecord.product_id, CostRecord.category,
+                   CostRecord.provider, CostRecord.amount, CostRecord.currency, CostRecord.input_tokens,
+                   CostRecord.output_tokens, CostRecord.details, AgentRun.agent_name, AgentRun.model,
+                   Task.assigned_agent)
+            .select_from(CostRecord)
+            .outerjoin(AgentRun, AgentRun.id == CostRecord.agent_run_id)
+            .outerjoin(Task, Task.id == AgentRun.task_id)
+            .where(CostRecord.incurred_at >= START, CostRecord.incurred_at < END)):
+            details = details if isinstance(details, dict) else {}
+            day = created.astimezone(MSK).date().day
+            name = token(details.get("response_model") or details.get("model") or model)
+            kind = token(details.get("task_type") or task_agent or agent)
+            stage = token(details.get("llm_stage") or agent or category)
+            key = (period(day), "servgo" if product_id == owner_id else "other", name, kind, stage,
+                   token(category), token(provider), token(currency))
+            g = groups.setdefault(key, {"rows": 0, "input_tokens": 0, "output_tokens": 0,
+                                         "rows_with_known_usage": 0, "rows_explicit_cost_known": 0,
+                                         "amount_field_total": Decimal(0), "estimate_field_total": Decimal(0)})
+            g["rows"] += 1
+            g["input_tokens"] += inp or 0
+            g["output_tokens"] += out or 0
+            g["rows_with_known_usage"] += int(inp is not None and out is not None)
+            g["rows_explicit_cost_known"] += int(details.get("cost_known") is True)
+            g["amount_field_total"] += amount or Decimal(0)
+            if details.get("estimate_known") is True:
+                try:
+                    v = Decimal(str(details.get("estimated_amount_usd")))
+                    if v.is_finite() and v >= 0: g["estimate_field_total"] += v
+                except (ValueError, ArithmeticError):
+                    pass
+        for key, g in groups.items():
+            report["other_usage"].append({"key": key, **{k: str(v) if isinstance(v, Decimal) else v for k,v in g.items()}})
+        report["other_runs"] = []
+        run_groups = Counter()
+        for created, product_id, agent, model, provider, status, task_agent in db.execute(
+            select(AgentRun.created_at, Task.product_id, AgentRun.agent_name, AgentRun.model,
+                   AgentRun.provider, AgentRun.status, Task.assigned_agent)
+            .select_from(AgentRun)
+            .join(Task, Task.id == AgentRun.task_id)
+            .where(AgentRun.created_at >= START, AgentRun.created_at < END)):
+            if str(agent).startswith("whiteboard_"): continue
+            key = (period(created.astimezone(MSK).date().day),
+                   "servgo" if product_id == owner_id else "other",
+                   *map(token, (agent, model, provider, status, task_agent)))
+            run_groups[key] += 1
+        report["other_runs"] = [{"key": k, "count": n} for k,n in run_groups.items()]
         db.rollback()
+    try:
+        from app.core.config import get_settings
+        from app.llm.router_store import read_state, role_override
+        settings = get_settings()
+        router = read_state(settings)
+        report["runtime"] = {"release": token(settings.release_sha), "revision": router.revision,
+            "enabled": router.config.enabled, "llm": token(settings.llm_model),
+            "dispatcher": token(settings.dispatcher_llm_model),
+            "storyboard_default": token(settings.whiteboard_storyboard_model),
+            "storyboard_override": [token(x) for x in role_override(settings, "whiteboard_storyboard")],
+            "overrides": {token(k): [token(x) for x in v]
+                          for k,v in router.config.overrides.items() if isinstance(v,list)}}
+    except Exception as exc:
+        report["runtime"] = {"status": "unavailable", "reason": type(exc).__name__}
     print(json.dumps(report, ensure_ascii=True, separators=(",",":")))
 
 if __name__ == "__main__":
