@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -9,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.content.sol06.contracts import RoleConfig
 from app.content.whiteboard.contracts import DEFAULT_CALL_TO_ACTION
 from app.content.whiteboard.adapters import STORYTELLING_GUIDANCE
+from app.content.whiteboard.science import SCIENCE_TERMS
 
 
 class Closed(BaseModel):
@@ -39,7 +41,7 @@ class ApprovedLine(Closed):
 class Brief(Closed):
     topic: Annotated[str, Field(max_length=400)] = ''
     source_script: Annotated[str, Field(max_length=3200)] = ''
-    genre: Literal['fiction', 'information'] = 'fiction'
+    genre: Literal['auto', 'fiction', 'information'] = 'auto'
     intrigue: bool = True
     research_fiction: bool = False
     duration: Literal[30, 60, 'auto'] = 'auto'
@@ -52,6 +54,11 @@ class Brief(Closed):
     def provided(self):
         if not (self.topic.strip() or self.source_script.strip()):
             raise ValueError('topic or source script required')
+        if self.genre=='auto':
+            subject=self.subject.lstrip()
+            question=re.match(r'(почему|зачем|как|что такое|откуда|когда|сколько|в ч[её]м|чем)\b',subject,re.I)
+            explicit_story=re.search(r'\b(выдуманная история|художественная история|мультфильм|рассказ)\b',subject,re.I)
+            self.genre='information' if not explicit_story and (question or SCIENCE_TERMS.search(subject)) else 'fiction'
         if self.cta_position != 'off' and not self.cta.strip():
             raise ValueError('CTA text required')
         ids=[line.id for line in self.approved_lines]
@@ -227,7 +234,7 @@ PLAN_ROLES = {
         'Составь 3–8 коротких событий: исходная ситуация, причина, развитие, ключевое событие, развязка. '
         'Одна мысль; вводи только необходимые объекты и стабильные идентификаторы, начальные и конечные состояния. '
         'Распредели все утверждённые реплики по фрагментам. Факты только из research. '
-        '30/60 — ориентир верхней границы, auto — без заполнения времени. Не раскрывай основной ответ до ключевого события.'),
+        '30/60 — целевая длительность с верхней границей; используй содержательные события и время их показа, без искусственного заполнения. Auto — ровно столько, сколько нужно. Не раскрывай основной ответ до ключевого события.'),
     'dramaturge':role('dramaturge','dramaturgy',Dramaturgy,'topic genre intrigue duration cta_position outline research',
         'Отдельно спланируй первую секунду (видимое действие), интригу, причину смотреть дальше, '
         'нарастание и наглядную кульминацию. Единственный REVEAL, после него только PAYOFF. '
@@ -249,7 +256,7 @@ LOCAL_ROLES = {
         'Утверждённые реплики сохрани дословно. Фактические утверждения произноси только точной формулировкой '
         'предоставленного подтверждённого факта. Без факта допустим только вопрос без ложных предпосылок или фраза «Надёжного подтверждения ответа пока нет.». Не вставляй CTA и не раскрывай ответ раньше бита.',
         scope='scene'),
-    'director':role('director','scene',Scene,'topic fragment entities event beat dialogue feedback',
+    'director':role('director','scene',Scene,'topic duration fragment entities event beat dialogue feedback',
         'Поставь только этот смысловой фрагмент в наблюдаемые действия: место, участники, предметы; дословно включи event.action в наблюдаемое действие, '
         'связанные реплики, начальное состояние, действие, результат, конечное состояние, реакция, '
         'время и звуковые события. Не подменяй действие статичным окружением; не выбирай геометрию, '

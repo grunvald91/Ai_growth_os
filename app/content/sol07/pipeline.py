@@ -78,7 +78,7 @@ class ScenarioPipeline:
             if set(self.assignments)!=set(PLAN_ROLES)|set(LOCAL_ROLES):
                 raise ValueError('explicit model assignment required for all scenario roles')
             critic=self.assignments['qa_story']
-            if any(critic==v for k,v in self.assignments.items() if k!='qa_story'):
+            if any(critic[1]==v[1] for k,v in self.assignments.items() if k!='qa_story'):
                 raise ValueError('independent critic model required')
         self.evidence_loader=evidence_loader
         self.max_parallel=max_parallel
@@ -218,6 +218,8 @@ class ScenarioPipeline:
                      if t['kind']=='cta' or x['kind']=='narrator'),
                   'character_lines':[x for f in outline['fragments'] for x in rows[f['id']]['dialogue']['lines'] if x['kind']=='character'],
                   'duration_mode':brief.duration,'estimated_seconds':total,'timing_status':'preliminary_sol09_pending',
+                  'duration_fit':'content_driven' if brief.duration=='auto' else (
+                    'over_target' if total>brief.duration else 'shorter_than_target' if total<brief.duration*.9 else 'near_target'),
                   'issues':issues,'corrections':corrections,
                   'handoff_ready':not blocking,'target':'SOL-08 (semantic requirements only; SOL-02 geometry not compiled)'}
         return {'status':'complete' if not blocking else 'needs_review','stage':'scenario',

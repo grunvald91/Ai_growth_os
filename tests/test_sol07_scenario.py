@@ -169,3 +169,20 @@ def test_unknown_provider_outcome_never_replayed(tmp_path):
         assert b['status']=='partial'
         assert n==1 and b['fragments']['steps']['s2.director']['outcome']=='unknown'
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('maker',[bottle,traffic])
+def test_topic_only_information_detected_without_genre(tmp_path,maker):
+    c=maker()
+    a=FixtureAdapter(c)
+    brief={'topic':c['brief']['topic'],'cta_position':c['brief']['cta_position'],'cta':c['brief']['cta']}
+    result=run(tmp_path,c,a,brief=brief)
+    assert result['status']=='complete'
+    assert result['passport']['genre']=='information'
+    assert sum(field=='research' for _,field,_,_ in a.calls)==1
+
+
+def test_genre_explicit_override_and_automatic_fiction():
+    assert Brief(topic='Курьер ловит посылку').genre=='fiction'
+    assert Brief(topic='Почему небо голубое?').genre=='information'
+    assert Brief(topic='Почему герой ушёл?',genre='fiction').genre=='fiction'

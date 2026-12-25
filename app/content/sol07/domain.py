@@ -34,7 +34,7 @@ def sanitize_research(result, sources):
         raise ContractViolation('invalid_output')
     for f in result['facts']:
         quote=normalized(f['evidence_quote'])
-        if f['verdict']=='supported' and (not quote or quote not in lookup.get(f['reference_id'],'')):
+        if f['verdict']=='supported' and (len(quote)<12 or quote not in lookup.get(f['reference_id'],'')):
             f.update(verdict='unverified',reference_id=None,evidence_quote='')
         elif f['verdict']!='supported':
             f.update(reference_id=None,evidence_quote='')
