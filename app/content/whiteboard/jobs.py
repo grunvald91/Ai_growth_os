@@ -32,6 +32,12 @@ TOP_UP_TOTAL = 25  # Maximum additional owner-authorized calls for a job.
 OUTAGE_PILOT_SLUG = 'servgo'
 OUTAGE_HTTP_STATUSES = frozenset({502, 503, 504})
 OUTAGE_ATTEMPT_LIMIT = 12
+LEGACY_RESERVE_MARKER = 'owner-chat-legacy-storyboard-reserve-20261225T211205Z'
+LEGACY_RESUME_MARKER = 'owner-chat-resume-two-20261225T211205Z'
+LEGACY_RESERVE_CANDIDATES = ('kimi-k3', 'grok-4.7', 'claude-sonnet-5-5')
+LEGACY_START = datetime(2026, 12, 24, 21, 0, tzinfo=timezone.utc)
+LEGACY_CUTOFF = datetime(2026, 12, 25, 21, 12, 5, tzinfo=timezone.utc)
+
 
 
 def required_calls(request: WhiteboardRequest, *, visual_review: bool = False) -> int:
@@ -128,7 +134,65 @@ def records(db, task, *, lock=False):
         raise ReadinessError('approval_invalid')
     if not secrets.compare_digest(approval.reason or '', 'sha256:' + digest(source.content)):
         raise ReadinessError('approval_invalid')
+    if not payload.storyboard_reserves:
+        payload = legacy_storyboard_payload(db, task, source, state, approval, payload)
     return source, state, approval, payload
+
+
+def legacy_storyboard_payload(db, task, source, state, approval, payload):
+    """The original request and digest are never rewritten. A separate owner
+    continuation approval supplies a frozen chain for exactly the scoped jobs.
+    """
+    rows = list(db.scalars(select(Approval).where(
+        Approval.product_id == task.product_id, Approval.artifact_id == source.id,
+        Approval.action_type == RESUME_ACTION, Approval.decided_by == LEGACY_RESERVE_MARKER)))
+    if not rows:
+        return payload
+    if len(rows) != 1:
+        raise ReadinessError('approval_invalid')
+    grant = rows[0]
+    value = json.loads(state.content)
+    product = db.get(Product, task.product_id)
+    try:
+        data = json.loads(grant.reason or '')
+        cap = value['owner_chat_paid_attempt_cap']
+        created = task.created_at
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        valid = (
+            product is not None and product.slug == OUTAGE_PILOT_SLUG
+            and LEGACY_START <= created <= LEGACY_CUTOFF
+            and approval.status == 'approved' and grant.status == 'approved'
+            and grant.requested_by == 'owner'
+            and data['request_digest'] == digest(source.content)
+            and data['task_id'] == str(task.id)
+            and data['reserves'] == list(LEGACY_RESERVE_CANDIDATES)
+            and data['primary'] == payload.models.storyboard == 'kimi-2.7'
+            and payload.image_provider == 'claudehub' and payload.visual_repair_from is None
+            and type(data['baseline_started']) is int and data['baseline_started'] >= 0
+            and value['legacy_storyboard_baseline_started'] == data['baseline_started']
+            and started_attempts(value) >= data['baseline_started']
+            and type(data['baseline_runs']) is int and data['baseline_runs'] >= 0
+            and type(data['max_additional']) is int and 0 < data['max_additional'] <= 22
+            and data['call_limit'] == 36
+            and cap == {'approval_id': str(grant.id), 'authorization': LEGACY_RESERVE_MARKER,
+                        'baseline_runs': data['baseline_runs'], 'max_additional': data['max_additional']}
+            and value['active_storyboard_model'] in data['reserves'])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        valid = False
+    if not valid:
+        raise ReadinessError('approval_invalid')
+    # Revalidate selection against the exact earlier owner continuation and
+    # cutoff, rather than trusting a state flag or accepting an arbitrary task.
+    prior = db.scalar(select(Approval.id).where(Approval.product_id == task.product_id,
+        Approval.artifact_id == source.id, Approval.action_type == RESUME_ACTION,
+        Approval.decided_by == LEGACY_RESUME_MARKER, Approval.status == 'approved').limit(1))
+    candidates = list(db.scalars(select(Task.id).where(Task.product_id == task.product_id,
+        Task.assigned_agent == AGENT, Task.created_at >= LEGACY_START, Task.created_at <= LEGACY_CUTOFF)
+        .order_by(Task.created_at.desc(), Task.id.desc()).limit(2)))
+    if prior is None or len(candidates) != 2 or task.id not in candidates:
+        raise ReadinessError('approval_invalid')
+    return payload.model_copy(update={'storyboard_reserves': data['reserves']})
 
 
 def queue_job(db, request: WhiteboardRequest, models: WhiteboardModels, *, max_api_calls=25, visual_review=False, image_provider='openrouter', storyboard_reserves=()):
@@ -272,10 +336,27 @@ ERROR_HISTORY_LIMIT = 50
 TOP_UP_STEP = 10       # extra calls one owner confirmation may add
 
 
+def legacy_grant_active(value) -> bool:
+    cap = value.get('owner_chat_paid_attempt_cap')
+    return isinstance(cap, dict) and cap.get('authorization') == LEGACY_RESERVE_MARKER
+
+
+def legacy_grant_remaining(value):
+    cap = value['owner_chat_paid_attempt_cap']
+    baseline = value.get('legacy_storyboard_baseline_started')
+    allowed = cap.get('max_additional')
+    if type(baseline) is not int or type(allowed) is not int or started_attempts(value) < baseline:
+        return 0
+    return max(0, allowed - (started_attempts(value) - baseline))
+
+
 def call_limit(value, payload) -> int:
     """Approved limit plus owner-confirmed top-ups; never anything automatic."""
     credits = min(IMAGE_RECOVERY_RESERVE, max(0, int(value.get('image_recovery_failures', 0)))) if image_recovery_enabled(payload) else 0
-    return payload.max_api_calls + int(value.get('extra_calls', 0)) + credits
+    limit = payload.max_api_calls + int(value.get('extra_calls', 0)) + credits
+    if legacy_grant_active(value):
+        return min(limit, 36)
+    return limit
 
 
 def started_attempts(value) -> int:
@@ -318,12 +399,15 @@ def can_resume(task_status, value, payload) -> bool:
     return (task_status == TaskStatus.FAILED and value.get('error') in RESUMABLE_ERRORS | {'call_limit', 'speechify_quota', 'speechify_key_invalid', 'speechify_outcome_unknown', 'claudehub_vision_reserve_unavailable', 'claudehub_vision_unavailable'}
             and (payload.visual_repair_from is None or payload.repair_regenerate_images)
             # Rendering is local: a job stopped there needs no further paid calls.
-            and (budgeted_attempts(value) < call_limit(value, payload) or value.get('failed_stage') == 'rendering'))
+            and ((budgeted_attempts(value) < call_limit(value, payload)
+                  and (not legacy_grant_active(value) or legacy_grant_remaining(value) > 0))
+                 or value.get('failed_stage') == 'rendering'))
 
 
 def can_top_up(task_status, value, payload) -> bool:
     """The approved calls are spent: only the owner may add more to finish the video."""
-    return (task_status == TaskStatus.FAILED and value.get('error') in RESUMABLE_ERRORS | {'call_limit', 'speechify_quota', 'speechify_key_invalid', 'speechify_outcome_unknown', 'claudehub_vision_reserve_unavailable', 'claudehub_vision_unavailable'}
+    return (task_status == TaskStatus.FAILED and not legacy_grant_active(value)
+            and value.get('error') in RESUMABLE_ERRORS | {'call_limit', 'speechify_quota', 'speechify_key_invalid', 'speechify_outcome_unknown', 'claudehub_vision_reserve_unavailable', 'claudehub_vision_unavailable'}
             and (payload.visual_repair_from is None or payload.repair_regenerate_images) and value.get('failed_stage') != 'rendering'
             and budgeted_attempts(value) >= call_limit(value, payload)
             and int(value.get('extra_calls', 0)) < TOP_UP_TOTAL)
@@ -464,6 +548,8 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
     if ((value.get('diagnostic') or {}).get('exception_type') == 'ProviderRequestNotSent'
             and int(value.get('image_requests_not_sent_streak', 0)) >= MAX_UNSENT_IMAGE_STREAK):
         return False
+    if legacy_grant_active(value) and legacy_grant_remaining(value) == 0 and value.get('failed_stage') != 'rendering':
+        return False
     if image_recovery_enabled(payload):
         decision = schedule_image_recovery(value, payload, code, now=now)
         if decision is not None:
@@ -483,7 +569,12 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
     next_storyboard = None
     if value.get('failed_stage') == 'storyboard' and getattr(payload, 'storyboard_reserves', ()):
         next_storyboard = storyboard_retry_model(value, payload)
-        if next_storyboard is None or call_limit(value, payload) - budgeted_attempts(value) < required_calls(payload.request):
+        remaining = call_limit(value, payload) - budgeted_attempts(value)
+        if legacy_grant_active(value):
+            remaining = min(remaining, legacy_grant_remaining(value))
+        minimum = required_calls(payload.request,
+                                 visual_review=payload.visual_review if legacy_grant_active(value) else False)
+        if next_storyboard is None or remaining < minimum:
             return False
     limit = min(attempts, 3) if code == 'science_sources_missing' else attempts
     # Preflight only checks connectivity/catalogues. No paid call has begun on this
@@ -492,7 +583,8 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
                      and code in {'openrouter_unavailable', 'claudehub_unavailable', 'claudehub_storyboard_unavailable', 'fish_unavailable', 'speechify_unavailable'})
     pilot_gateway_failure = ((value.get('diagnostic') or {}).get('http_status') in OUTAGE_HTTP_STATUSES
                              and outage_attempts(value) > 0)
-    if pilot_gateway_failure and outage_attempts(value) >= OUTAGE_ATTEMPT_LIMIT:
+    if (pilot_gateway_failure and outage_attempts(value) >= OUTAGE_ATTEMPT_LIMIT
+            and not (next_storyboard and legacy_grant_active(value))):
         # Never roll a prolonged outage over into the normal reserve by
         # automatically scheduling another ambiguous billable request.
         return False

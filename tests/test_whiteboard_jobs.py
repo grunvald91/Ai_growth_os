@@ -1205,3 +1205,102 @@ def test_storyboard_reserve_advances_on_404_and_stops_at_end_of_approved_chain(e
         assert storyboard_retry_model(state, payload) == 'kimi-k3'
         state['errors'].append({'stage':'storyboard','model':'kimi-k3','http_status':504})
         assert storyboard_retry_model(state, payload) is None
+
+
+def _seed_legacy_pair(environment, *, long_second=False):
+    from app.content.whiteboard.jobs import LEGACY_RESUME_MARKER, LEGACY_START, RESUME_ACTION
+    factory, settings, product_id, _ = environment
+    ids, originals = [], {}
+    with factory() as db:
+        db.get(Product, product_id).slug = "servgo"
+        db.commit()
+    for index in range(2):
+        with factory() as db:
+            models = configured_models(settings).model_copy(update={"image":"gpt-image-2.6"})
+            seconds = 60 if index == 1 and long_second else 30
+            req = WhiteboardRequest(product_id=product_id,topic=f"Тестовый ролик номер {index+1}",voice="Kore",
+                                     duration_seconds=seconds,scenes=6 if seconds==60 else 3)
+            task = queue_job(db,req,models,max_api_calls=36,image_provider="claudehub")
+            task.created_at = LEGACY_START + timedelta(hours=index+1)
+            db.commit()
+            ids.append(task.id)
+        approve(environment,task.id)
+        with factory() as db:
+            task=owner_task(db,product_id,task.id)
+            source,state,approval,payload=records(db,task)
+            originals[task.id]=(source.content,approval.reason)
+            db.add(Approval(product_id=product_id,artifact_id=source.id,action_type=RESUME_ACTION,
+                            risk_level="YELLOW",status="approved",requested_by="owner",decided_by=LEGACY_RESUME_MARKER))
+            task.status=TaskStatus.FAILED
+            value=json.loads(state.content)
+            value.update(stage="failed",failed_stage="storyboard",error="provider_server_error",
+                         diagnostic={"http_status":502},calls=14,attempts_started=26,provider_outage_attempts=12)
+            state.content=json.dumps(value)
+            for _ in range(26):
+                db.add(AgentRun(task_id=task.id,agent_name="whiteboard_storyboard",provider="configured_text",
+                                model="kimi-2.7",status="failed",started_at=datetime.now(timezone.utc)))
+            db.commit()
+    return ids, originals
+
+
+@pytest.mark.asyncio
+async def test_owner_legacy_reserve_grant_is_append_only_atomic_and_runs_same_job(environment):
+    from scripts.operations.whiteboard_legacy_reserve import grant_two
+    from app.content.whiteboard.jobs import LEGACY_RESERVE_MARKER, LEGACY_RESERVE_CANDIDATES, RESUME_ACTION
+    factory,settings,product_id,_=environment
+    ids,originals=_seed_legacy_pair(environment)
+    with factory() as db:
+        _,eligible=grant_two(db,settings,apply=True)
+        assert eligible
+    with factory() as db:
+        for tid in ids:
+            task=owner_task(db,product_id,tid)
+            source,state,approval,payload=records(db,task)
+            assert (source.content,approval.reason)==originals[tid]
+            assert payload.storyboard_reserves==list(LEGACY_RESERVE_CANDIDATES)
+            value=json.loads(state.content)
+            assert value["active_storyboard_model"]=="kimi-k3"
+            assert value["owner_chat_paid_attempt_cap"]["max_additional"]==22
+            assert task.status==TaskStatus.QUEUED
+        assert grant_two(db,settings,apply=True)[1]
+        grants=list(db.scalars(select(Approval).where(Approval.action_type==RESUME_ACTION,Approval.decided_by==LEGACY_RESERVE_MARKER)))
+        assert len(grants)==2
+    def make(settings,payload,store):
+        assert payload.models.storyboard=="kimi-k3"
+        return fake_factory(settings,payload,store)
+    assert await run_whiteboard_once(factory,settings,factory=make,readiness=ready)==1
+    assert await run_whiteboard_once(factory,settings,factory=make,readiness=ready)==1
+    with factory() as db:
+        assert len(list(db.scalars(select(Task))))==2
+        for tid in ids:
+            task=owner_task(db,product_id,tid)
+            source,state,approval,payload=records(db,task)
+            assert task.status==TaskStatus.COMPLETED
+            assert (source.content,approval.reason)==originals[tid]
+
+
+def test_owner_legacy_reserve_blocks_both_when_one_original_budget_insufficient(environment):
+    from scripts.operations.whiteboard_legacy_reserve import grant_two
+    from app.content.whiteboard.jobs import LEGACY_RESERVE_MARKER
+    factory,settings,product_id,_=environment
+    ids,_=_seed_legacy_pair(environment,long_second=True)
+    with factory() as db:
+        assert not grant_two(db,settings,apply=True)[1]
+        assert list(db.scalars(select(Approval).where(Approval.decided_by==LEGACY_RESERVE_MARKER)))==[]
+        assert all(owner_task(db,product_id,tid).status==TaskStatus.FAILED for tid in ids)
+
+
+def test_owner_legacy_reserve_runtime_rejects_tampered_grant_cap(environment):
+    from scripts.operations.whiteboard_legacy_reserve import grant_two
+    factory,settings,product_id,_=environment
+    ids,_=_seed_legacy_pair(environment)
+    with factory() as db:
+        assert grant_two(db,settings,apply=True)[1]
+        task=owner_task(db,product_id,ids[0])
+        _,state,_,_=records(db,task)
+        value=json.loads(state.content)
+        value["owner_chat_paid_attempt_cap"]["max_additional"]+=1
+        state.content=json.dumps(value)
+        db.commit()
+        with pytest.raises(ReadinessError,match="approval_invalid"):
+            records(db,task)
