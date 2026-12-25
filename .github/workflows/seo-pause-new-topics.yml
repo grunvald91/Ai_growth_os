@@ -152,27 +152,46 @@ jobs:
               if any(not flags(c).startswith("False,") for c in (API, WORKER)):
                   raise RuntimeError("global SEO generation not disabled")
               wait_safe()
-              labels = inspect(WORKER)["Config"]["Labels"]
-              files = labels["com.docker.compose.project.config_files"].split(",")
-              cwd = labels["com.docker.compose.project.working_dir"]
-              if labels["com.docker.compose.project"] != NAME or not all(pathlib.Path(f).is_file() for f in files):
-                  raise RuntimeError("unexpected compose project")
-              compose = ["docker", "compose", "--project-name", NAME, "--env-file", str(ENV)]
-              for f in files:
-                  compose += ["-f", f]
+              # The normal release manager obtains its Compose set from the API.
+              # Older/orphaned services may be present in docker ps yet absent from
+              # another container's Compose labels. Do not index or reconcile them blindly.
               active = command(["docker", "ps", "--filter", f"label=com.docker.compose.project={NAME}", "--format", "{{.Label \"com.docker.compose.service\"}}"]).splitlines()
-              services = [s for s in ("api", "worker", "telegram", "seo-worker") if s in active]
+              services = [s for s in ("api", "worker", "seo-worker") if s in active]
               if not {"api", "worker"} <= set(services):
                   raise RuntimeError("missing required services")
+              print("SEO_PAUSE_PREFLIGHT active_api=true active_worker=true dedicated_seo_worker=" + str("seo-worker" in services).lower(), flush=True)
               phase = "persist"
               write_paused()
-              rendered = json.loads(command(compose + ["config", "--format", "json"], cwd=cwd))
+              print("SEO_PAUSE_DURABLE_FLAG=false", flush=True)
+              phase = "compose-preflight"
+              plans = {}
               for service in services:
-                  env = rendered["services"][service].get("environment", {})
-                  if str(env.get(KEY)).lower() != "false" or str(env.get("SEO_AUTORUN_ENABLED")).lower() != "false":
+                  labels = inspect(f"{NAME}-{service}-1")["Config"]["Labels"]
+                  files = labels.get("com.docker.compose.project.config_files", "").split(",")
+                  cwd = labels.get("com.docker.compose.project.working_dir", "")
+                  if labels.get("com.docker.compose.project") != NAME or not cwd or not all(pathlib.Path(f).is_file() for f in files):
+                      raise RuntimeError("unexpected compose project")
+                  compose = ["docker", "compose", "--project-name", NAME, "--env-file", str(ENV)]
+                  for f in files:
+                      compose += ["-f", f]
+                  present = service in command(compose + ["config", "--services"], cwd=cwd).splitlines()
+                  print(f"SEO_PAUSE_COMPOSE service={service} present={str(present).lower()}", flush=True)
+                  if not present:
+                      raise RuntimeError("required service absent from its own Compose set")
+                  # Never output rendered config, even on errors. Only read the two
+                  # explicitly non-secret flags for this actual live service.
+                  rendered = json.loads(command(compose + ["config", "--format", "json"], cwd=cwd))
+                  env = rendered.get("services", {}).get(service, {}).get("environment", {})
+                  resolved = str(env.get(KEY)).lower() == "false" and str(env.get("SEO_AUTORUN_ENABLED")).lower() == "false"
+                  print(f"SEO_PAUSE_COMPOSE service={service} resolves_pause={str(resolved).lower()}", flush=True)
+                  if not resolved:
                       raise RuntimeError("compose does not resolve explicit pause")
+                  plans.setdefault((tuple(compose), cwd), []).append(service)
               phase = "apply"
-              command(compose + ["up", "-d", "--no-deps", "--no-build"] + services, cwd=cwd)
+              # The central scheduler runs in worker; the API reflects the same setting.
+              # Telegram is not a scheduler, and its status display can update on next deploy.
+              for (compose, cwd), group in plans.items():
+                  command(list(compose) + ["up", "-d", "--no-deps", "--no-build"] + group, cwd=cwd)
               phase = "verify"
               for _ in range(60):
                   try:
