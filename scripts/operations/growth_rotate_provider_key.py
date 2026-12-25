@@ -22,7 +22,7 @@ def cmd(args, *, cwd=None, input=None):
     result = subprocess.run(args, cwd=cwd, input=input, text=True,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
     if result.returncode:
-        raise RuntimeError('command_failed')
+        raise RuntimeError('command_failed_'+args[0]+'_'+(args[1] if len(args)>1 and args[0]=='docker' else 'unknown'))
     return result.stdout
 
 def inspect(name):
@@ -88,6 +88,7 @@ def replace_file(expected, replacement, meta):
 def get_plans(services):
     plans = {}
     for service in services:
+        print('GROWTH_ROTATE_PLAN_SERVICE='+service,flush=True)
         labels = inspect(cname(service))['Config']['Labels']
         files = labels.get('com.docker.compose.project.config_files','').split(',')
         cwd = labels.get('com.docker.compose.project.working_dir','')
@@ -145,19 +146,25 @@ def main():
         with urllib.request.urlopen(req,timeout=20) as result:
             if result.status != 200: raise RuntimeError('provider_catalogue_unavailable')
         print('GROWTH_ROTATE_PROVIDER_CATALOGUE=200',flush=True)
+        phase='env-file-format'
         meta=ENV.stat()
         if not stat.S_ISREG(meta.st_mode) or ENV.is_symlink():
             raise RuntimeError('unexpected_env_file')
         original=ENV.read_bytes()
         replacement=replace_key(original,new)
+        phase='active-services'
         active=cmd(['docker','ps','--filter',f'label=com.docker.compose.project={PROJECT}',
                     '--format','{{.Label "com.docker.compose.service"}}']).splitlines()
         services=[s for s in ('api','worker','telegram') if s in active]
         if not {'api','worker'} <= set(services):
             raise RuntimeError('missing_required_services')
+        print('GROWTH_ROTATE_ACTIVE_SERVICES '+json.dumps(services),flush=True)
+        phase='check-seo-pause'
         if any(flags(s)!='False,False' for s in ('api','worker')):
             raise RuntimeError('expected_seo_pause_missing')
+        phase='compose-plans'
         plans=get_plans(services)
+        phase='runtime-key-comparison'
         mismatch=[s for s in services if not live_key_matches(s,digest)]
         print('GROWTH_ROTATE_INITIAL '+json.dumps({s:s not in mismatch for s in services}),flush=True)
         if mismatch:
@@ -177,7 +184,8 @@ def main():
         verify_health(services,digest)
         print('GROWTH_ROTATE_VERIFIED '+json.dumps({'services':services,'key_match':True,'seo_pause':True,'health':200,'changed':bool(persisted or mismatch)}),flush=True)
     except Exception as exc:
-        print('GROWTH_ROTATE_BLOCKED phase='+phase+' type='+type(exc).__name__,flush=True)
+        safe_reason = str(exc) if isinstance(exc, RuntimeError) and re.fullmatch(r'[a-z_]{1,80}',str(exc)) else type(exc).__name__
+        print('GROWTH_ROTATE_BLOCKED phase='+phase+' reason='+safe_reason,flush=True)
         if persisted:
             try:
                 replace_file(replacement,original,meta)
