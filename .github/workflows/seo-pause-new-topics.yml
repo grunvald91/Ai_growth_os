@@ -19,12 +19,32 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          import textwrap
+          import ast, tempfile, textwrap
           workflow = Path(".github/workflows/seo-pause-new-topics.yml").read_text()
           script = workflow.split("'python3 -' <<'PY'\n", 1)[1]
           script = textwrap.dedent(script.rsplit("\n          PY", 1)[0])
           compile(script, "<seo-pause>", "exec")
-          print("operator script compiles")
+          # Exercise only declarations; never execute the top-level operator action.
+          tree = ast.parse(script)
+          declarations = []
+          for node in tree.body:
+              if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "phase" for t in node.targets):
+                  break
+              declarations.append(node)
+          namespace = {}
+          exec(compile(ast.Module(body=declarations, type_ignores=[]), "<pause-functions>", "exec"), namespace)
+          with tempfile.TemporaryDirectory() as d:
+              env = Path(d) / ".env"
+              env.write_bytes(b"UNRELATED=keep-exactly\nSEO_SERVGO_AUTORUN_ENABLED=true\nOTHER=1\n")
+              env.chmod(0o600)
+              namespace["ENV"] = env
+              namespace["write_paused"]()
+              expected = b"UNRELATED=keep-exactly\nOTHER=1\nSEO_SERVGO_AUTORUN_ENABLED=false\n"
+              assert env.read_bytes() == expected
+              assert env.stat().st_mode & 0o777 == 0o600
+              namespace["write_paused"]()
+              assert env.read_bytes() == expected
+          print("operator script compiles; isolated flag write preserves unrelated bytes and is idempotent")
           PY
   pause:
     needs: offline
@@ -186,7 +206,8 @@ jobs:
                   print(f"SEO_PAUSE_COMPOSE service={service} resolves_pause={str(resolved).lower()}", flush=True)
                   if not resolved:
                       raise RuntimeError("compose does not resolve explicit pause")
-                  plans.setdefault((tuple(compose), cwd), []).append(service)
+                  if flags(f"{NAME}-{service}-1") != "False,False":
+                      plans.setdefault((tuple(compose), cwd), []).append(service)
               phase = "apply"
               # The central scheduler runs in worker; the API reflects the same setting.
               # Telegram is not a scheduler, and its status display can update on next deploy.
