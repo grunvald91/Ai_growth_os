@@ -54,10 +54,20 @@ jobs:
           ssh-keyscan -T 15 -t ed25519 "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkey"
           ssh-keygen -lf "$RUNNER_TEMP/hostkey" | grep -Fq "SHA256:$HOST_FP "
           cat "$RUNNER_TEMP/hostkey" >> ~/.ssh/known_hosts
-      - name: Verify the deployed grant runtime and inspect both jobs without mutation
+      - name: Verify deployed API and worker identity, key equality and SEO pause
+        env:
+          NEW_PROVIDER_KEY: ${{ secrets.API }}
         run: |
           set -euo pipefail
-          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec ai-growth-os-worker-1 python -c "from app.content.whiteboard.jobs import LEGACY_RESERVE_MARKER; assert LEGACY_RESERVE_MARKER == \"owner-chat-legacy-storyboard-reserve-20261225T211205Z\""'
+          test -n "$NEW_PROVIDER_KEY"
+          sha="$(git rev-parse HEAD)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          for unit in api worker; do
+            printf '%s' "$NEW_PROVIDER_KEY" | sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "docker exec -i ai-growth-os-$unit-1 python -c 'import os, sys, hmac; from app.content.whiteboard.jobs import LEGACY_RESERVE_MARKER; ok = LEGACY_RESERVE_MARKER == \"owner-chat-legacy-storyboard-reserve-20261225T211205Z\" and os.environ.get(\"RELEASE_SHA\") == sys.argv[1] and hmac.compare_digest(os.environ.get(\"XAI_API_KEY\", \"\").encode(), sys.stdin.buffer.read()) and all(os.environ.get(k, \"\").lower() == \"false\" for k in (\"SEO_AUTORUN_ENABLED\", \"SEO_SERVGO_AUTORUN_ENABLED\")); sys.exit(\"runtime verification blocked\") if not ok else None; print(\"release_match=yes provider_key_match=yes seo_paused=yes\")' $sha"
+          done
+      - name: Inspect both jobs without mutation
+        run: |
+          set -euo pipefail
           sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' < scripts/operations/whiteboard_legacy_reserve.py
       - name: Recheck both and grant original remaining attempts atomically
         run: |

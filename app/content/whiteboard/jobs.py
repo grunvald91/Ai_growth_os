@@ -548,6 +548,8 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
     if ((value.get('diagnostic') or {}).get('exception_type') == 'ProviderRequestNotSent'
             and int(value.get('image_requests_not_sent_streak', 0)) >= MAX_UNSENT_IMAGE_STREAK):
         return False
+    if legacy_grant_active(value) and legacy_grant_remaining(value) == 0 and value.get('failed_stage') != 'rendering':
+        return False
     if image_recovery_enabled(payload):
         decision = schedule_image_recovery(value, payload, code, now=now)
         if decision is not None:
@@ -562,8 +564,6 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
             task.status = TaskStatus.QUEUED
             return True
     if not attempts:
-        return False
-    if legacy_grant_active(value) and legacy_grant_remaining(value) == 0 and value.get('failed_stage') != 'rendering':
         return False
     used = int(value.get('auto_resumes', 0))
     next_storyboard = None
