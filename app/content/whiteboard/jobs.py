@@ -336,11 +336,25 @@ ERROR_HISTORY_LIMIT = 50
 TOP_UP_STEP = 10       # extra calls one owner confirmation may add
 
 
+def legacy_grant_active(value) -> bool:
+    cap = value.get('owner_chat_paid_attempt_cap')
+    return isinstance(cap, dict) and cap.get('authorization') == LEGACY_RESERVE_MARKER
+
+
+def legacy_grant_remaining(value):
+    cap = value['owner_chat_paid_attempt_cap']
+    baseline = value.get('legacy_storyboard_baseline_started')
+    allowed = cap.get('max_additional')
+    if type(baseline) is not int or type(allowed) is not int or started_attempts(value) < baseline:
+        return 0
+    return max(0, allowed - (started_attempts(value) - baseline))
+
+
 def call_limit(value, payload) -> int:
     """Approved limit plus owner-confirmed top-ups; never anything automatic."""
     credits = min(IMAGE_RECOVERY_RESERVE, max(0, int(value.get('image_recovery_failures', 0)))) if image_recovery_enabled(payload) else 0
     limit = payload.max_api_calls + int(value.get('extra_calls', 0)) + credits
-    if (value.get('owner_chat_paid_attempt_cap') if isinstance(value.get('owner_chat_paid_attempt_cap'), dict) else {}).get('authorization') == LEGACY_RESERVE_MARKER:
+    if legacy_grant_active(value):
         return min(limit, 36)
     return limit
 
@@ -385,12 +399,14 @@ def can_resume(task_status, value, payload) -> bool:
     return (task_status == TaskStatus.FAILED and value.get('error') in RESUMABLE_ERRORS | {'call_limit', 'speechify_quota', 'speechify_key_invalid', 'speechify_outcome_unknown', 'claudehub_vision_reserve_unavailable', 'claudehub_vision_unavailable'}
             and (payload.visual_repair_from is None or payload.repair_regenerate_images)
             # Rendering is local: a job stopped there needs no further paid calls.
-            and (budgeted_attempts(value) < call_limit(value, payload) or value.get('failed_stage') == 'rendering'))
+            and ((budgeted_attempts(value) < call_limit(value, payload)
+                  and (not legacy_grant_active(value) or legacy_grant_remaining(value) > 0))
+                 or value.get('failed_stage') == 'rendering'))
 
 
 def can_top_up(task_status, value, payload) -> bool:
     """The approved calls are spent: only the owner may add more to finish the video."""
-    return (task_status == TaskStatus.FAILED and (value.get('owner_chat_paid_attempt_cap') if isinstance(value.get('owner_chat_paid_attempt_cap'), dict) else {}).get('authorization') != LEGACY_RESERVE_MARKER
+    return (task_status == TaskStatus.FAILED and not legacy_grant_active(value)
             and value.get('error') in RESUMABLE_ERRORS | {'call_limit', 'speechify_quota', 'speechify_key_invalid', 'speechify_outcome_unknown', 'claudehub_vision_reserve_unavailable', 'claudehub_vision_unavailable'}
             and (payload.visual_repair_from is None or payload.repair_regenerate_images) and value.get('failed_stage') != 'rendering'
             and budgeted_attempts(value) >= call_limit(value, payload)
@@ -547,16 +563,18 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
             return True
     if not attempts:
         return False
+    if legacy_grant_active(value) and legacy_grant_remaining(value) == 0 and value.get('failed_stage') != 'rendering':
+        return False
     used = int(value.get('auto_resumes', 0))
     next_storyboard = None
     if value.get('failed_stage') == 'storyboard' and getattr(payload, 'storyboard_reserves', ()):
         next_storyboard = storyboard_retry_model(value, payload)
         remaining = call_limit(value, payload) - budgeted_attempts(value)
-        cap = value.get('owner_chat_paid_attempt_cap') or {}
-        if cap.get('authorization') == LEGACY_RESERVE_MARKER:
-            remaining = min(remaining, cap['max_additional'] -
-                (started_attempts(value) - value['legacy_storyboard_baseline_started']))
-        if next_storyboard is None or remaining < required_calls(payload.request):
+        if legacy_grant_active(value):
+            remaining = min(remaining, legacy_grant_remaining(value))
+        minimum = required_calls(payload.request,
+                                 visual_review=payload.visual_review if legacy_grant_active(value) else False)
+        if next_storyboard is None or remaining < minimum:
             return False
     limit = min(attempts, 3) if code == 'science_sources_missing' else attempts
     # Preflight only checks connectivity/catalogues. No paid call has begun on this
@@ -566,7 +584,7 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
     pilot_gateway_failure = ((value.get('diagnostic') or {}).get('http_status') in OUTAGE_HTTP_STATUSES
                              and outage_attempts(value) > 0)
     if (pilot_gateway_failure and outage_attempts(value) >= OUTAGE_ATTEMPT_LIMIT
-            and not (next_storyboard and (value.get('owner_chat_paid_attempt_cap') if isinstance(value.get('owner_chat_paid_attempt_cap'), dict) else {}).get('authorization') == LEGACY_RESERVE_MARKER)):
+            and not (next_storyboard and legacy_grant_active(value))):
         # Never roll a prolonged outage over into the normal reserve by
         # automatically scheduling another ambiguous billable request.
         return False
