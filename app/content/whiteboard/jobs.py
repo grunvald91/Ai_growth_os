@@ -395,7 +395,7 @@ def science_review_model(value, payload):
     Stay on the selected reserve during the same recovery; a different-stage
     failure must not change the cause or the checkpoint identity.
     """
-    primary, reserve = payload.models.regions, payload.models.storyboard
+    primary, reserve = payload.models.regions, effective_storyboard_model(value, payload)
     if primary == reserve:
         return primary
     for item in reversed(value.get('errors') or []):
@@ -451,7 +451,7 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
     if value.get('failed_stage') == 'science_review' and science_transport_failure(value.get('diagnostic') or {}):
         # The primary already failed. One actual attempt on the reserve is
         # useful; repeating the same request there (or with no reserve) is not.
-        primary, reserve = payload.models.regions, payload.models.storyboard
+        primary, reserve = payload.models.regions, effective_storyboard_model(value, payload)
         if primary == reserve or value['diagnostic'].get('model') == reserve:
             return False
     if value.get('failed_stage') == 'visual_review' and payload.image_provider == 'claudehub':

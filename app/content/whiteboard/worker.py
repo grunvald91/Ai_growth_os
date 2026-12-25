@@ -273,6 +273,7 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                     db.commit()
             else:
                 await readiness(job_settings, execution_models, speech_voice)
+            active_storyboard = execution_models.storyboard
             if store is None:
                 store = CheckpointStore(directory / 'stages', payload.request, models=payload.models.model_dump(),
                                         visual_review=payload.visual_review,

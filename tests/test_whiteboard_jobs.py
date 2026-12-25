@@ -1186,3 +1186,22 @@ def test_storyboard_reserve_is_frozen_in_chat_confirmation_and_revised_draft(env
         edited = revised_video(payload, settings, {'topic':'Другой вопрос'})
         assert edited.storyboard_reserves == payload.storyboard_reserves
         assert edited.models.storyboard == payload.models.storyboard
+
+
+def test_storyboard_reserve_advances_on_404_and_stops_at_end_of_approved_chain(environment):
+    from app.content.whiteboard.jobs import storyboard_retry_model
+    factory, settings, product_id, _ = environment
+    with factory() as db:
+        models = configured_models(settings).model_copy(update={'image':'gpt-image-2.6'})
+        task = queue_job(db, WhiteboardRequest(product_id=product_id, topic='Как работает онлайн-запись', voice='Kore'),
+                         models, max_api_calls=25, image_provider='claudehub', storyboard_reserves=['kimi-k3'])
+        _, _, _, payload = records(db, task)
+        state = {'failed_stage':'storyboard', 'diagnostic':{'http_status':404}}
+        assert storyboard_retry_model(state, payload) == 'kimi-k3'
+        state['active_storyboard_model'] = 'kimi-k3'
+        assert storyboard_retry_model(state, payload) is None
+        state['diagnostic']['http_status'] = 504
+        state['errors'] = [{'stage':'storyboard','model':'kimi-k3','http_status':504}]
+        assert storyboard_retry_model(state, payload) == 'kimi-k3'
+        state['errors'].append({'stage':'storyboard','model':'kimi-k3','http_status':504})
+        assert storyboard_retry_model(state, payload) is None
