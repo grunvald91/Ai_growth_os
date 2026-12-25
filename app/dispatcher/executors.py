@@ -831,7 +831,7 @@ def whiteboard_confirmation(task_id, state):
                      "Логотип: " + {"start":"в начале", "end":"в конце", "throughout":"весь ролик",
                                      "end_card":"финальная заставка"}[request["logo_position"]] + "."]),
                  f"Сценарист: {state['models']['storyboard']}.",
-                 *([f"Резерв сценариста (при недоступности, в пределах лимита): {' → '.join(state['storyboard_reserves'])}."] if state.get("storyboard_reserves") else []),
+                 *([f"Резерв сценариста (при недоступности, в пределах лимита): {', '.join(state['storyboard_reserves'])}."] if state.get("storyboard_reserves") else []),
                  f"Рисунки: {state['models']['image']}.",
                  f"Озвучка: {state['models']['speech']} · {state['request']['voice']}.",
                  f"Научное подтверждение: {'включено' if state['request'].get('science_mode') == 'scientific' else 'выключено'}.",

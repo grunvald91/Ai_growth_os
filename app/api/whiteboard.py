@@ -239,7 +239,7 @@ def approval_card(state, product_id, error=None):
     scene_label = '1–6 сцен' if adaptive else f'{scenes} сцен'
     models = ''.join(f'<li>{esc(value)}</li>' for value in state['models'].values())
     if state.get('storyboard_reserves'):
-        models += '<li>Резерв сценариста (после отказов, в пределах лимита): ' + ' → '.join(esc(m) for m in state['storyboard_reserves']) + '</li>'
+        models += '<li>Резерв сценариста (после отказов, в пределах лимита): ' + ', '.join(esc(m) for m in state['storyboard_reserves']) + '</li>'
     warning = f'<p class="sg-warning" role="alert">{esc(error)}</p>' if error else ''
     cta = state['request'].get('call_to_action')
     position = state['request'].get('cta_position', 'end')

@@ -481,7 +481,7 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
         return False
     used = int(value.get('auto_resumes', 0))
     next_storyboard = None
-    if payload.storyboard_reserves and value.get('failed_stage') == 'storyboard':
+    if value.get('failed_stage') == 'storyboard' and getattr(payload, 'storyboard_reserves', ()):
         next_storyboard = storyboard_retry_model(value, payload)
         if next_storyboard is None or call_limit(value, payload) - budgeted_attempts(value) < required_calls(payload.request):
             return False
