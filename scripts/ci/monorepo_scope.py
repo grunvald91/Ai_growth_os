@@ -24,6 +24,9 @@ RELEASE_GATE_FILES = {
     ".github/workflows/seo-pause-new-topics.yml",
     ".github/workflows/seo-article-stage-audit.yml",
     "scripts/diagnostics/seo_article_stage_audit.py",
+    ".github/workflows/whiteboard-two-owner-resume.yml",
+    "scripts/operations/whiteboard_two_owner_resume.py",
+    "scripts/operations/growth_rotate_provider_key.py",
     "scripts/ci/monorepo_scope.py",
 }
 
@@ -60,6 +63,8 @@ def self_test() -> None:
         ([".github/workflows/ci.yml", ".github/workflows/deploy-growth.yml"], (False, False)),
         ([".github/workflows/seo-pause-new-topics.yml", "scripts/ci/monorepo_scope.py"], (False, False)),
         ([".github/workflows/seo-article-stage-audit.yml", "scripts/diagnostics/seo_article_stage_audit.py"], (False, False)),
+        ([".github/workflows/whiteboard-two-owner-resume.yml", "scripts/operations/whiteboard_two_owner_resume.py", "scripts/operations/growth_rotate_provider_key.py"], (False, False)),
+        (["scripts/operations/unrelated.py"], (True, False)),
         (["scripts/diagnostics/unrelated.py"], (True, False)),
         (["app/main.py"], (True, False)),
         (["products/servgo/README.md"], (True, False)),
