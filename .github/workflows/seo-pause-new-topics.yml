@@ -1,6 +1,9 @@
 name: Pause ServGo automatic SEO topics
 # This owner-requested pause keeps publication enabled and preserves the queue.
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/seo-pause-new-topics.yml'
   push:
     branches: [main]
     paths:
@@ -8,7 +11,23 @@ on:
 permissions:
   contents: read
 jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile embedded fixed operator script without executing it
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import textwrap
+          workflow = Path(".github/workflows/seo-pause-new-topics.yml").read_text()
+          script = workflow.split("'python3 -' <<'PY'\n", 1)[1]
+          script = textwrap.dedent(script.rsplit("\n          PY", 1)[0])
+          compile(script, "<seo-pause>", "exec")
+          print("operator script compiles")
+          PY
   pause:
+    needs: offline
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'grunvald91/Ai_growth_os'
     runs-on: ubuntu-latest
     timeout-minutes: 18
