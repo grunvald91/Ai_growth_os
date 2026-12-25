@@ -66,13 +66,13 @@ jobs:
           import sys
           import tempfile
           import time
-          
+
           KEY = "SEO_SERVGO_AUTORUN_ENABLED"
           ENV = pathlib.Path("/opt/ai_growth_os/.env")
           NAME = "ai-growth-os"
           API = f"{NAME}-api-1"
           WORKER = f"{NAME}-worker-1"
-          
+
           def command(args, *, cwd=None, input=None):
               result = subprocess.run(args, cwd=cwd, input=input, text=True,
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -80,14 +80,14 @@ jobs:
                   # Docker diagnostics could contain configuration values. Never relay them.
                   raise RuntimeError("command failed")
               return result.stdout
-          
+
           def inspect(name):
               return json.loads(command(["docker", "inspect", name]))[0]
-          
+
           def flags(name):
               code = "from app.core.config import get_settings;s=get_settings();print(str(s.seo_autorun_enabled)+','+str(s.seo_servgo_autorun_enabled))"
               return command(["docker", "exec", name, "python", "-c", code]).strip()
-          
+
           STATE = """from sqlalchemy import select, func
           from app.db.session import SessionLocal
           from app.models.domain import Product, Task, TaskStatus
@@ -102,10 +102,10 @@ jobs:
                     db.scalar(select(func.count()).select_from(Task).where(Task.status == TaskStatus.RUNNING)),
                     db.scalar(select(func.count()).select_from(Task).where(Task.product_id == p.id, Task.assigned_agent == AGENT, Task.status == TaskStatus.QUEUED)))
           """
-          
+
           def state():
               return tuple(map(int, command(["docker", "exec", API, "python", "-c", STATE]).split()))
-          
+
           def write_paused():
               old = ENV.stat()
               if not stat.S_ISREG(old.st_mode) or ENV.is_symlink():
@@ -136,7 +136,7 @@ jobs:
                       os.replace(temp, ENV)
                   finally:
                       temp.unlink(missing_ok=True)
-          
+
           def wait_safe():
               for _ in range(60):
                   opt_in, quota, bound, running, planning = state()
@@ -146,7 +146,7 @@ jobs:
                       return
                   time.sleep(10)
               raise RuntimeError("busy jobs or queued plan; no restart")
-          
+
           phase = "preflight"
           try:
               if any(not flags(c).startswith("False,") for c in (API, WORKER)):
