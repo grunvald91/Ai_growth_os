@@ -1066,3 +1066,142 @@ def test_confirmation_receipt_recovers_only_exact_approved_video_task(environmen
     with factory() as db:
         assert len(list(db.scalars(select(Task)))) == 1
         assert list(db.scalars(select(AgentRun))) == []
+
+
+@pytest.mark.asyncio
+async def test_storyboard_reserve_uses_separately_ledgered_attempts_and_completes(environment):
+    factory, settings, product_id, _ = environment
+    # Non-pilot company: every failed gateway attempt consumes the original hard budget.
+    with factory() as db:
+        models = configured_models(settings).model_copy(update={'image': 'gpt-image-2.6'})
+        task = queue_job(db, WhiteboardRequest(product_id=product_id, topic='Как работает онлайн-запись', voice='Kore'),
+                         models, max_api_calls=25, image_provider='claudehub', storyboard_reserves=['kimi-k3'])
+        task_id = task.id
+    approve(environment, task_id)
+    models_used = []
+    def make(settings, payload, store):
+        pipeline = fake_factory(settings, payload, store)
+        models_used.append(payload.models.storyboard)
+        if payload.models.storyboard == 'kimi-2.7':
+            class Broken:
+                async def plan(self, *args):
+                    request = httpx.Request('POST', 'https://api.claudehub.fun/v1/chat/completions')
+                    raise httpx.HTTPStatusError('gateway', request=request, response=httpx.Response(502, request=request))
+            pipeline.storyboard = Broken()
+        return pipeline
+    for _ in range(3):
+        _expire_pause(factory, product_id, task_id)
+        assert await run_whiteboard_once(factory, settings, factory=make, readiness=ready) == 1
+    status, state = _state(factory, product_id, task_id)
+    assert status == TaskStatus.COMPLETED
+    assert models_used == ['kimi-2.7', 'kimi-2.7', 'kimi-k3']
+    assert state['active_storyboard_model'] == 'kimi-k3'
+    with factory() as db:
+        _, _, _, payload = records(db, owner_task(db, product_id, task_id))
+        assert payload.models.storyboard == 'kimi-2.7' and payload.storyboard_reserves == ['kimi-k3']
+        rows = list(db.scalars(select(AgentRun).where(AgentRun.task_id == task_id,
+            AgentRun.agent_name == 'whiteboard_storyboard').order_by(AgentRun.started_at, AgentRun.id)))
+        assert [(row.model, row.status) for row in rows] == [('kimi-2.7', 'failed'), ('kimi-2.7', 'failed'), ('kimi-k3', 'completed')]
+        assert len(list(db.scalars(select(AgentRun).where(AgentRun.task_id == task_id)))) == state['attempts_started']
+
+
+@pytest.mark.parametrize('status', [401, 402, 403, 429, 500, None])
+def test_storyboard_reserve_does_not_switch_for_billing_security_or_unknown_outcome(environment, status):
+    from app.content.whiteboard.jobs import storyboard_retry_model
+    factory, settings, product_id, _ = environment
+    with factory() as db:
+        models = configured_models(settings).model_copy(update={'image': 'gpt-image-2.6'})
+        task = queue_job(db, WhiteboardRequest(product_id=product_id, topic='Как работает онлайн-запись', voice='Kore'),
+                         models, max_api_calls=25, image_provider='claudehub', storyboard_reserves=['kimi-k3'])
+        _, _, _, payload = records(db, task)
+        assert storyboard_retry_model({'failed_stage':'storyboard', 'diagnostic':{'http_status':status}}, payload) is None
+
+
+@pytest.mark.asyncio
+async def test_storyboard_catalogue_skips_unavailable_primary_without_post(environment):
+    from app.content.whiteboard.runtime import scoped_settings
+    _, settings, _, _ = environment
+    models = configured_models(settings).model_copy(update={'image': 'gpt-image-2.6'})
+    settings = scoped_settings(settings.model_copy(update={'xai_base_url':'https://api.claudehub.fun/v1'}), models, 'Kore')
+    requests = []
+    def claudehub(request):
+        requests.append(request)
+        return httpx.Response(200, json={'data':[{'id':'gpt-image-2.6'},
+                                  {'id':'kimi-2.7','available':False}, {'id':'kimi-k3'}]})
+    def openrouter(request):
+        requests.append(request)
+        if request.url.path.endswith('/key'):
+            return httpx.Response(200, json={'data':{}})
+        return httpx.Response(200, json={'data':[{'id':'google/tts','supported_voices':['Kore']},{'id':'google/vision'}]})
+    async with httpx.AsyncClient(base_url='https://api.claudehub.fun/v1/', transport=httpx.MockTransport(claudehub)) as hub:
+        async with httpx.AsyncClient(base_url='https://openrouter.ai/api/v1/', transport=httpx.MockTransport(openrouter)) as router:
+            verdict = await preflight(settings, models, 'Kore', client=router, claudehub_client=hub,
+                                      storyboard_candidates=['kimi-2.7','kimi-k3'])
+            assert verdict['storyboard_model'] == 'kimi-k3'
+            with pytest.raises(ReadinessError, match='claudehub_storyboard_unavailable'):
+                await preflight(settings, models, 'Kore', client=router, claudehub_client=hub,
+                                storyboard_candidates=['kimi-2.7'])
+    assert all(request.method == 'GET' for request in requests)
+
+
+@pytest.mark.asyncio
+async def test_storyboard_catalogue_selection_persists_before_first_paid_attempt(environment, monkeypatch):
+    from app.content.whiteboard import worker
+    factory, settings, product_id, _ = environment
+    with factory() as db:
+        models = configured_models(settings).model_copy(update={'image':'gpt-image-2.6'})
+        task = queue_job(db, WhiteboardRequest(product_id=product_id, topic='Как работает онлайн-запись', voice='Kore'),
+                         models, max_api_calls=25, image_provider='claudehub', storyboard_reserves=['kimi-k3'])
+        task_id = task.id
+    approve(environment, task_id)
+    async def probe(settings, models, voice, **kwargs):
+        assert kwargs['storyboard_candidates'] == ['kimi-2.7','kimi-k3']
+        with factory() as db:
+            assert list(db.scalars(select(AgentRun).where(AgentRun.task_id == task_id))) == []
+        return {'storyboard_model':'kimi-k3'}
+    def make(settings, payload, store):
+        assert payload.models.storyboard == 'kimi-k3'
+        return fake_factory(settings, payload, store)
+    monkeypatch.setattr(worker, 'preflight', probe)
+    assert await run_whiteboard_once(factory, settings, factory=make) == 1
+    assert _state(factory, product_id, task_id)[0] == TaskStatus.COMPLETED
+    with factory() as db:
+        rows = list(db.scalars(select(AgentRun).where(AgentRun.task_id == task_id,
+                        AgentRun.agent_name == 'whiteboard_storyboard')))
+        assert [row.model for row in rows] == ['kimi-k3']
+
+
+def test_storyboard_reserve_is_frozen_in_chat_confirmation_and_revised_draft(environment):
+    from app.dispatcher.executors import whiteboard_confirmation
+    from app.dispatcher.video_draft_edit import revised_video
+    factory, settings, product_id, _ = environment
+    with factory() as db:
+        product = db.get(Product, product_id)
+        task = api._queue(db, product, api.CreateJob(topic='Как работает онлайн-запись'), settings)
+        state = api.job_state(db, product_id, task.id)
+        assert state['storyboard_reserves'] == ['kimi-k3','grok-4.7','claude-sonnet-5-5']
+        card = whiteboard_confirmation(task.id, state)
+        assert any('kimi-k3' in line for line in card.details)
+        _, _, _, payload = records(db, task)
+        edited = revised_video(payload, settings, {'topic':'Другой вопрос'})
+        assert edited.storyboard_reserves == payload.storyboard_reserves
+        assert edited.models.storyboard == payload.models.storyboard
+
+
+def test_storyboard_reserve_advances_on_404_and_stops_at_end_of_approved_chain(environment):
+    from app.content.whiteboard.jobs import storyboard_retry_model
+    factory, settings, product_id, _ = environment
+    with factory() as db:
+        models = configured_models(settings).model_copy(update={'image':'gpt-image-2.6'})
+        task = queue_job(db, WhiteboardRequest(product_id=product_id, topic='Как работает онлайн-запись', voice='Kore'),
+                         models, max_api_calls=25, image_provider='claudehub', storyboard_reserves=['kimi-k3'])
+        _, _, _, payload = records(db, task)
+        state = {'failed_stage':'storyboard', 'diagnostic':{'http_status':404}}
+        assert storyboard_retry_model(state, payload) == 'kimi-k3'
+        state['active_storyboard_model'] = 'kimi-k3'
+        assert storyboard_retry_model(state, payload) is None
+        state['diagnostic']['http_status'] = 504
+        state['errors'] = [{'stage':'storyboard','model':'kimi-k3','http_status':504}]
+        assert storyboard_retry_model(state, payload) == 'kimi-k3'
+        state['errors'].append({'stage':'storyboard','model':'kimi-k3','http_status':504})
+        assert storyboard_retry_model(state, payload) is None

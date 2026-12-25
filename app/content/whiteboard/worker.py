@@ -17,7 +17,7 @@ from .adapters import (ClaudeHubGeminiImageProvider, ClaudeHubRegionProvider, LL
 from .speechify import SpeechifySpeechProvider
 from .checkpoints import CheckpointStore, CheckpointError, _Lock
 from .jobs import (AGENT, CallLedger, GuardedStage, job_directory, owner_task, record_error, records, refund_unanswered,
-                   retry_due, schedule_auto_resume, effective_speech, vision_fallback_allowed, prefers_vision_reserve, science_review_model)
+                   retry_due, schedule_auto_resume, effective_speech, vision_fallback_allowed, prefers_vision_reserve, science_review_model, effective_storyboard_model)
 from .pipeline import WhiteboardPipeline
 from .image_recovery import effective_image_model, image_recovery_enabled
 from .render import MarkerSweepRenderer
@@ -122,6 +122,11 @@ def _failure(session_factory, product_id, task_id, code, *, exception=None, dire
                 details['model'] = value['critic_model']
             if value.get('failed_stage') == 'science_review' and value.get('science_review_model'):
                 details['model'] = value['science_review_model']
+            if value.get('failed_stage') == 'storyboard':
+                run = db.scalar(select(AgentRun).where(AgentRun.task_id == task.id,
+                    AgentRun.agent_name == 'whiteboard_storyboard').order_by(AgentRun.started_at.desc(), AgentRun.id.desc()).limit(1))
+                if run is not None:
+                    details['model'] = run.model
             entry = record_error(value, code, details=details)
             refund_unanswered(value)
             value.update(stage='failed', error=code)
@@ -226,24 +231,33 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                 resuming = bool(value.pop('resume_requested', False))
                 refund_unanswered(value)
                 speech_model, speech_voice = effective_speech(db, task, source, value, payload)
+                storyboard_completed = db.scalar(select(AgentRun.id).where(AgentRun.task_id == task.id,
+                    AgentRun.agent_name == 'whiteboard_storyboard', AgentRun.status == 'completed').limit(1)) is not None
                 state.content = json.dumps(value); db.commit()
             if payload.request.visual_style == 'motion_lite' and not getattr(settings, 'motion_lite_enabled', False):
                 raise ReadinessError('motion_lite_disabled')
             # The immutable approved request owns this job's model/voice choice.
             # Copy only these public fields; never alter shared settings or .env.
             active_model = effective_image_model(value, payload)
-            execution_models = payload.models.model_copy(update={'image': active_model, 'speech': speech_model})
+            active_storyboard = effective_storyboard_model(value, payload)
+            execution_models = payload.models.model_copy(update={'image': active_model, 'speech': speech_model, 'storyboard': active_storyboard})
             execution_payload = payload.model_copy(update={'models': execution_models})
             job_settings = scoped_settings(settings, execution_models, speech_voice)
             critic_model = execution_models.regions
             if readiness is None:
+                candidates = [payload.models.storyboard, *payload.storyboard_reserves]
+                available_candidates = candidates[candidates.index(active_storyboard):] if payload.storyboard_reserves and not storyboard_completed else ()
                 ready = await preflight(job_settings, execution_models, speech_voice,
                                         skip_speech=payload.repair_regenerate_images,
                                         vision_fallback=vision_fallback_allowed(value, payload),
-                                        prefer_vision_reserve=prefers_vision_reserve(value, payload))
+                                        prefer_vision_reserve=prefers_vision_reserve(value, payload),
+                                        **({'storyboard_candidates': available_candidates} if available_candidates else {}))
                 critic_model = ready.get('critic_model', critic_model)
                 regions_model = ready.get('regions_model', execution_models.regions)
-                execution_models = execution_models.model_copy(update={'regions': regions_model})
+                selected_storyboard = ready.get('storyboard_model', active_storyboard)
+                if selected_storyboard != active_storyboard and selected_storyboard not in available_candidates:
+                    raise ReadinessError('approval_invalid')
+                execution_models = execution_models.model_copy(update={'regions': regions_model, 'storyboard': selected_storyboard})
                 execution_payload = execution_payload.model_copy(update={'models': execution_models})
                 job_settings = scoped_settings(settings, execution_models, speech_voice)
                 with session_factory() as db:
@@ -253,10 +267,13 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                         raise ReadinessError('cancelled' if task.status == TaskStatus.CANCELLED else 'approval_invalid')
                     value = json.loads(state.content)
                     value.update(critic_model=critic_model, regions_model=regions_model)
+                    if selected_storyboard != active_storyboard:
+                        value['active_storyboard_model'] = selected_storyboard
                     state.content = json.dumps(value)
                     db.commit()
             else:
                 await readiness(job_settings, execution_models, speech_voice)
+            active_storyboard = execution_models.storyboard
             if store is None:
                 store = CheckpointStore(directory / 'stages', payload.request, models=payload.models.model_dump(),
                                         visual_review=payload.visual_review,
@@ -318,13 +335,13 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
             if payload.request.quality_policy_version and not pipeline.cached_audio_only:
                 author = pipeline.storyboard.provider
                 version = payload.request.quality_policy_version
-                model = storyboard_quality_model(payload.models, version)
+                model = storyboard_quality_model(execution_models, version)
                 reviewer = author if version == 1 else getattr(pipeline, 'quality_reviewer', None)
                 # A v2 task must not silently fall back to the author.
                 if version == 2 and (reviewer is author or getattr(reviewer, 'model', model) != model):
                     reviewer = None
                 pipeline.quality_model_info = {
-                    'author_model': payload.models.storyboard, 'reviewer_model': model,
+                    'author_model': active_storyboard, 'reviewer_model': model,
                     'independent_model_selected': version == 2,
                 }
                 pipeline.quality_reviewer = (GuardedStage(reviewer, 'storyboard_quality', ledger)
@@ -358,6 +375,7 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                         'suggested_youtube_title': output.storyboard.suggested_title(),
                         'cost_usd': None, 'cost_known': False, 'human_review_required': True,
                          'primary_image_model': payload.models.image, 'final_image_model': active_model,
+                         'primary_storyboard_model': payload.models.storyboard, 'final_storyboard_model': active_storyboard,
                         'primary_speech_model': payload.models.speech, 'final_speech_model': speech_model,
                         'visual_review': output.visual_review,
                         'science_review': output.science_review,

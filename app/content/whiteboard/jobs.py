@@ -69,9 +69,15 @@ class JobRequest(Contract):
     # New repairs receive their own separately approved budget; the original calls are audit-only.
     repair_regenerate_images: bool = False
     vision_fallback: bool = False
+    storyboard_reserves: list[str] = Field(default_factory=list, max_length=3)
 
     @model_validator(mode='after')
     def review_budget(self):
+        if (len(set(self.storyboard_reserves)) != len(self.storyboard_reserves)
+                or self.models.storyboard in self.storyboard_reserves
+                or any(WhiteboardModels.public_id(model) != model for model in self.storyboard_reserves)
+                or (self.storyboard_reserves and (self.image_provider != 'claudehub' or self.visual_repair_from is not None))):
+            raise ValueError('Invalid storyboard reserve chain')
         if self.vision_fallback and not (self.repair_regenerate_images and self.image_provider == 'claudehub'
                                         and self.models.regions == CLAUDEHUB_VISION_MODEL):
             raise ValueError('Vision fallback is only enabled for ClaudeHub image repair')
@@ -125,7 +131,7 @@ def records(db, task, *, lock=False):
     return source, state, approval, payload
 
 
-def queue_job(db, request: WhiteboardRequest, models: WhiteboardModels, *, max_api_calls=25, visual_review=False, image_provider='openrouter'):
+def queue_job(db, request: WhiteboardRequest, models: WhiteboardModels, *, max_api_calls=25, visual_review=False, image_provider='openrouter', storyboard_reserves=()):
     # New approvals are v1. Do not alter already persisted legacy requests:
     # only requests entering the queue path are upgraded.
     if request.science_policy_version == 0:
@@ -143,7 +149,7 @@ def queue_job(db, request: WhiteboardRequest, models: WhiteboardModels, *, max_a
         raise LookupError('Product not found')
     payload = JobRequest(request=request.model_copy(update={'request_generation': True}),
                          models=models, max_api_calls=max_api_calls, visual_review=visual_review, image_provider=image_provider,
-                          image_recovery=image_provider == 'claudehub')
+                          image_recovery=image_provider == 'claudehub', storyboard_reserves=list(storyboard_reserves))
     return _persist_job(db, product, payload, commit=True)
 
 
@@ -153,7 +159,8 @@ def _persist_job(db, product, payload, *, commit):
     # Preserve the exact legacy serialization when this feature is not selected.
     content = payload.model_dump_json(exclude={'visual_repair_from', 'repair_source_digest',
         'repair_manifest_sha256', 'inherited_calls', 'repair_regenerate_images'} | ({'visual_review'} if not visual_review else set())
-        | ({'image_provider', 'image_recovery'} if image_provider == 'openrouter' else set()))
+        | ({'image_provider', 'image_recovery'} if image_provider == 'openrouter' else set())
+        | ({'storyboard_reserves'} if not payload.storyboard_reserves else set()))
     title = 'WHITEBOARD-JOB: ' + digest(content)[:24]
     existing = db.scalar(select(Task).where(Task.product_id == product.id, Task.assigned_agent == AGENT,
                                            Task.title == title, Task.status.in_([
@@ -239,7 +246,7 @@ def approve_job(db, product_id, task_id, *, request_digest, confirmed, decided_b
 # A storyboard cut off at the (now generous) output ceiling is a runaway reply: repeating the
 # same request five times only bills the same failure again, so it is not resumed automatically.
 RESUMABLE_ERRORS = frozenset({'generation_failed', 'interrupted', 'provider_server_error',
-                              'openrouter_unavailable', 'claudehub_unavailable', 'fish_unavailable', 'speechify_unavailable', 'science_sources_missing', 'storyboard_empty'})
+                              'openrouter_unavailable', 'claudehub_unavailable', 'claudehub_storyboard_unavailable', 'fish_unavailable', 'speechify_unavailable', 'science_sources_missing', 'storyboard_empty'})
 RESUME_ACTION = 'whiteboard_resume'
 AUTO_RESUME_ACTION = 'whiteboard_auto_resume'
 # Pause before an automatic continuation, the same every time (it never grows):
@@ -257,7 +264,7 @@ PROVIDER_EXCEPTIONS = frozenset({'ConnectError', 'ConnectTimeout', 'ReadTimeout'
 def resume_delay(code, value) -> int:
     """How long to wait before the next automatic attempt, by who caused the stop."""
     diagnostic = value.get('diagnostic') or {}
-    provider = (code in ('provider_server_error', 'openrouter_unavailable', 'claudehub_unavailable', 'fish_unavailable', 'speechify_unavailable', 'science_sources_missing')
+    provider = (code in ('provider_server_error', 'openrouter_unavailable', 'claudehub_unavailable', 'claudehub_storyboard_unavailable', 'fish_unavailable', 'speechify_unavailable', 'science_sources_missing')
                 or diagnostic.get('exception_type') in PROVIDER_EXCEPTIONS
                 or diagnostic.get('http_status') in TRANSIENT_STATUSES)
     return PROVIDER_RESUME_DELAY if provider else OTHER_RESUME_DELAY
@@ -388,13 +395,46 @@ def science_review_model(value, payload):
     Stay on the selected reserve during the same recovery; a different-stage
     failure must not change the cause or the checkpoint identity.
     """
-    primary, reserve = payload.models.regions, payload.models.storyboard
+    primary, reserve = payload.models.regions, effective_storyboard_model(value, payload)
     if primary == reserve:
         return primary
     for item in reversed(value.get('errors') or []):
         if item.get('stage') == 'science_review' and science_transport_failure(item):
             return reserve
     return primary
+
+
+def effective_storyboard_model(value, payload):
+    active = value.get('active_storyboard_model')
+    if active is not None and active not in payload.storyboard_reserves:
+        raise ReadinessError('approval_invalid')
+    return active or payload.models.storyboard
+
+
+def effective_storyboard_models(value, payload):
+    return payload.models.model_copy(update={'storyboard': effective_storyboard_model(value, payload)})
+
+
+def storyboard_retry_model(value, payload):
+    """Two gateway failures per approved model, then forward only.
+
+    Unknown delivery, authentication, payment and invalid output must not
+    trigger another automatic paid attempt or a model substitution.
+    """
+    if not payload.storyboard_reserves or value.get('failed_stage') != 'storyboard':
+        return None
+    status = (value.get('diagnostic') or {}).get('http_status')
+    if status not in {502, 503, 504, 404}:
+        return None
+    chain = [payload.models.storyboard, *payload.storyboard_reserves]
+    current = effective_storyboard_model(value, payload)
+    failures = sum(item.get('stage') == 'storyboard' and item.get('model') == current
+                   and item.get('http_status') in {502, 503, 504, 404}
+                   for item in value.get('errors') or [])
+    if status != 404 and failures < 2:
+        return current
+    index = chain.index(current) + 1
+    return chain[index] if index < len(chain) else None
 
 
 def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, now=None) -> bool:
@@ -411,7 +451,7 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
     if value.get('failed_stage') == 'science_review' and science_transport_failure(value.get('diagnostic') or {}):
         # The primary already failed. One actual attempt on the reserve is
         # useful; repeating the same request there (or with no reserve) is not.
-        primary, reserve = payload.models.regions, payload.models.storyboard
+        primary, reserve = payload.models.regions, effective_storyboard_model(value, payload)
         if primary == reserve or value['diagnostic'].get('model') == reserve:
             return False
     if value.get('failed_stage') == 'visual_review' and payload.image_provider == 'claudehub':
@@ -440,11 +480,16 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
     if not attempts:
         return False
     used = int(value.get('auto_resumes', 0))
+    next_storyboard = None
+    if value.get('failed_stage') == 'storyboard' and getattr(payload, 'storyboard_reserves', ()):
+        next_storyboard = storyboard_retry_model(value, payload)
+        if next_storyboard is None or call_limit(value, payload) - budgeted_attempts(value) < required_calls(payload.request):
+            return False
     limit = min(attempts, 3) if code == 'science_sources_missing' else attempts
     # Preflight only checks connectivity/catalogues. No paid call has begun on this
     # attempt, so a prolonged outage must not require an operator to click Resume.
     provider_wait = (value.get('failed_stage') == 'preflight'
-                     and code in {'openrouter_unavailable', 'claudehub_unavailable', 'fish_unavailable', 'speechify_unavailable'})
+                     and code in {'openrouter_unavailable', 'claudehub_unavailable', 'claudehub_storyboard_unavailable', 'fish_unavailable', 'speechify_unavailable'})
     pilot_gateway_failure = ((value.get('diagnostic') or {}).get('http_status') in OUTAGE_HTTP_STATUSES
                              and outage_attempts(value) > 0)
     if pilot_gateway_failure and outage_attempts(value) >= OUTAGE_ATTEMPT_LIMIT:
@@ -459,10 +504,13 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
         return False
     now = now or datetime.now(timezone.utc)
     delay = PROVIDER_POLL_DELAY if provider_wait and used >= limit else resume_delay(code, value)
+    if next_storyboard and next_storyboard != effective_storyboard_model(value, payload):
+        value['active_storyboard_model'] = next_storyboard
     db.add(Approval(product_id=task.product_id, artifact_id=source.id, action_type=AUTO_RESUME_ACTION,
                     risk_level='YELLOW', status='approved', requested_by='policy', decided_by='policy:auto_resume',
                     decided_at=now, reason=f'auto resume {used + 1}/{limit} after {code} at {value.get("failed_stage")}; '
-                                           f'calls {value.get("calls", 0)}/{call_limit(value, payload)}; delay {delay}s'))
+                                           f'calls {value.get("calls", 0)}/{call_limit(value, payload)}; delay {delay}s'
+                                           + (f'; storyboard model {next_storyboard}' if next_storyboard else '')))
     value.update(stage='retry_wait', error=None, last_error=code, resume_requested=True,
                  auto_resumes=used + 1, auto_resume_limit=limit,
                  retry_at=(now + timedelta(seconds=delay)).isoformat())
@@ -711,9 +759,10 @@ class CallLedger:
                            provider=provider_name,
                            model=(effective_image_model(value, payload) if model_stage == 'image' else
                                   speech_model if model_stage == 'speech' else
-                                  storyboard_quality_model(payload.models, payload.request.quality_policy_version) if stage == 'storyboard_quality' else
+                                  storyboard_quality_model(effective_storyboard_models(value, payload), payload.request.quality_policy_version) if stage == 'storyboard_quality' else
                                   science_review_model(value, payload) if stage == 'science_review' else
                                   actual_vision_model(value, payload, stage) if stage in {'regions', 'visual_review'} else
+                                  effective_storyboard_model(value, payload) if model_stage == 'storyboard' else
                                   getattr(payload.models, model_stage)), status='running',
                            started_at=datetime.now(timezone.utc), input_references=[str(source.id)])
             db.add(run); db.flush()

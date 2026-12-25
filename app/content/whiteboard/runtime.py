@@ -137,6 +137,7 @@ class ReadinessError(RuntimeError):
 
 
 MESSAGES = {
+    'claudehub_storyboard_unavailable': 'Основная и разрешённые резервные модели сценариста временно недоступны. Проверка повторится без платных вызовов.',
     'speechify_unavailable': 'Speechify временно недоступен. Готовые этапы сохранены.',
     'speechify_key_invalid': 'Speechify отклонил API-ключ или доступ.',
     'speechify_outcome_unknown': 'Speechify не вернул пригодное аудио. Стоимость вызова неизвестна; продолжение только после подтверждения владельца.',
@@ -223,7 +224,7 @@ def safe_error(exc) -> str:
 
 async def preflight(settings, models: WhiteboardModels, voice: str, *, client=None, claudehub_client=None,
                     skip_speech=False, fish_client=None, speechify_client=None,
-                    vision_fallback=False, prefer_vision_reserve=False):
+                    vision_fallback=False, prefer_vision_reserve=False, storyboard_candidates=()):
     """Only GETs. Fail before any paid call, using the actual adapter's HTTP client."""
     fish_required = not skip_speech and speech_on_fish(models)
     speechify_required = not skip_speech and speech_on_speechify(models)
@@ -293,18 +294,26 @@ async def preflight(settings, models: WhiteboardModels, voice: str, *, client=No
             raise ReadinessError('claudehub_unavailable') from None
         if models.image not in identifiers:
             raise ReadinessError('claudehub_image_unavailable')
+        selected = {}
+        if storyboard_candidates:
+            # GET catalogue only. Choose in frozen approval order, never revive
+            # an already abandoned model, and never issue a speculative POST.
+            author = next((model for model in storyboard_candidates if model in identifiers), None)
+            if author is None:
+                raise ReadinessError('claudehub_storyboard_unavailable')
+            selected['storyboard_model'] = author
         primary = models.regions
         if not regions_on_claudehub(models):
-            return {}
+            return selected
         allow_reserve = vision_fallback and primary == CLAUDEHUB_VISION_MODEL
         if allow_reserve and (prefer_vision_reserve or primary not in identifiers):
             if CLAUDEHUB_VISION_RESERVE not in identifiers:
                 raise ReadinessError('claudehub_vision_reserve_unavailable')
-            return {'critic_model': CLAUDEHUB_VISION_RESERVE,
+            return {**selected, 'critic_model': CLAUDEHUB_VISION_RESERVE,
                     'regions_model': primary if primary in identifiers else CLAUDEHUB_VISION_RESERVE}
         if primary not in identifiers:
             raise ReadinessError('claudehub_vision_unavailable')
-        return {'critic_model': primary, 'regions_model': primary}
+        return {**selected, 'critic_model': primary, 'regions_model': primary}
     try:
         selected = {}
         if models.image in CLAUDEHUB_IMAGE_MODELS:
