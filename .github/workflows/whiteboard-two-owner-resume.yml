@@ -1,0 +1,50 @@
+name: Resume exactly two owner videos (one-time)
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/whiteboard-two-owner-resume.yml'
+      - 'scripts/operations/whiteboard_two_owner_resume.py'
+permissions:
+  contents: read
+concurrency:
+  group: whiteboard-two-owner-resume-20261225
+  cancel-in-progress: false
+jobs:
+  resume:
+    if: github.repository == 'grunvald91/Ai_growth_os' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 23
+    env:
+      SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+      HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+      HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate script and pinned production host
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m py_compile scripts/operations/whiteboard_two_owner_resume.py
+          test -n "$SSHPASS"
+          if ! command -v sshpass >/dev/null; then
+            sudo apt-get -y -qq install sshpass >/dev/null
+          fi
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519 "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkey"
+          test -s "$RUNNER_TEMP/hostkey"
+          ssh-keygen -lf "$RUNNER_TEMP/hostkey" | grep -Fq "SHA256:$HOST_FP "
+          cat "$RUNNER_TEMP/hostkey" >> ~/.ssh/known_hosts
+      - name: Verify the two latest matching jobs before continuing
+        shell: bash
+        run: |
+          set -euo pipefail
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' < scripts/operations/whiteboard_two_owner_resume.py
+      - name: Resume within original confirmed limits
+        shell: bash
+        run: |
+          set -euo pipefail
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python - --apply --monitor' < scripts/operations/whiteboard_two_owner_resume.py
