@@ -43,6 +43,16 @@ jobs:
         run: |
           set -euo pipefail
           sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' < scripts/operations/whiteboard_two_owner_resume.py
+      - name: Compare new repository API secret with live provider credentials
+        env:
+          NEW_PROVIDER_KEY: ${{ secrets.API }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${NEW_PROVIDER_KEY:-}" || { echo 'NEW_API_SECRET_NOT_PRESENT'; exit 1; }
+          for service in api worker; do
+            printf '%s' "$NEW_PROVIDER_KEY" | sha256sum | cut -d' ' -f1 | sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "docker exec -i ai-growth-os-${service}-1 python -c 'import sys, hashlib, hmac; from app.core.config import get_settings; k=get_settings().xai_api_key; expected=sys.stdin.read().strip(); equal=bool(k) and hmac.compare_digest(hashlib.sha256(k.encode()).hexdigest(), expected); print(\"GROWTH_PROVIDER_KEY_MATCH=\" + str(equal).lower()); sys.exit(0 if equal else 3)'"
+          done
       - name: Resume within original confirmed limits
         shell: bash
         run: |
