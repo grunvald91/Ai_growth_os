@@ -134,7 +134,7 @@ def _ids(world,scope,project_id):
 
 
 class Orchestrator:
-    def __init__(self,root,adapter,roles=ROLES,max_parallel=3,max_calls=100,run_timeout=120):
+    def __init__(self,root,adapter,roles=ROLES,max_parallel=3,max_calls=100,run_timeout=120,*,domain=None):
         if type(max_parallel) is not int or not 1<=max_parallel<=12:
             raise ValueError('invalid concurrency limit')
         if type(max_calls) is not int or not 1<=max_calls<=192:
@@ -144,6 +144,7 @@ class Orchestrator:
         self.root=Path(root)
         self.adapter=adapter
         self.roles=dict(roles)
+        self.domain=domain  # trusted host-side projection/validation, never provider data
         self.max_parallel=max_parallel
         self.max_calls=max_calls
         self.run_timeout=run_timeout
@@ -210,12 +211,15 @@ class Orchestrator:
         frozen=json.loads(encode({'passport':passport,'inputs':inputs,'approvals':approvals}))
         if type(frozen['passport']) is not dict:
             raise ValueError('expected bounded SOL-02 document')
-        try:
-            projection=PassportProjection(frozen['passport'])
-            world=await compile_passport(frozen['passport'],projection.selection(steps,self.roles))
-        except (KeyError,AttributeError,TypeError) as error:
-            raise ValueError('SOL-02 rejected the passport') from error
-        data=world.pop('projections')
+        if self.domain is None:
+            try:
+                projection=PassportProjection(frozen['passport'])
+                world=await compile_passport(frozen['passport'],projection.selection(steps,self.roles))
+            except (KeyError,AttributeError,TypeError) as error:
+                raise ValueError('SOL-02 rejected the passport') from error
+            data=world.pop('projections')
+        else:
+            world,projection,data=await self.domain.prepare(frozen['passport'],steps,self.roles)
         contexts={}
         addresses={}
         outputs=set()
@@ -244,6 +248,8 @@ class Orchestrator:
                 raise ValueError('duplicate output ownership')
             outputs.add(address)
         spec={**frozen,'graph':[{'id':s.id,'role':s.role,'item':s.item_id,'deps':s.depends_on} for s in steps]}
+        if self.domain is not None:
+            spec['domain']=self.domain.version
         signature=digest(spec)
         if revision==state['revision'] and state.get('input_signature')!=signature:
             raise StaleRevision('a revision cannot be changed in place')
@@ -327,6 +333,8 @@ class Orchestrator:
             def event(status, **fields):
                 return write_event(s,role,status,cache_key=cache_key,operation_id=operation_id,**fields)
             def accept(value):
+                if self.domain is not None:
+                    return self.domain.accept(role,value,s,contexts[s.id],req['dependencies'])
                 scoped_ids=set(world['ids']['object'])
                 checked=validate_result(role,value,scoped_ids,s.item_id)
                 return value if checked is None else checked
