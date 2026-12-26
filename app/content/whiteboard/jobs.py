@@ -19,7 +19,7 @@ from .contracts import Contract, WhiteboardRequest
 from .provider_trace import attempts as provider_attempts
 from .science import requires_science_review
 from .runtime import TRANSIENT_STATUSES, ReadinessError, WhiteboardModels, regions_on_claudehub, CLAUDEHUB_IMAGE_MODELS, FISH_SPEECH_MODEL, speech_on_fish
-from .runtime import CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE, ProviderRequestNotSent, storyboard_quality_model, science_recheck_model
+from .runtime import CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE, ProviderRequestNotSent, storyboard_quality_model, science_recheck_model, science_correction_reserve_model
 from .image_recovery import IMAGE_RECOVERY_RESERVE, MAX_UNSENT_IMAGE_STREAK, image_recovery_enabled, schedule_image_recovery, effective_image_model
 from pydantic import Field, model_validator
 
@@ -383,7 +383,7 @@ def approve_job(db, product_id, task_id, *, request_digest, confirmed, decided_b
 # A storyboard cut off at the (now generous) output ceiling is a runaway reply: repeating the
 # same request five times only bills the same failure again, so it is not resumed automatically.
 RESUMABLE_ERRORS = frozenset({'generation_failed', 'interrupted', 'provider_server_error',
-                              'openrouter_unavailable', 'claudehub_unavailable', 'claudehub_storyboard_unavailable', 'fish_unavailable', 'speechify_unavailable', 'science_sources_missing', 'storyboard_empty'})
+                              'openrouter_unavailable', 'claudehub_unavailable', 'claudehub_storyboard_unavailable', 'fish_unavailable', 'speechify_unavailable', 'science_sources_missing', 'storyboard_empty', 'storyboard_content_invalid'})
 RESUME_ACTION = 'whiteboard_resume'
 AUTO_RESUME_ACTION = 'whiteboard_auto_resume'
 # Pause before an automatic continuation, the same every time (it never grows):
@@ -601,7 +601,7 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
     already confirmed, completed stages are reused, and every automatic attempt
     is recorded as its own policy Approval row.
     """
-    if value.get('failed_stage') in {'science_correction', 'science_corrected_review'}:
+    if value.get('failed_stage') in {'science_correction', 'science_correction_reserve', 'science_corrected_review'}:
         return False  # A possibly billed correction/recheck is never repeated automatically.
     if (value.get('failed_stage') == 'science_review'
             and (value.get('diagnostic') or {}).get('exception_type') == 'ValidationError'):
@@ -640,10 +640,27 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
             return True
     if not attempts:
         return False
+    if code == 'storyboard_content_invalid' and (value.get('failed_stage') != 'storyboard' or not payload.storyboard_reserves):
+        return False
     used = int(value.get('auto_resumes', 0))
     next_storyboard = None
     if value.get('failed_stage') == 'storyboard' and getattr(payload, 'storyboard_reserves', ()):
-        next_storyboard = storyboard_retry_model(value, payload)
+        if code == 'storyboard_content_invalid':
+            # Only a returned, locally rejected protected draft permits one
+            # forward-only alternate. Never retry an unknown billing outcome.
+            latest = db.scalar(select(AgentRun).where(AgentRun.task_id == task.id,
+                AgentRun.agent_name == 'whiteboard_storyboard').order_by(AgentRun.started_at.desc(), AgentRun.id.desc()).limit(1))
+            returned = latest is not None and latest.status == 'completed' and any(
+                isinstance(e, dict) and e.get('kind') == 'whiteboard_provider_attempt' and e.get('http_status') == 200
+                for e in (latest.output_references or []))
+            if (not payload.request.content_guard_version or not returned or
+                    sum(e.get('code') == code for e in value.get('errors') or []) != 1):
+                return False
+            chain = [payload.models.storyboard, *payload.storyboard_reserves]
+            index = chain.index(effective_storyboard_model(value, payload)) + 1
+            next_storyboard = chain[index] if index < len(chain) else None
+        else:
+            next_storyboard = storyboard_retry_model(value, payload)
         remaining = call_limit(value, payload) - budgeted_attempts(value)
         if legacy_grant_active(value):
             remaining = min(remaining, legacy_grant_remaining(value))
@@ -846,12 +863,20 @@ class CallLedger:
             if storyboard_scene_count is not None and stage != 'storyboard_quality':
                 raise ReadinessError('approval_invalid')
             revision_attempts = None
-            if stage in {'science_correction', 'science_corrected_review'}:
+            if stage in {'science_correction', 'science_correction_reserve', 'science_corrected_review'}:
                 if not payload.science_repair or not requires_science_review(payload.request) or payload.visual_repair_from is not None:
                     raise ReadinessError('approval_invalid')
                 if db.scalar(select(AgentRun.id).where(AgentRun.task_id == task.id,
                         AgentRun.agent_name == 'whiteboard_' + stage).limit(1)) is not None:
                     raise ReadinessError('science_repair_used')
+                if stage == 'science_correction_reserve':
+                    first = db.scalar(select(AgentRun).where(AgentRun.task_id == task.id,
+                        AgentRun.agent_name == 'whiteboard_science_correction'))
+                    if (not payload.request.content_guard_version or first is None or first.status != 'completed'
+                            or not any(isinstance(e, dict) and e.get('kind') == 'whiteboard_provider_attempt' and e.get('http_status') == 200
+                                       for e in (first.output_references or []))
+                            or science_correction_reserve_model(effective_storyboard_models(value, payload), payload.storyboard_reserves) is None):
+                        raise ReadinessError('approval_invalid')
                 minimum_remaining = required_calls(payload.request, visual_review=payload.visual_review) - int(bool(payload.request.quality_policy_version))
                 if stage == 'science_corrected_review':
                     minimum_remaining -= 1
@@ -925,7 +950,7 @@ class CallLedger:
                 return None
             model_stage = {'storyboard_quality': 'storyboard', 'visual_review': 'regions', 'visual_decision': 'storyboard',
                            'visual_decision_recovery': 'storyboard', 'image_revision': 'image',
-                           'science_review': 'regions', 'science_correction': 'storyboard', 'science_corrected_review': 'regions'}.get(stage, stage)
+                           'science_review': 'regions', 'science_correction': 'storyboard', 'science_correction_reserve': 'storyboard', 'science_corrected_review': 'regions'}.get(stage, stage)
             speech_model, _ = effective_speech(db, task, source, value, payload)
             provider_name = ('speechify' if model_stage == 'speech' and speech_model == 'speechify/simba-3.5'
                              else 'fish_audio' if model_stage == 'speech' and speech_model == FISH_SPEECH_MODEL
@@ -940,6 +965,7 @@ class CallLedger:
                                   storyboard_quality_model(effective_storyboard_models(value, payload), payload.request.quality_policy_version) if stage == 'storyboard_quality' else
                                   science_review_model(value, payload) if stage == 'science_review' else
                                   science_recheck_model(effective_storyboard_models(value, payload)) if stage == 'science_corrected_review' else
+                                  science_correction_reserve_model(effective_storyboard_models(value, payload), payload.storyboard_reserves) if stage == 'science_correction_reserve' else
                                   actual_vision_model(value, payload, stage) if stage in {'regions', 'visual_review'} else
                                   effective_storyboard_model(value, payload) if model_stage == 'storyboard' else
                                   getattr(payload.models, model_stage)), status='running',

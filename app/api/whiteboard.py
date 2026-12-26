@@ -141,7 +141,7 @@ def _queue(db, product, body, settings):
                                 call_to_action=body.call_to_action, cta_position=body.cta_position,
                                 source_script=body.source_script, background_notes=body.background_notes,
                                 reference_materials=body.reference_materials, science_mode='scientific' if body.science_mode == 'scientific' else 'general',
-                                science_policy_version=2, **logo)
+                                science_policy_version=2, content_guard_version=1, **logo)
     request = with_storyboard_quality(request, visual_review=body.visual_review, explicit_limit=body.max_api_calls)
     science_repair = owner_science_repair_fits(request, visual_review=body.visual_review,
         owner_workspace=product.slug == OUTAGE_PILOT_SLUG, explicit_limit=body.max_api_calls)
@@ -855,7 +855,7 @@ async def studio_topic_quote(product_id: UUID, request: Request, db: Session = D
         seconds = parse_video_duration(q.get('duration_seconds', '30'))
         draft = WhiteboardRequest(product_id=product_id, topic=q.get('topic', ''),
             duration_seconds=seconds, scenes=SCENES_FOR_SECONDS[seconds],
-            science_mode='scientific' if q.get('science_mode') == 'scientific' else 'general', science_policy_version=2,
+            science_mode='scientific' if q.get('science_mode') == 'scientific' else 'general', science_policy_version=2, content_guard_version=1,
             source_script=q.get('source_script', ''))
         visual = q.get('visual_review', 'once') == 'once'
         raw = q.get('max_api_calls', 'auto')

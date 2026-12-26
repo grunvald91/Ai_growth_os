@@ -393,6 +393,10 @@ def known_mass_falsehood(request: WhiteboardRequest, storyboard: WhiteboardStory
 
 def evidence_supported(review: FactReview, request: WhiteboardRequest,
                        storyboard: WhiteboardStoryboard | None = None) -> bool:
+    if request.content_guard_version:
+        from .story_validation import story_text_issues
+        if storyboard is None or story_text_issues(storyboard, request):
+            return False
     if review.evidence_story_digest and (
         storyboard is None or review.evidence_story_digest != _story_digest(storyboard)
     ):
@@ -451,6 +455,10 @@ def science_context(sources: ScienceSources) -> dict:
 def science_fallback(review: FactReview, request: WhiteboardRequest, storyboard: WhiteboardStoryboard,
                      sources: ScienceSources) -> str | None:
     """Accept only a complete, provenance-bound advisory review without actual contradictions."""
+    if request.content_guard_version:
+        from .story_validation import story_text_issues
+        if story_text_issues(storyboard, request):
+            return None
     if request.science_policy_version < 2 or known_mass_falsehood(request, storyboard):
         return None
     if review.evidence_request_digest != _evidence_digest(request) or review.evidence_story_digest != _story_digest(storyboard):
@@ -506,11 +514,11 @@ def correction_sources(request, original: ScienceSources) -> ScienceSources:
     return ScienceSources(sources=curated or original.sources)
 
 
-def correction_basis(review, request, storyboard, sources):
+def correction_basis(review, request, storyboard, sources, *, allow_unverified=False):
     """Only a complete, provenance-bound factual contradiction can be corrected."""
     expected = Counter(" ".join(line.split()) for line in factual_narrations(storyboard, request))
     covered = Counter(" ".join(f.claim.split()) for f in review.findings)
-    if (not expected or expected != covered or not any(f.verdict == "contradicted" for f in review.findings)
+    if (not expected or expected != covered or not any(f.verdict == "contradicted" or (allow_unverified and f.verdict == "unverified") for f in review.findings)
             or review.evidence_request_digest != _evidence_digest(request)
             or review.evidence_story_digest != _story_digest(storyboard)
             or set(review.verified_source_ids) != {row["id"] for row in sources.sources}
@@ -796,6 +804,10 @@ class FactReviewer:
             "Не включай рекламную просьбу подписаться в факты. "
             "Верни JSON status, findings, summary."
         )
+        if request.content_guard_version:
+            prompt += (" Полное связное русское предложение обязательно: обрывки, заглушки и только ключевые слова "
+                       "не являются not_factual. Если они скрывают необходимую причинную связь или ответ, "
+                       "отметь дефект как contradicted, не подтверждай неполное объяснение. ")
         response = await self.service.generate(LLMRequest(
             model=self.model, system_prompt=prompt,
             messages=[LLMMessage(role="user", content=json.dumps(data, ensure_ascii=False))],

@@ -107,6 +107,13 @@ def science_recheck_model(models: WhiteboardModels) -> str:
     return storyboard_quality_model(models, 2)
 
 
+def science_correction_reserve_model(models: WhiteboardModels, reserves) -> str | None:
+    """One already-approved alternative author, independent of the rechecker."""
+    family = lambda model: model.casefold().split('/')[-1].split('-')[0]
+    excluded = {family(models.storyboard), family(science_recheck_model(models))}
+    return next((model for model in reserves if family(model) not in excluded), None)
+
+
 def storyboard_model(settings) -> str:
     """New jobs use the model chosen on the team page; otherwise the configured default."""
     from app.llm.router_store import role_override
@@ -176,6 +183,9 @@ MESSAGES = {
     'interrupted': 'Worker был остановлен. Готовые этапы сохранены; можно продолжить с места остановки.',
     'cancelled': 'Задание остановлено. Начатый API-вызов мог завершиться и быть оплачен; следующие вызовы запрещены.',
     'review_budget': 'В сценарии больше реплик, чем предусмотрено лимитом проверки рисунков. Генерация остановлена до изображений; автоматического повтора нет.',
+    'storyboard_content_invalid': 'Сценарий не прошёл проверку языка или полноты. Рисунки и озвучка не запускались.',
+    'science_content_invalid': 'Научная правка не сохранила полноценный сценарий. Рисунки и озвучка не запускались.',
+    'media_content_invalid': 'Ролик не прошёл проверку готовности звука, титров или длительности. Некорректный результат не опубликован.',
     'storyboard_unresolved': 'В сценарии осталось дословное повторение ответа или призыва. Рисунки и озвучка не запускались. Исправьте сценарий в новом задании; автоматического повтора нет.',
     'science_unsupported': 'Научные утверждения не подтверждены источниками. Создание рисунков и озвучки остановлено. Уточните сценарий и добавьте ссылки на опубликованные научные материалы.',
     'science_reviewer_missing': 'Не удалось подключить научную проверку. Генерация изображений не началась.',
