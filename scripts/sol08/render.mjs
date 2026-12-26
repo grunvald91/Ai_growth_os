@@ -164,6 +164,60 @@ try{
     const watchId=Object.keys(base.visual.props).find(x=>base.visual.props[x].kind==='watch');
     const watchReadout=watchId?{expected:base.semantic.initial[watchId+'|clock'],samples:trace.filter(t=>t.watch_readout!==null).map(t=>t.watch_readout)}:null;
     if(watchReadout&&(!watchReadout.samples.length||watchReadout.samples.some(x=>x!==watchReadout.expected)))blocking.push('watch readout differs from typed state');
+    const intervalsOf=(rows,test)=>{
+      const intervals=[];
+      for(const row of rows.filter(test)){
+        const last=intervals.at(-1);
+        if(last?.end===row.frame)last.end++;
+        else intervals.push({start:row.frame,end:row.frame+1});
+      }
+      return intervals.map(({start,end})=>({start,end,frames:end-start,seconds:(end-start)/24}));
+    };
+    const summary=rows=>{
+      const covered=rows.filter(x=>x.clear).length;
+      const occlusions=intervalsOf(rows,x=>!x.clear);
+      return {samples:rows.length,visible_frames:covered,visible_fraction:rows.length?covered/rows.length:0,
+        occlusions,longest_occlusion_seconds:Math.max(0,...occlusions.map(x=>x.seconds))};
+    };
+    const shots=[];
+    for(const t of trace){
+      const last=shots.at(-1);
+      if(last?.id===t.camera.shot_id){last.end++;continue;}
+      shots.push({id:t.camera.shot_id,start:t.f,end:t.f+1});
+    }
+    for(const shot of shots){
+      shot.seconds=(shot.end-shot.start)/24;
+      if(shot.seconds<.7)blocking.push('unmotivated short shot '+shot.id+' at '+shot.start);
+    }
+    const catchShots=(base.visual.stumbles??[]).map(x=>{
+      const frames=trace.slice(x.shotStart,x.end);
+      const ids=[...new Set(frames.map(t=>t.camera.shot_id))];
+      const gaps=trace.slice(x.launch,x.impact).map(t=>({frame:t.f,gap_px:t.camera.composition.flightGap}));
+      const separated=gaps.filter(t=>t.gap_px>=4);
+      const passed=ids.length===1&&separated.length>=2;
+      if(!passed)blocking.push('stumble shot continuity or screen separation');
+      return {start:x.shotStart,contact:x.start,launch:x.launch,impact:x.impact,settle:x.settle,end:x.end,shot_ids:ids,
+        flight_separation:gaps,separated_frames:separated.length,passed};
+    });
+    const doorChecks=[];
+    for(const a of base.project.staging.actions.filter(a=>a.type==='set-gate')){
+      const frames=trace.slice(a.start,a.end).filter(t=>t.doors[a.gate]);
+      if(!frames.length)continue;
+      const expected=a.to==='open'?1:0;
+      const driven=frames.filter(t=>t.doors[a.gate].driven);
+      const drivenErrors=driven.map(t=>t.physical.flatMap(p=>p.contacts).find(c=>c?.kind==='handle'&&c.weight>.95)?.distance??1);
+      const maxDrivenError=Math.max(0,...drivenErrors);
+      const passed=driven.length>=6&&maxDrivenError<=.03&&
+        Math.abs(frames.at(-1).doors[a.gate].fraction-expected)<1e-8;
+      if(!passed)blocking.push('door panel moved without a valid driving contact '+a.id);
+      doorChecks.push({action:a.id,inside:frames[0].doors[a.gate].inside,opening:a.to==='open',
+        driven_frames:driven.map(x=>x.f),coasting_frames:frames.filter(t=>t.doors[a.gate].coasting).map(x=>x.f),maxDrivenError,passed});
+    }
+    const establishing=name==='not-today'?summary(trace.slice(0,24).map(t=>({frame:t.f,
+      clear:t.camera.composition.actionVisible&&t.camera.composition.head.margin>.025}))):null;
+    if(establishing&&(establishing.visible_fraction<.8||establishing.longest_occlusion_seconds>.4))
+      blocking.push('opening shot does not establish the actor at the door');
+    const compositionChecks=[];
     const markerChecks=[];
     for(const atom of Object.values(base.semantic.atoms).flat()){
       const intervals=base.project.staging.actions.filter(a=>base.links[a.id]?.action_id===atom.action_id);
@@ -188,10 +242,31 @@ try{
         const rows=markers.get(name)??[],clear=rows.filter(x=>x.clear).length;
         let streak=0,longest=0,prev=-10;
         for(const r of rows){streak=r.clear?(r.frame<=prev+1?streak+1:1):0;prev=r.frame;longest=Math.max(longest,streak);}
-        const minimum=name.startsWith('dial-')?12:Math.min(3,Math.max(1,rows.length));
-        const passed=longest>=minimum;
-        markerChecks.push({action_id:atom.action_id,marker:name,samples:rows.length,clear,longest,minimum,passed});
-        if(!passed)blocking.push('key action not visible: '+atom.action_id+' '+name);
+        const stats=summary(rows);
+        const center=rows[Math.floor(rows.length/2)]?.frame;
+        const contactWindow=rows.filter(r=>Math.abs(center-r.frame)<=1);
+        const short=rows.length<10;
+        const passed=name.startsWith('dial-')?longest>=12&&stats.visible_fraction>=.8:
+          short?short&&contactWindow.some(r=>r.frame===center&&r.clear)&&contactWindow.filter(r=>r.clear).length>=Math.min(2,contactWindow.length):
+          stats.visible_fraction>=.8&&stats.longest_occlusion_seconds<=.4;
+        markerChecks.push({action_id:atom.action_id,marker:name,...stats,clear,longest,
+          contact_window:contactWindow,passed});
+        if(!passed)blocking.push('key action not readable: '+atom.action_id+' '+name);
+      }
+      const main=['open_gate','close_gate','cross_in','cross_out','trip_on','release_prop','catch_prop','regain_balance',
+        'failed_ignition','react_failure','handover_prop'].includes(atom.action_type);
+      if(main){
+        const rows=samples.map(t=>({frame:t.f,clear:t.camera.composition.actionVisible}));
+        const stats=summary(rows);
+        const phases=['start','preparation','contact','development','completion','reaction'].map((phase,i)=>{
+          const at=samples[Math.floor((samples.length-1)*i/5)],c=at.camera.composition;
+          return {phase,frame:at.f,visible:c.actionVisible,subject_px:[c.subject.width,c.subject.height],
+            border_margin:c.subject.margin,head_margin:c.head.margin};
+        });
+        const passed=rows.length<10?rows[Math.floor(rows.length/2)].clear:
+          stats.visible_fraction>=.8&&stats.longest_occlusion_seconds<=.4;
+        compositionChecks.push({action:atom.action_type,action_id:atom.action_id,...stats,phases,passed});
+        if(!passed)blocking.push('composition not readable: '+atom.action_id+' '+atom.action_type);
       }
       for(const contact of atom.contacts){
         let distances=[];
@@ -215,7 +290,16 @@ try{
         if(!passed)blocking.push('mandatory contact failed: '+atom.action_id+' '+contact.kind+' '+contact.actor_id);
       }
     }
-    const report={mode:traceOnly?'synthetic_role_choices_trace_only':'synthetic_role_choices',probe,seconds:(performance.now()-start)/1000,
+    if(name==='courier'){
+      const variant=await read('courier-cta-bundle.json');
+      await load(variant);
+      for(const x of catchShots)for(let f=x.start;f<x.end;f++){
+        const frame=await page.evaluate(f=>window.traceFrame(f),f);
+        for(const key of ['physical','parcel','camera','actions'])
+          if(JSON.stringify(frame[key])!==JSON.stringify(trace[f][key]))blocking.push('CTA changed '+key+' at frame '+f);
+      }
+    }
+    const report={shots,catch_shots:catchShots,door_checks:doorChecks,establishing,composition_checks:compositionChecks,mode:traceOnly?'synthetic_role_choices_trace_only':'synthetic_role_choices',probe,seconds:(performance.now()-start)/1000,
       min_sole:Math.min(...floors),max_planted_drift:drift,max_knee_degrees:Math.max(...knee),max_knee_delta:kneeJump,knee_peak:kneePeak,
       contact_samples:contacts.length,max_contact_error:Math.max(0,...contacts),boarding_clearance:clearance,
       parcel_full_contact_samples:parcelContacts.length,parcel_max_contact:contactPeak,missing_grip:missingGrip,parcel_clearance:parcelClearance,

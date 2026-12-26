@@ -16,6 +16,13 @@ def phrased(text,name):
         return c
     return make
 
+def courier_cta():
+    c=courier()
+    c['name']='courier-cta'
+    c['brief']=c['brief'].model_copy(update={'cta_position':'middle','cta':'Подпишись, чтобы узнать больше.'})
+    return c
+
+
 def homecoming():
     brief=Brief(topic='Мужчина возвращается домой и сверяется с часами')
     es=[entity('porch','location','Двор у входа'),entity('visitor','actor','Мужчина'),

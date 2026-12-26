@@ -2,6 +2,7 @@ import {readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
 import {assemble} from './compile.mjs';
+import {doorSwing} from './kinematics.mjs';
 import {compileProject} from '../sol02/project.mjs';
 const out=process.argv[2];
 const read=async n=>JSON.parse(await readFile(join(out,n),'utf8'));
@@ -59,3 +60,54 @@ for(let i=1;i<=3;i++){
   assert.equal(b.motion_hash,courier.motion_hash,'Paraphrase changed the physical project');
 }
 await write('semantic-regression.json',{mode:'synthetic_role_choices',paraphrases:3,same_motion_hash:true,compound_unsupported:await read('unsupported.json'),third_story:'homecoming'});
+
+const cta=assemble(await read('courier-cta-plan.json'));
+assert.equal(cta.status,'assembled',JSON.stringify(cta));
+assert.deepEqual(cta.project.staging,courier.project.staging);
+assert.deepEqual(cta.project.camera,courier.project.camera);
+assert.deepEqual(cta.visual.stumbles,courier.visual.stumbles);
+const call=cta.project.dialogue.speech.find(x=>x.id==='line-cta'), profile=cta.visual.stumbles[0];
+assert.equal(cta.links[call.id].after_fragment_id,'s2');
+assert.equal(call.start,profile.launch);
+assert.ok(call.end>profile.impact);
+assert.equal(call.text,'Подпишись, чтобы узнать больше.');
+const ctaProject=compileProject(cta.project), original=compileProject(courier.project);
+for(let f=0;f<original.frames;f++)assert.deepEqual(ctaProject.frameAt(f).objects,original.frameAt(f).objects);
+await write('courier-cta-bundle.json',cta);
+await write('cta-regression.json',{text:call.text,after_fragment:'s2',voice:[call.start,call.end],
+  launch:profile.launch,impact:profile.impact,all_object_frames_equal:true,...await read('courier-cta-cache.json')});
+
+const addressed=[];
+for(const fragment of ['s1','s3','s5']){
+  for(const field of ['steps','primitive']){
+    const plan=await read('courier-base-plan.json');
+    const role=plan.roles['action.'+fragment];
+    const expected=role.steps[0].action_id;
+    if(field==='steps')delete role.steps;
+    else role.steps[0].motion='stand';
+    const result=assemble(plan);
+    assert.equal(result.status,'unsupported');
+    const problem=result.unsupported[0];
+    assert.equal(problem.scene,fragment);
+    assert.equal(problem.fragment_id,fragment);
+    assert.equal(problem.role,'action_animator');
+    assert.equal(problem.repair_type,'replace_motion_selection');
+    assert.equal(problem.action_id,field==='primitive'?expected:null);
+    addressed.push(problem);
+  }
+}
+await write('error-addressing.json',addressed);
+
+const doorProfiles=[];
+for(const inside of [false,true])for(const opening of [false,true]){
+  const samples=Array.from({length:101},(_,i)=>doorSwing(i/100,inside,opening));
+  assert.equal(samples[0].sweep,0);
+  assert.equal(samples.at(-1).sweep,1);
+  assert.ok(samples.every((s,i)=>i===0||s.sweep>=samples[i-1].sweep-1e-12));
+  assert.ok(samples.filter(s=>s.driven).every(s=>s.grip>.95));
+  assert.ok(samples.filter(s=>s.coasting).every((s,i,coast)=>i<2||
+    s.sweep-coast[i-1].sweep<=coast[i-1].sweep-coast[i-2].sweep+1e-12));
+  doorProfiles.push({inside,opening,driven_samples:samples.filter(s=>s.driven).length,
+    coast_samples:samples.filter(s=>s.coasting).length});
+}
+await write('door-profile-regression.json',doorProfiles);

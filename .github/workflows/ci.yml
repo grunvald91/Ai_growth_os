@@ -181,7 +181,7 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p "$RUNNER_TEMP/sol08-preflight"
-          cp "$OUT"/*-base-bundle.json "$RUNNER_TEMP/sol08-preflight/"
+          cp "$OUT"/*-base-bundle.json "$OUT"/courier-cta-bundle.json "$OUT"/cta-regression.json "$OUT"/error-addressing.json "$RUNNER_TEMP/sol08-preflight/"
           node scripts/sol08/render.mjs "$RUNNER_TEMP/sol08-preflight" --trace-only
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && steps.sol08_scope.outputs.changed == 'true'

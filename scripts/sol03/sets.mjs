@@ -116,6 +116,7 @@ export function townhouse(parent,doorSpec) {
   box(door.node,0xf1ba65,-.10,1.018,.827,.083,.045,.112);
   box(door.node,0xf1ba65,.110,1.018,.827,.093,.045,.112);
   door.inside=[-.134,1.018,.825];
+  door.outer=[.154,1.018,.825];
   return {door};
 }
 

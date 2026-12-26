@@ -18,7 +18,7 @@ export function assemble(planned){
   if(planned.status!=='planned')return {status:planned.status,unsupported:planned.unsupported??[]};
   const {passport:p,roles,props}=planned, fs=p.outline.fragments;
   let semantic;
-  try{semantic=validateSemantic(planned)}catch(error){return {status:'unsupported',unsupported:[{scene:fs[0].id,action:'typed semantic plan',missing:'semantic validation',reason:error.message,equivalent:'',extension:'Correct the semantic plan; never skip required actions.'}]};}
+  try{semantic=validateSemantic(planned)}catch(error){return {status:'unsupported',unsupported:[{scene:error.fragment_id??null,fragment_id:error.fragment_id??null,action_id:error.action_id??null,role:error.role??'semantic_translator',repair_type:error.repair_type??'correct_typed_action',action:'typed semantic plan',missing:'semantic validation',reason:error.message,equivalent:'',extension:'Correct the semantic plan; never skip required actions.'}]};}
   const typed=(id,ch)=>semantic.initial[id+'|'+ch];
   const locs=[...new Set(fs.map(f=>f.location))];
   const objects=[],actions=[],shots=[],speech=[],links={},frames=[],visual={actors:{},props:{},locations:{},faces:{},shots:{},stumbles:[]};
@@ -77,16 +77,17 @@ export function assemble(planned){
   };
   const min={open:36,exit:44,enter:44,approach_gate:52,close:32,watch:52,approach_car:96,board:60,start_fail:56,react:40,
     carry_run:56,trip:52,release:7,catch:8,recover:32,approach_recipient:132,transfer:42,stand:24};
-  let cursor=0;
+  let cursor=0, voiceEnd=0, ctaIndex=0;
   let ownership=parcel?typed(parcel,'holder'):null,houseOpen=door&&typed(door,'openness')==='open',carOpen=car&&typed(car,'openness')==='open',boarded=false,failed=false,flight=false,trip=false;
   for(const t of p.timeline){
     if(t.kind==='cta'){
-      const last=shots.at(-1),end=cursor+Math.max(1,Math.ceil(t.seconds*24));
-      if(!last)return fail(fs[0],'CTA cannot precede first scene');
-      shots.push({...last,id:'shot-cta',start:cursor,end});
+      if(!shots.length)return fail(fs[0],'CTA cannot precede first scene');
+      const start=Math.max(cursor,voiceEnd),end=start+Math.max(1,Math.ceil(t.seconds*24));
       if(!speakerMap.has('narrator'))speakerMap.set('narrator',{id:'voice-narrator',kind:'narrator',voice:'unvoiced'});
-      speech.push({id:'line-cta',speaker:'voice-narrator',text:t.text,start:cursor,end});links['line-cta']={fragment_id:'cta'};
-      cursor=end;continue;
+      const id=++ctaIndex===1?'line-cta':'line-cta-'+ctaIndex;
+      speech.push({id,speaker:'voice-narrator',text:t.text,start,end});
+      links[id]={fragment_id:'cta',after_fragment_id:frames.at(-1).fragment_id};
+      voiceEnd=end;continue;
     }
     const f=fs.find(x=>x.id===t.fragment_id),row=p.fragments[f.id],choices=roles['action.'+f.id].steps;
     if(choices.some(x=>x.actor!==lead))return fail(f,'Unexpected motion actor');
@@ -157,7 +158,10 @@ export function assemble(planned){
       for(const [i,l] of lines.entries()){
         if(!speakerMap.has(l.speaker))speakerMap.set(l.speaker,{id:'voice-'+l.speaker,kind:l.speaker==='narrator'?'narrator':'actor',
           ...(l.speaker==='narrator'?{}:{actor:l.speaker}),voice:'unvoiced'});
-        const ls=start+Math.floor((end-start)*i/lines.length),le=start+Math.floor((end-start)*(i+1)/lines.length);
+        const naturalStart=start+Math.floor((end-start)*i/lines.length);
+        const naturalEnd=start+Math.floor((end-start)*(i+1)/lines.length);
+        const ls=Math.max(voiceEnd,naturalStart),le=Math.max(ls+1,naturalEnd);
+        voiceEnd=le;
         speech.push({id:l.id,speaker:'voice-'+l.speaker,text:l.text,start:ls,end:le});links[l.id]={fragment_id:f.id};
       }
     }catch(error){return fail(f,error.message)}
@@ -171,7 +175,7 @@ export function assemble(planned){
     if(!prior||!caught||!recovered)return fail(fs.find(x=>x.id===links[release.id].fragment_id),'Unpaired stumble/release/catch sequence');
     const move=actions.findLast(x=>x.actor===release.actor&&x.type==='move'&&x.end===prior.start);
     if(!move)return fail(fs[0],'Missing obstacle approach');
-    const profile={actor:release.actor,prop:release.prop,start:prior.start,launch:release.start,impact:caught.start,
+    const profile={actor:release.actor,prop:release.prop,start:prior.start,shotStart:Math.max(move.start,move.end-20),launch:release.start,impact:caught.start,
       settle:caught.end,end:recovered.end,anchor:move.to,heading:visual.actors[release.actor].facing===-1?Math.PI:0};
     const launch=heldAt(profile.anchor,profile.heading,stumbleSample(profile.launch,profile));
     const previous=heldAt(profile.anchor,profile.heading,stumbleSample(profile.launch-1,profile));
@@ -183,7 +187,7 @@ export function assemble(planned){
   // The SOL-02 clock is half-open; show a genuine post-action hold. Never
   // pretend the exclusive terminal boundary itself was a rendered frame.
   const finalHold=12;
-  cursor+=finalHold;shots.at(-1).end=cursor;frames.at(-1).end=cursor;
+  cursor=Math.max(cursor+finalHold,voiceEnd);shots.at(-1).end=cursor;frames.at(-1).end=cursor;
   const project={version:1,id:'sol08-'+planned.source_digest.slice(0,20),fps:24,frames:cursor,viewport:{width:720,height:1280},world:{objects},
     staging:{actions},camera:{shots},dialogue:{speakers:[...speakerMap.values()],speech},sound:{assets:[],cues:[]}};
   try{

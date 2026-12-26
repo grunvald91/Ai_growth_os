@@ -8,7 +8,7 @@ from copy import deepcopy
 from app.content.sol07.pipeline import ScenarioPipeline
 from app.content.sol08.pipeline import Pipeline
 from scripts.sol07.fixtures import FixtureAdapter, not_today, courier
-from scripts.sol08.semantic_fixtures import (semantic_reply, audit_reply, MOTIONS, homecoming, PARAPHRASES, COMPOUND, phrased)
+from scripts.sol08.semantic_fixtures import (semantic_reply, audit_reply, MOTIONS, homecoming, courier_cta, PARAPHRASES, COMPOUND, phrased)
 
 
 class SyntheticRoles:
@@ -98,6 +98,12 @@ async def main(state,out):
         write(out/(name+'-calls.json'),{'mode':'synthetic_role_choices','initial':initial_calls,
             'repeat_calls':0,'camera_edit':camera_calls,'light_edit':light_calls,'steps':normal['run']['steps']})
         write(out/(name+'-sol07.json'),p)
+    name,p=await source(state/'source',courier_cta)
+    adapter=SyntheticRoles()
+    plan=await Pipeline(state/'staging',adapter).run(tenant_id='public-fixture',project_id='courier',revision=4,passport=p)
+    assert plan['status']=='planned' and not adapter.calls,(plan.get('unsupported'),adapter.calls)
+    write(out/'courier-cta-plan.json',{k:v for k,v in plan.items() if k!='run'})
+    write(out/'courier-cta-cache.json',{'additional_role_calls':len(adapter.calls)})
     for i,phrase in enumerate(PARAPHRASES):
         name,p=await source(state/'source',phrased(phrase,'paraphrase-'+str(i+1)))
         result=await Pipeline(state/'staging',SyntheticRoles()).run(tenant_id='public-fixture',project_id=name,revision=1,passport=p)

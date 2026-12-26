@@ -75,6 +75,7 @@ export function hinge(parent, position, angleOpen) {
   const node=root(parent,...position);
   return {
     node, angleOpen, set(f){const u=smooth(f);node.rotation.y=u===0?0:angleOpen*u;},
+    setAngle(f){node.rotation.y=angleOpen*f;},
     point(marker){return worldPoint(node,...marker);},
   };
 }
