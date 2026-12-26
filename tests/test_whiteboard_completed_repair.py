@@ -483,3 +483,134 @@ async def test_v2_grant_requires_exact_zero_attempt_v1_and_supersedes_it(publica
         db.flush()
         with pytest.raises(ReadinessError,match="repair_source_invalid"):
             repair._v2_grant_data(db,task,source,root,candidate,draft,base,grant)
+
+
+
+def _failed_v2_run(task_id, source_id, grant_id, *, status=502, model=repair.FAILED_REVIEWER):
+    return AgentRun(id=uuid4(), task_id=task_id, agent_name=repair.RUN_PREFIX+"science_review",
+        model=repair.FAILED_REVIEWER, provider="configured_text", status="failed",
+        input_references=[str(source_id),str(grant_id)], error="synthetic",
+        started_at=datetime.now(timezone.utc),finished_at=datetime.now(timezone.utc),
+        output_references=[{"kind":"whiteboard_provider_attempt","requested_model":model,"http_status":status}])
+
+
+@pytest.mark.parametrize("variant",["missing","wrong_model","wrong_status","duplicate","wrong_stage","running","wrong_grant"])
+def test_v3_rejects_nonexact_failure(variant):
+    task_id,source_id,prior_id=uuid4(),uuid4(),uuid4()
+    row=_failed_v2_run(task_id,source_id,prior_id)
+    assert repair._failed_review_proof(row,source_id,prior_id)["http_status"]==502
+    if variant=="missing": row.output_references=[]
+    if variant=="wrong_model": row.output_references=[{"kind":"whiteboard_provider_attempt","requested_model":"kimi-k3","http_status":502}]
+    if variant=="wrong_status": row.output_references=[{"kind":"whiteboard_provider_attempt","requested_model":repair.FAILED_REVIEWER,"http_status":504}]
+    if variant=="duplicate": row.output_references=[*row.output_references,*row.output_references]
+    if variant=="wrong_stage": row.agent_name=repair.RUN_PREFIX+"image"
+    if variant=="running": row.status="running"
+    if variant=="wrong_grant": row.input_references=[str(source_id),str(uuid4())]
+    with pytest.raises(ReadinessError,match="repair_source_invalid"):
+        repair._failed_review_proof(row,source_id,prior_id)
+
+
+def test_v3_reviewer_and_prior_attempt_share_original_hard_cap(environment,monkeypatch):
+    factory,settings,product_id,_=environment
+    task_id=new_job(environment)
+    source_id,old_grant,new_grant=uuid4(),uuid4(),uuid4()
+    old=_failed_v2_run(task_id,source_id,old_grant)
+    proof=repair._failed_review_proof(old,source_id,old_grant)
+    with factory() as db:
+        db.add(old)
+        db.commit()
+    models=WhiteboardModels(storyboard="kimi-k3",image="gpt-image-2.6",
+        speech="speechify/simba-3.5",regions=repair.FAILED_REVIEWER)
+    ledger=repair.CandidateLedger(factory,product_id,task_id,new_grant,
+        {"revision":3,"prior_failed_review":proof,"reviewer_model":repair.RESERVE_REVIEWER},
+        SimpleNamespace(models=models))
+    monkeypatch.setattr(ledger,"_check",lambda db:SimpleNamespace(id=source_id))
+    run=ledger.begin("science_review")
+    ledger.finish(run)
+    with factory() as db:
+        assert db.get(AgentRun,run).model==repair.RESERVE_REVIEWER
+    with pytest.raises(ReadinessError,match="call_limit"):
+        ledger.begin("science_review")
+    run=ledger.begin("science_corrected_review")
+    ledger.finish(run)
+    with factory() as db:
+        assert db.get(AgentRun,run).model==repair.RESERVE_REVIEWER
+        for _ in range(33):
+            db.add(AgentRun(task_id=task_id,agent_name=repair.RUN_PREFIX+"image",status="failed",
+                input_references=[str(source_id),str(new_grant)],model=models.image,
+                error="synthetic",started_at=datetime.now(timezone.utc)))
+        db.commit()
+    assert sum(ledger.counts().values())==36
+    with pytest.raises(ReadinessError,match="call_limit"):
+        ledger.begin("speech")
+    with factory() as db:
+        proof2,rows=repair._v3_rows(db,task_id,source_id,old_grant,new_grant)
+        assert proof==proof2 and len(rows)==36
+        db.add(_failed_v2_run(task_id,source_id,old_grant))
+        db.flush()
+        with pytest.raises(ReadinessError,match="repair_source_invalid"):
+            repair._v3_rows(db,task_id,source_id,old_grant,new_grant)
+
+
+@pytest.mark.asyncio
+async def test_v3_grant_binds_exact_failed_v2_and_frozen_reserve(publication):
+    from app.content.whiteboard.checkpoints import CheckpointStore
+    from app.content.whiteboard.jobs import JobRequest
+    from app.content.whiteboard.motion_direction import MotionStoryboard
+    factory,settings,task_id,root,live,staged,snapshot,old_id,source_id,_=publication
+    (root/repair.DIR_NAME/"prepared.json").unlink()
+    for name in repair.OUTPUT_NAMES:
+        (staged/name).unlink()
+    with factory() as db:
+        task=db.get(Task,task_id)
+        req,draft=_synthetic_role_draft(task.product_id)
+    models=WhiteboardModels(storyboard="kimi-k3",image="gpt-image-2.6",
+        speech="speechify/simba-3.5",regions=repair.FAILED_REVIEWER)
+    candidate=JobRequest(request=req,models=models,max_api_calls=40,visual_review=True,
+        image_provider="claudehub",science_repair=True,
+        storyboard_reserves=[repair.RESERVE_REVIEWER,repair.OPTIONAL_AUTHOR])
+    store=CheckpointStore(root/repair.DIR_NAME/"stages",req,models=models.model_dump(),
+        visual_review=True,image_provider="claudehub")
+    async def storyboard(): return draft
+    await store.json_stage("storyboard",storyboard,MotionStoryboard)
+    base={**snapshot["grant_data"],"max_attempts":36,
+          "candidate_request_digest":digest(candidate.model_dump_json())}
+    with factory() as db:
+        task=db.get(Task,task_id)
+        source=db.get(Artifact,source_id)
+        prior=repair._grant_row(db,source)
+        prior.reason=repair._json(base)
+        revised,data=repair._v2_grant_data(db,task,source,root,candidate,draft,base,None)
+        v2=Approval(product_id=task.product_id,artifact_id=source.id,action_type=RESUME_ACTION,
+            risk_level="YELLOW",status="approved",requested_by="owner",decided_by=repair.MARKER_V2,
+            decided_at=datetime.now(timezone.utc),reason=repair._json(data))
+        db.add(v2);db.flush()
+        v2dir=root/repair.DIR_NAME_V2
+        (v2dir/"output").mkdir(parents=True)
+        v2store=CheckpointStore(v2dir/"stages",req,models=models.model_dump(),
+            visual_review=True,image_provider="claudehub")
+        async def normalized(): return revised
+        await v2store.json_stage("storyboard",normalized,MotionStoryboard)
+        async def unavailable(): raise RuntimeError("synthetic outage")
+        with pytest.raises(RuntimeError,match="synthetic outage"):
+            await v2store.json_stage("science-review",unavailable,MotionStoryboard)
+        with pytest.raises(ReadinessError,match="repair_source_invalid"):
+            repair._v3_grant_data(db,task,source,root,candidate,draft,base,None)
+        attempt=_failed_v2_run(task_id,source.id,v2.id)
+        db.add(attempt);db.flush()
+        restored,chosen,grant_data=repair._v3_grant_data(db,task,source,root,candidate,draft,base,None)
+        assert restored==revised and chosen.storyboard_reserves==[repair.OPTIONAL_AUTHOR]
+        assert grant_data["reviewer_model"]==repair.RESERVE_REVIEWER
+        assert grant_data["prior_attempts"]==1 and grant_data["max_new_attempts"]==35 and grant_data["max_attempts"]==36
+        assert grant_data["prior_v2_grant_id"]==str(v2.id)
+        v3=Approval(product_id=task.product_id,artifact_id=source.id,action_type=RESUME_ACTION,
+            risk_level="YELLOW",status="approved",requested_by="owner",decided_by=repair.MARKER_V3,
+            decided_at=datetime.now(timezone.utc),reason=repair._json(grant_data))
+        db.add(v3);db.flush()
+        repair._verify_grant(db,task,source,v3,grant_data)
+        with pytest.raises(ReadinessError,match="repair_source_invalid"):
+            repair._verify_grant(db,task,source,v2,data)
+        with pytest.raises(ReadinessError,match="repair_source_invalid"):
+            repair._verify_grant(db,task,source,prior,base)
+        # Repeat is idempotent before any further provider call.
+        assert repair._v3_grant_data(db,task,source,root,candidate,draft,base,v3)[2]==grant_data
