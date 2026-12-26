@@ -527,6 +527,42 @@ def correction_basis(review, request, storyboard, sources):
     return verdicts
 
 
+def scope_science_correction(original, candidate, request, verdicts):
+    """Use only the editor's explicitly affected positions; retain all other content.
+
+    A whole-story response can contain unsolicited edits. With the same shape,
+    retain the original accepted beats, CTA, unaffected titles and structural
+    packaging fields verbatim instead of paying to regenerate good content.
+    """
+    from .contracts import cta_location
+    if len(original.scenes) != len(candidate.scenes) or [len(s.beats) for s in original.scenes] != [len(s.beats) for s in candidate.scenes]:
+        raise ValueError("Science correction changed the scene or beat budget")
+    original_location = cta_location(original, request.cta_position)
+    if original_location != cta_location(candidate, request.cta_position):
+        raise ValueError("Science correction changed CTA position")
+    cta = None
+    if original_location is not None:
+        i, at = original_location
+        cta = (i, len(original.scenes[i].beats)-1 if at is None else at)
+    scenes = []
+    for i, (before, after) in enumerate(zip(original.scenes, candidate.scenes, strict=True)):
+        affected = False
+        beats = []
+        for j, (old, new) in enumerate(zip(before.beats, after.beats, strict=True)):
+            verdict = verdicts.get(" ".join(old.narration.split()))
+            if (i,j) != cta and verdict in ("contradicted", "unverified"):
+                beats.append(new)
+                affected = True
+            else:
+                beats.append(old)
+        scenes.append(before.model_copy(update={"beats": beats, "title": after.title if affected else before.title}))
+    packaging = original.packaging
+    if original.packaging is not None and candidate.packaging is not None:
+        packaging = original.packaging.model_copy(update={field:getattr(candidate.packaging,field)
+            for field in ("central_answer","visual_payoff","youtube_title")})
+    return original.model_copy(update={"scenes":scenes,"packaging":packaging})
+
+
 def validate_science_correction(original, corrected, request, verdicts):
     """Keep approved duration, CTA, supported material and story structure."""
     from .contracts import cta_location

@@ -1066,7 +1066,9 @@ async def test_targeted_science_correction_is_bounded_and_blocks_media_until_ind
             calls.append('repair')
             assert self.evidence['sources'][0]['id']=='UW_NACL'
             assert story==original
-            return corrected
+            # The full response attempts an unrelated edit; the scoped merger retains it.
+            stray=corrected.scenes[1].beats[0].model_copy(update={'narration':'Ненужная правка уже принятой реплики.'})
+            return corrected.model_copy(update={'scenes':[corrected.scenes[0],corrected.scenes[1].model_copy(update={'beats':[stray,*corrected.scenes[1].beats[1:]]}),*corrected.scenes[2:]]})
     class Recheck:
         def use_prepared_sources(self,sources): self.sources=sources
         async def review(self,story,req):

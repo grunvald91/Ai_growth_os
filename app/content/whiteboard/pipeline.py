@@ -12,7 +12,7 @@ import json
 import httpx
 
 from app.content.whiteboard.science import (FactReview, ScienceSources, evidence_supported,
-    requires_science_review, science_context, science_fallback, correction_basis, validate_science_correction, correction_sources)
+    requires_science_review, science_context, science_fallback, correction_basis, validate_science_correction, correction_sources, scope_science_correction)
 from .adapters import InvalidRegionResponse, closing_beat
 from .shorts import blocking_story_issues, story_issues
 from .runtime import TRANSIENT_STATUSES, ProviderRequestNotSent
@@ -300,7 +300,8 @@ class WhiteboardPipeline:
                         raise ReadinessError('storyboard_unresolved')
                     return candidate
                 async def repair_once():
-                    return check_correction(await corrector.repair_science(original_story, request, original_assessment))
+                    candidate = await corrector.repair_science(original_story, request, original_assessment)
+                    return check_correction(scope_science_correction(original_story, candidate, request, verdicts))
                 corrected = await self.checkpoints.json_stage('science-corrected-storyboard', repair_once, self.storyboard_contract)
                 check_correction(corrected)
                 self.checkpoints.record_science_correction('science-corrected-storyboard')
