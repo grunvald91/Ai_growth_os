@@ -40,45 +40,55 @@ jobs:
           from app.content.whiteboard.science import ScienceSources, effective_source_rows, assess_fact_review, factual_beats
           def utc(dt):
               return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
-          with SessionLocal() as db:
-              product=db.execute(select(Product.id).where(Product.slug=='servgo')).scalar_one()
-              tasks=list(db.scalars(select(Task).where(Task.product_id==product,Task.assigned_agent==AGENT,Task.created_at>=LEGACY_START,Task.created_at<=LEGACY_CUTOFF).order_by(Task.created_at.desc(),Task.id.desc()).limit(2)))
-              if len(tasks)!=2 or tasks[0].status!=TaskStatus.FAILED or tasks[1].status!=TaskStatus.COMPLETED:
-                  raise RuntimeError('scope')
-              task=tasks[0]
-              _,state,_,payload=records(db,task)
-              value=json.loads(state.content)
-              if ((value.get('owner_chat_paid_attempt_cap') or {}).get('authorization')!=LEGACY_TOPUP_MARKER
-                  or value.get('failed_stage')!='science_review' or legacy_grant_remaining(value)!=40):
-                  raise RuntimeError('grant')
-              runs=list(db.scalars(select(AgentRun).where(AgentRun.task_id==task.id,AgentRun.agent_name=='whiteboard_science_review',AgentRun.status=='failed')))
-              if len(runs)!=1 or runs[0].model!='gemini-flash-3.8':
-                  raise RuntimeError('science_run')
-              run=runs[0]
-              directory=job_directory(get_settings().products_root,product,task.id)/'stages'
-              store=CheckpointStore(directory,payload.request,models=payload.models.model_dump(),visual_review=payload.visual_review,image_provider='claudehub')
-              story=WhiteboardStoryboard.model_validate_json(store.load('storyboard',limit=64000))
-              sources=effective_source_rows(payload.request,ScienceSources.model_validate_json(store.load('science-sources',limit=64000)).sources)
-              captures=[]
-              for path in directory.glob('storyboard-response-*.json'):
-                  if path.is_symlink() or not path.is_file() or path.stat().st_size>120000 or not utc(run.started_at).timestamp()-2<=path.stat().st_mtime<=utc(run.finished_at).timestamp()+5:
-                      continue
-                  packet=json.loads(path.read_text())
-                  response=json.loads(packet['body'])
-                  choice=response['choices'][0]
-                  if packet.get('http_status')==200 and response.get('model')==run.model and choice.get('finish_reason')=='stop' and len(choice['message']['content'])==4621:
-                      captures.append(choice['message']['content'])
-              if len(captures)!=1:
-                  raise RuntimeError('capture')
-              review=assess_fact_review(captures[0],sources,payload.request,story)
-              findings=[f.model_dump() for f in review.findings if f.verdict in ('contradicted','unverified')]
-              if len(findings)!=4 or sum(f['verdict']=='contradicted' for f in findings)!=2:
-                  raise RuntimeError('verdict_scope')
-              beats=[{'narration':beat.narration,'label':beat.label,'visual':beat.visual} for _,beat in factual_beats(story,payload.request)]
-              print(json.dumps({'topic':payload.request.topic,'findings':findings,'beats':beats,
-                  'sources':[{'id':x['id'],'url':x['url'],'claim':x['claim'][:1800]} for x in sources]},ensure_ascii=False))
+          import sys
+          try:
+              with SessionLocal() as db:
+                  product=db.execute(select(Product.id).where(Product.slug=='servgo')).scalar_one()
+                  tasks=list(db.scalars(select(Task).where(Task.product_id==product,Task.assigned_agent==AGENT,Task.created_at>=LEGACY_START,Task.created_at<=LEGACY_CUTOFF).order_by(Task.created_at.desc(),Task.id.desc()).limit(2)))
+                  if len(tasks)!=2 or tasks[0].status!=TaskStatus.FAILED or tasks[1].status!=TaskStatus.COMPLETED:
+                      raise RuntimeError('scope')
+                  task=tasks[0]
+                  _,state,_,payload=records(db,task)
+                  value=json.loads(state.content)
+                  if ((value.get('owner_chat_paid_attempt_cap') or {}).get('authorization')!=LEGACY_TOPUP_MARKER
+                      or value.get('failed_stage')!='science_review' or legacy_grant_remaining(value)!=40):
+                      raise RuntimeError('grant')
+                  runs=list(db.scalars(select(AgentRun).where(AgentRun.task_id==task.id,AgentRun.agent_name=='whiteboard_science_review',AgentRun.status=='failed')))
+                  if len(runs)!=1 or runs[0].model!='gemini-flash-3.8':
+                      raise RuntimeError('science_run')
+                  run=runs[0]
+                  directory=job_directory(get_settings().products_root,product,task.id)/'stages'
+                  store=CheckpointStore(directory,payload.request,models=payload.models.model_dump(),visual_review=payload.visual_review,image_provider='claudehub')
+                  cls=WhiteboardStoryboard
+                  if payload.request.visual_style=='motion_lite':
+                      from app.content.whiteboard.motion_direction import MotionStoryboard
+                      cls=MotionStoryboard
+                  story=cls.model_validate_json(store.load('storyboard',limit=64000))
+                  sources=effective_source_rows(payload.request,ScienceSources.model_validate_json(store.load('science-sources',limit=64000)).sources)
+                  captures=[]
+                  for path in directory.glob('storyboard-response-*.json'):
+                      if path.is_symlink() or not path.is_file() or path.stat().st_size>120000 or not utc(run.started_at).timestamp()-2<=path.stat().st_mtime<=utc(run.finished_at).timestamp()+5:
+                          continue
+                      packet=json.loads(path.read_text())
+                      response=json.loads(packet['body'])
+                      choice=response['choices'][0]
+                      if packet.get('http_status')==200 and response.get('model')==run.model and choice.get('finish_reason')=='stop' and len(choice['message']['content'])==4621:
+                          captures.append(choice['message']['content'])
+                  if len(captures)!=1:
+                      raise RuntimeError('capture')
+                  review=assess_fact_review(captures[0],sources,payload.request,story)
+                  findings=[f.model_dump() for f in review.findings if f.verdict in ('contradicted','unverified')]
+                  if len(findings)!=4 or sum(f['verdict']=='contradicted' for f in findings)!=2:
+                      raise RuntimeError('verdict_scope')
+                  beats=[{'narration':beat.narration,'label':beat.label,'visual':beat.visual} for _,beat in factual_beats(story,payload.request)]
+                  print(json.dumps({'topic':payload.request.topic,'findings':findings,'beats':beats,
+                      'sources':[{'id':x['id'],'url':x['url'],'claim':x['claim'][:1800]} for x in sources]},ensure_ascii=False))
+          except Exception as exc:
+              print('AUDIT_PRIVATE_ERROR='+type(exc).__name__,file=sys.stderr,flush=True)
+              raise SystemExit(1) from None
           PY
           then
+            grep -E '^AUDIT_PRIVATE_ERROR=[A-Za-z]+$' "$RUNNER_TEMP/science.err" || true
             echo "Read-only query failed; private stderr withheld"
             exit 1
           fi
