@@ -53,6 +53,10 @@ try{
     const start=performance.now(),trace=[],keySamples={};
     const keys=new Set(base.fragments.flatMap(x=>[x.start,Math.floor((x.start+x.end)/2),x.end-1]));
     for(const a of base.project.staging.actions)keys.add(Math.floor((a.start+a.end)/2));
+    for(const x of base.visual.stumbles??[])
+      for(const f of [x.start,x.launch-1,x.launch,Math.floor((x.launch+x.impact)/2),x.impact,x.settle,x.settle+8])
+        keys.add(f);
+
     const keyIds=[...keys].sort((a,b)=>a-b);
     for(let f=0;f<n;f++){
       if(!encodeVideo)trace.push(await page.evaluate(f=>window.traceFrame(f),f));
@@ -193,12 +197,13 @@ try{
     const catchShots=(base.visual.stumbles??[]).map(x=>{
       const frames=trace.slice(x.shotStart,x.end);
       const ids=[...new Set(frames.map(t=>t.camera.shot_id))];
+      const cameraPoses=new Set(frames.map(({camera:c})=>JSON.stringify([c.position,c.target,c.fov])));
       const gaps=trace.slice(x.launch,x.impact).map(t=>({frame:t.f,gap_px:t.camera.composition.flightGap}));
       const separated=gaps.filter(t=>t.gap_px>=4);
-      const passed=ids.length===1&&separated.length>=2;
+      const passed=ids.length===1&&cameraPoses.size===1&&separated.length>=2;
       if(!passed)blocking.push('stumble shot continuity or screen separation');
       return {start:x.shotStart,contact:x.start,launch:x.launch,impact:x.impact,settle:x.settle,end:x.end,shot_ids:ids,
-        flight_separation:gaps,separated_frames:separated.length,passed};
+        camera_poses:cameraPoses.size,flight_separation:gaps,separated_frames:separated.length,passed};
     });
     const doorChecks=[];
     for(const a of base.project.staging.actions.filter(a=>a.type==='set-gate')){

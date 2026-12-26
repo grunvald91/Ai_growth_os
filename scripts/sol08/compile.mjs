@@ -10,7 +10,8 @@ export const colors={red:0xc44945,blue:0x396b9c,green:0x557c5c,brown:0xa98158,go
 const spec=(id,kind,position,size,extra={})=>({id,kind,position,size,...extra});
 const group=(props,k)=>Object.keys(props).filter(x=>props[x]===k);
 const typeFor=(props,id,k)=>assert(props[id]===k,'wrong prop capability '+id+' / '+k);
-const unsupported=(f,reason)=>({scene:f.id,action:f.event,missing:'calibrated staging',
+const unsupported=(f,reason,action_id=null)=>({scene:f.id,fragment_id:f.id,action_id,
+  role:'action_animator',repair_type:'correct_staging',action:f.event,missing:'calibrated staging',
   reason,equivalent:'',extension:'Add a supported semantic-state mapping and tested physical primitive.'});
 
 /** Atomic typed actions, independent of source wording. */
@@ -21,9 +22,9 @@ export function assemble(planned){
   try{semantic=validateSemantic(planned)}catch(error){return {status:'unsupported',unsupported:[{scene:error.fragment_id??null,fragment_id:error.fragment_id??null,action_id:error.action_id??null,role:error.role??'semantic_translator',repair_type:error.repair_type??'correct_typed_action',action:'typed semantic plan',missing:'semantic validation',reason:error.message,equivalent:'',extension:'Correct the semantic plan; never skip required actions.'}]};}
   const typed=(id,ch)=>semantic.initial[id+'|'+ch];
   const locs=[...new Set(fs.map(f=>f.location))];
-  const objects=[],actions=[],shots=[],speech=[],links={},frames=[],visual={actors:{},props:{},locations:{},faces:{},shots:{},stumbles:[],doorUse:{}};
+  const objects=[],actions=[],shots=[],speech=[],links={},frames=[],visual={actors:{},props:{},locations:{},faces:{},shots:{},stumbles:[],doorUse:{},doorSteps:{}};
   const speakerMap=new Map(), locations=new Map();
-  const fail=(f,why)=>({status:'unsupported',unsupported:[unsupported(f,why)]});
+  const fail=(f,why,id=null)=>({status:'unsupported',unsupported:[unsupported(f,why,id)]});
   if(locs.length!==1)return fail(fs[0],'Multiple locations not calibrated');
   const loc=locs[0],env=roles['environment.'+loc];
   visual.locations[loc]={...env,light:roles['light.'+loc]};
@@ -91,6 +92,7 @@ export function assemble(planned){
     }
     const f=fs.find(x=>x.id===t.fragment_id),row=p.fragments[f.id],choices=roles['action.'+f.id].steps;
     if(choices.some(x=>x.actor!==lead))return fail(f,'Unexpected motion actor');
+    let actionId=null;
     try{
       const innerClosures=new Set();
       let actorZone=semantic.snapshots[f.id].before[lead+'|zone'];
@@ -100,7 +102,7 @@ export function assemble(planned){
         if(choice.motion==='exit')actorZone='outside';
       }
       const closingFromInside=c=>innerClosures.has(c.action_id);
-      const duration=c=>closingFromInside(c)?92:min[c.motion];
+      const duration=c=>closingFromInside(c)?132:min[c.motion];
       const start=cursor,needed=choices.reduce((n,x)=>n+duration(x),0);
       const starts=new Map(at);
       // A free flight is physical time, not padded to a preliminary speech-free slot.
@@ -108,9 +110,11 @@ export function assemble(planned){
       const surplus=end-start-needed;
       for(let i=0;i<choices.length;i++){
         const c=choices[i],a=cursor,b=a+duration(c)+(i===choices.length-1?surplus:0);
+        actionId=c.action_id;
         const emit=(type,x,y,fields)=>add(f.id,type,x,y,fields,c.motion,c.action_id);
         const move=(x,y,to,gait='walk',gateId=null)=>{
-          emit(gateId?'pass':'move',x,y,{actor:lead,to,gait,...(gateId?{gate:gateId}:{})});at.set(lead,to);
+          const id=emit(gateId?'pass':'move',x,y,{actor:lead,to,gait,...(gateId?{gate:gateId}:{})});
+          at.set(lead,to);return id;
         };
         switch(c.motion){
           case 'open': {
@@ -127,11 +131,13 @@ export function assemble(planned){
             if(closingFromInside(c)){
               // Reach the outer end of an outward-swung panel from its inner face.
               // Step into the already open aperture, then draw the panel while stepping back.
-              const inside=at.get(lead),reachAt=a+36;
-              move(a,reachAt,pos(doorX+.30,0,-.84),'walk',g);
+              const inside=at.get(lead),reachAt=a+60;
+              const approach=move(a,reachAt,pos(doorX+.30,0,-.84),'walk',g);
+              visual.doorSteps[approach]={endHeading:0};
               const gateId=emit('set-gate',reachAt,b,{gate:g,to:'closed'});
               visual.doorUse[gateId]={side:'inside',step_back:true};
-              move(reachAt,b,inside);
+              const retreat=move(reachAt,b,inside);
+              visual.doorSteps[retreat]={startHeading:0,facing:0};
             }else emit('set-gate',a,b,{gate:g,to:'closed'});
             if(g===door)houseOpen=false;else carOpen=false;break;}
           case 'watch':typeFor(props,c.target,'watch');emit('pose',a,b,{actor:lead,to:'look-at-wrist'});break;
@@ -182,7 +188,7 @@ export function assemble(planned){
         voiceEnd=le;
         speech.push({id:l.id,speaker:'voice-'+l.speaker,text:l.text,start:ls,end:le});links[l.id]={fragment_id:f.id};
       }
-    }catch(error){return fail(f,error.message)}
+    }catch(error){return fail(f,error.message,actionId)}
   }
   // Cross-fragment motion family: the exact ballistic path is derived from the
   // same body profile as the rendered held pose. No fixture wording/IDs.
@@ -208,9 +214,11 @@ export function assemble(planned){
   cursor=Math.max(cursor+finalHold,voiceEnd);shots.at(-1).end=cursor;frames.at(-1).end=cursor;
   const project={version:1,id:'sol08-'+planned.source_digest.slice(0,20),fps:24,frames:cursor,viewport:{width:720,height:1280},world:{objects},
     staging:{actions},camera:{shots},dialogue:{speakers:[...speakerMap.values()],speech},sound:{assets:[],cues:[]}};
+  let checkedFragment=fs.at(-1);
   try{
     const compiled=compileProject(project);
     for(const f of frames){
+      checkedFragment=fs.find(x=>x.id===f.fragment_id);
       const expected=semantic.snapshots[f.fragment_id].after;
       const actual=f.end===cursor?compiled.terminalState():compiled.frameAt(f.end).objects;
       for(const atom of semantic.atoms[f.fragment_id])assert(Object.values(links).some(x=>x.action_id===atom.action_id),'Uncompiled atom '+atom.action_id);
@@ -248,7 +256,7 @@ export function assemble(planned){
         }
       }
     }
-  }catch(error){return fail(fs.at(-1),error.message)}
+  }catch(error){return fail(checkedFragment,error.message)}
   return {status:'assembled',project,visual,links,fragments:frames,semantic,source_digest:planned.source_digest,
     motion_hash:hash({world:project.world,staging:project.staging,dialogue:project.dialogue}),
     unsupported:[],manual_interventions:[]};

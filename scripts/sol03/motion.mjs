@@ -41,8 +41,8 @@ export function pelvisWithinReach(hips,heading,feet,minimumFlex=3) {
 const continuousEnvelopes=new WeakMap();
 /** Contacts are fixed in world coordinates. Running swing intervals overlap to create
  * real flight; walking has double support. Height derives from reach and the stride phase. */
-export function gait(fromPos,toPos,action,frame,{startHeading=0,endHeading=0,fps=24,continuousHeight=false}={}) {
-  const distance=toPos.distanceTo(fromPos), heading=Math.atan2(fromPos.z-toPos.z,toPos.x-fromPos.x);
+export function gait(fromPos,toPos,action,frame,{startHeading=0,endHeading=0,fps=24,continuousHeight=false,facing}={}) {
+  const distance=toPos.distanceTo(fromPos), heading=facing??Math.atan2(fromPos.z-toPos.z,toPos.x-fromPos.x);
   const running=action.gait==='run';
   const steps=Math.max(2,Math.ceil(distance/(running?.76:.43)));
   const headingDelta=(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
@@ -89,7 +89,7 @@ export function gait(fromPos,toPos,action,frame,{startHeading=0,endHeading=0,fps
   if(continuousHeight){
     // Full symmetric Lipschitz envelope rather than a sliding six-frame
     // window (a low sample falling out of the window can jump the pelvis).
-    const key=[...fromPos.toArray(),...toPos.toArray(),startHeading,endHeading,fps,action.start,action.end,action.gait].join(',');
+    const key=[...fromPos.toArray(),...toPos.toArray(),startHeading,endHeading,heading,fps,action.start,action.end,action.gait].join(',');
     let cached=continuousEnvelopes.get(action);
     if(!cached||cached.key!==key){
       const samples=Array.from({length:action.end-action.start+1},(_,i)=>sampleBody(action.start+i).hips.y);

@@ -72,7 +72,7 @@ export function createStaging(bundle){
       const moving=macro.find(a=>a.actor===id&&['move','pass'].includes(a.type));
       const b=acts.find(a=>a.actor===id&&a.type==='board'&&f>=a.start);
       const walk=moving?gait(from(bounds.get(moving.id).initial[id].position),from(bounds.get(moving.id).target[id].position),
-        moving,f,{startHeading:heading0,endHeading:heading0,continuousHeight:true}):null;
+        moving,f,{startHeading:heading0,endHeading:heading0,continuousHeight:true,...v.doorSteps?.[moving.id]}):null;
       const board=b?boarding(from(bounds.get(b.id).initial[id].position),from(bounds.get(b.id).target[id].position),progress(f,b)):null;
       const hips=board?.hips??walk?.hips??anchor.clone().setY(hipHeight);
       const profile=(v.stumbles??[]).find(x=>x.actor===id&&x.start<=f&&f<x.end);
@@ -273,7 +273,13 @@ export function createStaging(bundle){
         let n=hit.object;while(n){if(!n.visible)return false;n=n.parent;}
         return hit.object.isMesh&&!hit.object.material.transparent&&!ignore.some(x=>x&&belongs(hit.object,x));
       });
-      return {ndc:arr(ndc),inFrame:Math.abs(ndc.x)<1&&Math.abs(ndc.y)<1&&ndc.z<1&&ndc.z>-1,clear:!blocked,occluder:blocked?([...rigs.entries()].find(([id,r])=>belongs(blocked.object,r.root))?.[0]??([...vehicles.entries()].find(([id,r])=>belongs(blocked.object,r.root))?.[0]??'environment')):null};
+      const owner=blocked&&(
+        [...rigs.entries()].find(([,r])=>belongs(blocked.object,r.root))?.[0]??
+        [...gates.entries()].find(([,g])=>belongs(blocked.object,g.panel.node))?.[0]??
+        [...vehicles.entries()].find(([,r])=>belongs(blocked.object,r.root))?.[0]??
+        [...models.entries()].find(([,m])=>belongs(blocked.object,m))?.[0]??'environment');
+      return {ndc:arr(ndc),inFrame:Math.abs(ndc.x)<1&&Math.abs(ndc.y)<1&&ndc.z<1&&ndc.z>-1,
+        clear:!blocked,occluder:owner??null};
     }
     const markerSpecs=[];
     const emit=(a,name,point,ignore=[])=>markerSpecs.push({action_id:bundle.links[a.id].action_id,marker:name,points:Array.isArray(point)?point:[point],ignore});
@@ -343,7 +349,13 @@ export function createStaging(bundle){
           const edge=o.position[0]-o.size[0]/2;
           toeDistance=Math.hypot(Math.max(0,edge-toe.x,toe.x-(o.position[0]+o.size[0]/2)),
             Math.max(0,toe.y-(o.position[1]+o.size[1]/2),-toe.y),Math.max(0,Math.abs(toe.z-o.position[2])-o.size[2]/2));
-          emit(a,'toe',toe,[primary.shoeRoots[1]]);emit(a,'obstacle',from(o.position),[models.get(curbId)]);
+          const foot=primary.feet[1],yaw=foot.yaw??p.heading;
+          // Sample the visible upper edge of the toe block. The independent
+          // distance probe above still uses the actual impact point.
+          const toeSurface=[[-.055,.019],[.055,.019],[0,.029]].map(([side,height])=>
+            relative(foot.at,yaw,.157,height,side));
+          emit(a,'toe',toeSurface,[primary.shoeRoots[1]]);
+          emit(a,'obstacle',from(o.position),[models.get(curbId)]);
         }
       }else if(['release','catch','transfer'].includes(m)&&parcelInfo){
         emit(a,'parcel',from(parcelInfo.center),[models.get(parcelInfo.id)]);
@@ -371,10 +383,12 @@ export function createStaging(bundle){
       const push=(c,t,field)=>options.push({eye:c,target:t.clone(),fov:field});
       if(house){
         const dp=from(registry.get(doorId).position),sign=p.hips.x<dp.x?-1:1;
-        const xValues=sign<0?[.44,.70,.9,1.30,1.6]:[.65,.85,1.27,1.66,2.1,2.55];
-        for(const x of xValues)for(const y of [1.32,1.76,2.07])for(const z of [-1.40,-1.05,.72,1.05,1.42]){
-          const c=vec(dp.x+sign*x,y,dp.z+z);
-          const t=vec(dp.x+(gateAct?.to==='closed'?.40:sign*.24),1.08,dp.z);
+        const retreat=v.doorUse?.[gateAct?.id]?.step_back;
+        const xValues=retreat?[-1.58,-1.35,-1.1,-.82,-.60]:
+          sign<0?[-.44,-.70,-.9,-1.30,-1.6]:[.65,.85,1.27,1.66,2.1,2.55];
+        for(const x of xValues)for(const y of [1.32,1.76,2.07])for(const z of (retreat?[-.88,-.54,-.27,.20,.45,.75,.98]:[-1.40,-1.05,.72,1.05,1.42])){
+          const c=vec(dp.x+x,y,dp.z+z);
+          const t=vec(dp.x+(retreat?-.18:gateAct?.to==='closed'?.40:sign*.24),1.08,dp.z);
           const lens=Math.min(96,Math.max(61,2*Math.atan(1.18/c.distanceTo(t))*180/Math.PI));
           push(c,t,lens+(plan.scale==='wide'?5:0));
         }
@@ -388,6 +402,8 @@ export function createStaging(bundle){
           const c=cp.clone().add(vec(x,y,z)),d=c.distanceTo(aim);
           if(d>.34)push(c,aim,Math.min(96,Math.max(69,78/d*.95))+(plan.scale==='wide'?3:0));
         }
+        if(latch)for(const x of [-.42,-.10,.18,.43,.69,.89])for(const y of [1.12,1.27,1.42,1.57])
+          for(const z of [-.62,-.43,-.24,.03,.20])push(cp.clone().add(vec(x,y,z)),aim,80);
       }else if(parcelInfo){
         for(const y of [.65,1.15,2.2,2.9])for(const x of [-1.65,-.45,.25,1.65])for(const z of [-3.1,-1.7,.1,1.7,3.1]){
           const c=target.clone().add(vec(x,y,z));
@@ -463,7 +479,7 @@ export function createStaging(bundle){
       const coverage=specific.length?specific.filter(m=>m.inFrame&&m.clear).length/specific.length:.75;
       const margin=Math.min(.3,c.subject.margin);
       const size=Math.min(1,c.subject.height/(scale==='close'?90:470));
-      const contactMissing=specific.some(m=>m.marker.includes('-hand-')||m.marker==='handle')&&coverage<1;
+      const contactMissing=specific.some(m=>m.marker.includes('-hand-')||m.marker==='handle'||m.marker==='toe')&&coverage<1;
       return coverage*100+(c.actionVisible?70:0)+margin*15+size*10+
         (contactMissing?-80:0)+(c.door?Math.min(.2,c.door.margin)*35:0)+
         Math.min(c.flightGap??0,20)*2-(scale!=='close'?Math.max(0,-c.head.margin)*100:0);
