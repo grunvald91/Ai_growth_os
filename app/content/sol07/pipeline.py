@@ -11,11 +11,13 @@ from app.content.sol06.engine import Orchestrator, Step
 from app.content.sol06.store import ProjectStore, StaleRevision, encode
 from app.content.whiteboard.contracts import WhiteboardRequest
 from app.content.whiteboard.science import retrieved_references
-from .contracts import Brief, Source, PLAN_ROLES, LOCAL_ROLES
-from .domain import ScenarioDomain
-from .verify import verify
+from .contracts import Brief, Source, PLAN_ROLES, LOCAL_ROLES, FACT_ROLES, AUDIT_ROLES
+from .domain import ScenarioDomain, supported, verify_semantics, transitions
+from .verify import verify, verify_audits
 
 MAX_CORRECTIONS=2
+ALL_ROLES=set(PLAN_ROLES)|set(LOCAL_ROLES)|set(FACT_ROLES)|set(AUDIT_ROLES)
+CHECKERS={'qa_story',*FACT_ROLES,*AUDIT_ROLES}
 
 
 async def collect_evidence(brief, product_id):
@@ -71,20 +73,20 @@ class ScenarioPipeline:
         self.root=Path(root)
         self.adapter=adapter
         self.assignments=dict(assignments or {})
-        if set(self.assignments)-set(PLAN_ROLES)-set(LOCAL_ROLES):
+        if set(self.assignments)-ALL_ROLES:
             raise ValueError('unknown scenario model assignment')
         # In live mode the independent critic cannot share an author model.
         if self.assignments:
-            if set(self.assignments)!=set(PLAN_ROLES)|set(LOCAL_ROLES):
+            if set(self.assignments)!=ALL_ROLES:
                 raise ValueError('explicit model assignment required for all scenario roles')
-            critic=self.assignments['qa_story']
-            if any(critic[1]==v[1] for k,v in self.assignments.items() if k!='qa_story'):
+            if any(self.assignments[c][1]==self.assignments[a][1] for c in CHECKERS for a in ALL_ROLES-CHECKERS):
                 raise ValueError('independent critic model required')
         self.evidence_loader=evidence_loader
         self.max_parallel=max_parallel
         self._engines={phase:Orchestrator(self.root/('sol07-'+phase),self.adapter,
             role_set(roles,self.assignments),max_parallel=max_parallel,domain=ScenarioDomain())
-            for phase,roles in (('plan',PLAN_ROLES),('fragments',LOCAL_ROLES))}
+            for phase,roles in (('research',{'researcher':PLAN_ROLES['researcher']}),('facts',FACT_ROLES),
+                                ('plan',PLAN_ROLES),('fragments',LOCAL_ROLES),('audit',AUDIT_ROLES))}
 
     def engine(self,phase,roles):
         return self._engines[phase]
@@ -111,6 +113,8 @@ class ScenarioPipeline:
         if revision<prior['revision']:
             raise StaleRevision('older scenario revision')
         old=prior.get('passport',{})
+        if not old:
+            old=ProjectStore(self.root/'sol07-research',tenant,project).read().get('passport',{})
         data=brief.model_dump()
         if revision==prior['revision'] and old.get('brief')!=data:
             raise StaleRevision('scenario revision cannot change in place')
@@ -120,7 +124,7 @@ class ScenarioPipeline:
             sources=[]
         elif evidence is not None:
             sources=evidence
-        elif (old.get('phase')=='plan' and (old_brief.get('genre')=='information' or old_brief.get('research_fiction'))
+        elif (old.get('phase') in ('plan','research') and (old_brief.get('genre')=='information' or old_brief.get('research_fiction'))
               and all(old_brief.get(k)==data[k] for k in ('topic','source_script','references'))):
             sources=old['evidence']
         else:
@@ -134,18 +138,45 @@ class ScenarioPipeline:
         sources=[Source.model_validate(s).model_dump() for s in sources]
         if len(sources)>5:
             raise ValueError('too many sources')
-        plan_doc={'phase':'plan','brief':data,'evidence':sources}
-        deps=('researcher',) if research_required else ()
-        plan=[Step('researcher','researcher',project)] if deps else []
-        plan += [Step('screenwriter','screenwriter',project,deps),
-                 Step('dramaturge','dramaturge',project,('screenwriter',)+deps)]
+        research=None
+        raw_research=None
+        fact_checks={}
+        evidence_warnings=[]
+        research_results={}
+        research_steps={}
+        if research_required:
+            researched=await self.engine('research',PLAN_ROLES).run(**ident,revision=revision,
+                passport={'phase':'research','brief':data,'evidence':sources},
+                steps=[Step('researcher','researcher',project)],inputs={})
+            if researched['status']!='complete':
+                return {'status':'partial','stage':'research','planning':researched,'passport':None}
+            raw_research=unwrap(researched,'researcher')
+            research_results.update(researched['results'])
+            research_steps.update(researched['steps'])
+            candidates=list(supported(raw_research))
+            if candidates:
+                checked=await self.engine('facts',FACT_ROLES).run(**ident,revision=revision,
+                    passport={'phase':'facts','brief':data,'evidence':sources,'research':raw_research},
+                    steps=[Step('fact.'+x,'fact_checker',x) for x in candidates],inputs={})
+                research_results.update(checked['results'])
+                research_steps.update(checked['steps'])
+                if checked['status']!='complete':
+                    return {'status':'partial','stage':'facts','planning':{'results':research_results,'steps':research_steps},'passport':None}
+                fact_checks={x:unwrap(checked,'fact.'+x) for x in candidates}
+            research,evidence_warnings=verify_semantics(raw_research,fact_checks)
+        # Excluded claims are retained for audit only, not supplied to the creative team.
+        usable={**research,'facts':list(supported(research).values())} if research else None
+        plan_doc={'phase':'plan','brief':data,'evidence':sources,'research':usable}
+        plan=[Step('screenwriter','screenwriter',project),
+              Step('dramaturge','dramaturge',project,('screenwriter',))]
         planned=await self.engine('plan',PLAN_ROLES).run(**ident,revision=revision,passport=plan_doc,steps=plan,inputs={})
+        planned['results']={**research_results,**planned['results']}
+        planned['steps']={**research_steps,**planned['steps']}
         if planned['status']!='complete':
             return {'status':'partial','stage':'plan','planning':planned,'passport':None}
-        research=unwrap(planned,'researcher') if deps else None
         outline=unwrap(planned,'screenwriter')
         dramaturgy=unwrap(planned,'dramaturge')
-        base_doc={'phase':'fragments','brief':data,'outline':outline,'dramaturgy':dramaturgy,'research':research}
+        base_doc={'phase':'fragments','brief':data,'outline':outline,'dramaturgy':dramaturgy,'research':usable}
         # Round revisions reserve exactly 3 ordinary SOL-06 revisions per user edit.
         # The saved snapshot is the repair ledger, so a process restart never replays
         # an already completed round or forgets its previous feedback.
@@ -174,15 +205,35 @@ class ScenarioPipeline:
                 return {'status':'partial','stage':'fragments','planning':planned,'fragments':run,
                         'corrections':corrections,'passport':None}
             rows=collect_rows(run,outline)
-            issues,timeline,total=verify(brief,outline,dramaturgy,research,rows)
+            issues,timeline,total=verify(brief,outline,dramaturgy,usable,rows)
+            audit_graph=[Step('topic','topic_checker',project)]
+            audit_graph.extend(Step('boundary.'+f['id'],'boundary_checker',f['id']) for f in outline['fragments'][1:])
+            audit=await self.engine('audit',AUDIT_ROLES).run(**ident,revision=first+round_no,
+                passport={'phase':'audit','brief':data,'outline':outline,'dramaturgy':dramaturgy,
+                          'research':usable,'rows':rows},steps=audit_graph,inputs={})
+            if audit['status']!='complete':
+                return {'status':'partial','stage':'audit','planning':planned,'fragments':run,'audit':audit,
+                        'corrections':corrections,'passport':None}
+            topic_review=unwrap(audit,'topic')
+            boundaries=[unwrap(audit,s.id) for s in audit_graph[1:]]
+            issues.extend(verify_audits(brief,outline,usable,topic_review,boundaries))
             blocking=[x for x in issues if x['severity']=='blocking']
-            if not blocking or round_no==MAX_CORRECTIONS:
+            if not blocking or round_no==MAX_CORRECTIONS or topic_review['verdict']!='matching':
                 break
             # Only the responsible role's own fragment receives a changed request.
             # Transitive consumers of a changed result can run again; siblings stay cached.
             per={}
+            previous={(x['fragment_id'],x['agent'],x['code'],x['message'])
+                      for correction in corrections for x in correction['issues']}
+            scheduled=[]
             for x in blocking:
+                signature=(x['fragment_id'],x['agent'],x['code'],x['message'])
+                if x['agent']=='owner' or signature in previous:
+                    continue
                 per.setdefault(x['fragment_id'],{}).setdefault(x['agent'],[]).append(x)
+                scheduled.append(x)
+            if not scheduled:
+                break
             feedback={fid:{agent:list(items) for agent,items in agents.items()}
                       for fid,agents in feedback.items()}
             for fid,agents in per.items():
@@ -190,7 +241,7 @@ class ScenarioPipeline:
                     feedback.setdefault(fid,{})[agent]=[
                         {'round':round_no+1,'code':x['code'],'message':x['message']}
                         for x in items[:8]]
-            next_corrections=corrections+[{'round':round_no+1,'issues':blocking,
+            next_corrections=corrections+[{'round':round_no+1,'issues':scheduled,
                                       'targets':{fid:sorted(agents) for fid,agents in per.items()}}]
             if len(encode(next_corrections))>60_000:
                 break
@@ -208,9 +259,16 @@ class ScenarioPipeline:
             lines=row['dialogue']['lines']
             spoken.extend(x['text'] for x in lines)
             mapping.append({**t,'speech':lines,'action':scene['action'],'result':scene['result']})
-        passport={'schema':'servgo-sol07-scenario-v1','topic':brief.subject,'genre':brief.genre,
+        from copy import deepcopy
+        effective_outline=deepcopy(outline)
+        for f in effective_outline['fragments']:
+            f['action_seconds']=rows[f['id']]['event']['action_seconds']
+        state_changes={fid:transitions(r['scene']['before'],r['scene']['after']) for fid,r in rows.items()}
+        passport={'schema':'servgo-sol07-scenario-v2','topic':brief.subject,'genre':brief.genre,
                   'main_idea':outline['main_idea'],'sources':sources,
-                  'research':research or {'status':'skipped'},'outline':outline,'dramaturgy':dramaturgy,
+                  'research':research or {'status':'skipped'},'fact_checks':fact_checks,'evidence_warnings':evidence_warnings,
+                  'outline':effective_outline,'initial_outline':outline,'dramaturgy':dramaturgy,
+                  'topic_review':topic_review,'boundary_reviews':boundaries,'state_changes':state_changes,
                   'fragments':rows,'objects':outline['entities'],'timeline':timeline,
                   'speech_action':mapping,'voiceover_text':'\n'.join(spoken),
                   'narrator_text':'\n'.join((t['text'] if t['kind']=='cta' else x['text'])
@@ -223,7 +281,7 @@ class ScenarioPipeline:
                   'issues':issues,'corrections':corrections,
                   'handoff_ready':not blocking,'target':'SOL-08 (semantic requirements only; SOL-02 geometry not compiled)'}
         return {'status':'complete' if not blocking else 'needs_review','stage':'scenario',
-                'planning':planned,'fragments':run,'passport':passport}
+                'planning':planned,'fragments':run,'audit':audit,'passport':passport}
 
 
 async def run_claimed_task(task,*,product_id,runner,revision,brief):

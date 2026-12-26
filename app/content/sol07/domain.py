@@ -38,14 +38,54 @@ def sanitize_research(result, sources):
             f.update(verdict='unverified',reference_id=None,evidence_quote='')
         elif f['verdict']!='supported':
             f.update(reference_id=None,evidence_quote='')
-    accepted=supported(result)
-    ids=result['answer_fact_ids']
-    if not unique(ids) or not ids or not set(ids)<=set(accepted):
-        result.update(status='unverified',answer_fact_ids=[],
-                      limitation=result['limitation'] or 'Недостаточно подтверждённых источников для ответа.')
-    elif result['status']!='supported':
-        result['answer_fact_ids']=[]
+    reconcile_answers(result)
     return result
+
+
+def reconcile_answers(result):
+    ids=result['answer_fact_ids']
+    if not unique(ids):
+        raise ContractViolation('invalid_output')
+    accepted=supported(result)
+    kept=[x for x in ids if x in accepted]
+    if len(kept)!=len(ids):
+        result['limitation']='Часть утверждений не подтверждена источниками.'
+        result['status']='partial' if kept else 'unverified'
+    elif not kept:
+        result['status']='unverified'
+        result['limitation']=result['limitation'] or 'Недостаточно подтверждённых источников для ответа.'
+    elif result['status']=='unverified':
+        kept=[]
+    result['answer_fact_ids']=kept
+
+
+def verify_semantics(research,checks):
+    """Only independent semantic supported verdicts enter the downstream evidence."""
+    from copy import deepcopy
+    research=deepcopy(research)
+    warnings=[]
+    for f in research['facts']:
+        c=checks.get(f['id'])
+        if f['verdict']=='supported':
+            if not c or c['verdict']!='supported':
+                f['verdict']='contradicted' if c and c['verdict']=='contradicted' else 'unverified'
+                warnings.append({'fact_id':f['id'],'claim':f['claim'],'verdict':c['verdict'] if c else 'insufficient',
+                                 'reason':c['explanation'] if c else 'Нет независимого смыслового подтверждения.'})
+        elif f['verdict']!='supported':
+            warnings.append({'fact_id':f['id'],'claim':f['claim'],'verdict':'insufficient' if f['verdict']!='contradicted' else 'contradicted',
+                             'reason':'Утверждение не имеет подтверждённой цитаты.'})
+        if f['verdict']!='supported':
+            f.update(reference_id=None,evidence_quote='')
+    reconcile_answers(research)
+    if warnings and research['status']=='supported':
+        research['status']='partial'
+        research['limitation']='Часть утверждений исключена как неподтверждённая.'
+    return research,warnings
+
+
+def transitions(before,after):
+    a,b=state_map(before),state_map(after)
+    return [{'object_id':oid,'from':a[oid],'to':b[oid]} for oid in sorted(a.keys()&b.keys()) if a[oid]!=b[oid]]
 
 
 def outline_shape(raw, brief, research):
@@ -106,8 +146,28 @@ class ScenarioProjection:
         common={'topic':brief.subject,'source_script':brief.source_script,'genre':brief.genre,
                 'duration':brief.duration,'intrigue':brief.intrigue,'cta_position':brief.cta_position,
                 'approved_lines':[x.model_dump() for x in brief.approved_lines],
-                'evidence':self.doc.get('evidence',[])}
-        if self.doc['phase']=='fragments':
+                'evidence':self.doc.get('evidence',[]),'research':self.doc.get('research')}
+        if self.doc['phase']=='facts':
+            candidate=next(x for x in self.doc['research']['facts'] if x['id']==step.item_id)
+            source=next(x for x in self.doc['evidence'] if x['id']==candidate['reference_id'])
+            common.update(candidate=candidate,source=source)
+        elif self.doc['phase']=='audit':
+            research=self.doc.get('research') or {}
+            rows=self.doc['rows']
+            sequence=[]
+            for fid,f in self.fragments.items():
+                r=rows[fid]
+                sequence.append({'id':fid,'phase':f['phase'],'planned_event':f['event'],
+                                 'event':r['event'],'beat':r['beat'],
+                                 'speech':[{k:l[k] for k in ('id','speaker','text','facts','reveals_answer')} for l in r['dialogue']['lines']],
+                                 'scene':{k:r['scene'][k] for k in ('action','result','before','after')},
+                                 'state_changes':transitions(r['scene']['before'],r['scene']['after'])})
+            common.update(question=research.get('question',brief.subject),main_idea=self.doc['outline']['main_idea'],
+                          sequence_actual=sequence)
+            if cfg.output_field=='boundary_review':
+                index=list(self.fragments).index(step.item_id)
+                common.update(left=sequence[index-1],right=sequence[index])
+        elif self.doc['phase']=='fragments':
             f=self.fragments[step.item_id]
             all_facts=supported(self.doc.get('research'))
             answers=set((self.doc.get('research') or {}).get('answer_fact_ids',[]))
@@ -123,19 +183,19 @@ class ScenarioProjection:
 
 
 class ScenarioDomain:
-    version='sol07-scenario-v1'
+    version='sol07-scenario-v2'
 
     async def prepare(self, doc, steps, roles):
-        if doc.get('phase') not in ('plan','fragments') or len(encode(doc))>175_000:
+        if doc.get('phase') not in ('research','facts','plan','fragments','audit') or len(encode(doc))>175_000:
             raise ValueError('invalid scenario snapshot')
         projection=ScenarioProjection(doc)
         sources=[Source.model_validate(v) for v in doc.get('evidence',[])]
         if len(sources)>5 or not unique([x.id for x in sources]):
             raise ValueError('invalid source snapshot')
-        if doc['phase']=='fragments':
+        if doc['phase'] in ('fragments','audit'):
             Outline.model_validate(doc['outline'])
             Dramaturgy.model_validate(doc['dramaturgy'])
-        world={'ids':{'object':[], 'scene':list(projection.fragments)}}
+        world={'ids':{'object':[], 'scene':([x['id'] for x in doc['research']['facts'] if x['verdict']=='supported'] if doc['phase']=='facts' else list(projection.fragments))}}
         return world,projection,{}
 
     def accept(self, role, value, step, context, dependencies):
@@ -150,7 +210,7 @@ class ScenarioDomain:
             brief=Brief(topic=context['topic'],source_script=context['source_script'],genre=context['genre'],
                         duration=context['duration'],intrigue=context['intrigue'],cta_position=context['cta_position'],
                         approved_lines=context['approved_lines'])
-            outline_shape(result,brief,parents.get('researcher'))
+            outline_shape(result,brief,context.get('research'))
         elif role.output_field=='dramaturgy':
             fragments=parents['screenwriter']['fragments']
             beats=result['beats']
@@ -162,9 +222,28 @@ class ScenarioDomain:
                     or beats[0]['role'] not in ('HOOK','QUESTION') or not beats[0]['first_second'].strip()
                     or any(b['role']!='PAYOFF' for b in beats[key+1:])):
                 raise ContractViolation('invalid_output')
+        elif role.output_field=='fact_check':
+            if result['fact_id']!=step.item_id:
+                raise ContractViolation('scope_mismatch')
+        elif role.output_field=='topic_review':
+            ids=[f['id'] for f in context['sequence_actual']]
+            if [x['fragment_id'] for x in result['functions']]!=ids or any(x['fragment_id'] not in ids for x in result['issues']):
+                raise ContractViolation('scope_mismatch')
+        elif role.output_field=='boundary_review':
+            ids=[context['left']['id'],context['right']['id']]
+            if [result['left_id'],result['right_id']]!=ids or any(x['fragment_id'] not in ids for x in result['issues']):
+                raise ContractViolation('scope_mismatch')
         elif role.item_scope=='scene':
             if result['fragment_id']!=step.item_id:
                 raise ContractViolation('scope_mismatch')
-            if role.output_field=='review' and any(x['fragment_id']!=step.item_id for x in result['issues']):
-                raise ContractViolation('scope_mismatch')
+            if role.output_field=='event' and not any(x['code']=='duration' for x in context.get('feedback',[])):
+                if result['action_seconds']!=context['fragment']['action_seconds']:
+                    raise ContractViolation('invalid_output')
+            if role.output_field=='review':
+                if any(x['fragment_id']!=step.item_id for x in result['issues']):
+                    raise ContractViolation('scope_mismatch')
+                if context['genre']=='information':
+                    lines=parents[step.item_id+'.dialogue_writer']['lines']
+                    if Counter(x['line_id'] for x in result['speech_checks'])!=Counter(x['id'] for x in lines):
+                        raise ContractViolation('invalid_output')
         return {role.output_field:result}

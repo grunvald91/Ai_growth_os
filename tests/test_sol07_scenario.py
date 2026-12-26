@@ -7,8 +7,8 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from app.content.sol06.store import StaleRevision
-from app.content.sol07.contracts import Brief, LOCAL_ROLES, PLAN_ROLES
-from app.content.sol07.pipeline import ScenarioPipeline
+from app.content.sol07.contracts import Brief, LOCAL_ROLES, PLAN_ROLES, FACT_ROLES, AUDIT_ROLES, Outline, Dramaturgy
+from app.content.sol07.pipeline import ScenarioPipeline, ALL_ROLES
 from scripts.sol07.fixtures import FixtureAdapter, not_today, courier, bottle, traffic, no_sources
 
 
@@ -67,7 +67,7 @@ def test_local_repairs_and_independent_cache(tmp_path,defect,code,agent):
     assert not p['issues']
     calls=Counter((field,fid) for _,field,fid,_ in a.calls)
     assert calls['outline','story-project']==1 and calls['dramaturgy','story-project']==1
-    assert all(n==1 for (_,fid),n in calls.items() if fid!='s2')
+    assert all(n==1 for (field,fid),n in calls.items() if fid!='s2' and field not in ('topic_review','boundary_review'))
     assert all(row['status']=='cached' for step,row in out['fragments']['steps'].items() if not step.startswith('s2.'))
     # Fresh runner + adapter use the persisted round; no repeated model dispatch.
     restarted=FixtureAdapter(c,[defect])
@@ -79,8 +79,8 @@ def test_max_two_repairs_and_nonblocking_style(tmp_path):
     c=courier();a=FixtureAdapter(c,['missing_action'],persistent=True)
     out=run(tmp_path,c,a)
     assert out['status']=='needs_review' and not out['passport']['handoff_ready']
-    assert len(out['passport']['corrections'])==2
-    assert sum(field=='scene' and fid=='s2' for _,field,fid,_ in a.calls)==3
+    assert len(out['passport']['corrections'])==1  # identical ineffective feedback is never resubmitted
+    assert sum(field=='scene' and fid=='s2' for _,field,fid,_ in a.calls)==2
     a=FixtureAdapter(c,['style'])
     good=run(tmp_path/'style',c,a)
     assert good['status']=='complete'
@@ -96,9 +96,11 @@ def test_unconfirmed_sources_and_no_loop(tmp_path):
     assert sum(f=='research' for _,f,_,_ in a.calls)==1
     bad=bottle();evil=FixtureAdapter(bad,['fabricated_source'])
     blocked=run(tmp_path/'fabricated',bad,evil)
-    assert blocked['status']=='partial' and blocked['passport'] is None
-    research=blocked['planning']['results']['researcher']['research']
+    assert blocked['status']=='complete'
+    research=blocked['passport']['research']
     assert research['facts'][0]['verdict']=='unverified'
+    assert blocked['passport']['evidence_warnings'] and research['status']=='partial'
+    assert bad['research']['facts'][0]['claim'] not in blocked['passport']['voiceover_text']
     assert sum(f=='research' for _,f,_,_ in evil.calls)==1
 
 
@@ -135,7 +137,7 @@ def test_tenant_namespace_revision_and_schema(tmp_path):
     assert len(a.calls)==count*2
     with pytest.raises(StaleRevision):
         run(tmp_path,c,a,revision=1)
-    for cfg in list(PLAN_ROLES.values())+list(LOCAL_ROLES.values()):
+    for cfg in list(PLAN_ROLES.values())+list(LOCAL_ROLES.values())+list(FACT_ROLES.values())+list(AUDIT_ROLES.values()):
         Draft202012Validator.check_schema(cfg.response_schema)
         assert cfg.response_schema['additionalProperties'] is False
         assert 'text' not in cfg.response_schema['properties']
@@ -152,7 +154,7 @@ def test_source_script_without_topic_and_no_geometry(tmp_path):
 def test_unknown_provider_outcome_never_replayed(tmp_path):
     from dataclasses import replace
     c=courier();base=FixtureAdapter(c)
-    assignments={r:('fixture-live','fixture-'+r) for r in set(PLAN_ROLES)|set(LOCAL_ROLES)}
+    assignments={r:('fixture-live','fixture-'+r) for r in ALL_ROLES}
     n=0
     async def adapter(role,payload):
         nonlocal n
@@ -186,3 +188,78 @@ def test_genre_explicit_override_and_automatic_fiction():
     assert Brief(topic='Курьер ловит посылку').genre=='fiction'
     assert Brief(topic='Почему небо голубое?').genre=='information'
     assert Brief(topic='Почему герой ушёл?',genre='fiction').genre=='fiction'
+
+
+def test_true_quote_irrelevant_claim_is_excluded_but_confirmed_story_survives(tmp_path):
+    c=bottle();a=FixtureAdapter(c,['semantic_mismatch'])
+    out=run(tmp_path,c,a)
+    assert out['status']=='complete' and out['passport']['handoff_ready']
+    p=out['passport']
+    assert p['fact_checks']['f-sun']['verdict']=='insufficient'
+    fake=next(x for x in p['research']['facts'] if x['id']=='f-sun')
+    assert fake['verdict']=='unverified' and fake['claim'] not in p['voiceover_text']
+    assert p['research']['status']=='partial' and p['evidence_warnings']
+    assert all(f['claim'] in p['voiceover_text'] for f in c['research']['facts'])
+    assert sum(field=='fact_check' for _,field,_,_ in a.calls)==3
+
+
+def test_topic_mismatch_blocks_handoff_with_actual_content(tmp_path):
+    c=courier();a=FixtureAdapter(c)
+    out=run(tmp_path,c,a,brief={'topic':'Приготовление хлеба','genre':'fiction'})
+    assert out['status']=='needs_review' and not out['passport']['handoff_ready']
+    assert out['passport']['topic_review']['verdict']=='mismatch'
+    assert any(x['code']=='topic_drift' for x in out['passport']['issues'])
+    assert not out['passport']['corrections']
+
+
+def test_semantic_boundary_contradiction_even_with_identical_state_tokens(tmp_path):
+    c=courier();a=FixtureAdapter(c,['broken_parcel'])
+    out=run(tmp_path,c,a)
+    p=out['passport']
+    assert out['status']=='complete' and p['handoff_ready']
+    assert p['corrections'][0]['targets']=={'s4':['director']}
+    assert any('разбилась' in x['message'] for x in p['corrections'][0]['issues'])
+    assert all(x['verdict']=='consistent' for x in p['boundary_reviews'])
+    assert p['state_changes']['s4']
+    assert all(row['status']=='cached' for step,row in out['fragments']['steps'].items() if not step.startswith('s4.'))
+
+
+def test_question_with_unverified_presupposition(tmp_path):
+    c=bottle();a=FixtureAdapter(c,['false_question'])
+    out=run(tmp_path,c,a)
+    assert out['status']=='complete'
+    assert 'солнечного света' not in out['passport']['voiceover_text']
+    assert any(x['code']=='unsupported_fact' for x in out['passport']['corrections'][0]['issues'])
+
+
+def test_dramaturgy_empty_fragment_before_cta(tmp_path):
+    c=bottle();a=FixtureAdapter(c,['empty_fragment'])
+    out=run(tmp_path,c,a)
+    assert out['status']=='complete' and out['passport']['handoff_ready']
+    assert out['passport']['corrections'][0]['targets']=={'s2':['dramaturge']}
+    assert any(x['code']=='cta_timing' for x in out['passport']['corrections'][0]['issues'])
+
+
+def test_duration_initial_plan_repair_not_director(tmp_path):
+    c=courier(30)
+    c['outline']['fragments'][1]['action_seconds']=25.0
+    a=FixtureAdapter(c)
+    out=run(tmp_path,c,a)
+    p=out['passport']
+    assert out['status']=='complete' and p['estimated_seconds']<=30
+    assert p['corrections'][0]['targets']=={'s2':['screenwriter']}
+    assert p['initial_outline']['fragments'][1]['action_seconds']==25
+    assert p['outline']['fragments'][1]['action_seconds']==2
+
+
+@pytest.mark.parametrize('defect,agent',[('scene_duration','director'),('pause_duration','dialogue_writer')])
+def test_duration_routes_to_real_constraint(tmp_path,defect,agent):
+    c=courier(30);a=FixtureAdapter(c,[defect])
+    out=run(tmp_path,c,a)
+    assert out['status']=='complete'
+    assert any(x['code']=='duration' and x['agent']==agent for x in out['passport']['corrections'][0]['issues'])
+
+
+def test_contract_minimum_agrees_with_required_phases():
+    assert Outline.model_json_schema()['properties']['fragments']['minItems']==5
+    assert Dramaturgy.model_json_schema()['properties']['beats']['minItems']==5

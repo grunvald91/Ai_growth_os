@@ -62,13 +62,13 @@ def case(name,brief,entities,start,events,*,sources=(),facts=(),answers=()):
               'tension':cause,'payoff':result,'reveals_answer':i==3}
         beats.append(beat)
         event={'fragment_id':fid,'cause':cause,'action':action,'result':result,'before':before,'after':after,
-               'objects':objects,'facts':fact_ids}
+               'objects':objects,'facts':fact_ids,'action_seconds':float(seconds)}
         dialogue={'fragment_id':fid,'lines':lines}
         actors=[x['id'] for x in entities if x['kind']=='actor' and x['id'] in objects]
         scene={'fragment_id':fid,'scene_id':fid,'speech_ids':[x['id'] for x in lines],'location':location,
                'participants':actors,'objects':objects,'before':before,'action':action,'result':result,
                'after':after,'reaction':reaction,'seconds':float(seconds),'sound_events':sounds}
-        local[fid]={'event':event,'beat':beat,'dialogue':dialogue,'scene':scene,'review':{'fragment_id':fid,'issues':[]}}
+        local[fid]={'event':event,'beat':beat,'dialogue':dialogue,'scene':scene,'review':{'fragment_id':fid,'issues':[],'speech_checks':[]}}
     outline={'main_idea':brief.subject,'entities':entities,'fragments':fragments}
     research={'question':brief.subject,'status':'supported' if answers else 'unverified',
               'facts':list(facts),'answer_fact_ids':list(answers),'limitation':'' if answers else UNCERTAIN_TEXT}
@@ -118,8 +118,8 @@ def bottle():
         entity('model','prop','Условная модель дна'),entity('surface','prop','Ровная опорная поверхность')]
     return case('bottle',brief,es,{'bottle':'на боку','model':'не показана','surface':'неподвижна'},[
       ('table','Зритель видит необычную форму','Бутылка поворачивается дном к зрителю; видны пять выступов','Деталь замечена',{'bottle':'дном к зрителю'},3,[line('s1',1,'Зачем бутылке эти пять ножек?')],['лёгкое вращение'],'Интерес'),
-      ('table','Нужно проверить назначение','Бутылка устанавливается на стол; выделяются точки контакта','Пять точек замечены',{'bottle':'на столе'},3,[line('s2',1,'Что изменится, если убрать выступы?')],[],'Ожидание'),
-      ('table','Демонстрация требует сравнения','Рядом появляется условная модель гладкого дна, над ней знак вопроса','Готово сравнение',{'model':'гладкая модель рядом'},3,[line('s3',1,'Как форма связана с давлением газировки?')],[],'Интрига'),
+      ('table','Нужно проверить назначение','Бутылка устанавливается на стол; выделяются точки контакта','Пять точек замечены',{'bottle':'на столе'},3,[],[],'Ожидание'),
+      ('table','Демонстрация требует сравнения','Рядом появляется условная модель гладкого дна, над ней знак вопроса','Готово сравнение',{'model':'гладкая модель рядом'},3,[],[],'Интрига'),
       ('table','Внутри бутылки действует давление','Условная модель показывает нагрузку изнутри; пять выступов бутылки остаются на опорной поверхности','Виден принцип устойчивой опоры, а не точное моделирование прочности',{'model':'показана схема нагрузки'},10,[line('s4',1,fs[0]['claim'],facts=['f1'],answer=True),line('s4',2,fs[1]['claim'],facts=['f2'],answer=True)],[],'Разгадка'),
       ('table','Ответ уже показан','Возврат к нижней части бутылки: выделяются все пять точек контакта','Наглядное завершение',{'bottle':'на столе, пять контактов выделены'},2,[],[],'Удовлетворение'),
     ],sources=[src1,src2],facts=fs,answers=['f1','f2'])
@@ -131,7 +131,7 @@ def traffic():
     src2=source('un','https://digitallibrary.un.org/record/1476566/files/E_CN-2_95-EN.pdf#page=14',
                 'Iceland, Ireland, Sweden, and the United Kingdom retained the left-hand rule.')
     src3=source('un-economy','https://digitallibrary.un.org/record/1476566/files/E_CN-2_95-EN.pdf#page=14',
-                'financial and economic circumstances are likely to preclude, for many years, any change of the direction of traffic')
+                'financial and economic circumstances are likely to preclude, for many years, any change')
     fs=[fact('f1','Во Франции закон 1793 года закрепил прежний обычай разъезда справа.',src1),
         fact('f2','Великобритания сохраняла левостороннее движение.',src2),
         fact('f3','Экономические обстоятельства затрудняли унификацию правил движения.',src3)]
@@ -140,8 +140,8 @@ def traffic():
         entity('cars','prop','Две пары машин'),entity('history','prop','Исторические надписи')]
     return case('traffic',brief,es,{'roads':'два пустых макета','cars':'у начала дорог','history':'скрыты'},[
       ('board','Есть два противоположных правила','Две пары машин едут по зеркальным полосам двух макетов','Различие заметно',{'cars':'едут по зеркальным полосам'},4,[line('s1',1,'Почему машины едут по разным сторонам?')],[],'Интерес'),
-      ('board','Зритель ещё не знает историю','Машины останавливаются на двух макетах, появляется знак вопроса','Сравнение готово',{'cars':'остановлены'},4,[line('s2',1,'Было ли когда-то единое правило?')],[],'Интрига'),
-      ('board','Предстоит сравнить происхождение и сохранение','На макетах появляются пустые исторические шкалы','Вопрос о прошлом открыт',{'history':'пустые шкалы'},3,[line('s3',1,'Почему страны не договорились об одной стороне?')],[],'Ожидание'),
+      ('board','Зритель ещё не знает историю','Машины останавливаются на двух макетах; стрелки показывают зеркальные направления полос','Сравнение готово',{'cars':'остановлены'},4,[],[],'Интрига'),
+      ('board','Предстоит сравнить происхождение и сохранение','На макетах рядом с автомобилями появляются силуэты старых конных повозок и исторические шкалы','Вопрос о прошлом открыт',{'history':'пустые шкалы'},3,[],[],'Ожидание'),
       ('board','У каждой системы есть история','На одной шкале появляется Франция 1793, на другой Великобритания; условные машины и дорожная разметка показывают, что смена правила затрагивает всю систему','Различаются исторический обычай и практическая сложность перехода',{'history':'исторические примеры и сложность перехода показаны','cars':'на своих полосах'},15,[line('s4',1,fs[0]['claim'],facts=['f1'],answer=True),line('s4',2,fs[1]['claim'],facts=['f2'],answer=True),line('s4',3,fs[2]['claim'],facts=['f3'],answer=True)],[],'Разгадка'),
       ('board','Ответ уже раскрыт','Две пары машин разъезжаются по своим правилам без столкновения','Две согласованные системы в сравнении',{'cars':'разъехались'},4,[],[],'Ясность'),
     ],sources=[src1,src2,src3],facts=fs,answers=['f1','f2','f3'])
@@ -190,14 +190,66 @@ class FixtureAdapter:
         field=role.output_field
         fid=payload['scope_id']
         self.calls.append((role.role,field,fid,bool(ctx.get('feedback'))))
-        if field in ('research','outline','dramaturgy'):
+        # Synthetic independent task responses consume the real request; no model claim.
+        if field=='fact_check':
+            claim=ctx['candidate']['claim']
+            bad='солнечн' in claim.casefold()
+            value={'fact_id':fid,'verdict':'insufficient' if bad else 'supported',
+                   'conclusion':'Цитата о форме и опоре.' if bad else claim,
+                   'explanation':'Цитата не подтверждает защиту от света.' if bad else 'Подготовленный контрольный ответ имитатора.'}
+        elif field=='topic_review':
+            matched=ctx['topic']==self.case['brief']['topic']
+            functions=[]
+            for i,f in enumerate(ctx['sequence_actual']):
+                stalled='Повтор вопроса без нового наблюдения' in f['beat']['tension']
+                functions.append({'fragment_id':f['id'],'function':['intrigue','observation','development','climax','resolution'][i],
+                                  'advances':not stalled,'gain':f['beat']['tension']})
+            value={'verdict':'matching' if matched else 'mismatch','explanation':'Синтетическое сравнение темы.',
+                   'functions':functions,'causal_demonstration':True,'issues':[]}
+        elif field=='boundary_review':
+            left,right=ctx['left'],ctx['right']
+            contradiction='коробка разбилась' in left['scene']['result'].casefold()
+            value={'left_id':left['id'],'right_id':right['id'],'verdict':'contradicted' if contradiction else 'consistent',
+                   'explanation':'Контрольное сравнение соседних сцен.','issues':[]}
+            if contradiction:
+                value['issues'].append({'fragment_id':left['id'],'agent':'director','code':'contradiction',
+                    'severity':'blocking','message':'Коробка поймана и цела в событии, но режиссёр утверждает, что разбилась; далее успешная доставка.'})
+        elif field in ('research','outline','dramaturgy'):
             value=deepcopy(self.case[field])
         else:
             value=deepcopy(self.case['local'][fid][field])
+        if field=='outline':
+            accepted={x['id'] for x in (ctx.get('research') or {}).get('facts',[])}
+            for fragment in value['fragments']:
+                fragment['facts']=[x for x in fragment['facts'] if x in accepted]
+        if field=='event':
+            value['facts']=ctx['fragment']['facts']
+            value['action_seconds']=ctx['fragment']['action_seconds']
+        if field=='dialogue':
+            accepted={x['id'] for x in ctx.get('facts',[])}
+            value['lines']=[x for x in value['lines'] if set(x['facts'])<=accepted]
         repair=bool(ctx.get('feedback')) and not self.persistent
         if not repair:
             if 'fabricated_source' in self.defects and field=='research':
                 value['facts'][0]['evidence_quote']='invented quotation'
+            if 'semantic_mismatch' in self.defects and field=='research':
+                false=deepcopy(value['facts'][0])
+                false.update(id='f-sun',claim='Пять выступов защищают бутылку от солнечного света.')
+                value['facts'].append(false)
+                value['answer_fact_ids'].append('f-sun')
+            if fid=='s4' and field=='scene' and 'broken_parcel' in self.defects:
+                value['result']+=' Но коробка разбилась.'
+            if fid=='s2' and field=='dialogue' and 'false_question' in self.defects:
+                value['lines']=[line(fid,1,'Почему выступы защищают бутылку от солнечного света?')]
+            if fid=='s2' and field=='beat' and 'empty_fragment' in self.defects:
+                value['tension']='Повтор вопроса без нового наблюдения'
+            if fid=='s2' and field=='scene' and 'scene_duration' in self.defects:
+                value['seconds']=30.0
+            if fid=='s2' and field=='dialogue' and 'pause_duration' in self.defects:
+                speech=line(fid,1,' '.join(['Слово']*22))
+                speech['pace']='slow'
+                speech['pauses']=[{'after_word':i,'ms':2000} for i in range(1,7)]
+                value['lines']=[speech]
             if fid=='s2' and field=='scene' and 'missing_action' in self.defects:
                 value['action']='Статичное окружение.'
             if fid=='s2' and field=='event' and 'contradiction' in self.defects:
@@ -212,6 +264,19 @@ class FixtureAdapter:
                 value['lines'][0]['text']='Изменённая реплика.'
             if fid=='s2' and field=='scene' and 'unknown_object' in self.defects:
                 value['objects'].append('invented')
+        if field=='event' and repair and any(x['code']=='duration' for x in ctx.get('feedback',[])):
+            value['action_seconds']=2.0
+        if field=='review':
+            dialogue=next(iter(payload['dependencies'][fid+'.dialogue_writer'].values()))
+            checks=[]
+            if self.case['brief']['genre']=='information':
+                for l in dialogue['lines']:
+                    bad='солнечн' in l['text'].casefold()
+                    question=l['text'].endswith('?')
+                    kind='unsupported_premise' if bad else 'open_question' if question else 'non_factual' if l['text']==UNCERTAIN_TEXT else 'statement'
+                    verdict='insufficient' if bad or (not question and not l['facts'] and l['text']!=UNCERTAIN_TEXT) else 'not_factual' if question or l['text']==UNCERTAIN_TEXT else 'supported'
+                    checks.append({'line_id':l['id'],'kind':kind,'verdict':verdict,'fact_ids':l['facts'],'explanation':'Синтетическая проверка реплики.'})
+            value['speech_checks']=checks
         if field=='review' and fid=='s2':
             scene=next(iter(payload['dependencies'][fid+'.director'].values()))
             if scene['action']=='Статичное окружение.':
