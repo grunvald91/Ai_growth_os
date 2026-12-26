@@ -614,3 +614,120 @@ async def test_v3_grant_binds_exact_failed_v2_and_frozen_reserve(publication):
             repair._verify_grant(db,task,source,prior,base)
         # Repeat is idempotent before any further provider call.
         assert repair._v3_grant_data(db,task,source,root,candidate,draft,base,v3)[2]==grant_data
+
+
+def test_v4_private_patch_validates_scope_and_preserves_cta_motion():
+    from app.content.whiteboard.completed_repair_v4 import apply_private_patch
+    from app.content.whiteboard.story_validation import story_text_metrics
+    req,draft=_synthetic_role_draft(uuid4())
+    original=repair._normalize_exact_roles(draft,req)
+    patch={"scenes":[{"title":s.title,"beats":[{k:getattr(b,k) for k in ("label","narration","visual")}
+        for b in s.beats[:2]]} for s in original.scenes],
+        "packaging":{k:getattr(original.packaging,k) for k in ("central_question","central_answer","visual_payoff","youtube_title")}}
+    patch["scenes"][0]["beats"][0]["label"]="Новый пример"
+    result=apply_private_patch(original,req,patch)
+    assert result.scenes[-1].beats[-1]==original.scenes[-1].beats[-1]
+    assert [b.motion for s in result.scenes for b in s.beats]==[b.motion for s in original.scenes for b in s.beats]
+    assert result.packaging.roles==original.packaging.roles
+    assert result.packaging.formula==original.packaging.formula
+    assert story_text_metrics(result,req).factual_words==122
+    assert result.scenes[0].beats[0].label=="Новый пример"
+    patch["scenes"][0]["beats"][0]["narration"]="English placeholder..."
+    with pytest.raises(ReadinessError,match="repair_source_invalid"):
+        apply_private_patch(original,req,patch)
+    patch["scenes"][0]["beats"][0]["motion"]="fade"
+    with pytest.raises(ReadinessError,match="repair_source_invalid"):
+        apply_private_patch(original,req,patch)
+
+
+def test_v4_ciphertext_exact_recipient_and_plaintext_hash(tmp_path):
+    import base64, hashlib, os, subprocess
+    from app.content.whiteboard.completed_repair_v4 import decrypt_patch
+    directory=tmp_path/"private"
+    directory.mkdir(mode=0o700)
+    cert,key=directory/"cert.pem",directory/"key.pem"
+    subprocess.run(["openssl","req","-newkey","rsa:2048","-nodes","-x509","-days","1",
+        "-subj","/CN=synthetic", "-keyout",str(key),"-out",str(cert)],check=True,capture_output=True)
+    os.chmod(key,0o600)
+    raw=b'{"synthetic":true}'
+    encrypted=subprocess.run(["openssl","cms","-encrypt","-binary","-aes256","-outform","DER",str(cert)],
+        input=raw,capture_output=True,check=True).stdout
+    sha=lambda x:hashlib.sha256(x).hexdigest()
+    encoded=base64.b64encode(encrypted).decode()
+    proof=(sha(encrypted),sha(raw),sha(cert.read_bytes()))
+    assert decrypt_patch(directory,encoded,*proof)=={"synthetic":True}
+    for i in range(3):
+        wrong=list(proof); wrong[i]="0"*64
+        with pytest.raises(ReadinessError,match="repair_source_invalid"):
+            decrypt_patch(directory,encoded,*wrong)
+    key.chmod(0o644)
+    with pytest.raises(ReadinessError,match="repair_source_invalid"):
+        decrypt_patch(directory,encoded,*proof)
+
+
+def test_v4_source_exception_is_exact_and_adds_only_reviewed_material():
+    from app.content.whiteboard.completed_repair_v4 import repair_sources, UIUC_URL
+    from app.content.whiteboard.science import ScienceSources, deicing_reference_anchors, _source_url_allowed
+    request=SimpleNamespace(topic="Соль и лёд")
+    old=ScienceSources(sources=deicing_reference_anchors(request))
+    result=repair_sources(old)
+    assert len(result.sources)==5 and len(old.sources)==4
+    assert result.sources[-1]["url"]==UIUC_URL
+    assert _source_url_allowed(UIUC_URL)
+    assert not _source_url_allowed(UIUC_URL+"?other=1")
+    assert not _source_url_allowed("https://van.physics.illinois.edu/ask/listing/999")
+    assert result.sources[0]==old.sources[0]
+    assert old.sources[2]["claim"] in result.sources[2]["claim"]
+
+
+def test_v4_hard_cap_and_no_paid_author_stage(environment,monkeypatch):
+    from app.content.whiteboard import completed_repair_v4 as v4
+    factory,settings,product_id,_=environment
+    task_id=new_job(environment)
+    source_id,v2_id,v3_id,v4_id=uuid4(),uuid4(),uuid4(),uuid4()
+    v2=_failed_v2_run(task_id,source_id,v2_id)
+    proof=repair._failed_review_proof(v2,source_id,v2_id)
+    prior=SimpleNamespace(id=v3_id,reason=repair._json({"prior_failed_review":proof}))
+    source=SimpleNamespace(id=source_id)
+    current=SimpleNamespace(id=v4_id)
+    task=SimpleNamespace(id=task_id)
+    models=WhiteboardModels(storyboard="kimi-k3",image="gpt-image-2.6",
+        speech="speechify/simba-3.5",regions=repair.FAILED_REVIEWER)
+    monkeypatch.setattr(repair,"_grant_row",lambda db,s,m=repair.MARKER:SimpleNamespace(id=v2_id))
+    with factory() as db:
+        db.add(v2)
+        for stage,model in (("science_review","grok-4.7"),("science_correction","kimi-k3"),("science_corrected_review","grok-4.7")):
+            db.add(AgentRun(task_id=task_id,agent_name=repair.RUN_PREFIX+stage,status="completed",
+                input_references=[str(source_id),str(v3_id)],output_references=[{"kind":"whiteboard_provider_attempt",
+                "requested_model":model,"http_status":200}],provider="configured_text",model=model,
+                started_at=datetime.now(timezone.utc),finished_at=datetime.now(timezone.utc)))
+        db.commit()
+        completed,rows=v4.completed_proof(db,task,source,prior,current)
+        assert len(completed)==3 and len(rows)==4
+    ledger=repair.CandidateLedger(factory,product_id,task_id,v4_id,
+        {"revision":4,"reviewer_model":"grok-4.7"},SimpleNamespace(models=models))
+    monkeypatch.setattr(ledger,"_check",lambda db:source)
+    monkeypatch.setattr(ledger,"_runs",lambda db:v4.completed_proof(db,task,source,prior,current)[1])
+    for stage in ("science_correction","science_correction_reserve","science_corrected_review"):
+        with pytest.raises(ReadinessError,match="repair_source_invalid"):
+            ledger.begin(stage)
+    run=ledger.begin("science_review")
+    ledger.finish(run)
+    with pytest.raises(ReadinessError,match="call_limit"):
+        ledger.begin("science_review")
+    with factory() as db:
+        assert db.get(AgentRun,run).model=="grok-4.7"
+        for _ in range(31):
+            db.add(AgentRun(task_id=task_id,agent_name=repair.RUN_PREFIX+"image",status="failed",
+                input_references=[str(source_id),str(v4_id)],model=models.image,
+                started_at=datetime.now(timezone.utc)))
+        db.commit()
+        assert sum(ledger.counts().values())==36
+        target=db.scalar(select(AgentRun).where(AgentRun.task_id==task_id,AgentRun.agent_name==repair.RUN_PREFIX+"science_correction"))
+        target.output_references=[{"kind":"whiteboard_provider_attempt","requested_model":"kimi-k3","http_status":502}]
+        db.flush()
+        with pytest.raises(ReadinessError,match="repair_source_invalid"):
+            v4.completed_proof(db,task,source,prior,current)
+        db.rollback()
+    with pytest.raises(ReadinessError,match="call_limit"):
+        ledger.begin("speech")
