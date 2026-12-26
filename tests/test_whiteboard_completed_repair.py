@@ -376,3 +376,110 @@ def test_prepared_symlink_and_wrong_original_size_fail_closed(tmp_path):
     (candidate/"prepared.json").symlink_to(target)
     with pytest.raises(ReadinessError,match="repair_source_invalid"):
         repair._read_prepared(candidate)
+
+
+def _synthetic_role_draft(product_id):
+    from app.content.whiteboard.contracts import WhiteboardRequest, ShortsPackaging
+    from app.content.whiteboard.motion_direction import MotionStoryboard, MotionScene, MotionBeat
+    from app.content.whiteboard.adapters import closing_beat
+    request=WhiteboardRequest(product_id=product_id,topic="Объяснение устройства с примерами",
+        duration_seconds="auto",scenes=6,visual_style="motion_lite",voice="Kore",
+        science_mode="scientific",science_policy_version=2,content_guard_version=1)
+    # Exactly 122 factual words; never reproduce the private original.
+    nouns=["системы","раствора","объекта","среды","процесса","материала","образца","потока","состава","жидкости"]
+    beats=[]
+    for i,noun in enumerate(nouns):
+        narration="Молекулы воды при охлаждении образуют устойчивую структуру и постепенно меняют свойства "+noun+"."
+        if i<2:
+            narration=narration.replace("постепенно", "постепенно заметно")
+        beats.append(MotionBeat(label="Описание",narration=narration,
+            visual="Покажи последовательность расположения молекул в двух состояниях.",motion="fade"))
+    scenes=[MotionScene(title="Сцена",beats=beats[i:i+2]) for i in range(0,10,2)]
+    cta=MotionBeat(**closing_beat(request).model_dump(),motion="fade")
+    scenes[-1]=scenes[-1].model_copy(update={"beats":[*scenes[-1].beats,cta]})
+    package=ShortsPackaging(formula="F01",central_question="Как устроен процесс?",
+        central_answer="Свойства зависят от структуры вещества.",visual_payoff="Сравнение двух состояний вещества",
+        youtube_title="Как устроен процесс",roles=list(repair.ORIGINAL_ROLES),ending="demonstration")
+    return request,MotionStoryboard(packaging=package,scenes=scenes)
+
+
+def test_exact_metadata_revision_only_changes_roles():
+    from app.content.whiteboard.story_validation import story_text_issues, story_text_metrics
+    req,draft=_synthetic_role_draft(uuid4())
+    assert story_text_metrics(draft,req).factual_words==122
+    assert story_text_issues(draft,req)==("PACKAGING_COVERAGE",)
+    revised=repair._normalize_exact_roles(draft,req)
+    assert tuple(revised.packaging.roles)==repair.REPAIRED_ROLES
+    assert not story_text_issues(revised,req)
+    original_bytes=[s.model_dump_json() for s in draft.scenes]
+    assert [s.model_dump_json() for s in revised.scenes]==original_bytes
+    restored=revised.model_dump()
+    restored["packaging"]["roles"]=list(repair.ORIGINAL_ROLES)
+    assert restored==draft.model_dump()
+    assert tuple(draft.packaging.roles)==repair.ORIGINAL_ROLES
+    # A different malformed payload cannot use this one-shot exception.
+    wrong=draft.model_copy(update={"packaging":draft.packaging.model_copy(update={"roles":["HOOK","REVEAL"]})})
+    with pytest.raises(ReadinessError,match="repair_source_invalid"):
+        repair._normalize_exact_roles(wrong,req)
+    damaged=draft.model_copy(update={"scenes":[draft.scenes[0].model_copy(update={
+        "beats":[draft.scenes[0].beats[0].model_copy(update={"narration":"English placeholder..."}),draft.scenes[0].beats[1]]}),*draft.scenes[1:]]})
+    with pytest.raises(ReadinessError,match="repair_source_invalid"):
+        repair._normalize_exact_roles(damaged,req)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prior_attempt",[False,True])
+async def test_v2_grant_requires_exact_zero_attempt_v1_and_supersedes_it(publication,prior_attempt):
+    from app.content.whiteboard.checkpoints import CheckpointStore
+    from app.content.whiteboard.jobs import JobRequest
+    from app.content.whiteboard.motion_direction import MotionStoryboard
+    factory,settings,task_id,root,live,staged,snapshot,old_id,source_id,_=publication
+    # Recreate only a synthetic, pre-media v1 checkpoint directory.
+    (root/repair.DIR_NAME/"prepared.json").unlink()
+    for name in repair.OUTPUT_NAMES:
+        (staged/name).unlink()
+    with factory() as db:
+        task=db.get(Task,task_id)
+        req,draft=_synthetic_role_draft(task.product_id)
+    models=WhiteboardModels(storyboard="kimi-k3",image="gpt-image-2.6",
+        speech="speechify/simba-3.5",regions="gemini-flash-3.8")
+    candidate=JobRequest(request=req,models=models,max_api_calls=40,visual_review=True,
+        image_provider="claudehub",science_repair=True)
+    old=CheckpointStore(root/repair.DIR_NAME/"stages",req,models=models.model_dump(),
+        visual_review=True,image_provider="claudehub")
+    async def storyboard(): return draft
+    await old.json_stage("storyboard",storyboard,MotionStoryboard)
+    base={**snapshot["grant_data"],"max_attempts":36,
+          "candidate_request_digest":digest(candidate.model_dump_json())}
+    with factory() as db:
+        task=db.get(Task,task_id)
+        source=db.get(Artifact,source_id)
+        prior=repair._grant_row(db,source)
+        prior.reason=repair._json(base)
+        if prior_attempt:
+            db.add(AgentRun(task_id=task_id,agent_name=repair.RUN_PREFIX+"science_review",status="failed",
+                input_references=[str(source.id),str(prior.id)],model=models.regions,error="synthetic"))
+            db.flush()
+            with pytest.raises(ReadinessError,match="repair_source_invalid"):
+                repair._v2_grant_data(db,task,source,root,candidate,draft,base,None)
+            return
+        revised,data=repair._v2_grant_data(db,task,source,root,candidate,draft,base,None)
+        assert data["prior_zero_grant_id"]==str(prior.id)
+        assert data["prior_zero_grant_digest"]==digest(prior.reason)
+        assert data["max_attempts"]==36 and data["prior_attempts"]==0
+        assert data["repaired_draft_sha256"]==digest(revised.model_dump_json())
+        assert data["revision"]==2
+        grant=Approval(product_id=task.product_id,artifact_id=source.id,action_type=RESUME_ACTION,
+            risk_level="YELLOW",status="approved",requested_by="owner",decided_by=repair.MARKER_V2,
+            decided_at=datetime.now(timezone.utc),reason=repair._json(data))
+        db.add(grant)
+        db.flush()
+        repair._verify_grant(db,task,source,grant,data)
+        with pytest.raises(ReadinessError,match="repair_source_invalid"):
+            repair._verify_grant(db,task,source,prior,base)
+        # A subsequent revision cannot ignore an attempt under the earlier grant.
+        db.add(AgentRun(task_id=task_id,agent_name=repair.RUN_PREFIX+"science_review",status="failed",
+            input_references=[str(source.id),str(prior.id)],model=models.regions,error="synthetic"))
+        db.flush()
+        with pytest.raises(ReadinessError,match="repair_source_invalid"):
+            repair._v2_grant_data(db,task,source,root,candidate,draft,base,grant)
