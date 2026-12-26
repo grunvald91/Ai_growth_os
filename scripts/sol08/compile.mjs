@@ -170,7 +170,7 @@ export function assemble(planned){
       const target=starts.get(subject)??starts.get(lead);
       const mount=cam.movement==='follow'?{kind:'follow',actor:starts.has(subject)?subject:lead,offset}:
         {kind:'fixed',position:target.map((x,i)=>x+offset[i])};
-      shots.push({id:'shot-'+f.id,start,end,subject,focus:subject===watch?'wrist':starts.has(subject)?'face':'center',fov:cam.scale==='wide'?64:cam.scale==='close'?38:50,mount});
+      shots.push({id:'shot-'+f.id,start,end,subject,focus:starts.has(subject)?'face':'center',fov:cam.scale==='wide'?64:cam.scale==='close'?38:50,mount});
       visual.shots['shot-'+f.id]=cam;visual.faces[f.id]=roles['face.'+f.id];frames.push({fragment_id:f.id,start,end});
       links['shot-'+f.id]={fragment_id:f.id};
       const lines=row.dialogue.lines;
@@ -182,7 +182,7 @@ export function assemble(planned){
       }
     }catch(error){return fail(f,error.message)}
   }
-  const project={version:1,id:'sol08-project',fps:24,frames:cursor,viewport:{width:720,height:1280},world:{objects},
+  const project={version:1,id:'sol08-'+planned.source_digest.slice(0,20),fps:24,frames:cursor,viewport:{width:720,height:1280},world:{objects},
     staging:{actions},camera:{shots},dialogue:{speakers:[...speakerMap.values()],speech},sound:{assets:[],cues:[]}};
   try{compileProject(project)}catch(error){return fail(fs.at(-1),error.message)}
   return {status:'assembled',project,visual,links,fragments:frames,source_digest:planned.source_digest,

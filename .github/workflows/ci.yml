@@ -136,7 +136,7 @@ jobs:
       run:
         shell: bash
     env:
-      OUT: ${{ github.workspace }}/.sol08-evidence
+      OUT: ${{ github.workspace }}/sol08-evidence
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
