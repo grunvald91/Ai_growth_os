@@ -38,9 +38,10 @@ export function pelvisWithinReach(hips,heading,feet,minimumFlex=3) {
   },hips.y);
 }
 
+const continuousEnvelopes=new WeakMap();
 /** Contacts are fixed in world coordinates. Running swing intervals overlap to create
  * real flight; walking has double support. Height derives from reach and the stride phase. */
-export function gait(fromPos,toPos,action,frame,{startHeading=0,endHeading=0,fps=24}={}) {
+export function gait(fromPos,toPos,action,frame,{startHeading=0,endHeading=0,fps=24,continuousHeight=false}={}) {
   const distance=toPos.distanceTo(fromPos), heading=Math.atan2(fromPos.z-toPos.z,toPos.x-fromPos.x);
   const running=action.gait==='run';
   const steps=Math.max(2,Math.ceil(distance/(running?.76:.43)));
@@ -85,7 +86,20 @@ export function gait(fromPos,toPos,action,frame,{startHeading=0,endHeading=0,fps
   // A bounded vertical speed is planned from nearby support poses. This is a
   // symmetric look-ahead, not accumulated state: random seeks give the same pose.
   // Lowering (never raising) the envelope preserves the reach of planted feet.
-  if(blend>0){
+  if(continuousHeight){
+    // Full symmetric Lipschitz envelope rather than a sliding six-frame
+    // window (a low sample falling out of the window can jump the pelvis).
+    const key=[...fromPos.toArray(),...toPos.toArray(),startHeading,endHeading,fps,action.start,action.end,action.gait].join(',');
+    let cached=continuousEnvelopes.get(action);
+    if(!cached||cached.key!==key){
+      const samples=Array.from({length:action.end-action.start+1},(_,i)=>sampleBody(action.start+i).hips.y);
+      const rise=(running?.62:.53)/fps;
+      for(let i=1;i<samples.length;i++)samples[i]=Math.min(samples[i],samples[i-1]+rise);
+      for(let i=samples.length-2;i>=0;i--)samples[i]=Math.min(samples[i],samples[i+1]+rise);
+      cached={key,samples};continuousEnvelopes.set(action,cached);
+    }
+    hips.y=Math.min(hips.y,cached.samples[Math.max(0,Math.min(cached.samples.length-1,frame-action.start))]);
+  }else if(blend>0){
     const maxRisePerFrame=(running?.62:.53)/fps;
     for(let d=-5;d<=5;d++){
       if(d!==0) hips.y=Math.min(hips.y,sampleBody(frame+d).hips.y+maxRisePerFrame*Math.abs(d));

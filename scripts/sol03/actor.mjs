@@ -7,12 +7,14 @@ const cloth=0x293d53, boot=0x374850, sole=0xc8b59d, dark=0x211c28;
 const rigUp=vec(0,1,0);
 
 /** Low-poly human with independently articulated shoulders, elbows, wrists, hips, knees and ankles. */
-export function actor(parent, id, {displayTime=null}={}) {
+export function actor(parent, id, {displayTime=null, wardrobe=null, showWatch=true, badge=false}={}) {
   const g=root(parent); g.name=id;
+  const jacket=wardrobe?.jacket??0xc44945, cloth=wardrobe?.trousers??0x293d53, hair=wardrobe?.hair??0x332b37;
   const pelvis=root(g), torso=root(g), head=root(torso,.012,.37,0);
   const pelvisBox=box(pelvis,cloth,0,.033,0,.274,.197,.327);
-  box(torso,jacket,0,.011,0,.277,.391,.425);
-  box(torso,0xa6333d,-.086,.034,0,.119,.349,.383);
+  const torsoVolume=box(torso,jacket,0,.011,0,.277,.391,.425);
+  if(badge)box(torso,0xf5c17e,.164,.125,.133,.019,.055,.075);
+  box(torso,wardrobe?.jacket??0xa6333d,-.086,.034,0,.119,.349,.383);
   box(torso,shirt,.145,.058,0,.022,.338,.141);
   box(torso,collar,.149,.153,-.086,.034,.127,.080).rotation.x=.20;
   box(torso,collar,.149,.153,.086,.034,.127,.080).rotation.x=-.20;
@@ -54,15 +56,15 @@ export function actor(parent, id, {displayTime=null}={}) {
   });
   const hands=sides.map(()=>{
     const h=root(g);
-    box(h,skin,0,-.045,0,.092,.102,.101);
+    const palm=box(h,skin,0,-.045,0,.092,.102,.101);
     box(h,lightSkin,.009,-.058,0,.085,.081,.097);
     const digits=root(h,0,-.086,0);
     for(let i=0;i<4;i++) box(digits,lightSkin,.009,-.027,-.036+i*.024,.071,.061,.021);
     const thumb=box(h,lightSkin,.035,-.056,-.056,.060,.065,.036);
     thumb.rotation.z=.31;
-    return {h,digits};
+    return {h,digits,palm};
   });
-  const watch=root(g);
+  const watch=root(g);watch.visible=showWatch;
   box(watch,0x25232a,0,-.013,0,.159,.035,.109);
   box(watch,0x353942,0,-.026,0,.117,.072,.237);
   const watchCase=root(watch,0,.100,0);
@@ -213,7 +215,7 @@ export function actor(parent, id, {displayTime=null}={}) {
       .setFromUnitVectors(rigUp,vec(.66,.53,-.53).normalize());
     watch.quaternion.slerp(presentation,p.presentWatch);
     return {face:worldPoint(head,.195,.015,0),mouth:worldPoint(head,.237,-.096,0),head:worldPoint(head,0,.01,0),torso:worldPoint(torso,.125,.01,0),watch:watch.position.clone(),hands:handPoints,feet:p.feet,legJoints,
-      boardingVolumes:p.boarding?{pelvis:pelvisBox,legs:legJoints.map((j,i)=>[...j.volumes,...shoes[i].children])}:null};
+      torsoVolume,palmVolumes:hands.map(x=>x.palm),handRoots:hands.map(x=>x.h),shoeRoots:shoes,boardingVolumes:p.boarding?{pelvis:pelvisBox,legs:legJoints.map((j,i)=>[...j.volumes,...shoes[i].children])}:null};
   }
   return {setPose,root:g,watch,watchCase,watchMarks,displayTime};
 }

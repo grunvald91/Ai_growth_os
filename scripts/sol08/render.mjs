@@ -1,0 +1,200 @@
+import assert from 'node:assert/strict';
+import {boxSeparation} from '../sol03/checks.mjs';
+import {createServer} from 'node:http';
+import {createRequire} from 'node:module';
+import {readFile,writeFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
+import {join,resolve} from 'node:path';
+import {tmpdir} from 'node:os';
+import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+const require=createRequire(new URL('../sol01/package.json',import.meta.url));
+const {chromium}=require('playwright');
+const out=resolve(process.argv[2]);
+const read=async n=>JSON.parse(await readFile(join(out,n),'utf8'));
+const write=(n,v)=>writeFile(join(out,n),JSON.stringify(v,null,2)+'\n');
+const digest=b=>createHash('sha256').update(b).digest('hex');
+const ff=(tool,args)=>{
+  const p=spawnSync(tool,args,{encoding:'utf8',timeout:240000,maxBuffer:16000000});
+  if(p.error||p.status!==0)throw Error(tool+': '+(p.error??p.stderr));
+  return p.stdout;
+};
+const files=new Map([['/',new URL('./index.html',import.meta.url)]]);
+for(const [dir,names] of [['sol08',['page','renderer','kinematics']],['sol03',['actor','geometry','motion','sets']],['sol02',['project','actions','schema']]])
+  for(const name of names)files.set('/'+dir+'/'+name+'.mjs',new URL('../'+dir+'/'+name+'.mjs',import.meta.url));
+for(const file of ['three.module.js','three.core.js'])files.set('/three/'+file,new URL('../sol01/node_modules/three/build/'+file,import.meta.url));
+const bodies=new Map(await Promise.all([...files].map(async([url,path])=>[url,await readFile(path)])));
+let bundle;
+const server=createServer((req,res)=>{
+  if(req.url==='/bundle.json'){res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(bundle));return;}
+  const b=bodies.get(req.url);
+  if(!b){res.writeHead(404).end();return;}
+  res.writeHead(200,{'Content-Type':req.url==='/'?'text/html':'text/javascript'}).end(b);
+});
+await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
+const origin='http://127.0.0.1:'+server.address().port;
+const browser=await chromium.launch({headless:true,args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']});
+const page=await browser.newPage({viewport:{width:720,height:1280},deviceScaleFactor:1});
+let pageError=null;
+page.on('pageerror',e=>{pageError=String(e);console.error(pageError)});
+await page.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort());
+const load=async b=>{
+  bundle=b;pageError=null;await page.goto(origin,{waitUntil:'load'});
+  await page.waitForFunction(()=>typeof window.renderFrame==='function',{},{timeout:20000});
+  assert.match(await page.evaluate(()=>window.glInfo),/SwiftShader/i);
+};
+const tmp=await mkdtemp(join(tmpdir(),'sol08-'));
+try{
+  const failures=[];
+  for(const name of ['not-today','courier','homecoming']){
+    const base=await read(name+'-base-bundle.json'),n=base.project.frames;
+    await load(base);
+    const dir=join(tmp,name);await mkdir(dir);
+    const start=performance.now(),trace=[],keySamples={};
+    const keys=new Set(base.fragments.flatMap(x=>[x.start,Math.floor((x.start+x.end)/2),x.end-1]));
+    for(const a of base.project.staging.actions)keys.add(Math.floor((a.start+a.end)/2));
+    const keyIds=[...keys].sort((a,b)=>a-b);
+    for(let f=0;f<n;f++){
+      const sample=await page.evaluate(f=>window.renderFrame(f),f);
+      const png=Buffer.from(sample.png,'base64');trace.push(sample.trace);
+      await writeFile(join(dir,'f-'+String(f).padStart(4,'0')+'.png'),png);
+      if(keys.has(f))keySamples[f]=digest(png);
+      if(f%120===119)console.log(name+' '+(f+1)+'/'+n);
+    }
+    const mp4=join(out,name+'.mp4');
+    ff('ffmpeg',['-v','error','-y','-framerate','24','-i',join(dir,'f-%04d.png'),
+      '-c:v','libx264','-preset','fast','-crf','20','-pix_fmt','yuv420p','-movflags','+faststart',mp4]);
+    const probe=JSON.parse(ff('ffprobe',['-v','error','-count_frames','-show_streams','-of','json',mp4])).streams[0];
+    assert.deepEqual([probe.width,probe.height,probe.avg_frame_rate,+probe.nb_read_frames,probe.codec_name],[720,1280,'24/1',n,'h264']);
+    const select=keyIds.map(f=>'eq(n,'+f+')').join('+');
+    ff('ffmpeg',['-v','error','-y','-i',mp4,'-vf',"select='"+select+"',scale=144:256,tile=5x"+Math.ceil(keyIds.length/5)+':padding=4:margin=4',
+      '-frames:v','1','-threads','1',join(out,name+'-contact-sheet.png')]);
+    await write(name+'-trace.json',trace);
+    const floors=trace.flatMap(t=>t.physical.flatMap(a=>a.feet.map(x=>x.sole)));
+    const knee=trace.flatMap(t=>t.physical.flatMap(a=>a.feet.map(x=>x.knee)));
+    const contacts=trace.flatMap(t=>t.physical.flatMap(a=>a.contacts.filter(c=>c&&c.weight>.95).map(c=>c.distance)));
+    const visibility=trace.flatMap(t=>t.camera.visibility);
+    let drift=0,kneeJump=0,kneePeak=null;
+    for(let i=1;i<trace.length;i++)for(let j=0;j<trace[i].physical.length;j++){
+      const a=trace[i-1].physical[j],b=trace[i].physical[j];
+      for(let k=0;k<2;k++){
+        if(a.feet[k].plant&&a.feet[k].plant===b.feet[k].plant)
+          drift=Math.max(drift,Math.hypot(...a.feet[k].point.map((x,h)=>x-b.feet[k].point[h])));
+        const delta=Math.abs(a.feet[k].knee-b.feet[k].knee);
+        if(delta>kneeJump){kneeJump=delta;kneePeak={frame:i,actor:b.id,leg:k,previous:a.feet[k].knee,current:b.feet[k].knee,hip_from:a.hips,hip_to:b.hips};}
+      }
+    }
+    const experiments=[];
+    for(const variant of ['camera','light']){
+      const b=await read(name+'-'+variant+'-bundle.json');await load(b);
+      let changed=0;let samples=0;
+      for(const f of keyIds){
+        const q=await page.evaluate(f=>window.renderFrame(f),f);
+        assert.deepEqual(q.trace.physical,trace[f].physical,'camera/light changed rig');
+        assert.deepEqual(q.trace.parcel,trace[f].parcel,'camera/light changed parcel');
+        if(digest(Buffer.from(q.png,'base64'))!==keySamples[f])changed++;
+        samples++;
+      }
+      experiments.push({variant,samples,changed_pixels_frames:changed,motion_identical:true});
+      assert.ok(changed>0,'creative edit had no pixel effect');
+    }
+    assert.equal(pageError,null);
+    const blocking=[],advisory=[];
+    const clearance={};
+    for(const t of trace.filter(x=>x.boardingProbe)){
+      const p=t.boardingProbe;
+      for(const solid of p.solids)for(const [part,b] of [['pelvis',p.pelvis],...p.legs.flatMap((leg,i)=>leg.map((b,j)=>[i+'-'+j,b]))]){
+        if(solid.kind==='seat-pad'&&(part==='pelvis'||part.endsWith('-0')||part.endsWith('-2')))continue;
+        const gap=boxSeparation(b,solid);
+        if(!clearance[solid.kind]||gap<clearance[solid.kind].meters)clearance[solid.kind]={meters:gap,frame:t.f,part,solid:solid.name};
+      }
+    }
+    if(Object.values(clearance).some(x=>x.meters<-.008))blocking.push('boarding/seated geometry penetration in oriented-bounds probe');
+    if(Math.min(...floors)<-.005)blocking.push('floor penetration');
+    if(drift>.005)blocking.push('planted foot drift');
+    if(kneeJump>20)advisory.push('knee frame-to-frame change exceeds 20 degrees');
+    const parcelContacts=[],missingGrip=[],parcelClearance={};
+    for(const t of trace.filter(x=>x.parcel)){
+      const pp=t.parcel;
+      for(const actor of t.physical){
+        const full=actor.contacts.filter(c=>c?.kind==='parcel'&&c.weight>=.999);
+        for(const c of full)parcelContacts.push({frame:t.f,actor:actor.id,distance:c.distance});
+        if(['held','transferred'].includes(pp.grip)&&pp.holder===actor.id&&full.length!==2)
+          missingGrip.push({frame:t.f,actor:actor.id,grip:pp.grip});
+      }
+      for(const a of t.parcelProbe.actors)for(const [part,b] of [['torso',a.torso],...a.palms.map((b,i)=>['palm-'+i,b])]){
+        const gap=boxSeparation(b,t.parcelProbe.box);
+        if(!parcelClearance[part]||gap<parcelClearance[part].meters)parcelClearance[part]={meters:gap,frame:t.f,actor:a.id};
+      }
+    }
+    const contactPeak=parcelContacts.reduce((p,c)=>!p||c.distance>p.distance?c:p,null);
+    if(contactPeak&&contactPeak.distance>.03)blocking.push('full parcel grip exceeds 3 cm');
+    if(missingGrip.length)blocking.push('missing mandatory two-hand grip');
+    if(Object.values(parcelClearance).some(x=>x.meters<-.008))blocking.push('parcel penetration into palm or torso');
+    // All obligatory semantic contacts must have actual frame evidence. The
+    // toe marker measures the distance to the obstacle volume, not a string.
+    const actionChecks=[];
+    const last=trace.at(-1),parcelId=last.parcel?.id;
+    const finalExpected=parcelId?base.semantic.snapshots[base.fragments.at(-1).fragment_id].after[parcelId+'|holder']:null;
+    const finalHolder=parcelId?{expected:finalExpected,actual:last.parcel.holder,grip:last.parcel.grip,grippers:last.parcel.grippers,helpers:last.parcel.helpers}:null;
+    if(finalHolder&&(finalHolder.actual!==finalExpected||finalHolder.grip!=='transferred'||finalHolder.grippers.length!==1||finalHolder.grippers[0]!==finalExpected))
+      blocking.push('terminal parcel ownership not delivered');
+    const markerChecks=[];
+    for(const atom of Object.values(base.semantic.atoms).flat()){
+      const intervals=base.project.staging.actions.filter(a=>base.links[a.id]?.action_id===atom.action_id);
+      const samples=trace.filter(t=>intervals.some(a=>a.start<=t.f&&t.f<a.end));
+      const markers=new Map();
+      for(const t of samples)for(const m of t.keyEvents.filter(x=>x.action_id===atom.action_id)){
+        if(!markers.has(m.marker))markers.set(m.marker,[]);
+        markers.get(m.marker).push({frame:t.f,clear:m.clear&&m.inFrame});
+      }
+      if(!markers.size)blocking.push('no key marker for '+atom.action_id);
+      const required=atom.action_type==='observe_time'?['dial-0']:
+        atom.action_type==='trip_on'?['toe','obstacle','actor']:
+        ['open_gate','close_gate'].includes(atom.action_type)?['actor','handle']:
+        atom.action_type==='failed_ignition'?['actor','ignition','steering']:
+        atom.action_type==='handover_prop'?['parcel',...([atom.actor_id,atom.receiver_id].flatMap(a=>[a+'-hand-0',a+'-hand-1']))]:
+        atom.action_type==='catch_prop'?['parcel',atom.actor_id+'-hand-0',atom.actor_id+'-hand-1']:
+        atom.action_type==='release_prop'?['parcel']:['actor'];
+      for(const name of new Set([...required,...markers.keys()])){
+        const rows=markers.get(name)??[],clear=rows.filter(x=>x.clear).length;
+        let streak=0,longest=0,prev=-10;
+        for(const r of rows){streak=r.clear?(r.frame<=prev+1?streak+1:1):0;prev=r.frame;longest=Math.max(longest,streak);}
+        const minimum=name.startsWith('dial-')?12:Math.max(1,Math.min(3,Math.ceil(rows.length*.1)));
+        const passed=longest>=minimum;
+        markerChecks.push({action_id:atom.action_id,marker:name,samples:rows.length,clear,longest,minimum,passed});
+        if(!passed)blocking.push('key action not visible: '+atom.action_id+' '+name);
+      }
+      for(const contact of atom.contacts){
+        let distances=[];
+        for(const t of samples){
+          const a=t.physical.find(x=>x.id===contact.actor_id);
+          if(contact.kind==='foot_obstacle'&&t.toeDistance!==null)distances.push(t.toeDistance);
+          else if(contact.kind==='seat'&&a?.boarding)distances.push(0);
+          else if(a){
+            const name=['grasp_both','catch_both','shared_grip'].includes(contact.kind)?'parcel':contact.kind;
+            if(contact.kind==='shared_grip'&&t.parcel?.grip!=='shared_grip')continue;
+            for(const c of a.contacts.filter(c=>c?.kind===name&&c.weight>.95))distances.push(c.distance);
+          }
+        }
+        const isFoot=contact.kind==='foot_obstacle',parcelKind=['grasp_both','catch_both','shared_grip'].includes(contact.kind);
+        const error=distances.length?(isFoot?Math.min(...distances):Math.max(...distances)):null;
+        const passed=error!==null&&error<=(parcelKind ? .03 : isFoot ? .025 : .03);
+        actionChecks.push({action_id:atom.action_id,...contact,samples:distances.length,error,passed});
+        if(!passed)blocking.push('mandatory contact failed: '+atom.action_id+' '+contact.kind+' '+contact.actor_id);
+      }
+    }
+    const report={mode:'synthetic_role_choices',probe,seconds:(performance.now()-start)/1000,
+      min_sole:Math.min(...floors),max_planted_drift:drift,max_knee_degrees:Math.max(...knee),max_knee_delta:kneeJump,knee_peak:kneePeak,
+      contact_samples:contacts.length,max_contact_error:Math.max(0,...contacts),boarding_clearance:clearance,
+      parcel_full_contact_samples:parcelContacts.length,parcel_max_contact:contactPeak,missing_grip:missingGrip,parcel_clearance:parcelClearance,
+      terminal_holder:finalHolder,action_contact_checks:actionChecks,key_visibility:markerChecks,
+      visibility_samples:visibility.length,visibility_in_frame:visibility.filter(x=>x.inFrame).length,
+      visibility_clear:visibility.filter(x=>x.clear).length,blocking,advisory,experiments,accepted:blocking.length===0,
+      physical_gate:'frame-sampled oriented bounds, contact and visibility checks; not continuous collision simulation'};
+    await write(name+'-render-checks.json',report);
+    if(blocking.length)failures.push({name,blocking});
+
+  }
+  await write('acceptance.json',{accepted:failures.length===0,failures});
+  assert.equal(failures.length,0,JSON.stringify(failures));
+}finally{await browser.close();await new Promise(ok=>server.close(ok));await rm(tmp,{recursive:true,force:true});}
