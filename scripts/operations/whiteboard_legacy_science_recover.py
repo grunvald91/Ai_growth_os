@@ -13,7 +13,7 @@ from app.core.config import get_settings
 from app.db.session import SessionLocal
 from app.models.domain import Task, Product, Approval, AgentRun, TaskStatus
 from app.content.whiteboard.jobs import (AGENT, records, owner_task, LEGACY_START, LEGACY_CUTOFF,
-    LEGACY_TOPUP_MARKER, RESUME_ACTION, resume_job, budgeted_attempts, call_limit,
+    LEGACY_TOPUP_MARKER, LEGACY_SCIENCE_REPAIR_MARKER, RESUME_ACTION, resume_job, budgeted_attempts, call_limit, digest,
     legacy_grant_remaining, job_directory)
 from app.content.whiteboard.checkpoints import CheckpointStore
 
@@ -56,7 +56,8 @@ def select_capture(directory, attempt):
         raise RuntimeError('unexpected_annotation_structure')
     return content,hashlib.sha256(raw).hexdigest()
 
-def recover(db, settings, *, apply=False):
+def recover(db, settings, *, apply=False, repair=False):
+    resume_marker = LEGACY_SCIENCE_REPAIR_MARKER + '-resume' if repair else MARKER
     product=db.execute(select(Product).where(Product.slug=='servgo').with_for_update()).scalar_one()
     ids=list(db.scalars(select(Task.id).where(Task.product_id==product.id,Task.assigned_agent==AGENT,
         Task.created_at>=LEGACY_START,Task.created_at<=LEGACY_CUTOFF).order_by(Task.created_at.desc(),Task.id.desc()).limit(2)))
@@ -71,7 +72,7 @@ def recover(db, settings, *, apply=False):
     if other.status!=TaskStatus.COMPLETED or not other_output.is_file() or other_output.stat().st_size==0 or not json.loads(other_state.content).get('artifact_id'):
         raise RuntimeError('expected_completed_other_video')
     prior=db.scalar(select(Approval.id).where(Approval.product_id==product.id,Approval.artifact_id==source.id,
-        Approval.action_type==RESUME_ACTION,Approval.decided_by==MARKER).limit(1))
+        Approval.action_type==RESUME_ACTION,Approval.decided_by==resume_marker).limit(1))
     if prior:
         print('SCIENCE_RECOVERY_ALREADY_APPLIED',flush=True)
         return task.id, True
@@ -97,14 +98,30 @@ def recover(db, settings, *, apply=False):
     store.load('storyboard-draft',limit=64000)
     store.load('storyboard-quality',limit=64000)
     raw,sha=select_capture(directory,attempts[0])
-    review,gate=store.recover_science_annotation(raw,source_run_id=attempts[0].id,response_sha256=sha,apply=apply)
+    review,gate=store.recover_science_annotation(raw,source_run_id=attempts[0].id,response_sha256=sha,apply=apply,for_repair=repair)
     from collections import Counter
     print('SCIENCE_RECOVERY_GATE '+json.dumps({'gate':gate,'verdict_counts':dict(Counter(f.verdict for f in review.findings)),
         'source_count':len(review.verified_source_ids),'remaining':legacy_grant_remaining(value),'provider_calls':0}),flush=True)
-    if gate=='blocked':
+    if gate=='blocked' and not repair:
         return task.id,False
+    if repair and gate!='blocked':
+        raise RuntimeError('unexpected_repair_gate')
+    if repair:
+        print('SCIENCE_TARGETED_REPAIR_ELIGIBLE; one_author_and_one_independent_review; no_new_grant_calls',flush=True)
     if apply:
-        resume_job(db,product.id,task.id,confirmed=True,decided_by=MARKER,extra_calls=0)
+        if repair:
+            from datetime import datetime
+            grant=Approval(product_id=product.id,artifact_id=source.id,action_type=RESUME_ACTION,risk_level='YELLOW',
+                status='approved',requested_by='owner',decided_by=LEGACY_SCIENCE_REPAIR_MARKER,decided_at=datetime.now(timezone.utc),
+                reason=json.dumps({'request_digest':digest(source.content),'task_id':str(task.id),
+                    'source_run_id':str(attempts[0].id),'capture_digest':sha,'baseline_budgeted':17,
+                    'hard_remaining_at_grant':40,'max_repair_calls':2},sort_keys=True))
+            db.add(grant)
+            db.flush()
+            value['science_repair_approval_id']=str(grant.id)
+            state.content=json.dumps(value)
+            db.flush()
+        resume_job(db,product.id,task.id,confirmed=True,decided_by=resume_marker,extra_calls=0)
         resumed=owner_task(db,product.id,task.id)
         _,resumed_state,_,resumed_payload=records(db,resumed)
         resumed_value=json.loads(resumed_state.content)
@@ -112,7 +129,7 @@ def recover(db, settings, *, apply=False):
         # A concurrent legitimate next-stage attempt must not be mistaken for
         # an expanded allowance; verify the frozen cap and nondecreasing use.
         resumed_grant=db.scalar(select(Approval.id).where(Approval.product_id==product.id,Approval.artifact_id==source.id,
-            Approval.action_type==RESUME_ACTION,Approval.decided_by==MARKER,Approval.status=='approved').limit(1))
+            Approval.action_type==RESUME_ACTION,Approval.decided_by==resume_marker,Approval.status=='approved').limit(1))
         exact_queued=(resumed.status==TaskStatus.QUEUED and resumed_value.get('stage')=='queued')
         if (resumed_grant is None or resumed_value.get('owner_chat_paid_attempt_cap')!=cap
                 or (exact_queued and (budgeted_attempts(resumed_value)!=17 or legacy_grant_remaining(resumed_value)!=40))
@@ -120,7 +137,7 @@ def recover(db, settings, *, apply=False):
                 or call_limit(resumed_value,resumed_payload)!=57 or resumed.status not in
                 (TaskStatus.QUEUED,TaskStatus.RUNNING,TaskStatus.COMPLETED,TaskStatus.FAILED)):
             raise RuntimeError('resume_readback_changed_budget')
-        print('SCIENCE_RECOVERY_REQUEUED_ONLY_INDEX1; prior_counts_preserved; no_reviewer_repeat',flush=True)
+        print('SCIENCE_RECOVERY_REQUEUED_ONLY_INDEX1; prior_counts_preserved; no_original_reviewer_repeat; targeted_repair='+str(repair),flush=True)
     return task.id,True
 
 def monitor(settings, tid):
@@ -143,7 +160,7 @@ if __name__=='__main__':
     try:
         settings=get_settings()
         with SessionLocal() as db:
-            tid,ok=recover(db,settings,apply='--apply' in sys.argv)
+            tid,ok=recover(db,settings,apply='--apply' in sys.argv,repair='--repair-blocked' in sys.argv)
         if ok and '--apply' in sys.argv:
             monitor(settings,tid)
     except Exception as exc:

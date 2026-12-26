@@ -61,7 +61,28 @@ def incognito_reference_anchors(request: WhiteboardRequest) -> list[dict[str, st
     ]
 
 
+def deicing_reference_anchors(request: WhiteboardRequest) -> list[dict[str, str]]:
+    """Relevant, reviewed official technical/teaching excerpts for NaCl deicing."""
+    topic = request.topic.casefold().replace("ё", "е")
+    if not (("соль" in topic or "солен" in topic or "salt" in topic) and
+            any(term in topic for term in ("лед", "льд", "мороз", "ice", "freez"))):
+        return []
+    return [
+        {"id":"UW_NACL","url":"https://chem.washington.edu/lecture-demos/freezing-point-depression",
+         "claim":"Ice on frozen sidewalks and roads will melt if salt is sprinkled on top because the salt depresses the freezing point of water."},
+        {"id":"FHWA_NACL","url":"https://www.fhwa.dot.gov/publications/research/safety/95202/005.cfm",
+         "claim":"23 percent NaCl and 77 percent H20 by weight, which freezes at about -21°C (-6°F)."},
+        {"id":"MNDOT_NACL","url":"https://www.dot.state.mn.us/maintenance/faq.html",
+         "claim":"The minimum practical application range for salt is a pavement temperature of 15-20° F and above."},
+        {"id":"MNDOT_TIME","url":"https://www.newsline.dot.state.mn.us/archive/14/Jan/8.html",
+         "claim":"And the longer salt has to react, whether used by itself or with another chemical, the greater amount of melting occurs."},
+    ]
+
+
 def reference_anchors(request: WhiteboardRequest) -> list[dict[str, str]]:
+    deicing = deicing_reference_anchors(request)
+    if deicing:
+        return deicing
     browser_anchors = incognito_reference_anchors(request)
     if browser_anchors:
         return browser_anchors
@@ -164,6 +185,7 @@ RUSSIAN_TO_ENGLISH = (
     ("контейнер", "shipping container"), ("стенк", "wall"),
     ("гофр", "corrugated"), ("ребр", "rib"), ("прочност", "strength"),
     ("жестк", "stiffness"), ("жёстк", "stiffness"),
+    ("соль", "salt"), ("лед", "ice"), ("лёд", "ice"), ("мороз", "freezing"), ("замерз", "freezing"),
 )
 SEARCH_HEADERS = {"User-Agent": "ServGoGrowth/1.0 (scientific source lookup)",
                   "Accept": "application/json, text/html"}
@@ -240,6 +262,12 @@ async def _crossref_discover(client: httpx.AsyncClient, request: WhiteboardReque
             evidence = (title + " " + abstract).casefold()
             if gloss and not any(word in evidence for word in gloss):
                 continue
+            if not gloss:
+                # No mapped glossary means Crossref ranking alone is not relevance.
+                generic = {"почем", "какой", "какая", "какие", "когда", "можно", "нужно", "работ", "проис", "самый", "ответ", "видео", "очень", "други", "сдаёт"}
+                stems = {word[:5] for word in re.findall(r"[a-zа-яё]{5,}", request.topic.casefold()) if word[:5] not in generic}
+                if not stems or not any(stem in evidence for stem in stems):
+                    continue
             # Crossref search is rank-based, not independent fact verification.
             seen.add(doi.casefold())
             found.append({"id": f"CR{len(found) + 1}",
@@ -344,7 +372,7 @@ def _story_digest(storyboard: WhiteboardStoryboard) -> str:
 
 def known_mass_falsehood(request: WhiteboardRequest, storyboard: WhiteboardStoryboard) -> bool:
     """Deterministic guard against the previously observed mass-energy falsehood."""
-    if not reference_anchors(request):
+    if not {"SEP", "NIST"}.intersection(row["id"] for row in reference_anchors(request)):
         return False
     for scene in storyboard.scenes:
         for beat in scene.beats:
@@ -469,6 +497,112 @@ def science_fallback(review: FactReview, request: WhiteboardRequest, storyboard:
     if not scientific:
         return SCIENCE_OFFICIAL_NOTICE
     return None
+
+
+def correction_sources(request, original: ScienceSources) -> ScienceSources:
+    # The initial source checkpoint remains immutable. For this verified topic
+    # replace the irrelevant search results only in a new repair checkpoint.
+    curated = deicing_reference_anchors(request)
+    return ScienceSources(sources=curated or original.sources)
+
+
+def correction_basis(review, request, storyboard, sources):
+    """Only a complete, provenance-bound factual contradiction can be corrected."""
+    expected = Counter(" ".join(line.split()) for line in factual_narrations(storyboard, request))
+    covered = Counter(" ".join(f.claim.split()) for f in review.findings)
+    if (not expected or expected != covered or not any(f.verdict == "contradicted" for f in review.findings)
+            or review.evidence_request_digest != _evidence_digest(request)
+            or review.evidence_story_digest != _story_digest(storyboard)
+            or set(review.verified_source_ids) != {row["id"] for row in sources.sources}
+            or {row.get("id"): row.get("url") for row in review.source_links} !=
+               {row["id"]: row["url"] for row in sources.sources}):
+        return None
+    verdicts = {}
+    for finding in review.findings:
+        key = " ".join(finding.claim.split())
+        prior = verdicts.get(key)
+        if prior is not None and prior != finding.verdict:
+            return None  # Identical narration with conflicting visual verdicts is ambiguous.
+        verdicts[key] = finding.verdict
+    return verdicts
+
+
+def scope_science_correction(original, candidate, request, verdicts):
+    """Use only the editor's explicitly affected positions; retain all other content.
+
+    A whole-story response can contain unsolicited edits. With the same shape,
+    retain the original accepted beats, CTA, unaffected titles and structural
+    packaging fields verbatim instead of paying to regenerate good content.
+    """
+    from .contracts import cta_location
+    if len(original.scenes) != len(candidate.scenes) or [len(s.beats) for s in original.scenes] != [len(s.beats) for s in candidate.scenes]:
+        raise ValueError("Science correction changed the scene or beat budget")
+    original_location = cta_location(original, request.cta_position)
+    if original_location != cta_location(candidate, request.cta_position):
+        raise ValueError("Science correction changed CTA position")
+    cta = None
+    if original_location is not None:
+        i, at = original_location
+        cta = (i, len(original.scenes[i].beats)-1 if at is None else at)
+    scenes = []
+    for i, (before, after) in enumerate(zip(original.scenes, candidate.scenes, strict=True)):
+        affected = False
+        beats = []
+        for j, (old, new) in enumerate(zip(before.beats, after.beats, strict=True)):
+            verdict = verdicts.get(" ".join(old.narration.split()))
+            if (i,j) != cta and verdict in ("contradicted", "unverified"):
+                beats.append(new)
+                affected = True
+            else:
+                beats.append(old)
+        scenes.append(before.model_copy(update={"beats": beats, "title": after.title if affected else before.title}))
+    packaging = original.packaging
+    if original.packaging is not None and candidate.packaging is not None:
+        packaging = original.packaging.model_copy(update={field:getattr(candidate.packaging,field)
+            for field in ("central_answer","visual_payoff","youtube_title")})
+    merged = original.model_copy(update={"scenes":scenes,"packaging":packaging})
+    # model_copy does not execute Pydantic validators. Revalidate the actual
+    # storyboard subclass, including Motion-specific cross-field invariants.
+    return type(original).model_validate(merged.model_dump(mode='json'))
+
+
+def validate_science_correction(original, corrected, request, verdicts):
+    """Keep approved duration, CTA, supported material and story structure."""
+    from .contracts import cta_location
+    if len(original.scenes) != len(corrected.scenes) or [len(s.beats) for s in original.scenes] != [len(s.beats) for s in corrected.scenes]:
+        raise ValueError("Science correction changed the scene or beat budget")
+    original_location = cta_location(original, request.cta_position)
+    corrected_location = cta_location(corrected, request.cta_position)
+    if original_location != corrected_location:
+        raise ValueError("Science correction changed CTA position")
+    if original_location is not None:
+        i, at = original_location
+        at = len(original.scenes[i].beats)-1 if at is None else at
+        if original.scenes[i].beats[at] != corrected.scenes[i].beats[at]:
+            raise ValueError("Science correction changed owner CTA")
+    affected_scenes = set()
+    scene_indices = {id(scene): index for index, scene in enumerate(original.scenes)}
+    for (scene, beat), (_, new_beat) in zip(factual_beats(original, request), factual_beats(corrected, request), strict=True):
+        verdict = verdicts.get(" ".join(beat.narration.split()))
+        if verdict in ("supported", "not_factual"):
+            if beat != new_beat:
+                raise ValueError("Science correction changed an accepted beat")
+        elif verdict in ("contradicted", "unverified"):
+            affected_scenes.add(scene_indices[id(scene)])
+            if verdict == "contradicted" and beat == new_beat:
+                raise ValueError("Science correction left a contradicted beat unchanged")
+        else:
+            raise ValueError("Missing original science verdict")
+    for index,(before,after) in enumerate(zip(original.scenes,corrected.scenes,strict=True)):
+        if index not in affected_scenes and before.title != after.title:
+            raise ValueError("Science correction changed an accepted scene title")
+    if bool(original.packaging) != bool(corrected.packaging):
+        raise ValueError("Science correction changed story structure")
+    if original.packaging is not None:
+        for field in ("formula", "central_question", "roles", "ending"):
+            if getattr(original.packaging,field) != getattr(corrected.packaging,field):
+                raise ValueError("Science correction changed original question or structure")
+    return corrected
 
 
 def science_response_schema() -> dict:
@@ -601,6 +735,9 @@ class FactReviewer:
         if not self._sources and request.science_policy_version < 2:
             raise ReadinessError("science_sources_missing")
         return ScienceSources(sources=self._sources)
+
+    def use_prepared_sources(self, sources: ScienceSources):
+        self._sources = sources.sources
 
     async def review(self, storyboard: WhiteboardStoryboard, request: WhiteboardRequest) -> FactReview:
         sources = self._sources if self._sources is not None else await retrieved_references(request)

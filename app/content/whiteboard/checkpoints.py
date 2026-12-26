@@ -145,6 +145,7 @@ class CheckpointStore:
             state = self._read_manifest()
             names = [name for name, stage in state['stages'].items()
                      if stage.get('status') != 'complete'
+                     and name not in {'science-corrected-storyboard','science-corrected-review'}
                      and not (name == 'storyboard-quality' and
                               self.identity['request'].get('quality_policy_version') == 2)]
             for name in names:
@@ -179,7 +180,7 @@ class CheckpointStore:
                 raise CheckpointError('Stage has not completed')
             return self._cached(name, stage, limit=limit)
 
-    def recover_science_annotation(self, raw, *, source_run_id, response_sha256, apply=False):
+    def recover_science_annotation(self, raw, *, source_run_id, response_sha256, apply=False, for_repair=False):
         """Recover one already-paid, captured science review without a provider call.
 
         Every semantic field still goes through the same parser and evidence
@@ -190,7 +191,7 @@ class CheckpointStore:
         from uuid import UUID
         from .contracts import WhiteboardStoryboard
         from .science import (ScienceSources, assess_fact_review, effective_source_rows,
-                              evidence_supported, science_fallback)
+                              evidence_supported, science_fallback, correction_basis)
         request = WhiteboardRequest.model_validate(self.identity['request'])
         if request.science_policy_version < 2 or not re.fullmatch(r'[0-9a-f]{64}', response_sha256):
             raise CheckpointError('Invalid science recovery provenance')
@@ -214,7 +215,13 @@ class CheckpointStore:
             fallback = science_fallback(review, request, story, prepared)
             gate = 'editorial_fallback' if fallback else 'supported' if supported else 'blocked'
             if gate == 'blocked':
-                return review, gate
+                if not for_repair:
+                    return review, gate
+                if correction_basis(review, request, story, prepared) is None:
+                    raise CheckpointError('Blocked review is not eligible for targeted correction')
+                provenance['blocked_review_preserved'] = True
+            elif for_repair:
+                raise CheckpointError('Science correction requires a genuinely blocked review')
             data = review.model_dump_json().encode()
             if len(data) > 64_000:
                 raise CheckpointError('Recovered science checkpoint exceeds limit')
@@ -228,6 +235,28 @@ class CheckpointStore:
                              recovered_without_provider=True, offline_annotation_recovery=provenance)
                 self._write_manifest(state)
             return review, gate
+
+    def record_science_correction(self, name):
+        """Bind corrected output to the immutable original story, review and sources."""
+        if name not in {'science-corrected-storyboard', 'science-corrected-review'}:
+            raise CheckpointError('Unknown science correction stage')
+        with self._lock():
+            state = self._read_manifest()
+            stages = state['stages']
+            stage = stages[name]
+            self._cached(name, stage, limit=64_000)
+            basis = ['storyboard', 'science-review', 'science-sources', 'science-corrected-sources']
+            if name == 'science-corrected-review':
+                basis.append('science-corrected-storyboard')
+            provenance = {}
+            for key in basis:
+                self._cached(key, stages[key], limit=64_000)
+                provenance[key] = stages[key]['sha256']
+            if stage.get('science_repair_source') not in (None, provenance):
+                raise CheckpointError('Science correction provenance changed')
+            if stage.get('science_repair_source') is None:
+                stage['science_repair_source'] = provenance
+                self._write_manifest(state)
 
     def record_import(self, name, *, source_job_id, source_model_id):
         from uuid import UUID
@@ -276,7 +305,9 @@ class CheckpointStore:
             # Only these fixed metadata/stage names may use the bounded reserve.
             recovery_stage = (name in {'visual-decision-recovery', 'visual-layout-audit-recovered'}
                               or re.fullmatch(r'scene-0[0-5]-recovered-regions', name) is not None)
-            if stage_count >= (48 if recovery_stage else 40):
+            science_stages = {'science-corrected-storyboard','science-corrected-review','science-corrected-sources'}
+            science_extra = 3 if name in science_stages or science_stages.issubset(state['stages']) else 0
+            if stage_count >= (48 if recovery_stage else 40) + science_extra:
                 raise CheckpointError('Stage count limit exceeded')
             if before_start is not None:
                 before_start()
