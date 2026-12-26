@@ -225,7 +225,7 @@ export function actor(parent, id, {displayTime=null, wardrobe=null, showWatch=tr
     const presentation=watch.quaternion.clone()
       .setFromUnitVectors(rigUp,relative(vec(),p.heading,.66,.53,-.53).normalize());
     watch.quaternion.slerp(presentation,p.presentWatch);
-    return {face:worldPoint(head,.195,.015,0),mouth:worldPoint(head,.237,-.096,0),head:worldPoint(head,0,.01,0),torso:worldPoint(torso,.125,.01,0),watch:watch.position.clone(),hands:handPoints,feet:p.feet,legJoints,
+    return {face:worldPoint(head,.195,.015,0),faceMarkers:[[.228,.033,-.084],[.228,.033,.084],[.226,-.086,0],[.213,.095,-.12],[.213,.095,.12]].map(q=>worldPoint(head,...q)),mouth:worldPoint(head,.237,-.096,0),head:worldPoint(head,0,.01,0),torso:worldPoint(torso,.125,.01,0),watch:watch.position.clone(),hands:handPoints,feet:p.feet,legJoints,
       torsoVolume,armVolumes,palmVolumes:hands.map(x=>x.palm),fingerVolumes:hands.map(x=>x.digits.children),handRoots:hands.map(x=>x.h),shoeRoots:shoes,boardingVolumes:p.boarding?{pelvis:pelvisBox,legs:legJoints.map((j,i)=>[...j.volumes,...shoes[i].children])}:null};
   }
   return {setPose,root:g,watch,watchCase,watchMarks,displayTime};

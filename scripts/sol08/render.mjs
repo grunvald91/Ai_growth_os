@@ -38,8 +38,8 @@ let pageError=null;
 page.on('pageerror',e=>{pageError=String(e);console.error(pageError)});
 await page.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort());
 const load=async b=>{
-  bundle=b;pageError=null;await page.goto(origin,{waitUntil:'load'});
-  await page.waitForFunction(()=>typeof window.renderFrame==='function',{},{timeout:20000});
+  bundle=b;pageError=null;await page.goto(origin,{waitUntil:'load',timeout:90000});
+  await page.waitForFunction(()=>typeof window.renderFrame==='function',{},{timeout:90000});
   assert.match(await page.evaluate(()=>window.glInfo),/SwiftShader/i);
 };
 const tmp=await mkdtemp(join(tmpdir(),'sol08-'));
@@ -180,7 +180,7 @@ try{
         atom.action_type==='trip_on'?['toe','obstacle','actor']:
         ['open_gate','close_gate'].includes(atom.action_type)?['actor','handle']:
         atom.action_type==='failed_ignition'?['actor','ignition','steering']:
-        atom.action_type==='react_failure'?['actor','facepalm']:
+        atom.action_type==='react_failure'?['actor','face','facepalm']:
         atom.action_type==='handover_prop'?['parcel',...([atom.actor_id,atom.receiver_id].flatMap(a=>[a+'-hand-0',a+'-hand-1']))]:
         atom.action_type==='catch_prop'?['parcel',atom.actor_id+'-hand-0',atom.actor_id+'-hand-1']:
         atom.action_type==='release_prop'?['parcel']:['actor'];

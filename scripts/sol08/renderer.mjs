@@ -249,13 +249,17 @@ export function createStaging(bundle){
     const markerSpecs=[];
     const emit=(a,name,point,ignore=[])=>markerSpecs.push({action_id:bundle.links[a.id].action_id,marker:name,points:Array.isArray(point)?point:[point],ignore});
     const handPoints=(r,i)=>[
-      [0,-.045,0],[.038,-.025,.036],[.038,-.078,-.036],[-.038,-.025,-.036],[-.038,-.078,.036],
-    ].map(q=>worldPoint(r.handRoots[i],...q));
+      ...[[0,-.045,0],[.046,-.025,.036],[.046,-.078,-.036],[-.046,-.025,-.036],[-.046,-.078,.036],
+        [0,-.096,.045],[0,-.096,-.045]].map(q=>worldPoint(r.handRoots[i],...q)),
+      ...r.fingerVolumes[i].map(mesh=>worldPoint(mesh,0,0,0)),
+    ];
     function measureMarker(m){
       const samples=m.points.map(point=>visible(point,m.ignore)),good=samples.filter(x=>x.clear&&x.inFrame);
       const picked=good[0]??samples[0],need=m.points.length===1?1:2;
-      return {...picked,inFrame:samples.some(x=>x.inFrame),clear:good.length>=need,
-        visible_points:good.length,total_points:samples.length,occluders:samples.map(x=>x.occluder)};
+      const clearPoints=m.points.filter((q,i)=>samples[i].clear&&samples[i].inFrame);
+      const span=Math.max(0,...clearPoints.flatMap((q,i)=>clearPoints.slice(i+1).map(r=>q.distanceTo(r))));
+      return {...picked,inFrame:samples.some(x=>x.inFrame),clear:good.length>=need&&(need===1||span>=.025),
+        visible_points:good.length,total_points:samples.length,visible_span:span,occluders:samples.map(x=>x.occluder)};
     }
     function cameraInside(point){
       let inside=false;
@@ -285,7 +289,10 @@ export function createStaging(bundle){
           emit(a,'handle',handPoints(primary,i),[primary.handRoots[i]]);
       }else if(['exit','enter','approach_gate','approach_car','approach_recipient','stand','recover','carry_run','react','board'].includes(m)){
         actorMarker(a);
-        if(m==='react')for(const [i,t] of p.touch.entries())if(t?.kind==='face'&&t.weight>.95)emit(a,'facepalm',handPoints(primary,i),[primary.handRoots[i]]);
+        if(m==='react'){
+          emit(a,'face',primary.faceMarkers);
+          for(const [i,t] of p.touch.entries())if(t?.kind==='face'&&t.weight>.95)emit(a,'facepalm',handPoints(primary,i),[primary.handRoots[i]]);
+        }
       }else if(m==='start_fail'){
         actorMarker(a);
         for(const [i,t] of p.touch.entries())if(t&&t.weight>.8)
@@ -320,11 +327,11 @@ export function createStaging(bundle){
       const house=doorId&&gateAct?.gate===doorId;
       if(house){
         const dp=from(registry.get(doorId).position),sign=p.hips.x<dp.x?-1:1;
-        for(const x of [.78,1.28,1.68])for(const y of [1.65,2.15])for(const z of [-1.42,-.65,.65,1.42])
+        for(const x of [.22,.46,.78,1.28,1.68])for(const y of [1.24,1.65,2.15])for(const z of [-1.42,-.65,.65,1.42])
           options.push(vec(dp.x+sign*x,y,dp.z+z));
       }else if(carId&&(gateAct||engineAct||critical.to==='seated-gesture')){
         const cp=from(frame.objects[carId].position);
-        for(const x of [-.45,.05,.42,.68])for(const y of [1.36,1.58])for(const z of [-1.25,-.72,-.20,.35,.72])
+        for(const x of [-.45,.05,.42,.68,.92,1.16])for(const y of [1.24,1.44,1.62])for(const z of [-1.48,-1.10,-.72,-.35,.05,.35,.72])
           options.push(cp.clone().add(vec(x,y,z)));
         for(const x of [-1.35,.1,1.0])for(const z of [-2.2,1.8])options.push(cp.clone().add(vec(x,2.05,z)));
       }else if(parcelInfo){
@@ -343,7 +350,7 @@ export function createStaging(bundle){
         setCamera(c,at,view);
         const samples=markerSpecs.map(m=>measureMarker(m));
         const score=samples.reduce((sum,x,j)=>sum+(x.clear?100:0)+x.visible_points/x.total_points*8+
-          (x.inFrame?2:0),0)-i*.0001;
+          (x.inFrame?2:0),0)-i*.0001-Math.max(0,.75-distance)*15;
         if(!best||score>best.score)best={eye:c.clone(),target:at.clone(),fov:view,score};
       }
       if(best)calibratedCameras.set(critical.id,best);
