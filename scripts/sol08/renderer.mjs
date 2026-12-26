@@ -168,7 +168,7 @@ export function createStaging(bundle){
       target.copy(cp).add(vec(.10,.91,-.76));eye.copy(cp).add(vec(-1.68,2.1,-3.3));fov=57;
     }else if(subject===doorId&&macro.some(a=>a.type==='set-gate'||a.type==='pass')){
       target.copy(primary.torso).lerp(from(registry.get(doorId).position),.35);
-      eye.copy(target).add(vec(1.7,1.1,-3.8));fov=65;
+      eye.copy(target).add(vec(plan.angle==='front'?2.8:1.7,1.1,-3.8));fov=plan.scale==='wide'?72:65;
     }else if(parcelInfo&&macro.some(a=>a.type==='parcel-transfer')){
       const other=marks.get(Object.keys(v.actors).find(x=>x!==lead));
       target.copy(from(parcelInfo.center)).add(vec(0,.15,0));eye.copy(target).add(vec(.25,.55,-3.9));fov=64;
