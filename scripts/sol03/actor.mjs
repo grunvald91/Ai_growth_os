@@ -190,6 +190,7 @@ export function actor(parent, id, {displayTime=null, wardrobe=null, showWatch=tr
       let target=p.wrists[i],contactOrientation=null,contactMarker=vec(.007,-.103,0);
       if(p.touch?.[i]) {
         const {point,weight,normal,tangent}=p.touch[i];
+        const poseWeight=p.touch[i].poseWeight??weight;
         if(normal&&tangent){
           // The broad outside face of the palm bears against the object's
           // side, rather than pushing a fingertip through the solid.
@@ -203,18 +204,18 @@ export function actor(parent, id, {displayTime=null, wardrobe=null, showWatch=tr
           const guess=solve(shoulder,contact,skeleton.upperArm,skeleton.forearm,pole);
           const dir=guess.end.clone().sub(guess.joint).normalize();
           const q=new T.Quaternion().setFromUnitVectors(vec(0,-1,0),dir);
-          if(contactOrientation)q.slerp(contactOrientation,weight);
+          if(contactOrientation)q.slerp(contactOrientation,poseWeight);
           const offset=contactMarker.clone().applyQuaternion(q);
           contact=point.clone().sub(offset);
         }
-        target=p.wrists[i].clone().lerp(contact,weight);
+        target=p.wrists[i].clone().lerp(contact,poseWeight);
       }
       const result=arms[i](shoulder,target,skeleton.upperArm,skeleton.forearm,pole);
       armVolumes.push(result.volumes);
       hands[i].h.position.copy(result.end);
       const direction=result.end.clone().sub(result.joint).normalize();
       hands[i].h.quaternion.setFromUnitVectors(vec(0,-1,0),direction);
-      if(contactOrientation)hands[i].h.quaternion.slerp(contactOrientation,p.touch[i].weight);
+      if(contactOrientation)hands[i].h.quaternion.slerp(contactOrientation,p.touch[i].poseWeight??p.touch[i].weight);
       hands[i].digits.rotation.z=p.grip?.[i]??0;
       handPoints.push({shoulder,elbow:result.joint,wrist:result.end,tip:worldPoint(hands[i].h,.007,-.103,0),contact:worldPoint(hands[i].h,...contactMarker.toArray()),error:result.error,lengths:[shoulder.distanceTo(result.joint),result.joint.distanceTo(result.end)]});
     }

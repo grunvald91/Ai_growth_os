@@ -118,6 +118,7 @@ try{
     }
     if(Object.values(clearance).some(x=>x.meters<-.008))blocking.push('boarding/seated geometry penetration in oriented-bounds probe');
     if(Math.min(...floors)<-.005)blocking.push('floor penetration');
+    if(trace.some(t=>t.camera.collision))blocking.push('camera intersects opaque geometry');
     if(drift>.005)blocking.push('planted foot drift');
     if(kneeJump>20)advisory.push('knee frame-to-frame change exceeds 20 degrees');
     const parcelContacts=[],missingGrip=[],parcelClearance={};
@@ -187,7 +188,7 @@ try{
         const rows=markers.get(name)??[],clear=rows.filter(x=>x.clear).length;
         let streak=0,longest=0,prev=-10;
         for(const r of rows){streak=r.clear?(r.frame<=prev+1?streak+1:1):0;prev=r.frame;longest=Math.max(longest,streak);}
-        const minimum=name.startsWith('dial-')?12:Math.max(1,Math.min(3,Math.ceil(rows.length*.1)));
+        const minimum=name.startsWith('dial-')?12:Math.min(3,Math.max(1,rows.length));
         const passed=longest>=minimum;
         markerChecks.push({action_id:atom.action_id,marker:name,samples:rows.length,clear,longest,minimum,passed});
         if(!passed)blocking.push('key action not visible: '+atom.action_id+' '+name);
