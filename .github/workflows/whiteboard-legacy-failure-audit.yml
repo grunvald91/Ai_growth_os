@@ -1,0 +1,89 @@
+name: Completed legacy video output read-only audit
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/whiteboard-legacy-failure-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.repository == 'grunvald91/Ai_growth_os'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 8
+    env:
+      SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+      HOST: 155.212.162.47
+      HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+    steps:
+      - name: Pinned host and inspect exact completed output
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$SSHPASS"
+          if ! command -v sshpass >/dev/null; then sudo apt-get -y -qq install sshpass >/dev/null; fi
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519 "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkey"
+          ssh-keygen -lf "$RUNNER_TEMP/hostkey" | grep -Fq "SHA256:$HOST_FP "
+          cat "$RUNNER_TEMP/hostkey" >> ~/.ssh/known_hosts
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' <<'PY'
+          import json, re, subprocess, statistics
+          from collections import Counter
+          from sqlalchemy import select
+          from app.core.config import get_settings
+          from app.db.session import SessionLocal
+          from app.models.domain import Task, Product, AgentRun, Approval, TaskStatus
+          from app.content.whiteboard.jobs import AGENT, records, LEGACY_START, LEGACY_CUTOFF, LEGACY_TOPUP_MARKER, LEGACY_SCIENCE_REPAIR_MARKER, RESUME_ACTION, job_directory, legacy_grant_remaining
+          from app.content.whiteboard.checkpoints import CheckpointStore
+          from app.content.whiteboard.contracts import WhiteboardStoryboard
+          def script_metrics(value):
+              return {'cyrillic':len(re.findall(r'[А-Яа-яЁё]',value or '')),'latin':len(re.findall(r'[A-Za-z]',value or '')),'words':len((value or '').split())}
+          def probe(source, blob=None):
+              p=subprocess.run(['ffprobe','-v','error','-show_entries','format=duration,size:stream=codec_type,codec_name,width,height,duration,avg_frame_rate','-of','json',source],input=blob,capture_output=True,timeout=30,check=True)
+              return json.loads(p.stdout)
+          def report(label, story):
+              print('LANGUAGE_STAGE '+json.dumps({'stage':label,'scenes':len(story.scenes),'beats':[[{'narration':script_metrics(b.narration),'label':script_metrics(b.label),'visual':script_metrics(b.visual)} for b in scene.beats] for scene in story.scenes]}),flush=True)
+          try:
+              with SessionLocal() as db:
+                  product=db.execute(select(Product.id).where(Product.slug=='servgo')).scalar_one()
+                  tasks=list(db.scalars(select(Task).where(Task.product_id==product,Task.assigned_agent==AGENT,Task.created_at>=LEGACY_START,Task.created_at<=LEGACY_CUTOFF).order_by(Task.created_at.desc(),Task.id.desc()).limit(2)))
+                  if len(tasks)!=2 or tasks[0].status!=TaskStatus.COMPLETED:
+                      raise RuntimeError('scope')
+                  task=tasks[0]
+                  source,state,approval,payload=records(db,task)
+                  value=json.loads(state.content)
+                  marker=LEGACY_SCIENCE_REPAIR_MARKER+'-envelope-recovery'
+                  if ((value.get('owner_chat_paid_attempt_cap') or {}).get('authorization')!=LEGACY_TOPUP_MARKER
+                      or legacy_grant_remaining(value)!=28 or approval.status!='approved' or not value.get('artifact_id')
+                      or db.scalar(select(Approval.id).where(Approval.product_id==product,Approval.artifact_id==source.id,Approval.action_type==RESUME_ACTION,Approval.decided_by==marker,Approval.status=='approved')) is None):
+                      raise RuntimeError('grant')
+                  print('REQUEST_METRICS '+json.dumps({'language':payload.request.language,'duration':payload.request.duration_seconds,'scene_cap':payload.request.scenes,'visual_style':payload.request.visual_style,'cta':payload.request.cta_position}),flush=True)
+                  root=job_directory(get_settings().products_root,product,task.id)
+                  directory=root/'stages'
+                  store=CheckpointStore(directory,payload.request,models=payload.models.model_dump(),visual_review=payload.visual_review,image_provider='claudehub')
+                  cls=WhiteboardStoryboard
+                  if payload.request.visual_style=='motion_lite':
+                      from app.content.whiteboard.motion_direction import MotionStoryboard
+                      cls=MotionStoryboard
+                  for name in ('storyboard-draft','storyboard','science-corrected-storyboard'):
+                      report(name,cls.model_validate_json(store.load(name,limit=64000)))
+                  path=root/'output'/'video.mp4'
+                  if path.is_symlink() or not path.is_file() or path.stat().st_size<=0:
+                      raise RuntimeError('video')
+                  print('MP4_PROBE '+json.dumps(probe(str(path))),flush=True)
+                  manifest=store._read_manifest()
+                  for name,stage in sorted(manifest['stages'].items()):
+                      if stage.get('status')=='complete' and re.fullmatch(r'scene-\d+-beat-\d+-speech',name):
+                          blob=store.load(name,limit=10000000)
+                          print('SPEECH_CLIP '+json.dumps({'stage':name,'probe':probe('pipe:0',blob)}),flush=True)
+                  runs=list(db.scalars(select(AgentRun).where(AgentRun.task_id==task.id).order_by(AgentRun.started_at,AgentRun.id)))
+                  print('RUN_COUNTS '+json.dumps(dict(Counter((r.agent_name+':'+r.status) for r in runs))),flush=True)
+                  p=subprocess.run(['ffmpeg','-v','error','-i',str(path),'-vf','fps=2,scale=32:56,format=gray','-f','rawvideo','pipe:1'],capture_output=True,timeout=60,check=True)
+                  size=32*56
+                  frames=[p.stdout[i:i+size] for i in range(0,len(p.stdout),size) if len(p.stdout[i:i+size])==size]
+                  changes=[round(sum(abs(x-y) for x,y in zip(a,b))/size,2) for a,b in zip(frames,frames[1:])]
+                  print('FRAME_METRICS '+json.dumps({'sample_fps':2,'frames':len(frames),'distinct':len(set(frames)),'mean_luminance':[round(statistics.mean(f),1) for f in frames],'changes':changes}),flush=True)
+          except Exception as exc:
+              print('AUDIT_ERROR_TYPE='+type(exc).__name__,flush=True)
+              raise SystemExit(1) from None
+          PY
