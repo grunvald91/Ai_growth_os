@@ -1548,3 +1548,107 @@ async def test_exact_legacy_science_recovery_requeues_only_failed_job_without_ne
         store.record_science_correction('science-corrected-review')
         assert corrected_capture.read_bytes()==original_corrected_capture
         assert output.read_bytes()==b'original-completed-mp4'
+
+
+@pytest.mark.parametrize('case', ['owner_auto','owner_robust','owner_explicit','other_auto','owner_no_reserve','owner_explicit_tight'])
+def test_owner_default_video_call_limit_covers_bounded_storyboard_reserve(environment, case, monkeypatch):
+    from app.content.whiteboard.jobs import required_calls
+    factory,settings,product_id,other_id=environment
+    with factory() as db:
+        owner=db.get(Product,product_id)
+        owner.slug='servgo'
+        db.commit()
+        product=owner if case.startswith('owner') else db.get(Product,other_id)
+        if case=='owner_no_reserve':
+            monkeypatch.setattr(SingleCallStoryboardLLM,'fallback_models',lambda self,model: [])
+        body=api.CreateJob(topic='Как работает онлайн-запись',duration_seconds='auto',visual_review=True,
+                           science_mode='scientific',max_api_calls=45 if case=='owner_explicit' else 36 if case=='owner_explicit_tight' else None,
+                           recovery_budget=case=='owner_robust')
+        task=api._queue(db,product,body,settings)
+        _,_,_,payload=records(db,task)
+        repair=case not in {'other_auto','owner_explicit_tight'}
+        assert payload.science_repair==repair
+        needed=required_calls(payload.request,visual_review=payload.visual_review,science_repair=payload.science_repair)
+        assert needed==(38 if repair else 36)
+        expected={'owner_auto':45,'owner_robust':50,'owner_explicit':45,'other_auto':36,'owner_no_reserve':38,'owner_explicit_tight':36}
+        assert payload.max_api_calls==expected[case]
+        assert len(payload.storyboard_reserves)==(0 if case=='owner_no_reserve' else 3)
+        approval_html=api.approval_card(api.job_state(db,product.id,task.id),product.id)
+        assert ('одна точечная правка' in approval_html)==repair
+        html=api.creation_form(product.id,owner_default=product.slug=='servgo')
+        assert ('Автоматически, с резервом сценариста' in html)==(product.slug=='servgo')
+
+
+def test_owner_topic_quote_and_actual_api_creation_share_auto_limit(environment):
+    factory,settings,product_id,other_id=environment
+    with factory() as db:
+        db.get(Product,product_id).slug='servgo'
+        db.commit()
+    with client() as browser:
+        for pid,expected in ((product_id,45),(other_id,36)):
+            query={'topic':'Почему возникает радуга?', 'duration_seconds':'auto',
+                   'science_mode':'scientific','visual_review':'once','max_api_calls':'auto'}
+            quote=browser.get(f'/studio/products/{pid}/whiteboard/quote.json',params=query)
+            assert quote.status_code==200 and quote.json()['limit']==expected
+            response=browser.post(f'/products/{pid}/whiteboard/jobs',json={
+                'topic':query['topic'],'duration_seconds':'auto','science_mode':'scientific','visual_review':True})
+            assert response.status_code==201
+            assert response.json()['max_api_calls']==expected
+            assert response.json()['status']=='waiting_approval'
+
+
+def test_owner_topic_click_auto_start_uses_same_reserved_cap(environment, monkeypatch):
+    factory,settings,product_id,_=environment
+    topic='Почему возникает радуга?'
+    with factory() as db:
+        db.get(Product,product_id).slug='servgo'
+        db.commit()
+    monkeypatch.setattr(api,'preflight',ready)
+    monkeypatch.setattr(api,'suggest_company_video_topics',lambda *_: {'topics':[{'topic':topic}]})
+    with client() as browser:
+        response=browser.post(f'/studio/products/{product_id}/whiteboard',data={
+            'topic':topic,'duration_seconds':'auto','science_mode':'scientific','visual_review':'once',
+            'max_api_calls':'auto','wb_paid_start':'yes','wb_paid_consent':'yes','wb_topic_choice':topic},
+            follow_redirects=False)
+        assert response.status_code==303
+    with factory() as db:
+        task=db.scalar(select(Task).where(Task.product_id==product_id))
+        assert task.status==TaskStatus.QUEUED
+        assert records(db,task)[3].max_api_calls==45 and records(db,task)[3].science_repair
+
+
+@pytest.mark.asyncio
+async def test_owner_dispatcher_shared_executor_freezes_same_reserve_cap(environment):
+    from app.dispatcher.executors import whiteboard_video
+    from app.dispatcher.outcome import Context
+    from app.dispatcher.registry import VideoParams
+    factory,settings,product_id,_=environment
+    with factory() as db:
+        product=db.get(Product,product_id)
+        product.slug='servgo'
+        db.commit()
+        ctx=Context(db=db,product=product,settings=settings,account='owner')
+        outcome=await whiteboard_video(ctx,VideoParams(topic='Почему возникает радуга?',length='auto',
+                                        science_mode='scientific',visual_review=True))
+        assert outcome.ok and outcome.confirmation.paid
+        task=owner_task(db,product_id,outcome.task_id)
+        assert records(db,task)[3].max_api_calls==45 and records(db,task)[3].science_repair
+        assert task.status==TaskStatus.WAITING_APPROVAL
+        assert any('45 обращений' in line for line in outcome.confirmation.details)
+
+
+@pytest.mark.parametrize('explicit_limit,expected_repair', [(None,True),(36,False)])
+def test_owner_pending_video_science_revision_keeps_original_ceiling(environment, explicit_limit, expected_repair):
+    from app.dispatcher.video_draft_edit import revised_video
+    factory,settings,product_id,_=environment
+    with factory() as db:
+        product=db.get(Product,product_id)
+        product.slug='servgo'
+        db.commit()
+        task=api._queue(db,product,api.CreateJob(topic='Почему возникает радуга?',duration_seconds='auto',
+                            science_mode='general',visual_review=True,max_api_calls=explicit_limit),settings)
+        _,_,_,payload=records(db,task)
+        assert not payload.science_repair
+        updated=revised_video(payload,settings,{'science_mode':'scientific'},owner_workspace=True)
+        assert updated.max_api_calls==payload.max_api_calls
+        assert updated.science_repair==expected_repair

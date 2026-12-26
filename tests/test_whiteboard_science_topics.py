@@ -1105,3 +1105,27 @@ async def test_targeted_science_correction_is_bounded_and_blocks_media_until_ind
     assert type(original).model_validate_json(store.load('science-corrected-storyboard'))==corrected
     assert ScienceSources.model_validate_json(store.load('science-sources'))==original_sources
     assert ScienceSources.model_validate_json(store.load('science-corrected-sources')).sources==reference_anchors(request)
+
+
+def test_science_correction_rejects_duplicate_claim_with_conflicting_verdicts():
+    import json
+    from collections import Counter
+    from app.content.whiteboard.science import (ScienceSources, assess_fact_review, correction_basis,
+                                                factual_narrations)
+    from test_whiteboard import storyboard
+    request=science_request(science_mode='scientific',science_policy_version=2,cta_position='off')
+    story=storyboard()
+    claims=factual_narrations(story,request)
+    duplicate=next(claim for claim,count in Counter(claims).items() if count>1)
+    findings=[{'claim':claim,'verdict':'unverified','reference_id':None,'evidence_quote':None,
+               'explanation':'A sufficiently detailed review.'} for claim in claims]
+    findings[claims.index(duplicate)]['verdict']='contradicted'
+    source_bundle=ScienceSources(sources=[])
+    def result():
+        return assess_fact_review(json.dumps({'status':'blocked','summary':'Independent scientific review.',
+            'findings':findings}),source_bundle.sources,request,story)
+    assert correction_basis(result(),request,story,source_bundle) is None
+    for finding in findings:
+        if finding['claim']==duplicate:
+            finding['verdict']='contradicted'
+    assert correction_basis(result(),request,story,source_bundle)[duplicate]=='contradicted'
