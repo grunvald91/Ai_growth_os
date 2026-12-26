@@ -1207,7 +1207,7 @@ def test_storyboard_reserve_advances_on_404_and_stops_at_end_of_approved_chain(e
         assert storyboard_retry_model(state, payload) is None
 
 
-def _seed_legacy_pair(environment, *, long_second=False):
+def _seed_legacy_pair(environment, *, long_second=False, audited=False):
     from app.content.whiteboard.jobs import LEGACY_RESUME_MARKER, LEGACY_START, RESUME_ACTION
     factory, settings, product_id, _ = environment
     ids, originals = [], {}
@@ -1217,10 +1217,11 @@ def _seed_legacy_pair(environment, *, long_second=False):
     for index in range(2):
         with factory() as db:
             models = configured_models(settings).model_copy(update={"image":"gpt-image-2.6"})
-            seconds = 60 if index == 1 and long_second else 30
+            seconds = 'auto' if audited else 60 if index == 1 and long_second else 30
             req = WhiteboardRequest(product_id=product_id,topic=f"Тестовый ролик номер {index+1}",voice="Kore",
-                                     duration_seconds=seconds,scenes=6 if seconds==60 else 3)
-            task = queue_job(db,req,models,max_api_calls=36,image_provider="claudehub")
+                                     duration_seconds=seconds,scenes=6 if seconds in (60,'auto') else 3,
+                                     science_mode='scientific' if audited else 'general', quality_policy_version=2 if audited else 0)
+            task = queue_job(db,req,models,max_api_calls=36,image_provider="claudehub",visual_review=audited)
             task.created_at = LEGACY_START + timedelta(hours=index+1)
             db.commit()
             ids.append(task.id)
@@ -1304,3 +1305,52 @@ def test_owner_legacy_reserve_runtime_rejects_tampered_grant_cap(environment):
         db.commit()
         with pytest.raises(ReadinessError,match="approval_invalid"):
             records(db,task)
+
+
+def test_exact_owner_topup_preserves_original_usage_and_bounds_all_begun_calls(environment):
+    from scripts.operations.whiteboard_legacy_reserve import grant_two
+    from app.content.whiteboard.jobs import LEGACY_TOPUP_MARKER, LEGACY_TOPUP_AUTHORIZATION, budgeted_attempts, call_limit
+    factory,settings,product_id,_=environment
+    ids,originals=_seed_legacy_pair(environment,audited=True)
+    with factory() as db:
+        assert not grant_two(db,settings,apply=False)[1]
+        assert grant_two(db,settings,apply=True,topup=True)[1]
+        assert grant_two(db,settings,apply=True,topup=True)[1]
+        grants=list(db.scalars(select(Approval).where(Approval.decided_by==LEGACY_TOPUP_MARKER)))
+        assert len(grants)==2
+        for tid in ids:
+            task=owner_task(db,product_id,tid)
+            source,state,approval,payload=records(db,task)
+            assert (source.content,approval.reason)==originals[tid]
+            value=json.loads(state.content)
+            assert budgeted_attempts(value)==14 and call_limit(value,payload)==57
+            assert value['attempts_started']==26 and value['owner_chat_paid_attempt_cap']['max_additional']==43
+            grant=next(g for g in grants if g.artifact_id==source.id)
+            assert json.loads(grant.reason)['authorization']==LEGACY_TOPUP_AUTHORIZATION
+        task=owner_task(db,product_id,ids[0])
+        task.status=TaskStatus.RUNNING
+        db.commit()
+    ledger=CallLedger(factory,product_id,ids[0])
+    for _ in range(43):
+        run=ledger.begin('storyboard')
+        ledger.finish(run,error='synthetic gateway error',outage_status=502)
+    with pytest.raises(ReadinessError,match='call_limit'):
+        ledger.begin('storyboard')
+    with factory() as db:
+        task=owner_task(db,product_id,ids[0])
+        _,state,_,payload=records(db,task)
+        value=json.loads(state.content)
+        assert budgeted_attempts(value)==57 and value['provider_outage_attempts']==12
+        assert value['attempts_started']==69
+        assert len(list(db.scalars(select(Task))))==2
+
+
+def test_owner_topup_rejects_nonmatching_original_parameters(environment):
+    from scripts.operations.whiteboard_legacy_reserve import grant_two
+    from app.content.whiteboard.jobs import LEGACY_TOPUP_MARKER
+    factory,settings,product_id,_=environment
+    ids,_=_seed_legacy_pair(environment)
+    with factory() as db:
+        assert not grant_two(db,settings,apply=True,topup=True)[1]
+        assert list(db.scalars(select(Approval).where(Approval.decided_by==LEGACY_TOPUP_MARKER)))==[]
+        assert all(owner_task(db,product_id,tid).status==TaskStatus.FAILED for tid in ids)
