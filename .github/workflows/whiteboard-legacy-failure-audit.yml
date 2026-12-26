@@ -68,7 +68,8 @@ jobs:
                       from app.content.whiteboard.motion_direction import MotionStoryboard
                       cls=MotionStoryboard
                   story=cls.model_validate_json(store.load('science-corrected-storyboard',limit=64000))
-                  sources=effective_source_rows(payload.request,ScienceSources.model_validate_json(store.load('science-corrected-sources',limit=64000)).sources)
+                  source_bundle=ScienceSources.model_validate_json(store.load('science-corrected-sources',limit=64000))
+                  sources=effective_source_rows(payload.request,source_bundle.sources)
                   print('CORRECTED_CHECKPOINTS '+json.dumps({'source_count':len(sources),'draft':True}),flush=True)
                   for run in runs[-1:]:
                       captures=[]
@@ -84,7 +85,7 @@ jobs:
                       if len(captures)==1 and isinstance(captures[0],str):
                           try:
                               review=assess_fact_review(captures[0],sources,payload.request,story)
-                              print('CORRECTED_REVIEW '+json.dumps({'verdicts':dict(Counter(f.verdict for f in review.findings)), 'supported':evidence_supported(review,payload.request,story),'fallback':bool(science_fallback(review,payload.request,story,sources))}),flush=True)
+                              print('CORRECTED_REVIEW '+json.dumps({'verdicts':dict(Counter(f.verdict for f in review.findings)), 'supported':evidence_supported(review,payload.request,story),'fallback':bool(science_fallback(review,payload.request,story,source_bundle))}),flush=True)
                           except Exception as exc:
                               print('CORRECTED_PARSE_ERROR '+json.dumps({'type':type(exc).__name__,'validation':errors(exc)}),flush=True)
           except Exception as exc:
