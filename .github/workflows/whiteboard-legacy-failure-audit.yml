@@ -28,6 +28,9 @@ jobs:
           sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' <<'PY'
           import json, re
           from collections import Counter
+          from datetime import timezone
+          from pydantic import ValidationError
+          from app.content.whiteboard.science import parse_fact_review
           from sqlalchemy import select
           from app.core.config import get_settings
           from app.db.session import SessionLocal
@@ -60,9 +63,39 @@ jobs:
                               obj=data.get(name)
                               if isinstance(obj,dict):
                                   stage_keys.extend(k for k in obj if token(k))
+                      structural=[]
+                      if n==1 and value.get('failed_stage')=='science_review':
+                          failed=[x for x in runs[cap['baseline_runs']:] if x.agent_name=='whiteboard_science_review' and x.status=='failed']
+                          if len(failed)==1:
+                              attempt=failed[0]
+                              begin=attempt.started_at.replace(tzinfo=timezone.utc) if attempt.started_at and attempt.started_at.tzinfo is None else attempt.started_at
+                              end=attempt.finished_at.replace(tzinfo=timezone.utc) if attempt.finished_at and attempt.finished_at.tzinfo is None else attempt.finished_at
+                              if begin and end:
+                                  for candidate in (out/'stages').glob('storyboard-response-*.json'):
+                                      if candidate.is_symlink() or not candidate.is_file() or not begin.timestamp()-2 <= candidate.stat().st_mtime <= end.timestamp()+5:
+                                          continue
+                                      try:
+                                          packet=json.loads(candidate.read_text())
+                                          response=json.loads(packet['body'])
+                                          choice=response['choices'][0]
+                                          content=choice['message']['content']
+                                          item={'model':token(response.get('model')),'http_status':packet.get('http_status'),
+                                                'finish_reason':token(choice.get('finish_reason')),'content_chars':len(content)}
+                                          try:
+                                              parsed=parse_fact_review(content)
+                                              item['parse']='valid'
+                                          except ValidationError as err:
+                                              item['parse']='validation_error'
+                                              item['validation']=[{'type':token(x['type']),'loc':[y if isinstance(y,int) else token(y) for y in x['loc']]} for x in err.errors(include_input=False,include_context=False,include_url=False)]
+                                          except Exception as err:
+                                              item['parse']=type(err).__name__
+                                          structural.append(item)
+                                      except Exception:
+                                          structural.append({'capture':'unreadable'})
                       print('VIDEO_FAILURE_AUDIT '+json.dumps({'index':n,'status':task.status.value,'error':token(value.get('error')),
                           'failed_stage':token(value.get('failed_stage')),'exception_type':token(diag.get('exception_type')),
                           'diagnostic_reason_code':token(diag.get('reason')),'http_status':diag.get('http_status'),
+                          'validation_types':[token(x) for x in diag.get('validation_types',[])], 'captured_response_structure':structural,
                           'active_model':token(value.get('active_storyboard_model')),
                           'remaining_budget':call_limit(value,payload)-budgeted_attempts(value),'hard_remaining':legacy_grant_remaining(value),
                           'quality':{'status':token(quality.get('status')),'reason':token(quality.get('reason')),
