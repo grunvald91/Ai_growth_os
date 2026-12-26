@@ -10,6 +10,7 @@ const colors={red:0xc44945,blue:0x396b9c,green:0x557c5c,brown:0xa98158,gold:0xe8
 const active=(a,f)=>a.start<=f&&f<a.end;
 const arr=v=>v.toArray().map(x=>+x.toFixed(5));
 const pulse=(f,a)=>a?Math.sin(Math.PI*progress(f,a))**.8:0;
+const pullCut=a=>a.start+Math.round((a.end-a.start)*.39);
 
 export function createStaging(bundle){
   const project=compileProject(bundle.project),def=project.snapshot(),v=bundle.visual;
@@ -377,18 +378,27 @@ export function createStaging(bundle){
     const holdingShot=macro.length===0&&f>=tail.end?acts.findLast(a=>a.end===tail.end&&
       (a.type==='parcel-transfer'||a.type==='set-gate'||a.type==='pose'&&a.to==='seated-gesture')):null;
     const critical=gateAct??passAct??engineAct??transfer??macro.find(a=>a.type==='pose'&&a.to==='seated-gesture')??holdingShot;
-    const group=catchSequence?'catch-'+catchSequence.launch:critical?.id;
+    const innerPull=v.doorUse?.[critical?.id]?.step_back;
+    const reachDetail=innerPull&&f<pullCut(critical);
+    const group=catchSequence?'catch-'+catchSequence.launch:reachDetail?critical.id+'-reach':critical?.id;
     const insert=watchAct&&p.presentWatch>.98;
     const shotId=group??(watchAct?.id??boardAct?.id??shot.id);
     const house=doorId&&(gateAct?.gate===doorId||passAct?.gate===doorId);
     const latch=carId&&gateAct?.gate===carId+'-door'&&gateAct.to==='closed';
-    const innerPull=v.doorUse?.[critical?.id]?.step_back;
     const scale=insert||critical&&(engineAct||latch||innerPull||critical.to==='seated-gesture'||critical.type==='parcel-transfer')?'close':plan.scale;
     if(calibration?.collect){
       const options=[{eye:eye.clone(),target:target.clone(),fov}];
       const aim=target.clone();
       const push=(c,t,field)=>options.push({eye:c,target:t.clone(),fov:field});
-      if(house){
+      if(house&&reachDetail){
+        const dp=from(registry.get(doorId).position);
+        const t=vec(dp.x+.49,1.15,dp.z-.04);
+        for(const x of [.48,.75,1.12,1.55,1.92])for(const y of [1.30,1.64,1.93,2.22,2.53])
+          for(const z of [.32,.58,.86,1.20,1.56]){
+            const c=vec(dp.x+x,y,dp.z+z);
+            push(c,t,Math.min(89,Math.max(61,2*Math.atan(1.02/c.distanceTo(t))*180/Math.PI)));
+          }
+      }else if(house){
         const dp=from(registry.get(doorId).position),sign=p.hips.x<dp.x?-1:1;
         const retreat=innerPull;
         const xValues=retreat?[-1.58,-1.35,-1.1,-.82,-.60]:
@@ -494,7 +504,11 @@ export function createStaging(bundle){
   }
   const windows=acts.filter(a=>['set-gate','pass','attempt-start','parcel-transfer'].includes(a.type)||
     a.type==='pose'&&a.to==='seated-gesture').map(a=>({id:a.id,start:a.start,end:a.end,
-      detail:Boolean(v.doorUse?.[a.id]?.step_back)}));
+      detail:Boolean(v.doorUse?.[a.id]?.step_back)})).flatMap(w=>{
+    if(!w.detail)return [w];
+    const split=pullCut(w);
+    return [{...w,id:w.id+'-reach',end:split},{...w,start:split}];
+  });
   for(const x of v.stumbles??[])windows.push({id:'catch-'+x.launch,start:x.shotStart,end:x.end,launch:x.launch,impact:x.impact,contact:x.start});
   for(const w of windows){
     const sample=u=>w.start+Math.floor((w.end-w.start-1)*u);
