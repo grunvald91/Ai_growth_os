@@ -208,13 +208,47 @@ def validate_media_report(*, probe, manifest, caption_text, pcm, scenes, request
     }
 
 
-def _run(args):
+def _run(args, *, input_bytes=None):
     try:
-        result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        result = subprocess.run(args, input=input_bytes, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 check=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         raise MediaReadinessError("media_probe_failed") from None
     return result.stdout
+
+
+def _pcm_from_bytes(raw):
+    _require(raw and len(raw) % 2 == 0, "media_audio_decode")
+    pcm = array("h")
+    pcm.frombytes(raw)
+    if sys.byteorder != "little":
+        pcm.byteswap()
+    return pcm
+
+
+def validate_speech_clip(audio: bytes, narration: str):
+    """Check one actual TTS response before caching or further paid stages.
+
+    Bounded local ffmpeg decodes directly from memory; no files or private
+    text in diagnostics. This detects empty/malformed/near-silent or grossly
+    truncated clips, not spoken-language semantics.
+    """
+    _require(isinstance(audio, bytes) and 0 < len(audio) <= 10_000_000
+             and isinstance(narration, str) and narration.strip(), "media_speech_clip")
+    raw = _run(["ffmpeg", "-v", "error", "-nostdin", "-i", "pipe:0",
+                "-map", "0:a:0", "-t", str(MAX_DURATION + 1), "-ac", "1",
+                "-ar", str(SAMPLE_RATE), "-f", "s16le", "pipe:1"], input_bytes=audio)
+    pcm = _pcm_from_bytes(raw)
+    duration = len(pcm) / SAMPLE_RATE
+    _require(0 < duration <= MAX_DURATION, "media_speech_duration")
+    active = _activity(pcm, 0, duration)
+    words = len(narration.split())
+    _require(duration >= max(0.15, words / 7.0)
+             and active >= min(0.12, duration * 0.35)
+             and active / duration >= 0.2, "media_speech_inactive_or_truncated")
+    return {"duration_seconds": round(duration, 3),
+            "active_seconds": round(active, 3),
+            "active_fraction": round(active / duration, 3)}
 
 
 def validate_media_readiness(destination: Path, scenes, request, reported_duration):
@@ -242,11 +276,7 @@ def validate_media_readiness(destination: Path, scenes, request, reported_durati
         raw = _run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(destination),
                     "-map", "0:a:0", "-t", str(MAX_DURATION + 1), "-ac", "1",
                     "-ar", str(SAMPLE_RATE), "-f", "s16le", "pipe:1"])
-        _require(raw and len(raw) % 2 == 0, "media_audio_decode")
-        pcm = array("h")
-        pcm.frombytes(raw)
-        if sys.byteorder != "little":
-            pcm.byteswap()
+        pcm = _pcm_from_bytes(raw)
         return validate_media_report(probe=probe, manifest=manifest,
                                      caption_text=captions.read_text(encoding="utf-8"),
                                      pcm=pcm, scenes=scenes, request=request,

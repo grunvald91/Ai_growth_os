@@ -1,6 +1,8 @@
 """Offline media readiness tests: synthetic inputs only, no model calls."""
 from array import array
 import hashlib
+import io
+import wave
 import json
 from pathlib import Path
 import shutil
@@ -15,6 +17,7 @@ from app.content.whiteboard.contracts import (
 )
 from app.content.whiteboard.media_validation import (
     MediaReadinessError, SAMPLE_RATE, validate_media_readiness, validate_media_report,
+    validate_speech_clip,
 )
 
 
@@ -145,3 +148,24 @@ def test_independent_probe_and_decode_real_encoded_mp4(tmp_path: Path):
     destination.with_suffix(".json").write_text(json.dumps(spec["manifest"]), encoding="utf-8")
     with pytest.raises(MediaReadinessError, match="media_digest"):
         validate_media_readiness(destination, spec["scenes"], spec["request"], duration)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="local media tool required")
+def test_speech_clip_validation_before_caching_uses_actual_pcm():
+    def wav(amplitude, duration):
+        buffer = io.BytesIO()
+        with wave.open(buffer, "wb") as writer:
+            writer.setnchannels(1)
+            writer.setsampwidth(2)
+            writer.setframerate(SAMPLE_RATE)
+            writer.writeframes((array("h", [amplitude]) * round(duration * SAMPLE_RATE)).tobytes())
+        return buffer.getvalue()
+    narration = "Вода меняет своё состояние при охлаждении."
+    result = validate_speech_clip(wav(1000, 2), narration)
+    assert result["duration_seconds"] == 2
+    with pytest.raises(MediaReadinessError, match="media_speech_inactive_or_truncated"):
+        validate_speech_clip(wav(1000, .1), narration)
+    with pytest.raises(MediaReadinessError, match="media_speech_inactive_or_truncated"):
+        validate_speech_clip(wav(0, 2), narration)
+    with pytest.raises(MediaReadinessError, match="media_probe_failed"):
+        validate_speech_clip(b"not audio", narration)
