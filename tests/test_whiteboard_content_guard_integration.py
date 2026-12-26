@@ -177,3 +177,29 @@ async def test_strict_science_unverified_only_repair_rechecks_and_rejects_unreso
         await p.produce(request,tmp_path/'video.mp4',approval_verified=True)
     assert primary.calls==1 and corrector.calls==1 and recheck.calls==1
     assert images.calls==0 and not speech.seen
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('quality_version,expected_success', [(0,False),(2,True)])
+async def test_selected_story_checks_literal_duplicate_even_without_quality_editor(tmp_path,monkeypatch,quality_version,expected_success):
+    from app.content.whiteboard.adapters import with_call_to_action
+    request=req(quality_policy_version=quality_version,cta_position='end',
+                call_to_action='Подпишитесь на канал и поставьте лайк!')
+    base=story(1)
+    first=base.scenes[0].beats[0].model_copy(update={'narration':request.call_to_action})
+    duplicate=base.model_copy(update={'scenes':[base.scenes[0].model_copy(update={
+        'beats':[first,base.scenes[0].beats[1]]})]})
+    draft=with_call_to_action(duplicate,request)
+    corrected=with_call_to_action(base,request)
+    planner,reviewer=Planner(draft),Reviewer(corrected)
+    images,speech,renderer=Images(),FakeSpeech(),FakeRenderer()
+    monkeypatch.setattr(media_validation,'validate_speech_clip',lambda *_:{})
+    monkeypatch.setattr(media_validation,'validate_media_readiness',lambda *_:{'duration':30})
+    p=pipeline(planner,images,speech,renderer,quality_reviewer=reviewer)
+    if expected_success:
+        result=await p.produce(request,tmp_path/'video.mp4',approval_verified=True)
+        assert result.storyboard==corrected and reviewer.calls==1 and images.calls==1
+    else:
+        with pytest.raises(ReadinessError,match='storyboard_unresolved'):
+            await p.produce(request,tmp_path/'video.mp4',approval_verified=True)
+        assert reviewer.calls==0 and images.calls==0 and not speech.seen

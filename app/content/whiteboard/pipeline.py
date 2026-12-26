@@ -261,6 +261,10 @@ class WhiteboardPipeline:
                 plan_checked, self.storyboard_contract)
                 if self.checkpoints else await plan_checked())
         validate_story(storyboard)
+        if protected:
+            # Literal defects can be repaired by the already approved editor,
+            # but the selected version (even with no editor) must not reach media.
+            reject_content(story_checks(storyboard, blocking_story_issues), 'storyboard_unresolved')
         if quality_audit is not None:
             quality_audit["advisory_story_issues"] = list(story_checks(storyboard, story_issues))
             blocking = (list(story_checks(storyboard, blocking_story_issues))
