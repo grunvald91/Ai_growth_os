@@ -97,6 +97,16 @@ def regions_on_claudehub(models) -> bool:
     return '/' not in models.regions
 
 
+def science_recheck_model(models: WhiteboardModels) -> str:
+    """Independent factual recheck: never the correction author family."""
+    author = models.storyboard.casefold().split('/')[-1]
+    reviewer = models.regions.casefold().split('/')[-1]
+    family = lambda name: name.split('-')[0]
+    if regions_on_claudehub(models) and family(author) != family(reviewer):
+        return models.regions
+    return storyboard_quality_model(models, 2)
+
+
 def storyboard_model(settings) -> str:
     """New jobs use the model chosen on the team page; otherwise the configured default."""
     from app.llm.router_store import role_override

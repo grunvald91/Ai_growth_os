@@ -1358,11 +1358,12 @@ def test_owner_topup_rejects_nonmatching_original_parameters(environment):
 
 
 @pytest.mark.asyncio
-async def test_exact_legacy_science_recovery_requeues_only_failed_job_without_new_run(environment):
+@pytest.mark.parametrize('repair', [False, True])
+async def test_exact_legacy_science_recovery_requeues_only_failed_job_without_new_run(environment, repair):
     from app.content.whiteboard.checkpoints import CheckpointStore
     from app.content.whiteboard.science import FactReview, ScienceSources, factual_narrations
     from app.content.whiteboard.quality import QualityReviewResult
-    from app.content.whiteboard.jobs import budgeted_attempts, legacy_grant_remaining, call_limit
+    from app.content.whiteboard.jobs import budgeted_attempts, legacy_grant_remaining, call_limit, LEGACY_SCIENCE_REPAIR_MARKER
     from scripts.operations.whiteboard_legacy_reserve import grant_two
     from scripts.operations.whiteboard_legacy_science_recover import recover, MARKER
     from test_whiteboard import storyboard
@@ -1423,6 +1424,8 @@ async def test_exact_legacy_science_recovery_requeues_only_failed_job_without_ne
     with pytest.raises(ValueError): await store.json_stage('science-review',fail,FactReview)
     findings=[{'claim':claim,'verdict':'unverified','explanation':'Достаточное пояснение.',
                'reference_id':None,'evidence_quote':None} for claim in factual_narrations(story,payload.request)]
+    if repair:
+        findings[0]['verdict']='contradicted'
     data={'status':'blocked','summary':'Недостаточно научных подтверждений.','findings':findings}
     data['findings'][3]['explanation']+='a'*(4621-len(json.dumps(data)))
     content=json.dumps(data)
@@ -1432,17 +1435,21 @@ async def test_exact_legacy_science_recovery_requeues_only_failed_job_without_ne
         'choices':[{'finish_reason':'stop','message':{'content':content}}]})}))
     original_capture=capture.read_bytes()
     with factory() as db:
-        assert recover(db,settings,apply=False)==(failed_id,True)
+        assert recover(db,settings,apply=False,repair=repair)==(failed_id,True)
         assert owner_task(db,product_id,failed_id).status==TaskStatus.FAILED
-        assert recover(db,settings,apply=True)==(failed_id,True)
-        assert recover(db,settings,apply=True)==(failed_id,True)
+        assert recover(db,settings,apply=True,repair=repair)==(failed_id,True)
+        assert recover(db,settings,apply=True,repair=repair)==(failed_id,True)
         failed=owner_task(db,product_id,failed_id)
         source,state,approval,payload=records(db,failed)
         val=json.loads(state.content)
         assert failed.status==TaskStatus.QUEUED
         assert (source.content,approval.reason)==originals[failed_id]
         assert budgeted_attempts(val)==17 and legacy_grant_remaining(val)==40 and call_limit(val,payload)==57
-        assert len(list(db.scalars(select(Approval).where(Approval.decided_by==MARKER))))==1
+        resume_marker=LEGACY_SCIENCE_REPAIR_MARKER+'-resume' if repair else MARKER
+        assert len(list(db.scalars(select(Approval).where(Approval.decided_by==resume_marker))))==1
+        assert payload.science_repair==repair
+        if repair:
+            assert len(list(db.scalars(select(Approval).where(Approval.decided_by==LEGACY_SCIENCE_REPAIR_MARKER))))==1
         assert len(list(db.scalars(select(AgentRun).where(AgentRun.task_id==failed_id))))==29
         assert owner_task(db,product_id,other_id).status==TaskStatus.COMPLETED
     async def forbidden():
@@ -1450,3 +1457,17 @@ async def test_exact_legacy_science_recovery_requeues_only_failed_job_without_ne
     assert (await store.json_stage('science-review',forbidden,FactReview)).status=='blocked'
     assert capture.read_bytes()==original_capture
     assert output.read_bytes()==b'original-completed-mp4'
+    if repair:
+        with factory() as db:
+            owner_task(db,product_id,failed_id).status=TaskStatus.RUNNING
+            db.commit()
+        ledger=CallLedger(factory,product_id,failed_id)
+        for stage in ('science_correction','science_corrected_review'):
+            call=ledger.begin(stage)
+            ledger.finish(call,error='synthetic failure')
+            with pytest.raises(ReadinessError,match='science_repair_used'):
+                ledger.begin(stage)
+        with factory() as db:
+            rows=list(db.scalars(select(AgentRun).where(AgentRun.task_id==failed_id,AgentRun.agent_name.in_(['whiteboard_science_correction','whiteboard_science_corrected_review'])).order_by(AgentRun.started_at)))
+            assert [(r.agent_name,r.model) for r in rows]==[('whiteboard_science_correction','kimi-k3'),('whiteboard_science_corrected_review','gemini-flash-3.8')]
+

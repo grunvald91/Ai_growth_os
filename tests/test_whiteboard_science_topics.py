@@ -995,3 +995,111 @@ def test_offline_capture_selection_requires_unique_http_200_stop_response(tmp_pa
     (tmp_path/'storyboard-response-b.json').write_text(json.dumps(packet))
     with pytest.raises(RuntimeError,match='unique_capture_required'):
         select_capture(tmp_path,attempt)
+
+
+def test_deicing_correction_sources_are_official_and_original_checkpoint_not_reused_as_evidence():
+    from app.content.whiteboard.science import correction_sources, ScienceSources, reference_anchors
+    request=science_request(topic='Как соль плавит лёд — и почему она сдаётся в мороз?',science_policy_version=2)
+    original=ScienceSources(sources=[{'id':'CR1','url':'https://doi.org/10.1234/irrelevant','claim':'Bitcoin transaction fee'}])
+    result=correction_sources(request,original)
+    assert original.sources[0]['id']=='CR1'
+    assert {row['id'] for row in result.sources}=={'UW_NACL','FHWA_NACL','MNDOT_NACL','MNDOT_TIME'}
+    assert result.sources==reference_anchors(request)
+    assert any('-21°C' in row['claim'] for row in result.sources)
+    assert all(not row['id'].startswith('CR') for row in result.sources)
+
+
+@pytest.mark.asyncio
+async def test_crossref_without_glossary_does_not_accept_unrelated_ranking():
+    import httpx
+    from app.content.whiteboard.science import retrieved_references
+    def handler(req):
+        if req.url.host=='api.crossref.org':
+            return httpx.Response(200,json={'message':{'items':[{'type':'journal-article','DOI':'10.1234/irrelevant',
+                'title':['Почему комиссия биткоин-транзакций невелика'],
+                'abstract':'Экономическое исследование комиссий биткоин и финансовых операций. '*5}]}})
+        return httpx.Response(200,text='')
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        refs=await retrieved_references(science_request(topic='Почему муравей строит муравейник?'),client=client)
+    assert not refs
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('recheck_passes',[True,False])
+async def test_targeted_science_correction_is_bounded_and_blocks_media_until_independent_recheck(tmp_path,recheck_passes):
+    import json
+    from app.content.whiteboard.science import (ScienceSources, FactReview, assess_fact_review,
+        factual_narrations, reference_anchors)
+    from app.content.whiteboard.pipeline import WhiteboardPipeline
+    from app.content.whiteboard.checkpoints import CheckpointStore
+    from app.content.whiteboard.runtime import ReadinessError
+    from app.privacy import PrivacyGateway
+    from test_whiteboard import storyboard,FakePlanner,FakeImages,FakeSpeech,FakeRegions,FakeRenderer
+    request=science_request(topic='Как соль плавит лёд и почему в мороз хуже?',science_mode='scientific',
+        science_policy_version=2,cta_position='off',request_generation=True)
+    original=storyboard()
+    # Unique narrated beats, only the first is contradicted; accepted beats must stay exact.
+    scenes=[]
+    for i,scene in enumerate(original.scenes):
+        beats=[beat.model_copy(update={'narration':f'Проверяемая реплика номер {i*2+j+1}.'}) for j,beat in enumerate(scene.beats)]
+        scenes.append(scene.model_copy(update={'beats':beats}))
+    original=original.model_copy(update={'scenes':scenes})
+    first=original.scenes[0].beats[0].model_copy(update={'narration':'Соль понижает температуру замерзания воды.'})
+    corrected=original.model_copy(update={'scenes':[original.scenes[0].model_copy(update={'beats':[first,*original.scenes[0].beats[1:]]}),*original.scenes[1:]]})
+    original_sources=ScienceSources(sources=[{'id':'CR1','url':'https://doi.org/10.1234/irrelevant','claim':'Unrelated economics abstract'}])
+    calls=[]
+    class Planner(FakePlanner):
+        async def plan(self, req): calls.append('story'); return original
+    class OriginalReview:
+        async def prepare_sources(self, req, *, checkpoints):
+            async def source(): return original_sources
+            return await checkpoints.json_stage('science-sources',source,ScienceSources)
+        async def review(self, story, req):
+            calls.append('original_review')
+            findings=[{'claim':claim,'verdict':'contradicted' if i==0 else 'not_factual',
+                       'explanation':'Проверка фактического утверждения.','reference_id':None,'evidence_quote':None}
+                      for i,claim in enumerate(factual_narrations(story,req))]
+            return assess_fact_review(json.dumps({'status':'blocked','summary':'Обнаружено противоречие.','findings':findings}),original_sources.sources,req,story)
+    class Corrector:
+        def configure_science_context(self,evidence): self.evidence=evidence
+        async def repair_science(self,story,req,review):
+            calls.append('repair')
+            assert self.evidence['sources'][0]['id']=='UW_NACL'
+            assert story==original
+            return corrected
+    class Recheck:
+        def use_prepared_sources(self,sources): self.sources=sources
+        async def review(self,story,req):
+            calls.append('recheck')
+            assert story==corrected
+            findings=[{'claim':claim,'verdict':('supported' if recheck_passes else 'contradicted') if i==0 else 'not_factual',
+                       'explanation':'Независимая повторная проверка.','reference_id':'UW_NACL' if i==0 and recheck_passes else None,
+                       'evidence_quote':self.sources.sources[0]['claim'] if i==0 and recheck_passes else None}
+                      for i,claim in enumerate(factual_narrations(story,req))]
+            return assess_fact_review(json.dumps({'status':'supported' if recheck_passes else 'blocked',
+                'summary':'Результат независимой проверки.','findings':findings}),self.sources.sources,req,story)
+    class Images(FakeImages):
+        async def generate(self,scene,req):
+            calls.append('image')
+            assert recheck_passes and 'recheck' in calls
+            return await super().generate(scene,req)
+    store=CheckpointStore(tmp_path/'stages',request,models={'storyboard':'kimi-k3','image':'gpt-image-2.6',
+        'regions':'gemini-flash-3.8','speech':'speechify/simba-3.5'})
+    pipeline=WhiteboardPipeline(storyboard=Planner(),images=Images(),speech=FakeSpeech(),regions=FakeRegions(),
+        renderer=FakeRenderer(),sanitizer=PrivacyGateway(),checkpoints=store,science_reviewer=OriginalReview())
+    pipeline.science_corrector=Corrector()
+    pipeline.science_recheck=Recheck()
+    destination=tmp_path/'video.mp4'
+    if recheck_passes:
+        await pipeline.produce(request,destination,approval_verified=True)
+        assert destination.is_file()
+    else:
+        with pytest.raises(ReadinessError,match='science_unsupported'):
+            await pipeline.produce(request,destination,approval_verified=True)
+        assert not destination.exists() and 'image' not in calls
+    assert calls[:4]==['story','original_review','repair','recheck']
+    assert calls.count('repair')==calls.count('recheck')==1
+    assert type(original).model_validate_json(store.load('storyboard'))==original
+    assert type(original).model_validate_json(store.load('science-corrected-storyboard'))==corrected
+    assert ScienceSources.model_validate_json(store.load('science-sources'))==original_sources
+    assert ScienceSources.model_validate_json(store.load('science-corrected-sources')).sources==reference_anchors(request)

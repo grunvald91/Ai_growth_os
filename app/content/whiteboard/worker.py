@@ -23,7 +23,7 @@ from .image_recovery import effective_image_model, image_recovery_enabled
 from .render import MarkerSweepRenderer
 from .review import ClaudeHubVisualCritic, LLMVisualAuthor, OpenRouterVisualCritic
 from .science import FactReviewer, requires_science_review
-from .runtime import ReadinessError, SingleCallStoryboardLLM, preflight, regions_on_claudehub, speech_on_fish, safe_error, scoped_settings, storyboard_quality_model, CLAUDEHUB_IMAGE_MODELS, CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE
+from .runtime import ReadinessError, SingleCallStoryboardLLM, preflight, regions_on_claudehub, speech_on_fish, safe_error, scoped_settings, storyboard_quality_model, science_recheck_model, CLAUDEHUB_IMAGE_MODELS, CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE
 
 
 class CachedAudioOnlySpeech:
@@ -61,7 +61,7 @@ def build_pipeline(settings, payload, store, *, critic_model=None, science_model
     from .contracts import WhiteboardStoryboard
     planner_cls = MotionStoryboardProvider if motion else LLMStoryboardProvider
     quality_model = storyboard_quality_model(payload.models, payload.request.quality_policy_version)
-    return WhiteboardPipeline(
+    pipeline = WhiteboardPipeline(
         storyboard=planner_cls(service, model=payload.models.storyboard),
         quality_reviewer=planner_cls(service, model=quality_model) if quality_model and payload.request.quality_policy_version == 2 else None,
         storyboard_contract=MotionStoryboard if motion else WhiteboardStoryboard,
@@ -79,6 +79,10 @@ def build_pipeline(settings, payload, store, *, critic_model=None, science_model
         science_reviewer=FactReviewer(science_service, science_model or payload.models.regions) if science_service else None,
         critic=critic if payload.visual_review else None,
         visual_author=LLMVisualAuthor(service, model=payload.models.storyboard) if payload.visual_review else None)
+    if payload.science_repair:
+        pipeline.science_corrector = planner_cls(service, model=payload.models.storyboard)
+        pipeline.science_recheck = FactReviewer(science_service, science_recheck_model(payload.models))
+    return pipeline
 
 
 def _append_error_log(directory, entry):
@@ -350,6 +354,11 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                 if pipeline.science_reviewer is None:
                     raise ReadinessError('science_reviewer_missing')
                 pipeline.science_reviewer = GuardedStage(pipeline.science_reviewer, 'science_review', ledger)
+                if payload.science_repair:
+                    if getattr(pipeline, 'science_corrector', None) is None or getattr(pipeline, 'science_recheck', None) is None:
+                        raise ReadinessError('approval_invalid')
+                    pipeline.science_corrector = GuardedStage(pipeline.science_corrector, 'science_correction', ledger)
+                    pipeline.science_recheck = GuardedStage(pipeline.science_recheck, 'science_corrected_review', ledger)
             if payload.visual_review:
                 if not pipeline.visual_review:
                     raise ReadinessError('approval_invalid')

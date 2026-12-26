@@ -12,7 +12,7 @@ import json
 import httpx
 
 from app.content.whiteboard.science import (FactReview, ScienceSources, evidence_supported,
-    requires_science_review, science_context, science_fallback)
+    requires_science_review, science_context, science_fallback, correction_basis, validate_science_correction, correction_sources)
 from .adapters import InvalidRegionResponse, closing_beat
 from .shorts import blocking_story_issues, story_issues
 from .runtime import TRANSIENT_STATUSES, ProviderRequestNotSent
@@ -109,13 +109,17 @@ class WhiteboardPipeline:
             if callable(prepare):
                 prepared_sources = await prepare(request, checkpoints=self.checkpoints)  # Zero paid model calls.
                 if request.science_policy_version >= 2 and isinstance(prepared_sources, ScienceSources):
-                    for stage in (self.storyboard, self.quality_reviewer):
+                    for stage in (self.storyboard, self.quality_reviewer, getattr(self, 'science_corrector', None)):
                         if stage is None:
                             continue
                         model = getattr(stage, 'provider', stage)
                         configure = getattr(model, 'configure_science_context', None)
                         if callable(configure):
                             configure(science_context(prepared_sources))
+                    recheck = getattr(self, 'science_recheck', None)
+                    if recheck is not None:
+                        provider = getattr(recheck, 'provider', recheck)
+                        provider.use_prepared_sources(prepared_sources)
         self._report('storyboard', 0)
         from .runtime import ReadinessError
         if self.checkpoints is not None and self.checkpoints.identity['request'] != request.model_dump(mode='json'):
@@ -270,7 +274,65 @@ class WhiteboardPipeline:
             if self.progress is not None:
                 self.progress({'science_review_result': science_audit})
             if not supported and not fallback:
-                raise ReadinessError('science_unsupported')
+                corrector = getattr(self, 'science_corrector', None)
+                rechecker = getattr(self, 'science_recheck', None)
+                if (corrector is None or rechecker is None or self.checkpoints is None
+                        or not isinstance(prepared_sources, ScienceSources) or getattr(self, 'cached_audio_only', False)):
+                    raise ReadinessError('science_unsupported')
+                verdicts = correction_basis(assessment, request, storyboard, prepared_sources)
+                if verdicts is None:
+                    raise ReadinessError('science_unsupported')
+                original_story = storyboard
+                original_assessment = assessment
+                async def repair_sources():
+                    return correction_sources(request, prepared_sources)
+                corrected_sources = await self.checkpoints.json_stage('science-corrected-sources', repair_sources, ScienceSources)
+                # Both targeted author and independent reviewer use this same new
+                # verified snapshot; the original blocked review keeps its own.
+                getattr(corrector, 'provider', corrector).configure_science_context(science_context(corrected_sources))
+                getattr(rechecker, 'provider', rechecker).use_prepared_sources(corrected_sources)
+                total += 2
+                self._report('science_correction', completed + 1, total)
+                def check_correction(candidate):
+                    validate_story(candidate)
+                    validate_science_correction(original_story, candidate, request, verdicts)
+                    if story_checks(candidate, blocking_story_issues):
+                        raise ReadinessError('storyboard_unresolved')
+                    return candidate
+                async def repair_once():
+                    return check_correction(await corrector.repair_science(original_story, request, original_assessment))
+                corrected = await self.checkpoints.json_stage('science-corrected-storyboard', repair_once, self.storyboard_contract)
+                check_correction(corrected)
+                self.checkpoints.record_science_correction('science-corrected-storyboard')
+                self._report('science_corrected_review', completed + 2, total)
+                async def review_corrected():
+                    return await rechecker.review(corrected, request)
+                assessment = await self.checkpoints.json_stage('science-corrected-review', review_corrected, FactReview)
+                self.checkpoints.record_science_correction('science-corrected-review')
+                supported = evidence_supported(assessment, request, corrected)
+                fallback = science_fallback(assessment, request, corrected, corrected_sources)
+                repaired_audit = assessment.model_dump()
+                repaired_audit['model_status'] = assessment.status
+                repaired_audit['status'] = 'editorial_fallback' if fallback else ('supported' if supported else 'blocked')
+                if fallback:
+                    repaired_audit['warning'] = fallback
+                repaired_audit['source_ids'] = list(assessment.verified_source_ids)
+                repaired_audit['check_type'] = 'curated_reference_ai_review_after_targeted_correction'
+                repair_result = {'original_status': 'blocked', 'corrected_status': repaired_audit['status'],
+                                 'original_contradictions': sum(f.verdict == 'contradicted' for f in original_assessment.findings),
+                                 'corrected_contradictions': sum(f.verdict == 'contradicted' for f in assessment.findings)}
+                if self.progress:
+                    self.progress({'science_review_result': repaired_audit, 'science_repair_result': repair_result})
+                if not supported and not fallback:
+                    raise ReadinessError('science_unsupported')
+                storyboard, science_audit = corrected, repaired_audit
+                if quality_audit is not None:
+                    quality_audit['advisory_story_issues'] = list(story_checks(storyboard, story_issues))
+                    quality_audit['blocking_story_issues'] = []
+                    quality_audit['science_corrected'] = True
+                    if self.progress:
+                        self.progress({'storyboard_quality_result': quality_audit})
+                completed += 2
             completed += 1
 
         visual_context = visual_story_context(storyboard, request)

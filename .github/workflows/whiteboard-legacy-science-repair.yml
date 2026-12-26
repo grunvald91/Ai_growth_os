@@ -1,0 +1,75 @@
+name: Scoped legacy science targeted repair
+on:
+  workflow_run:
+    workflows: ["Deploy Growth (production)"]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  scope:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.repository == 'grunvald91/Ai_growth_os'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      selected: ${{ steps.scope.outputs.selected }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        run: |
+          set -euo pipefail
+          if git diff --name-only --diff-filter=A HEAD^ HEAD -- .github/workflows/whiteboard-legacy-science-repair.yml | grep -Fxq .github/workflows/whiteboard-legacy-science-repair.yml; then
+            echo 'selected=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'selected=false' >> "$GITHUB_OUTPUT"
+          fi
+  apply:
+    needs: scope
+    if: needs.scope.outputs.selected == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    concurrency:
+      group: growth-production
+      cancel-in-progress: false
+    env:
+      SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+      HOST: 155.212.162.47
+      HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Pin production host
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          if ! command -v sshpass >/dev/null; then sudo apt-get -y -qq install sshpass >/dev/null; fi
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519 "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkey"
+          ssh-keygen -lf "$RUNNER_TEMP/hostkey" | grep -Fq "SHA256:$HOST_FP "
+          cat "$RUNNER_TEMP/hostkey" >> ~/.ssh/known_hosts
+      - name: Verify deployed API and worker identity, key equality and SEO pause
+        env:
+          NEW_PROVIDER_KEY: ${{ secrets.API }}
+        run: |
+          set -euo pipefail
+          test -n "$NEW_PROVIDER_KEY"
+          sha="$(git rev-parse HEAD)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          for unit in api worker; do
+            printf '%s' "$NEW_PROVIDER_KEY" | sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "docker exec -i ai-growth-os-$unit-1 python -c 'import os, sys, hmac; from app.content.whiteboard.jobs import LEGACY_TOPUP_MARKER; ok = LEGACY_TOPUP_MARKER == \"owner-chat-legacy-storyboard-topup-20261226T062834Z\" and os.environ.get(\"RELEASE_SHA\") == sys.argv[1] and hmac.compare_digest(os.environ.get(\"XAI_API_KEY\", \"\").encode(), sys.stdin.buffer.read()) and all(os.environ.get(k, \"\").lower() == \"false\" for k in (\"SEO_AUTORUN_ENABLED\", \"SEO_SERVGO_AUTORUN_ENABLED\")); sys.exit(\"runtime verification blocked\") if not ok else None; print(\"release_match=yes provider_key_match=yes seo_paused=yes\")' $sha"
+          done
+      - name: Verify existing scientific response without a paid request
+        run: |
+          set -euo pipefail
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python - --repair-blocked' < scripts/operations/whiteboard_legacy_science_recover.py
+      - name: Preserve blocked review and authorize one targeted correction/recheck only for failed index1
+        run: |
+          set -euo pipefail
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python - --repair-blocked --apply' < scripts/operations/whiteboard_legacy_science_recover.py

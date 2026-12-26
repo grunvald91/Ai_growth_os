@@ -18,7 +18,7 @@ from .contracts import Contract, WhiteboardRequest
 from .provider_trace import attempts as provider_attempts
 from .science import requires_science_review
 from .runtime import TRANSIENT_STATUSES, ReadinessError, WhiteboardModels, regions_on_claudehub, CLAUDEHUB_IMAGE_MODELS, FISH_SPEECH_MODEL, speech_on_fish
-from .runtime import CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE, ProviderRequestNotSent, storyboard_quality_model
+from .runtime import CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE, ProviderRequestNotSent, storyboard_quality_model, science_recheck_model
 from .image_recovery import IMAGE_RECOVERY_RESERVE, MAX_UNSENT_IMAGE_STREAK, image_recovery_enabled, schedule_image_recovery, effective_image_model
 from pydantic import Field, model_validator
 
@@ -42,6 +42,7 @@ LEGACY_TOPUP_AUTHORIZATION = {
     'contingency_confirmation_ref': 'owner-confirmation-20261226T062902Z-bounded-internal-ceilings',
     'contingency_confirmed_at': '2026-12-26T06:29:02Z',
 }
+LEGACY_SCIENCE_REPAIR_MARKER = 'owner-chat-legacy-science-targeted-repair-20261226'
 LEGACY_RESUME_MARKER = 'owner-chat-resume-two-20261225T211205Z'
 LEGACY_RESERVE_CANDIDATES = ('kimi-k3', 'grok-4.7', 'claude-sonnet-5-5')
 LEGACY_START = datetime(2026, 12, 24, 21, 0, tzinfo=timezone.utc)
@@ -85,9 +86,13 @@ class JobRequest(Contract):
     repair_regenerate_images: bool = False
     vision_fallback: bool = False
     storyboard_reserves: list[str] = Field(default_factory=list, max_length=3)
+    science_repair: bool = False
 
     @model_validator(mode='after')
     def review_budget(self):
+        if self.science_repair and (self.image_provider != 'claudehub' or self.visual_repair_from is not None
+                                    or self.request.science_policy_version < 2 or not requires_science_review(self.request)):
+            raise ValueError('Science repair requires a v2 scientific generation')
         if (len(set(self.storyboard_reserves)) != len(self.storyboard_reserves)
                 or self.models.storyboard in self.storyboard_reserves
                 or any(WhiteboardModels.public_id(model) != model for model in self.storyboard_reserves)
@@ -145,6 +150,7 @@ def records(db, task, *, lock=False):
         raise ReadinessError('approval_invalid')
     if not payload.storyboard_reserves:
         payload = legacy_storyboard_payload(db, task, source, state, approval, payload)
+    payload = science_repair_payload(db, task, source, state, approval, payload)
     return source, state, approval, payload
 
 
@@ -215,6 +221,41 @@ def legacy_storyboard_payload(db, task, source, state, approval, payload):
     return payload.model_copy(update={'storyboard_reserves': data['reserves']})
 
 
+def science_repair_payload(db, task, source, state, approval, payload):
+    """Legacy one-time correction grant is distinct from the original paid request."""
+    value = json.loads(state.content)
+    repair_id = value.get('science_repair_approval_id')
+    if repair_id is None:
+        if payload.science_repair and db.get(Product, task.product_id).slug != OUTAGE_PILOT_SLUG:
+            raise ReadinessError('approval_invalid')
+        return payload
+    try:
+        grant = db.get(Approval, UUID(str(repair_id)))
+        data = json.loads(grant.reason or '')
+        cap = value['owner_chat_paid_attempt_cap']
+        valid = (grant.product_id == task.product_id and grant.artifact_id == source.id
+                 and grant.action_type == RESUME_ACTION and grant.status == 'approved'
+                 and grant.requested_by == 'owner' and grant.decided_by == LEGACY_SCIENCE_REPAIR_MARKER
+                 and approval.status == 'approved' and cap['authorization'] == LEGACY_TOPUP_MARKER
+                 and payload.image_provider == 'claudehub' and payload.request.science_policy_version >= 2
+                 and payload.request.quality_policy_version == 2 and requires_science_review(payload.request)
+                 and data['request_digest'] == digest(source.content) and data['task_id'] == str(task.id)
+                 and data['baseline_budgeted'] == 17 and data['hard_remaining_at_grant'] == 40
+                 and data['max_repair_calls'] == 2 and legacy_grant_remaining(value) <= 40
+                 and re.fullmatch(r'[0-9a-f]{64}', data['capture_digest']) is not None)
+        failed_run = db.get(AgentRun, UUID(data['source_run_id']))
+        valid = valid and failed_run is not None and failed_run.task_id == task.id and failed_run.agent_name == 'whiteboard_science_review' and failed_run.status == 'failed'
+        candidates = list(db.scalars(select(Task.id).where(Task.product_id == task.product_id,
+            Task.assigned_agent == AGENT, Task.created_at >= LEGACY_START, Task.created_at <= LEGACY_CUTOFF)
+            .order_by(Task.created_at.desc(), Task.id.desc()).limit(2)))
+        valid = valid and len(candidates) == 2 and task.id == candidates[0]
+    except (AttributeError, ValueError, KeyError, TypeError):
+        valid = False
+    if not valid:
+        raise ReadinessError('approval_invalid')
+    return payload.model_copy(update={'science_repair': True})
+
+
 def queue_job(db, request: WhiteboardRequest, models: WhiteboardModels, *, max_api_calls=25, visual_review=False, image_provider='openrouter', storyboard_reserves=()):
     # New approvals are v1. Do not alter already persisted legacy requests:
     # only requests entering the queue path are upgraded.
@@ -244,7 +285,8 @@ def _persist_job(db, product, payload, *, commit):
     content = payload.model_dump_json(exclude={'visual_repair_from', 'repair_source_digest',
         'repair_manifest_sha256', 'inherited_calls', 'repair_regenerate_images'} | ({'visual_review'} if not visual_review else set())
         | ({'image_provider', 'image_recovery'} if image_provider == 'openrouter' else set())
-        | ({'storyboard_reserves'} if not payload.storyboard_reserves else set()))
+        | ({'storyboard_reserves'} if not payload.storyboard_reserves else set())
+        | ({'science_repair'} if not payload.science_repair else set()))
     title = 'WHITEBOARD-JOB: ' + digest(content)[:24]
     existing = db.scalar(select(Task).where(Task.product_id == product.id, Task.assigned_agent == AGENT,
                                            Task.title == title, Task.status.in_([
@@ -548,6 +590,8 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
     already confirmed, completed stages are reused, and every automatic attempt
     is recorded as its own policy Approval row.
     """
+    if value.get('failed_stage') in {'science_correction', 'science_corrected_review'}:
+        return False  # A possibly billed correction/recheck is never repeated automatically.
     if (value.get('failed_stage') == 'science_review'
             and (value.get('diagnostic') or {}).get('exception_type') == 'ValidationError'):
         # Another identical paid request cannot repair the response parser.
@@ -789,6 +833,15 @@ class CallLedger:
             if storyboard_scene_count is not None and stage != 'storyboard_quality':
                 raise ReadinessError('approval_invalid')
             revision_attempts = None
+            if stage in {'science_correction', 'science_corrected_review'}:
+                if not payload.science_repair or not requires_science_review(payload.request) or payload.visual_repair_from is not None:
+                    raise ReadinessError('approval_invalid')
+                if db.scalar(select(AgentRun.id).where(AgentRun.task_id == task.id,
+                        AgentRun.agent_name == 'whiteboard_' + stage).limit(1)) is not None:
+                    raise ReadinessError('science_repair_used')
+                minimum_remaining = required_calls(payload.request, visual_review=payload.visual_review) - int(bool(payload.request.quality_policy_version))
+                if stage == 'science_corrected_review':
+                    minimum_remaining -= 1
             if stage == 'storyboard_quality':
                 if not payload.request.quality_policy_version or payload.visual_repair_from is not None:
                     raise ReadinessError('approval_invalid')
@@ -859,12 +912,12 @@ class CallLedger:
                 return None
             model_stage = {'storyboard_quality': 'storyboard', 'visual_review': 'regions', 'visual_decision': 'storyboard',
                            'visual_decision_recovery': 'storyboard', 'image_revision': 'image',
-                           'science_review': 'regions'}.get(stage, stage)
+                           'science_review': 'regions', 'science_correction': 'storyboard', 'science_corrected_review': 'regions'}.get(stage, stage)
             speech_model, _ = effective_speech(db, task, source, value, payload)
             provider_name = ('speechify' if model_stage == 'speech' and speech_model == 'speechify/simba-3.5'
                              else 'fish_audio' if model_stage == 'speech' and speech_model == FISH_SPEECH_MODEL
                              else 'openrouter' if model_stage == 'speech'
-                             else 'configured_text' if model_stage == 'storyboard' or stage == 'science_review'
+                             else 'configured_text' if model_stage == 'storyboard' or stage in {'science_review', 'science_corrected_review'}
                              else payload.image_provider if model_stage == 'image'
                              else 'claudehub' if regions_on_claudehub(payload.models) else 'openrouter')
             run = AgentRun(task_id=task.id, agent_name='whiteboard_' + stage,
@@ -873,6 +926,7 @@ class CallLedger:
                                   speech_model if model_stage == 'speech' else
                                   storyboard_quality_model(effective_storyboard_models(value, payload), payload.request.quality_policy_version) if stage == 'storyboard_quality' else
                                   science_review_model(value, payload) if stage == 'science_review' else
+                                  science_recheck_model(effective_storyboard_models(value, payload)) if stage == 'science_corrected_review' else
                                   actual_vision_model(value, payload, stage) if stage in {'regions', 'visual_review'} else
                                   effective_storyboard_model(value, payload) if model_stage == 'storyboard' else
                                   getattr(payload.models, model_stage)), status='running',
