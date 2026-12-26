@@ -128,19 +128,27 @@ def test_media_metadata_or_decoded_audio_defects_fail_closed(defect, code):
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="local media tools required")
-def test_independent_probe_and_decode_real_encoded_mp4(tmp_path: Path):
+@pytest.mark.parametrize("blank", [False, True])
+def test_independent_probe_and_decode_real_encoded_mp4(tmp_path: Path, blank):
     # Use a synthetic test tone, not generated/copyrighted music or provider speech.
     spec = _fixture(content=["Вода меняет своё состояние.", "Охлаждение вызывает появление капель."],
                     times=[2, 2, 2])
     duration = spec["reported_duration"]
     destination = tmp_path / "video.mp4"
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=90x160:r=20:c=white,drawbox=x=12:y=20:w=55:h=45:color=black:t=fill",
+    source = "color=s=90x160:r=20:c=white"
+    if not blank:
+        source += ",drawbox=x=12:y=20:w=55:h=45:color=black:t=fill"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", source,
                     "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000",
                     "-t", str(duration), "-c:v", "libx264", "-pix_fmt", "yuv420p",
                     "-c:a", "aac", str(destination)], check=True)
     spec["manifest"]["video_sha256"] = hashlib.sha256(destination.read_bytes()).hexdigest()
     destination.with_suffix(".json").write_text(json.dumps(spec["manifest"]), encoding="utf-8")
     destination.with_suffix(".srt").write_text(spec["caption_text"], encoding="utf-8")
+    if blank:
+        with pytest.raises(MediaReadinessError, match="media_blank_video"):
+            validate_media_readiness(destination, spec["scenes"], spec["request"], duration)
+        return
     result = validate_media_readiness(destination, spec["scenes"], spec["request"], duration)
     assert result["duration_seconds"] == pytest.approx(duration, abs=0.18)
     assert result["caption_count"] == 3
