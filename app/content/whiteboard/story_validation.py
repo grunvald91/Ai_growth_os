@@ -25,6 +25,14 @@ _TECH = re.compile(
     r"[A-Za-z]+[A-Z][A-Za-z0-9]*|"
     r"pH|Wi-Fi|Bluetooth|YouTube|ChatGPT|NaCl|H2O|CO2|Na|Cl|Fe|O|H|C)"
 )
+# A narrow list of common English predicates catches compact mixed-language
+# fragments without treating technical product names as erroneous speech.
+_FOREIGN_PREDICATE = re.compile(
+    r"(?:melts?|freezes?|boils?|flows?|works?|moves?|falls?|lands?|pulls?|"
+    r"pushes?|turns?|forms?|creates?|breaks?|causes?|makes?|becomes?|"
+    r"remains?|allows?|stops?|starts?|is|are|was|were|has|have|does|"
+    r"do|can|will|must|should)", re.IGNORECASE,
+)
 _PLACEHOLDER = re.compile(
     r"^(?:tbd|todo|placeholder|lorem ipsum|insert text|"
     r"заглушка|текст здесь|вставить текст|"
@@ -57,7 +65,12 @@ def _language_issue(text: str, *, technical_label: bool = False) -> bool:
     # spoken statement. A technical name in prose is not a language switch.
     if not ru:
         return not (technical_label and foreign == 0 and (bool(tokens) or any(c.isdigit() for c in text)))
-    return foreign >= 2 and foreign > ru / 2
+    mixed_predicate = any(
+        _LATIN.search(token) and not _CYRILLIC.search(token) and not _technical(token)
+        and _FOREIGN_PREDICATE.fullmatch(token) for token in tokens
+    )
+    return (foreign >= 2 and foreign > ru / 2
+            or bool(mixed_predicate and ru <= 4))
 
 
 def _placeholder(text: str) -> bool:
@@ -70,12 +83,22 @@ def _placeholder(text: str) -> bool:
             and (stripped.startswith(("...", "…")) or stripped.endswith(("...", "…"))))
 
 
+def _isolated_word_list(text: str) -> bool:
+    # Several isolated nouns separated by full stops are not a causal
+    # utterance. Do not reject natural short questions or a short hook
+    # followed by a substantive sentence.
+    if "?" in text or "!" in text:
+        return False
+    parts = [part.strip() for part in re.split(r"\.(?!\d)", text) if part.strip()]
+    return len(parts) >= 2 and all(len(_words(part)) == 1 for part in parts)
+
+
 def factual_text_issues(narration: str) -> tuple[str, ...]:
     """Check an authored utterance regardless of its eventual fact verdict."""
     issues: list[str] = []
     if _language_issue(narration):
         issues.append("NARRATION_LANGUAGE")
-    if _placeholder(narration) or len(_words(narration)) < 2:
+    if _placeholder(narration) or len(_words(narration)) < 2 or _isolated_word_list(narration):
         issues.append("NARRATION_FRAGMENT")
     return tuple(issues)
 
