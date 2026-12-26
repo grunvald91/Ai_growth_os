@@ -560,7 +560,10 @@ def scope_science_correction(original, candidate, request, verdicts):
     if original.packaging is not None and candidate.packaging is not None:
         packaging = original.packaging.model_copy(update={field:getattr(candidate.packaging,field)
             for field in ("central_answer","visual_payoff","youtube_title")})
-    return original.model_copy(update={"scenes":scenes,"packaging":packaging})
+    merged = original.model_copy(update={"scenes":scenes,"packaging":packaging})
+    # model_copy does not execute Pydantic validators. Revalidate the actual
+    # storyboard subclass, including Motion-specific cross-field invariants.
+    return type(original).model_validate(merged.model_dump(mode='json'))
 
 
 def validate_science_correction(original, corrected, request, verdicts):
