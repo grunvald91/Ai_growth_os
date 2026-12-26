@@ -1413,6 +1413,8 @@ async def test_exact_legacy_science_recovery_requeues_only_failed_job_without_ne
     directory=job_directory(settings.products_root,product_id,failed_id)/'stages'
     store=CheckpointStore(directory,payload.request,models=payload.models.model_dump(),visual_review=True,image_provider='claudehub')
     story=storyboard()
+    if repair:
+        story=story.model_copy(update={'scenes':[scene.model_copy(update={'beats':[beat.model_copy(update={'narration':f'Проверяемая реплика номер {i*2+j+1}.'}) for j,beat in enumerate(scene.beats)]}) for i,scene in enumerate(story.scenes)]})
     async def story_cb(): return story
     async def source_cb(): return ScienceSources(sources=[])
     async def quality_cb(): return QualityReviewResult(status='revised',reason='none',storyboard=story.model_dump())
