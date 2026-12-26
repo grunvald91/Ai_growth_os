@@ -33,6 +33,12 @@ OUTAGE_PILOT_SLUG = 'servgo'
 OUTAGE_HTTP_STATUSES = frozenset({502, 503, 504})
 OUTAGE_ATTEMPT_LIMIT = 12
 LEGACY_RESERVE_MARKER = 'owner-chat-legacy-storyboard-reserve-20261225T211205Z'
+LEGACY_TOPUP_MARKER = 'owner-chat-legacy-storyboard-topup-20261226T062834Z'
+LEGACY_TOPUP_AUTHORIZATION = {
+    'confirmation_ref': 'owner-confirmation-20261226T062834Z-exactly-14-each',
+    'confirmed_at': '2026-12-26T06:28:34Z',
+    'additional_per_job': 14,
+}
 LEGACY_RESUME_MARKER = 'owner-chat-resume-two-20261225T211205Z'
 LEGACY_RESERVE_CANDIDATES = ('kimi-k3', 'grok-4.7', 'claude-sonnet-5-5')
 LEGACY_START = datetime(2026, 12, 24, 21, 0, tzinfo=timezone.utc)
@@ -145,7 +151,7 @@ def legacy_storyboard_payload(db, task, source, state, approval, payload):
     """
     rows = list(db.scalars(select(Approval).where(
         Approval.product_id == task.product_id, Approval.artifact_id == source.id,
-        Approval.action_type == RESUME_ACTION, Approval.decided_by == LEGACY_RESERVE_MARKER)))
+        Approval.action_type == RESUME_ACTION, Approval.decided_by.in_((LEGACY_RESERVE_MARKER, LEGACY_TOPUP_MARKER)))))
     if not rows:
         return payload
     if len(rows) != 1:
@@ -159,8 +165,21 @@ def legacy_storyboard_payload(db, task, source, state, approval, payload):
         created = task.created_at
         if created.tzinfo is None:
             created = created.replace(tzinfo=timezone.utc)
+        topup = grant.decided_by == LEGACY_TOPUP_MARKER
+        budget_valid = (
+            type(data['max_additional']) is int and data['max_additional'] == 36 and data['call_limit'] == 50
+            and data['baseline_budgeted'] == 14
+            and data['authorization'] == LEGACY_TOPUP_AUTHORIZATION
+            and type(data['original_extra_calls']) is int
+            and data['original_extra_calls'] >= 0
+            and value.get('extra_calls') == data['original_extra_calls'] + 14
+            and budgeted_attempts(value) >= 14
+            and data['baseline_runs'] == data['baseline_started']
+            if topup else
+            type(data['max_additional']) is int and 0 < data['max_additional'] <= 22
+            and data['call_limit'] == 36)
         valid = (
-            product is not None and product.slug == OUTAGE_PILOT_SLUG
+            budget_valid and product is not None and product.slug == OUTAGE_PILOT_SLUG
             and LEGACY_START <= created <= LEGACY_CUTOFF
             and approval.status == 'approved' and grant.status == 'approved'
             and grant.requested_by == 'owner'
@@ -173,9 +192,7 @@ def legacy_storyboard_payload(db, task, source, state, approval, payload):
             and value['legacy_storyboard_baseline_started'] == data['baseline_started']
             and started_attempts(value) >= data['baseline_started']
             and type(data['baseline_runs']) is int and data['baseline_runs'] >= 0
-            and type(data['max_additional']) is int and 0 < data['max_additional'] <= 22
-            and data['call_limit'] == 36
-            and cap == {'approval_id': str(grant.id), 'authorization': LEGACY_RESERVE_MARKER,
+            and cap == {'approval_id': str(grant.id), 'authorization': grant.decided_by,
                         'baseline_runs': data['baseline_runs'], 'max_additional': data['max_additional']}
             and value['active_storyboard_model'] in data['reserves'])
     except (ValueError, KeyError, TypeError, AttributeError):
@@ -338,7 +355,7 @@ TOP_UP_STEP = 10       # extra calls one owner confirmation may add
 
 def legacy_grant_active(value) -> bool:
     cap = value.get('owner_chat_paid_attempt_cap')
-    return isinstance(cap, dict) and cap.get('authorization') == LEGACY_RESERVE_MARKER
+    return isinstance(cap, dict) and cap.get('authorization') in (LEGACY_RESERVE_MARKER, LEGACY_TOPUP_MARKER)
 
 
 def legacy_grant_remaining(value):
@@ -355,7 +372,7 @@ def call_limit(value, payload) -> int:
     credits = min(IMAGE_RECOVERY_RESERVE, max(0, int(value.get('image_recovery_failures', 0)))) if image_recovery_enabled(payload) else 0
     limit = payload.max_api_calls + int(value.get('extra_calls', 0)) + credits
     if legacy_grant_active(value):
-        return min(limit, 36)
+        return min(limit, 50 if value['owner_chat_paid_attempt_cap']['authorization'] == LEGACY_TOPUP_MARKER else 36)
     return limit
 
 
