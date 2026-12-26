@@ -20,7 +20,9 @@ def source_store(db, settings, product_id, source_id):
     source, state, approval, payload = records(db, task)
     if task.status != TaskStatus.COMPLETED or approval.status != 'approved' or source.status != ArtifactStatus.APPROVED:
         raise ReadinessError('repair_source_invalid')
-    if payload.visual_repair_from is not None:
+    if payload.visual_repair_from is not None or json.loads(state.content).get('completed_content_repair'):
+        # A separately validated replacement uses isolated candidate checkpoints;
+        # canonical legacy stages do not describe the currently published MP4.
         raise ReadinessError('repair_source_invalid')
     directory = job_directory(settings.products_root, product_id, source_id) / 'stages'
     if not (directory / 'manifest.json').is_file():

@@ -1,0 +1,378 @@
+"""Offline fixture tests for the operator: no provider, no production access."""
+import json
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+
+from app.content.whiteboard import completed_repair as repair
+from app.content.whiteboard.jobs import digest, job_directory, RESUME_ACTION
+from app.content.whiteboard.runtime import ReadinessError, WhiteboardModels
+from app.models.domain import AgentRun, Approval, Artifact, ArtifactStatus, Task, TaskStatus
+from test_whiteboard_jobs import environment, new_job, client
+
+
+def _output(directory, tag):
+    directory.mkdir(parents=True)
+    for name in repair.OUTPUT_NAMES:
+        (directory / name).write_bytes((tag + ":" + name).encode())
+    return repair.output_hashes(directory)
+
+
+def test_exchange_preserves_all_previous_files(tmp_path):
+    live, candidate = tmp_path / "live", tmp_path / "candidate"
+    old = _output(live, "old")
+    new = _output(candidate, "new")
+    repair.exchange_output(live, candidate)
+    assert repair.output_hashes(live) == new
+    assert repair.output_hashes(candidate) == old
+    repair.exchange_output(live, candidate)
+    assert repair.output_hashes(live) == old
+
+
+def test_ledger_counts_failed_attempts_and_rejects_duplicate_science(environment, monkeypatch):
+    factory, settings, product_id, _ = environment
+    task_id = new_job(environment)
+    grant_id, source_id = uuid4(), uuid4()
+    models = WhiteboardModels(storyboard="kimi-k3", image="gpt-image-2.6",
+                             speech="speechify/simba-3.5", regions="gemini-flash-3.8")
+    ledger = repair.CandidateLedger(factory, product_id, task_id, grant_id, {}, SimpleNamespace(models=models))
+    monkeypatch.setattr(ledger, "_check", lambda db: SimpleNamespace(id=source_id))
+    run = ledger.begin("science_review")
+    ledger.finish(run, error="synthetic")
+    with pytest.raises(ReadinessError, match="call_limit"):
+        ledger.begin("science_review")
+    run = ledger.begin("science_correction")
+    ledger.finish(run)
+    assert ledger.counts() == {"science_review": 1, "science_correction": 1}
+    with pytest.raises(ReadinessError, match="repair_source_invalid"):
+        ledger.begin("storyboard")
+    run = ledger.begin("image_revision", scene_index=1)
+    ledger.finish(run)
+    with pytest.raises(ReadinessError, match="call_limit"):
+        ledger.begin("image_revision", scene_index=1)
+    # A reduced test cap proves even unsuccessful begun attempts consume it.
+    monkeypatch.setattr(repair, "CAP", 3)
+    with pytest.raises(ReadinessError, match="call_limit"):
+        ledger.begin("speech")
+    with factory() as db:
+        rows = list(db.scalars(select(AgentRun).where(AgentRun.task_id == task_id)))
+        assert len(rows) == 3
+        assert any(row.input_references == [str(source_id), str(grant_id)] for row in rows)
+
+
+@pytest.fixture
+def publication(environment, monkeypatch):
+    factory, settings, product_id, other_id = environment
+    task_id = new_job(environment)
+    root = job_directory(settings.products_root, product_id, task_id)
+    live, staged = root / "output", root / repair.DIR_NAME / "output"
+    prior_hashes, new_hashes = _output(live, "old"), _output(staged, "new")
+    (root / "stages").mkdir()
+    (root / "stages" / "manifest.json").write_text("{}")
+    with factory() as db:
+        task = db.get(Task, task_id)
+        task.status = TaskStatus.COMPLETED
+        source = db.scalar(select(Artifact).where(Artifact.task_id == task_id, Artifact.kind == "whiteboard_request"))
+        state = db.scalar(select(Artifact).where(Artifact.task_id == task_id, Artifact.kind == "whiteboard_job_state"))
+        old = Artifact(product_id=product_id, task_id=task_id, kind="whiteboard_video", title="old",
+            status=ArtifactStatus.AWAITING_APPROVAL, content=json.dumps({"scene_count":2,"duration_seconds":11.95}))
+        db.add(old); db.flush()
+        value = {"artifact_id":str(old.id)}
+        state.content = json.dumps(value)
+        data = {"task_id":str(task_id), "request_digest":digest(source.content),
+            "prior_artifact_id":str(old.id), "prior_artifact_digest":digest(old.content),
+            "topic_digest":digest("synthetic"),
+            "prior_outputs":prior_hashes, "source_manifest_sha256":repair._sha(root / "stages" / "manifest.json")}
+        grant = Approval(product_id=product_id, artifact_id=source.id, action_type=RESUME_ACTION, risk_level="YELLOW",
+            status="approved", requested_by="owner", decided_by=repair.MARKER, reason=repair._json(data),
+            decided_at=datetime.now(timezone.utc))
+        db.add(grant); db.flush()
+        snapshot = {"grant_id":str(grant.id), "grant_data":data, "output_hashes":new_hashes,
+            "result":{"scene_count":5,"duration_seconds":43.0,"suggested_youtube_title":"new",
+                "science_review":{"status":"supported"}, "visual_review":{}, "storyboard_quality":None},
+            "attempts":{"science_review":1,"speech":10}}
+        source_id, old_id, old_source = source.id, old.id, source.content
+        db.commit()
+    repair._write_once(root / repair.DIR_NAME / "prepared.json", snapshot)
+    monkeypatch.setattr(repair, "_selected", lambda db:(product_id,task_id))
+    def scope(db, pid, tid, *, lock=False):
+        assert (pid,tid)==(product_id,task_id)
+        task=db.get(Task,tid)
+        source=db.get(Artifact,source_id)
+        state=db.scalar(select(Artifact).where(Artifact.task_id==tid,Artifact.kind=="whiteboard_job_state"))
+        return task,source,state,SimpleNamespace(request=SimpleNamespace(topic="synthetic")),json.loads(state.content)
+    monkeypatch.setattr(repair, "_scope", scope)
+    return factory,settings,task_id,root,live,staged,snapshot,old_id,source_id,old_source
+
+
+def test_publish_hash_bound_same_task_backup_and_idempotent(publication):
+    factory,settings,task_id,root,live,staged,snapshot,old_id,source_id,old_source=publication
+    with factory() as db:
+        product_id=db.get(Task,task_id).product_id
+    url=f"/studio/products/{product_id}/whiteboard/{task_id}/files/video.mp4"
+    with client() as browser:
+        before=browser.get(url)
+        assert before.status_code==200 and before.content==b"old:video.mp4"
+    with pytest.raises(ReadinessError, match="repair_source_invalid"):
+        repair.publish(factory,settings,expected_sha256="f"*64)
+    assert repair.output_hashes(live)==snapshot["grant_data"]["prior_outputs"]
+    expected=snapshot["output_hashes"]["video.mp4"]
+    repair.publish(factory,settings,expected_sha256=expected)
+    repair.publish(factory,settings,expected_sha256=expected)
+    assert repair.output_hashes(live)==snapshot["output_hashes"]
+    assert repair.output_hashes(staged)==snapshot["grant_data"]["prior_outputs"]
+    assert repair.inspect_prepared(factory,settings)["published"]
+    with client() as browser:
+        after=browser.get(url)
+        assert after.status_code==200 and after.content==b"new:video.mp4"
+    with factory() as db:
+        assert db.get(Task,task_id).status==TaskStatus.COMPLETED
+        assert db.get(Artifact,source_id).content==old_source
+        assert db.get(Artifact,old_id).status==ArtifactStatus.REJECTED
+        rows=list(db.scalars(select(Artifact).where(Artifact.task_id==task_id,Artifact.kind=="whiteboard_video")))
+        assert len(rows)==2
+        new=next(x for x in rows if x.id!=old_id)
+        assert new.version==2 and new.status==ArtifactStatus.AWAITING_APPROVAL
+        saved=db.scalar(select(Artifact).where(Artifact.task_id==task_id,Artifact.kind=="whiteboard_job_state"))
+        state=json.loads(saved.content)
+        assert state["artifact_id"]==str(new.id)
+        assert state["actual_scene_count"]==5
+        assert state["completed_content_repair"]["video_sha256"]==expected
+
+
+def test_publish_recovers_crash_after_exchange(publication):
+    factory,settings,task_id,root,live,staged,snapshot,*_=publication
+    repair.exchange_output(live,staged)
+    repair.publish(factory,settings,expected_sha256=snapshot["output_hashes"]["video.mp4"])
+    assert repair.output_hashes(live)==snapshot["output_hashes"]
+    assert repair.output_hashes(staged)==snapshot["grant_data"]["prior_outputs"]
+
+
+def test_publish_refuses_approved_old_result(publication):
+    factory,settings,task_id,root,live,staged,snapshot,old_id,*_=publication
+    with factory() as db:
+        db.get(Artifact,old_id).status=ArtifactStatus.APPROVED
+        db.commit()
+    with pytest.raises(ReadinessError, match="repair_source_invalid"):
+        repair.publish(factory,settings,expected_sha256=snapshot["output_hashes"]["video.mp4"])
+    assert repair.output_hashes(live)==snapshot["grant_data"]["prior_outputs"]
+
+
+def test_visual_repair_fails_closed_for_replaced_legacy_stages(environment, monkeypatch):
+    from app.content.whiteboard import repair as visual
+    factory,settings,product_id,_=environment
+    task_id=new_job(environment)
+    with factory() as db:
+        task=db.get(Task,task_id)
+        task.status=TaskStatus.COMPLETED
+        source=SimpleNamespace(status=ArtifactStatus.APPROVED)
+        state=SimpleNamespace(content=json.dumps({"completed_content_repair":{"grant_id":"test"}}))
+        approval=SimpleNamespace(status="approved")
+        payload=SimpleNamespace(visual_repair_from=None)
+        monkeypatch.setattr(visual,"records",lambda *args:(source,state,approval,payload))
+        with pytest.raises(ReadinessError,match="repair_source_invalid"):
+            visual.source_store(db,settings,product_id,task_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("same_speech_model", [True, False])
+async def test_prime_only_imports_exact_matching_cta_audio(tmp_path, same_speech_model):
+    from app.content.whiteboard.checkpoints import CheckpointStore
+    from app.content.whiteboard.contracts import WhiteboardRequest
+    from app.content.whiteboard.jobs import JobRequest
+    from app.content.whiteboard.motion_direction import MotionStoryboard, MotionScene, MotionBeat
+    from app.content.whiteboard.science import ScienceSources
+    request=WhiteboardRequest(product_id=uuid4(),topic="Почему соль действует на лёд",duration_seconds="auto",
+        scenes=6,visual_style="motion_lite",voice="Kore",science_mode="scientific",
+        science_policy_version=2,quality_policy_version=2)
+    models=WhiteboardModels(storyboard="kimi-k3",image="gpt-image-2.6",
+        speech="speechify/simba-3.5",regions="gemini-flash-3.8")
+    original=JobRequest(request=request,models=models,visual_review=True,image_provider="claudehub",max_api_calls=40)
+    candidate=original.model_copy(update={"request":request.model_copy(update={"quality_policy_version":0})})
+    beat=MotionBeat(label="Описание",narration="Вода замерзает при нуле градусов.",
+        visual="Схема молекул воды и температурная шкала",motion="fade")
+    cta=MotionBeat(label="Призыв",narration="Подпишитесь на канал и поставьте лайк.",
+        visual="Простая кнопка подписки и большой палец",motion="fade")
+    base=MotionScene(title="Сцена",beats=[beat,beat])
+    draft=MotionStoryboard(scenes=[base,base,base,base,base.model_copy(update={"beats":[beat,beat,cta]})])
+    corrected=MotionStoryboard(scenes=[base,base.model_copy(update={"beats":[beat,beat,cta]})])
+    sources=ScienceSources(sources=[])
+    old=CheckpointStore(tmp_path/"old",request,models=models.model_dump(),visual_review=True,image_provider="claudehub")
+    async def audio(): return b"synthetic-cta"
+    async def fact_audio(): return b"wrong-factual-clip"
+    await old.bytes_stage("scene-01-beat-02-speech",audio)
+    await old.bytes_stage("scene-01-beat-00-speech",fact_audio)
+    dest=CheckpointStore(tmp_path/"new",candidate.request,models=models.model_dump(),visual_review=True,image_provider="claudehub")
+    await repair._prime(dest,old,draft,corrected,sources,original,candidate,
+        {"final_speech_model":models.speech if same_speech_model else "other/model"},uuid4(),reuse_audio=True)
+    assert MotionStoryboard.model_validate_json(dest.load("storyboard"))==draft
+    names=set(dest._read_manifest()["stages"])
+    assert names==({"storyboard","science-sources","scene-04-beat-02-speech"} if same_speech_model
+                   else {"storyboard","science-sources"})
+    if same_speech_model:
+        assert dest.load("scene-04-beat-02-speech")==b"synthetic-cta"
+
+
+def test_publish_rolls_back_directory_exchange_when_db_write_fails(publication):
+    factory,settings,task_id,root,live,staged,snapshot,*_=publication
+    def failing_factory():
+        session=factory()
+        def fail_commit():
+            raise RuntimeError("synthetic commit failure")
+        session.commit=fail_commit
+        return session
+    with pytest.raises(RuntimeError,match="synthetic commit failure"):
+        repair.publish(failing_factory,settings,expected_sha256=snapshot["output_hashes"]["video.mp4"])
+    assert repair.output_hashes(live)==snapshot["grant_data"]["prior_outputs"]
+    assert repair.output_hashes(staged)==snapshot["output_hashes"]
+    # Reconciliation remains possible with the very same verified candidate.
+    repair.publish(factory,settings,expected_sha256=snapshot["output_hashes"]["video.mp4"])
+    assert repair.output_hashes(live)==snapshot["output_hashes"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("same_family_reserve",[False,True])
+async def test_prepare_sets_strict_gate_each_time_and_failure_preserves_live_output(publication,monkeypatch,same_family_reserve):
+    from app.content.whiteboard.contracts import WhiteboardRequest
+    from app.content.whiteboard.jobs import JobRequest
+    factory,settings,task_id,root,live,staged,snapshot,old_id,*_=publication
+    # An unprepared candidate directory, not a previously reviewed, immutable output.
+    (root/repair.DIR_NAME/"prepared.json").unlink()
+    for name in repair.OUTPUT_NAMES:
+        (staged/name).unlink()
+    with factory() as db:
+        product_id=db.get(Task,task_id).product_id
+    request=WhiteboardRequest(product_id=product_id,topic="Проверка научного объяснения",
+        duration_seconds="auto",scenes=6,visual_style="motion_lite",voice="Kore",
+        science_mode="scientific",science_policy_version=2)
+    models=WhiteboardModels(storyboard="kimi-k3",image="gpt-image-2.6",
+        speech="speechify/simba-3.5",regions="gemini-flash-3.8")
+    candidate=JobRequest(request=request,models=models,max_api_calls=40,visual_review=True,
+        image_provider="claudehub",science_repair=True,
+        storyboard_reserves=["kimi-k3.1-pro"] if same_family_reserve else [])
+    from app.content.whiteboard import runtime
+    if not hasattr(runtime,"science_correction_reserve_model"):
+        monkeypatch.setattr(runtime,"science_correction_reserve_model",lambda models,reserves:None,raising=False)
+    monkeypatch.setattr(repair,"_candidate_payload",lambda *args:candidate)
+    monkeypatch.setattr(repair,"_candidate_source",lambda *args:(None,None,None,None,"test"))
+    monkeypatch.setattr(repair,"_grant_data",lambda *args:snapshot["grant_data"])
+    async def prime(*args,**kwargs): pass
+    monkeypatch.setattr(repair,"_prime",prime)
+    async def readiness(*args,**kwargs):return {}
+    entered=[]
+    class StoppedPipeline:
+        def __init__(self):
+            for name in ("images","speech","regions","science_reviewer","science_corrector",
+                         "science_recheck","critic","visual_author"):
+                setattr(self,name,object())
+        async def produce(self,request,destination,*,approval_verified):
+            assert self.strict_science_repair and not self.cached_audio_only and approval_verified
+            assert getattr(self,"science_corrector_reserve",None) is None
+            assert not destination.exists()
+            entered.append(True)
+            raise ReadinessError("science_unsupported")
+    settings=settings.model_copy(update={"motion_lite_enabled":True})
+    # A subsequent operator invocation must not lose strict mode. This fake
+    # blocking stage creates no paid checkpoint or output; real paid failed
+    # checkpoints would refuse automatic repetition through CheckpointStore.
+    for _ in range(2):
+        with pytest.raises(ReadinessError,match="science_unsupported"):
+            await repair.prepare(factory,settings,factory=lambda *args,**kwargs:StoppedPipeline(),readiness=readiness)
+    assert entered==[True,True]
+    assert repair.output_hashes(live)==snapshot["grant_data"]["prior_outputs"]
+    assert not (root/repair.DIR_NAME/"prepared.json").exists()
+    with factory() as db:
+        assert db.get(Artifact,old_id).status==ArtifactStatus.AWAITING_APPROVAL
+        assert not list(db.scalars(select(AgentRun).where(AgentRun.task_id==task_id)))
+
+
+@pytest.mark.parametrize("case",["failed","missing_trace","http_502","wrong_model","http_200"])
+def test_science_reserve_only_after_known_completed_primary(environment,monkeypatch,case):
+    from app.content.whiteboard import runtime
+    factory,settings,product_id,_=environment
+    task_id=new_job(environment)
+    models=WhiteboardModels(storyboard="kimi-k3",image="gpt-image-2.6",
+        speech="speechify/simba-3.5",regions="gemini-flash-3.8")
+    candidate=SimpleNamespace(models=models,storyboard_reserves=["grok-4.7"])
+    ledger=repair.CandidateLedger(factory,product_id,task_id,uuid4(),{},candidate)
+    monkeypatch.setattr(ledger,"_check",lambda db:SimpleNamespace(id=uuid4()))
+    # Isolated PR can run before the guard helper is deployed. The integrated
+    # branch uses the actual helper and its distinct-family policy.
+    if not hasattr(runtime,"science_correction_reserve_model"):
+        monkeypatch.setattr(runtime,"science_correction_reserve_model",lambda models,reserves:reserves[0],raising=False)
+    with pytest.raises(ReadinessError,match="repair_source_invalid"):
+        ledger.begin("science_correction_reserve")
+    first=ledger.begin("science_correction")
+    evidence=[] if case=="missing_trace" else [{"kind":"whiteboard_provider_attempt",
+        "requested_model":"other" if case=="wrong_model" else models.storyboard,
+        "http_status":502 if case=="http_502" else 200}]
+    ledger.finish(first,error="synthetic timeout" if case=="failed" else None,trace=evidence)
+    if case!="http_200":
+        with pytest.raises(ReadinessError,match="repair_source_invalid"):
+            ledger.begin("science_correction_reserve")
+        return
+    reserve=ledger.begin("science_correction_reserve")
+    ledger.finish(reserve)
+    with pytest.raises(ReadinessError,match="call_limit"):
+        ledger.begin("science_correction_reserve")
+    with factory() as db:
+        assert db.get(AgentRun,reserve).model=="grok-4.7"
+
+
+def test_restored_draft_rejects_missing_answer_and_duplicate_cta():
+    from app.content.whiteboard.contracts import WhiteboardRequest, ShortsPackaging
+    from app.content.whiteboard.motion_direction import MotionStoryboard, MotionScene, MotionBeat
+    from app.content.whiteboard.adapters import closing_beat
+    req=WhiteboardRequest(product_id=uuid4(),topic="Почему вода замерзает",duration_seconds="auto",scenes=6,
+        visual_style="motion_lite")
+    beat=MotionBeat(label="Свойство",narration="Вода замерзает при нуле градусов.",visual="Термометр и кубик льда",motion="fade")
+    cta=MotionBeat(**closing_beat(req).model_dump(),motion="fade")
+    base=MotionScene(title="Сцена",beats=[beat,beat,cta])
+    packaging=ShortsPackaging(formula="F01",central_question="Почему вода замерзает?",
+        central_answer="Температура определяет состояние воды.",visual_payoff="Лёд и вода рядом",
+        youtube_title="Почему вода замерзает")
+    missing=MotionStoryboard(scenes=[base])
+    with pytest.raises(ReadinessError,match="storyboard_unresolved"):
+        repair._validate_initial_draft(missing,req)
+    duplicate=MotionStoryboard(packaging=packaging,scenes=[base.model_copy(update={"beats":[cta,beat,cta]})])
+    with pytest.raises(ReadinessError,match="storyboard_unresolved"):
+        repair._validate_initial_draft(duplicate,req)
+    repair._validate_initial_draft(MotionStoryboard(packaging=packaging,scenes=[base]),req)
+
+
+def test_actual_hard_cap_36_cannot_be_replenished_by_failed_attempts(environment, monkeypatch):
+    factory,settings,product_id,_=environment
+    task_id=new_job(environment)
+    grant_id,source_id=uuid4(),uuid4()
+    models=WhiteboardModels(storyboard="kimi-k3",image="gpt-image-2.6",
+        speech="speechify/simba-3.5",regions="gemini-flash-3.8")
+    assert repair.CAP==36 and sum(repair.STAGE_LIMITS.values())<=repair.CAP
+    ledger=repair.CandidateLedger(factory,product_id,task_id,grant_id,{},SimpleNamespace(models=models))
+    monkeypatch.setattr(ledger,"_check",lambda db:SimpleNamespace(id=source_id))
+    with factory() as db:
+        for _ in range(36):
+            db.add(AgentRun(task_id=task_id,agent_name=repair.RUN_PREFIX+"image",status="failed",
+                input_references=[str(source_id),str(grant_id)],model=models.image,
+                error="synthetic_unknown_bill",started_at=datetime.now(timezone.utc)))
+        db.commit()
+    with pytest.raises(ReadinessError,match="call_limit"):
+        ledger.begin("speech")
+    assert sum(ledger.counts().values())==36
+
+
+def test_prepared_symlink_and_wrong_original_size_fail_closed(tmp_path):
+    root=tmp_path/"job"
+    (root/"output").mkdir(parents=True)
+    (root/"output"/"video.mp4").write_bytes(b"not-the-audited-mp4")
+    with pytest.raises(ReadinessError,match="repair_source_invalid"):
+        repair._grant_data(None,None,None,root,None,None)
+    candidate=root/repair.DIR_NAME
+    candidate.mkdir()
+    target=root/"unrelated.json"
+    target.write_text("{}")
+    (candidate/"prepared.json").symlink_to(target)
+    with pytest.raises(ReadinessError,match="repair_source_invalid"):
+        repair._read_prepared(candidate)
