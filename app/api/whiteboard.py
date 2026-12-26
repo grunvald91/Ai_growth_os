@@ -264,6 +264,8 @@ def approval_card(state, product_id, error=None):
         f'дополнительные материалы: {len(inputs.get("background_notes", ""))} символов. '
         f'Научное подтверждение: {"включено" if requires_science_review(WhiteboardRequest.model_validate(inputs)) else "выключено"}.</p>'
     )
+    if state.get('science_repair_enabled'):
+        source_description += '<p>При противоречиях: одна точечная правка и одна независимая перепроверка в пределах указанного лимита.</p>'
     review = ('<p>Один проход визуального критика. Автор выбирает существенные исправления; '
               'каждая выбранная сцена перерисовывается максимум один раз.</p>' if state.get('visual_review_enabled') else '')
     quality_version = inputs.get('quality_policy_version', 0)

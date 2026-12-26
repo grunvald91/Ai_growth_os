@@ -1573,6 +1573,8 @@ def test_owner_default_video_call_limit_covers_bounded_storyboard_reserve(enviro
         expected={'owner_auto':45,'owner_robust':50,'owner_explicit':45,'other_auto':36,'owner_no_reserve':38,'owner_explicit_tight':36}
         assert payload.max_api_calls==expected[case]
         assert len(payload.storyboard_reserves)==(0 if case=='owner_no_reserve' else 3)
+        approval_html=api.approval_card(api.job_state(db,product.id,task.id),product.id)
+        assert ('одна точечная правка' in approval_html)==repair
         html=api.creation_form(product.id,owner_default=product.slug=='servgo')
         assert ('Автоматически, с резервом сценариста' in html)==(product.slug=='servgo')
 
