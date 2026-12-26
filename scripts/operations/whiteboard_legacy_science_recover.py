@@ -108,8 +108,12 @@ def recover(db, settings, *, apply=False):
         resumed=owner_task(db,product.id,task.id)
         _,resumed_state,_,resumed_payload=records(db,resumed)
         resumed_value=json.loads(resumed_state.content)
-        if (budgeted_attempts(resumed_value)!=17 or legacy_grant_remaining(resumed_value)!=40
-                or call_limit(resumed_value,resumed_payload)!=57 or resumed.status!=TaskStatus.QUEUED):
+        # The worker may claim the job immediately after resume_job commits.
+        # A concurrent legitimate next-stage attempt must not be mistaken for
+        # an expanded allowance; verify the frozen cap and nondecreasing use.
+        if (not 17<=budgeted_attempts(resumed_value)<=57 or not 0<=legacy_grant_remaining(resumed_value)<=40
+                or call_limit(resumed_value,resumed_payload)!=57 or resumed.status not in
+                (TaskStatus.QUEUED,TaskStatus.RUNNING,TaskStatus.COMPLETED,TaskStatus.FAILED)):
             raise RuntimeError('resume_readback_changed_budget')
         print('SCIENCE_RECOVERY_REQUEUED_ONLY_INDEX1; prior_counts_preserved; no_reviewer_repeat',flush=True)
     return task.id,True
