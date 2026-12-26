@@ -132,12 +132,12 @@ export function assemble(planned){
               // Reach the outer end of an outward-swung panel from its inner face.
               // Step into the already open aperture, then draw the panel while stepping back.
               const inside=at.get(lead),reachAt=a+60;
-              const approach=move(a,reachAt,pos(doorX+.30,0,-.84),'walk',g);
+              const approach=move(a,reachAt,pos(doorX+.30,0,-1.13),'walk',g);
               visual.doorSteps[approach]={endHeading:0};
               const gateId=emit('set-gate',reachAt,b,{gate:g,to:'closed'});
               visual.doorUse[gateId]={side:'inside',step_back:true};
               const retreat=move(reachAt,b,inside);
-              visual.doorSteps[retreat]={startHeading:0,facing:0};
+              visual.doorSteps[retreat]={startHeading:0,endHeading:0,facing:0};
             }else emit('set-gate',a,b,{gate:g,to:'closed'});
             if(g===door)houseOpen=false;else carOpen=false;break;}
           case 'watch':typeFor(props,c.target,'watch');emit('pose',a,b,{actor:lead,to:'look-at-wrist'});break;

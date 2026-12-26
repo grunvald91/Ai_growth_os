@@ -58,7 +58,11 @@ export function createStaging(bundle){
     doorStates.clear();
     for(const [id,g] of gates){
       const a=macro.find(x=>x.type==='set-gate'&&x.gate===id);
-      const u=a?progress(f,a):0,phase=smooth((u-.24)/.70);
+      const u=a?progress(f,a):0;
+      // The seated driver first secures the handle, then pulls. The later
+      // start only changes the door swing, not the boarding or seat track.
+      const driveStart=g.kind==='car'&&a?.to==='closed'?.31:.24;
+      const phase=smooth((u-driveStart)/(.94-driveStart));
       if(a&&g.kind==='house'){
         const inside=v.doorUse?.[a.id]?.side==='inside'||frame.objects[lead].position[0]<registry.get(id).position[0];
         const swing=doorSwing(u,inside,a.to==='open');
@@ -68,7 +72,9 @@ export function createStaging(bundle){
       }else g.panel.set(a?(a.to==='open'?phase:1-phase):frame.objects[id].openness==='open'?1:0);
     }
     for(const [id,rig] of rigs){
-      const state=frame.objects[id],anchor=from(state.position),heading0=v.actors[id].facing===-1?Math.PI:0;
+      const state=frame.objects[id],anchor=from(state.position);
+      const lastDoorStep=acts.findLast(a=>a.actor===id&&a.end<=f&&v.doorSteps?.[a.id]);
+      const heading0=v.doorSteps?.[lastDoorStep?.id]?.endHeading??(v.actors[id].facing===-1?Math.PI:0);
       const moving=macro.find(a=>a.actor===id&&['move','pass'].includes(a.type));
       const b=acts.find(a=>a.actor===id&&a.type==='board'&&f>=a.start);
       const walk=moving?gait(from(bounds.get(moving.id).initial[id].position),from(bounds.get(moving.id).target[id].position),
@@ -106,7 +112,7 @@ export function createStaging(bundle){
           const turn=state.inside?0:Math.PI;
           const weight=state.grip;
           heading+=Math.atan2(Math.sin(turn-heading),Math.cos(turn-heading))*weight;
-          const hand=state.inside&&!v.doorUse?.[gate.id]?.step_back?1:0;
+          const hand=state.inside?1:0;
           const shoulder=relative(hips,heading,.016,.392,sides[hand]*.228);
           const toward=point.clone().sub(shoulder);toward.y=0;
           const shift=Math.min(.22,Math.max(0,toward.length()-.46))*weight;
@@ -115,7 +121,7 @@ export function createStaging(bundle){
           doorLean=.16*weight;
         }else{
           const marker=gate.to==='open'?g.panel.outer:g.panel.inner;
-          const u=progress(f,gate),grip=gate.to==='open'?smooth(u/.22)*(1-smooth((u-.43)/.32)):smooth(u/.23)*(1-smooth((u-.76)/.24));
+          const u=progress(f,gate),grip=gate.to==='open'?smooth(u/.22)*(1-smooth((u-.43)/.32)):smooth(u/.17)*(1-smooth((u-.76)/.24));
           touch[gate.to==='open'?1:0]={point:g.panel.point(marker),weight:grip,kind:'handle'};
         }
       }
