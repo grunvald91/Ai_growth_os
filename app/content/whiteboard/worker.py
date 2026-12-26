@@ -23,7 +23,7 @@ from .image_recovery import effective_image_model, image_recovery_enabled
 from .render import MarkerSweepRenderer
 from .review import ClaudeHubVisualCritic, LLMVisualAuthor, OpenRouterVisualCritic
 from .science import FactReviewer, requires_science_review
-from .runtime import ReadinessError, SingleCallStoryboardLLM, preflight, regions_on_claudehub, speech_on_fish, safe_error, scoped_settings, storyboard_quality_model, science_recheck_model, CLAUDEHUB_IMAGE_MODELS, CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE
+from .runtime import ReadinessError, SingleCallStoryboardLLM, preflight, regions_on_claudehub, speech_on_fish, safe_error, scoped_settings, storyboard_quality_model, science_recheck_model, science_correction_reserve_model, CLAUDEHUB_IMAGE_MODELS, CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE
 
 
 class CachedAudioOnlySpeech:
@@ -82,6 +82,10 @@ def build_pipeline(settings, payload, store, *, critic_model=None, science_model
     if payload.science_repair:
         pipeline.science_corrector = planner_cls(service, model=payload.models.storyboard)
         pipeline.science_recheck = FactReviewer(science_service, science_recheck_model(payload.models))
+        if payload.request.content_guard_version:
+            reserve = science_correction_reserve_model(payload.models, payload.storyboard_reserves)
+            if reserve:
+                pipeline.science_corrector_reserve = planner_cls(service, model=reserve)
     return pipeline
 
 
@@ -359,6 +363,8 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                         raise ReadinessError('approval_invalid')
                     pipeline.science_corrector = GuardedStage(pipeline.science_corrector, 'science_correction', ledger)
                     pipeline.science_recheck = GuardedStage(pipeline.science_recheck, 'science_corrected_review', ledger)
+                    if getattr(pipeline, 'science_corrector_reserve', None) is not None:
+                        pipeline.science_corrector_reserve = GuardedStage(pipeline.science_corrector_reserve, 'science_correction_reserve', ledger)
             if payload.visual_review:
                 if not pipeline.visual_review:
                     raise ReadinessError('approval_invalid')

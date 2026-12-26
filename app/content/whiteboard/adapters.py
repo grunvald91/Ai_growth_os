@@ -348,6 +348,10 @@ class LLMStoryboardProvider:
         length_rules, max_tokens = ADAPTIVE_LENGTH if adaptive else STORYBOARD_LENGTHS[request.scenes]
         prompt = (
             self.format_instruction + length_rules + story_direction(request) + self._science_instruction() +
+            ("Все произносимые реплики, названия сцен и титры напиши полностью на русском языке. "
+             "Не используй английские заглушки, многоточия вместо текста или ключевые слова вместо предложений. "
+             "Полно объясни причинный механизм и ответ, не подменяй их краткими подписями. "
+             if request.content_guard_version else "") +
             "Each beat requires a short label, one spoken sentence (narration), "
             "and a precise description of one clean educational diagram (visual). "
             "Fill in every field completely: each scene has a title of at least three characters and EXACTLY "
@@ -408,6 +412,11 @@ class LLMStoryboardProvider:
             model=self.model,
             system_prompt=(
                 self.format_instruction + length_rules + story_direction(request, draft) + self._science_instruction() +
+                ("Все произносимые реплики, названия сцен и титры напиши полностью на русском языке. "
+                 "Сохрани объяснение и необходимую причинную цепочку, не заменяй предложения заглушками, многоточием, "
+                 "перечислением терминов или английским переводом. Верни законченный пригодный для озвучки текст. "
+                 "Сокращай только повторы, не удаляй необходимые причины, условия и ответ. "
+                 if request.content_guard_version else "") +
                 "You are a separate advisory editor reviewing an existing draft once. "
                 "Return the draft unchanged if it is already sufficient. Correct only substantial defects: "
                 "the opening question is unanswered, a necessary causal link is missing, "

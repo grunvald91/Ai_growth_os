@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Protocol
 import hashlib
+import asyncio
 import json
 import httpx
 
@@ -125,6 +126,15 @@ class WhiteboardPipeline:
         if self.checkpoints is not None and self.checkpoints.identity['request'] != request.model_dump(mode='json'):
             raise ValueError('Checkpoint request does not match this job')
 
+        protected = bool(request.content_guard_version)
+        strict_science = bool(getattr(self, 'strict_science_repair', False))
+
+        def reject_content(issues, code='storyboard_content_invalid'):
+            if issues:
+                if self.progress:
+                    self.progress({'content_guard_result': {'status': 'blocked', 'issues': list(issues)}})
+                raise ReadinessError(code)
+
         def validate_story(story):
             if type(story) is not self.storyboard_contract or not request.accepts_scene_count(len(story.scenes)):
                 raise ValueError('Storyboard contract or scene count mismatch')
@@ -143,6 +153,26 @@ class WhiteboardPipeline:
                 for text in (scene.title, *(b.label for b in scene.beats),
                              *(b.narration for b in scene.beats), *(b.visual for b in scene.beats)):
                     self._check_text(text)
+            if protected:
+                from .story_validation import story_text_issues
+                reject_content(story_text_issues(story, request))
+
+        async def plan_checked():
+            story = await self.storyboard.plan(request)
+            if protected:
+                validate_story(story)
+            return story
+
+        def check_rewrite(original, candidate, *, code='storyboard_content_invalid'):
+            if protected:
+                from .story_validation import rewrite_text_issues
+                reject_content(rewrite_text_issues(original, candidate, request), code)
+
+        def science_gate(assessment, supported, fallback):
+            # Explicit strict rescue never promotes an unresolved scientific finding.
+            if strict_science and any(f.verdict in {'contradicted', 'unverified'} for f in assessment.findings):
+                return False, None
+            return supported, fallback
 
         def story_checks(story, check):
             authored = [beat for _, beat in factual_beats(story, request)]
@@ -154,8 +184,8 @@ class WhiteboardPipeline:
         quality_audit = None
         if request.quality_policy_version and not getattr(self, 'cached_audio_only', False):
             draft = (await self.checkpoints.json_stage('storyboard-draft',
-                lambda: self.storyboard.plan(request), self.storyboard_contract)
-                if self.checkpoints else await self.storyboard.plan(request))
+                plan_checked, self.storyboard_contract)
+                if self.checkpoints else await plan_checked())
             validate_story(draft)
             self._report('storyboard_quality', 1)
 
@@ -169,6 +199,7 @@ class WhiteboardPipeline:
                 try:
                     candidate = await reviewer.review(draft, request)
                     validate_story(candidate)
+                    check_rewrite(draft, candidate)
                     if draft.packaging is not None:
                         if candidate.packaging is None:
                             raise ValueError('Advisory editor removed the Shorts packaging')
@@ -192,7 +223,8 @@ class WhiteboardPipeline:
                 except ReadinessError as exc:
                     reasons = {'call_limit': 'budget', 'storyboard_quality_used': 'already_attempted',
                                'storyboard_empty': 'invalid_reply', 'storyboard_truncated': 'invalid_reply',
-                               'configuration_missing': 'provider_unavailable'}
+                               'configuration_missing': 'provider_unavailable',
+                               'storyboard_content_invalid': 'invalid_reply'}
                     if exc.code not in reasons:
                         raise
                     return keep(reasons[exc.code])
@@ -216,6 +248,7 @@ class WhiteboardPipeline:
                        if self.checkpoints else await review_once())
             final = self.storyboard_contract.model_validate(quality.storyboard)
             validate_story(final)
+            check_rewrite(draft, final)
             async def final_story():
                 return final
             storyboard = (await self.checkpoints.json_stage('storyboard', final_story, self.storyboard_contract)
@@ -225,9 +258,13 @@ class WhiteboardPipeline:
                 quality_audit.update(self.quality_model_info)
         else:
             storyboard = (await self.checkpoints.json_stage('storyboard',
-                lambda: self.storyboard.plan(request), self.storyboard_contract)
-                if self.checkpoints else await self.storyboard.plan(request))
+                plan_checked, self.storyboard_contract)
+                if self.checkpoints else await plan_checked())
         validate_story(storyboard)
+        if protected:
+            # Literal defects can be repaired by the already approved editor,
+            # but the selected version (even with no editor) must not reach media.
+            reject_content(story_checks(storyboard, blocking_story_issues), 'storyboard_unresolved')
         if quality_audit is not None:
             quality_audit["advisory_story_issues"] = list(story_checks(storyboard, story_issues))
             blocking = (list(story_checks(storyboard, blocking_story_issues))
@@ -264,6 +301,7 @@ class WhiteboardPipeline:
             science_audit['model_status'] = assessment.status
             fallback = (science_fallback(assessment, request, storyboard, prepared_sources)
                         if isinstance(prepared_sources, ScienceSources) else None)
+            supported, fallback = science_gate(assessment, supported, fallback)
             science_audit['status'] = 'editorial_fallback' if fallback else ('supported' if supported else 'blocked')
             if fallback:
                 science_audit['warning'] = fallback
@@ -279,7 +317,7 @@ class WhiteboardPipeline:
                 if (corrector is None or rechecker is None or self.checkpoints is None
                         or not isinstance(prepared_sources, ScienceSources) or getattr(self, 'cached_audio_only', False)):
                     raise ReadinessError('science_unsupported')
-                verdicts = correction_basis(assessment, request, storyboard, prepared_sources)
+                verdicts = correction_basis(assessment, request, storyboard, prepared_sources, allow_unverified=strict_science)
                 if verdicts is None:
                     raise ReadinessError('science_unsupported')
                 original_story = storyboard
@@ -296,12 +334,27 @@ class WhiteboardPipeline:
                 def check_correction(candidate):
                     validate_story(candidate)
                     validate_science_correction(original_story, candidate, request, verdicts)
+                    check_rewrite(original_story, candidate, code='science_content_invalid')
                     if story_checks(candidate, blocking_story_issues):
                         raise ReadinessError('storyboard_unresolved')
                     return candidate
                 async def repair_once():
                     candidate = await corrector.repair_science(original_story, request, original_assessment)
-                    return check_correction(scope_science_correction(original_story, candidate, request, verdicts))
+                    try:
+                        return check_correction(scope_science_correction(original_story, candidate, request, verdicts))
+                    except (ValueError, TypeError, ReadinessError) as exc:
+                        # A returned candidate was locally rejected (not an unknown
+                        # provider outcome). At most one independently ledgered reserve.
+                        reserve = getattr(self, 'science_corrector_reserve', None)
+                        if not protected or reserve is None:
+                            raise
+                        if isinstance(exc, ReadinessError) and exc.code not in {
+                                'storyboard_content_invalid','science_content_invalid','storyboard_unresolved'}:
+                            raise
+                        getattr(reserve, 'provider', reserve).configure_science_context(science_context(corrected_sources))
+                        self._report('science_correction_reserve', completed + 1, total)
+                        candidate = await reserve.repair_science(original_story, request, original_assessment)
+                        return check_correction(scope_science_correction(original_story, candidate, request, verdicts))
                 corrected = await self.checkpoints.json_stage('science-corrected-storyboard', repair_once, self.storyboard_contract)
                 check_correction(corrected)
                 self.checkpoints.record_science_correction('science-corrected-storyboard')
@@ -312,6 +365,7 @@ class WhiteboardPipeline:
                 self.checkpoints.record_science_correction('science-corrected-review')
                 supported = evidence_supported(assessment, request, corrected)
                 fallback = science_fallback(assessment, request, corrected, corrected_sources)
+                supported, fallback = science_gate(assessment, supported, fallback)
                 repaired_audit = assessment.model_dump()
                 repaired_audit['model_status'] = assessment.status
                 repaired_audit['status'] = 'editorial_fallback' if fallback else ('supported' if supported else 'blocked')
@@ -624,18 +678,36 @@ class WhiteboardPipeline:
             for beat_index, beat in enumerate(scene.beats):
                 self._report('audio_reuse' if getattr(self, 'cached_audio_only', False) else 'speech',
                              completed, total, scene=scene_index, beat=beat_index)
+                clip_checked = False
                 async def synthesize():
+                    nonlocal clip_checked
                     if getattr(self, 'cached_audio_only', False):
                         raise PermissionError('Visual repair must never generate new speech')
-                    return await self.speech.synthesize(
+                    clip = await self.speech.synthesize(
                         beat.narration, language=request.language, voice=request.voice,
                     )
+                    if protected:
+                        from .media_validation import MediaReadinessError, validate_speech_clip
+                        try:
+                            await asyncio.to_thread(validate_speech_clip, clip, beat.narration)
+                            clip_checked = True
+                        except MediaReadinessError as exc:
+                            reject_content([exc.code], 'media_content_invalid')
+                    return clip
                 if self.checkpoints is not None:
                     audio = await self.checkpoints.bytes_stage(
                         f'{prefix}-beat-{beat_index:02}-speech', synthesize, limit=10_000_000,
                     )
                 else:
                     audio = await synthesize()
+                if protected and self.checkpoints is not None and not clip_checked:
+                    # A resumed job also checks previously cached clips against
+                    # the current immutable beat before buying another stage.
+                    from .media_validation import MediaReadinessError, validate_speech_clip
+                    try:
+                        await asyncio.to_thread(validate_speech_clip, audio, beat.narration)
+                    except MediaReadinessError as exc:
+                        reject_content([exc.code], 'media_content_invalid')
                 speech_parts.append(audio)
                 completed += 1
             speech = tuple(speech_parts)
@@ -661,7 +733,16 @@ class WhiteboardPipeline:
             raise RuntimeError("Renderer did not produce a nonempty MP4")
         if not (0 < duration <= 180):
             raise ValueError("Renderer returned an invalid video duration")
-        if visual_audit is not None or science_audit is not None or quality_audit is not None:
+        media_metrics = None
+        if protected:
+            from .media_validation import MediaReadinessError, validate_media_readiness
+            try:
+                media_metrics = await asyncio.to_thread(validate_media_readiness, destination, tuple(assets), request, duration)
+            except MediaReadinessError as exc:
+                reject_content([exc.code], 'media_content_invalid')
+            if self.progress:
+                self.progress({'content_guard_result': {'status': 'passed', 'media': media_metrics}})
+        if visual_audit is not None or science_audit is not None or quality_audit is not None or media_metrics is not None:
             meta_path = destination.with_suffix('.json')
             if meta_path.is_file() and not meta_path.is_symlink():
                 meta = json.loads(meta_path.read_text())
@@ -671,5 +752,7 @@ class WhiteboardPipeline:
                     meta['science_review'] = science_audit
                 if quality_audit is not None:
                     meta['storyboard_quality'] = quality_audit
+                if media_metrics is not None:
+                    meta['content_guard'] = {'version': request.content_guard_version, 'status': 'passed', 'media': media_metrics}
                 meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2))
         return WhiteboardOutput(destination, storyboard, len(assets), duration, visual_audit, science_audit, quality_audit)

@@ -54,6 +54,8 @@ class WhiteboardRequest(Contract):
     science_policy_version: int = Field(default=0, ge=0, le=2)
     # Opt-in on new approvals; legacy and explicitly tight budgets remain compatible.
     quality_policy_version: Literal[0, 1, 2] = 0
+    # Immutable new content/output readiness contract; old approved bytes unchanged.
+    content_guard_version: Literal[0, 1] = 0
     # API execution must be manually approved. This is NOT a spending cap.
     request_generation: bool = False
 
@@ -93,6 +95,8 @@ class WhiteboardRequest(Contract):
             data.pop("science_policy_version", None)
         if not data.get("quality_policy_version"):
             data.pop("quality_policy_version", None)
+        if not data.get("content_guard_version"):
+            data.pop("content_guard_version", None)
         return data
 
 
