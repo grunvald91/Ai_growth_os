@@ -16,101 +16,101 @@ jobs:
       HOST: 155.212.162.47
       HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
     steps:
-      - name: Pin production host and read exact two approved jobs without mutation
+      - name: Pinned host and encrypted minimum factual context
         run: |
           set -euo pipefail
+          umask 077
           test -n "$SSHPASS"
           if ! command -v sshpass >/dev/null; then sudo apt-get -y -qq install sshpass >/dev/null; fi
           install -m 700 -d ~/.ssh
           ssh-keyscan -T 15 -t ed25519 "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkey"
           ssh-keygen -lf "$RUNNER_TEMP/hostkey" | grep -Fq "SHA256:$HOST_FP "
           cat "$RUNNER_TEMP/hostkey" >> ~/.ssh/known_hosts
-          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' <<'PY'
-          import json, re
-          from collections import Counter
+          trap 'rm -f "$RUNNER_TEMP/science.json" "$RUNNER_TEMP/science.err" "$RUNNER_TEMP/science.der" "$RUNNER_TEMP/science.crt"' EXIT
+          if ! sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' > "$RUNNER_TEMP/science.json" 2> "$RUNNER_TEMP/science.err" <<'PY'
+          import json, hashlib
           from datetime import timezone
-          from pydantic import ValidationError
-          from app.content.whiteboard.science import parse_fact_review
           from sqlalchemy import select
           from app.core.config import get_settings
           from app.db.session import SessionLocal
-          from app.models.domain import Task, Product, AgentRun
-          from app.content.whiteboard.jobs import AGENT, records, LEGACY_START, LEGACY_CUTOFF, LEGACY_TOPUP_MARKER, job_directory, call_limit, budgeted_attempts, legacy_grant_remaining
-          def token(value):
-              return value if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_:.\-/]{1,120}', value) and not value.startswith(('sk-','sk_')) else None
-          def audit():
-              with SessionLocal() as db:
-                  product=db.execute(select(Product.id).where(Product.slug=='servgo')).scalar_one()
-                  tasks=list(db.scalars(select(Task).where(Task.product_id==product,Task.assigned_agent==AGENT,Task.created_at>=LEGACY_START,Task.created_at<=LEGACY_CUTOFF).order_by(Task.created_at.desc(),Task.id.desc()).limit(2)))
-                  if len(tasks)!=2:
-                      raise RuntimeError('scope')
-                  for n,task in enumerate(tasks,1):
-                      _, saved, _, payload=records(db,task)
-                      value=json.loads(saved.content)
-                      cap=value.get('owner_chat_paid_attempt_cap') or {}
-                      if cap.get('authorization')!=LEGACY_TOPUP_MARKER:
-                          raise RuntimeError('grant')
-                      quality=value.get('storyboard_quality_result') or {}
-                      science=value.get('science_review_result') or {}
-                      diag=value.get('diagnostic') or {}
-                      runs=list(db.scalars(select(AgentRun).where(AgentRun.task_id==task.id).order_by(AgentRun.started_at,AgentRun.id)))
-                      out=job_directory(get_settings().products_root,product,task.id)
-                      manifest=out/'stages'/'manifest.json'
-                      stage_keys=[]
-                      if manifest.is_file():
-                          data=json.loads(manifest.read_text())
-                          for name in ('stages','completed','entries'):
-                              obj=data.get(name)
-                              if isinstance(obj,dict):
-                                  stage_keys.extend(k for k in obj if token(k))
-                      structural=[]
-                      if n==1 and value.get('failed_stage')=='science_review':
-                          failed=[x for x in runs[cap['baseline_runs']:] if x.agent_name=='whiteboard_science_review' and x.status=='failed']
-                          if len(failed)==1:
-                              attempt=failed[0]
-                              begin=attempt.started_at.replace(tzinfo=timezone.utc) if attempt.started_at and attempt.started_at.tzinfo is None else attempt.started_at
-                              end=attempt.finished_at.replace(tzinfo=timezone.utc) if attempt.finished_at and attempt.finished_at.tzinfo is None else attempt.finished_at
-                              if begin and end:
-                                  for candidate in (out/'stages').glob('storyboard-response-*.json'):
-                                      if candidate.is_symlink() or not candidate.is_file() or not begin.timestamp()-2 <= candidate.stat().st_mtime <= end.timestamp()+5:
-                                          continue
-                                      try:
-                                          packet=json.loads(candidate.read_text())
-                                          response=json.loads(packet['body'])
-                                          choice=response['choices'][0]
-                                          content=choice['message']['content']
-                                          item={'model':token(response.get('model')),'http_status':packet.get('http_status'),
-                                                'finish_reason':token(choice.get('finish_reason')),'content_chars':len(content)}
-                                          try:
-                                              parsed=parse_fact_review(content)
-                                              item['parse']='valid'
-                                          except ValidationError as err:
-                                              item['parse']='validation_error'
-                                              item['validation']=[{'type':token(x['type']),'loc':[y if isinstance(y,int) else token(y) for y in x['loc']]} for x in err.errors(include_input=False,include_context=False,include_url=False)]
-                                          except Exception as err:
-                                              item['parse']=type(err).__name__
-                                          structural.append(item)
-                                      except Exception:
-                                          structural.append({'capture':'unreadable'})
-                      print('VIDEO_FAILURE_AUDIT '+json.dumps({'index':n,'status':task.status.value,'error':token(value.get('error')),
-                          'failed_stage':token(value.get('failed_stage')),'exception_type':token(diag.get('exception_type')),
-                          'diagnostic_reason_code':token(diag.get('reason')),'http_status':diag.get('http_status'),
-                          'validation_types':[token(x) for x in diag.get('validation_types',[])], 'captured_response_structure':structural,
-                          'active_model':token(value.get('active_storyboard_model')),
-                          'remaining_budget':call_limit(value,payload)-budgeted_attempts(value),'hard_remaining':legacy_grant_remaining(value),
-                          'quality':{'status':token(quality.get('status')),'reason':token(quality.get('reason')),
-                          'media_blocked':quality.get('media_blocked'),'blocking_codes':[token(x) for x in quality.get('blocking_story_issues',[])],
-                          'advisory_codes':[token(x) for x in quality.get('advisory_story_issues',[])]},
-                          'science':{'status':token(science.get('status')),'model_status':token(science.get('model_status')),
-                          'finding_verdicts':dict(Counter(token(x.get('verdict')) or 'unknown' for x in science.get('findings',[]) if isinstance(x,dict))),
-                          'verified_source_count':len(science.get('verified_source_ids',[])),
-                          'source_links_count':len(science.get('source_links',[]))},
-                          'new_runs':[{'stage':token(x.agent_name),'model':token(x.model),'status':token(x.status),'error':token(x.error)} for x in runs[cap['baseline_runs']:]],
-                          'checkpoint_stages':stage_keys,
-                          'output_verified':(out/'output'/'video.mp4').is_file() and (out/'output'/'video.mp4').stat().st_size>0 and bool(value.get('artifact_id'))}),flush=True)
-          try:
-              audit()
-          except Exception as exc:
-              print('AUDIT_BLOCKED='+type(exc).__name__,flush=True)
-              raise SystemExit(1) from None
+          from app.models.domain import Task, Product, AgentRun, TaskStatus
+          from app.content.whiteboard.jobs import AGENT, records, LEGACY_START, LEGACY_CUTOFF, LEGACY_TOPUP_MARKER, job_directory, legacy_grant_remaining
+          from app.content.whiteboard.checkpoints import CheckpointStore
+          from app.content.whiteboard.contracts import WhiteboardStoryboard
+          from app.content.whiteboard.science import ScienceSources, effective_source_rows, assess_fact_review, factual_beats
+          def utc(dt):
+              return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+          with SessionLocal() as db:
+              product=db.execute(select(Product.id).where(Product.slug=='servgo')).scalar_one()
+              tasks=list(db.scalars(select(Task).where(Task.product_id==product,Task.assigned_agent==AGENT,Task.created_at>=LEGACY_START,Task.created_at<=LEGACY_CUTOFF).order_by(Task.created_at.desc(),Task.id.desc()).limit(2)))
+              if len(tasks)!=2 or tasks[0].status!=TaskStatus.FAILED or tasks[1].status!=TaskStatus.COMPLETED:
+                  raise RuntimeError('scope')
+              task=tasks[0]
+              _,state,_,payload=records(db,task)
+              value=json.loads(state.content)
+              if ((value.get('owner_chat_paid_attempt_cap') or {}).get('authorization')!=LEGACY_TOPUP_MARKER
+                  or value.get('failed_stage')!='science_review' or legacy_grant_remaining(value)!=40):
+                  raise RuntimeError('grant')
+              runs=list(db.scalars(select(AgentRun).where(AgentRun.task_id==task.id,AgentRun.agent_name=='whiteboard_science_review',AgentRun.status=='failed')))
+              if len(runs)!=1 or runs[0].model!='gemini-flash-3.8':
+                  raise RuntimeError('science_run')
+              run=runs[0]
+              directory=job_directory(get_settings().products_root,product,task.id)/'stages'
+              store=CheckpointStore(directory,payload.request,models=payload.models.model_dump(),visual_review=payload.visual_review,image_provider='claudehub')
+              story=WhiteboardStoryboard.model_validate_json(store.load('storyboard',limit=64000))
+              sources=effective_source_rows(payload.request,ScienceSources.model_validate_json(store.load('science-sources',limit=64000)).sources)
+              captures=[]
+              for path in directory.glob('storyboard-response-*.json'):
+                  if path.is_symlink() or not path.is_file() or path.stat().st_size>120000 or not utc(run.started_at).timestamp()-2<=path.stat().st_mtime<=utc(run.finished_at).timestamp()+5:
+                      continue
+                  packet=json.loads(path.read_text())
+                  response=json.loads(packet['body'])
+                  choice=response['choices'][0]
+                  if packet.get('http_status')==200 and response.get('model')==run.model and choice.get('finish_reason')=='stop' and len(choice['message']['content'])==4621:
+                      captures.append(choice['message']['content'])
+              if len(captures)!=1:
+                  raise RuntimeError('capture')
+              review=assess_fact_review(captures[0],sources,payload.request,story)
+              findings=[f.model_dump() for f in review.findings if f.verdict in ('contradicted','unverified')]
+              if len(findings)!=4 or sum(f['verdict']=='contradicted' for f in findings)!=2:
+                  raise RuntimeError('verdict_scope')
+              beats=[{'narration':beat.narration,'label':beat.label,'visual':beat.visual} for _,beat in factual_beats(story,payload.request)]
+              print(json.dumps({'topic':payload.request.topic,'findings':findings,'beats':beats,
+                  'sources':[{'id':x['id'],'url':x['url'],'claim':x['claim'][:1800]} for x in sources]},ensure_ascii=False))
           PY
+          then
+            echo "Read-only query failed; private stderr withheld"
+            exit 1
+          fi
+          test -s "$RUNNER_TEMP/science.json"
+          cat > "$RUNNER_TEMP/science.crt" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEMTCCApmgAwIBAgIUdTxNV+/D20Ej9iEEg/t6bg0ZRxswDQYJKoZIhvcNAQEL
+          BQAwKDEmMCQGA1UEAwwdU2VydkdvLXJlYWRvbmx5LXNjaWVuY2UtYXVkaXQwHhcN
+          MjYxMjI2MDc0NDU0WhcNMjYxMjI3MDc0NDU0WjAoMSYwJAYDVQQDDB1TZXJ2R28t
+          cmVhZG9ubHktc2NpZW5jZS1hdWRpdDCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCC
+          AYoCggGBAKtZyXmW/4yAWTIOoU0lbTNwU8P3Pm14xPOt+YmK5P4O/sl3BFIHVGgD
+          oSvo3btItlTzWXLEiH7P17z2iq3g2794i1eCDsGXveZLkKUuTAcsE9fVNDCH8efu
+          fF2i9aUCe/XGs2GQ5pwrFl0i3LGbvMfKCgulCD5prI7pssL7T7+kpD/foG2pex5q
+          87whmX0Ina921icZIHpnTL7VNHbK1Twcgnigs2zWS50QoHqoa6b26mfmQPDpx3Ao
+          1WouuoFvi2titN2V7cAqHCqOkRKn8VFmdtG12IJ7F4JvgJAiFuPDzfzXgFqJGXV2
+          4ruAzbXc8ZxsU8aoSwJUev91jcmHcV+f7oIEiys5bYSmZGzDDpW9WY8aO+BYQMNO
+          o6ksqkD4EMjrGW/LA6NZ438DIa7ZRzh9w26vazAY53EjTw1VqRWvpgt1aWn1U1OT
+          ANQECQsFvUgVbZDea4aaE2IbEAwm1mqlpyFwM+zlTK910sx8070SJJiCpPfxSlle
+          AGhgqUvJPQIDAQABo1MwUTAdBgNVHQ4EFgQUylwWWp4Zr6GTcC1cZTT4kPg1afYw
+          HwYDVR0jBBgwFoAUylwWWp4Zr6GTcC1cZTT4kPg1afYwDwYDVR0TAQH/BAUwAwEB
+          /zANBgkqhkiG9w0BAQsFAAOCAYEAZjjoWMTczmTPEGPPGbJiy80VjNbGUVa/Vqw4
+          hsTsvmWbfUyWpb6rX2FSD3mllZMGYaSdsq2fL+ahFduSKeVLNj/T/vBiQF1oO6/G
+          DGSe7QfX/9I1KG+SoCyvSy+JMGPRCoAWo9jnmyboVkToE/c3zZlarX/XpbDs5WIo
+          091C8GnNfaGskSXETwlGNKRya0JHXeBHabSVZTZ2V8hTMxZPcwTAReNShogT7x4N
+          7mvFDwJs6RGSS/612slPhWPvbGf1xbHCpBbMJ9uxZn7kS2UCKcAf4RPaF/KVxBTT
+          BqwkAnjcS5zH8VD7LXnbXVMa6A1v6K+blSoxtNo/njXc22E1rim7po+muIh5+n7t
+          CW/gtk2yn77JylGdCCnH37X/2+xYgtgGSjvxUAktwwoBxb9D0CYjyqYdIi6zMO8V
+          ymMugaFcoVWLpsjwIJnrtGIrS/YyFWeaRcjcs4H20BBO1khogCs7Zzi3CYFRPZCL
+          7ZdUPKObPbvDgVp+rco+tFGoM3xT
+          -----END CERTIFICATE-----
+          CERT
+          openssl cms -encrypt -binary -aes256 -in "$RUNNER_TEMP/science.json" -outform DER -out "$RUNNER_TEMP/science.der" "$RUNNER_TEMP/science.crt"
+          echo "ENCRYPTED_AUDIT_BEGIN"
+          base64 -w 100 "$RUNNER_TEMP/science.der"
+          echo "ENCRYPTED_AUDIT_END"
