@@ -60,7 +60,7 @@ jobs:
                   print('CORRECTED_DIAGNOSTIC '+json.dumps({k:safe((value.get('diagnostic') or {}).get(k)) for k in ('exception_type','http_status','stage','provider','model')}),flush=True)
                   runs=list(db.scalars(select(AgentRun).where(AgentRun.task_id==task.id).order_by(AgentRun.started_at)))
                   runs=[r for r in runs if r.agent_name in ('whiteboard_science_correction','whiteboard_science_corrected_review')]
-                  print('CORRECTED_RUNS '+json.dumps([{'role':safe(r.agent_name),'status':safe(r.status),'model':safe(r.model),'error':safe(r.error),'attempts':[{'http_status':e.get('http_status'),'requested_model':safe(e.get('requested_model'))} for e in (r.output_references or []) if isinstance(e,dict) and e.get('kind')=='whiteboard_provider_attempt']} for r in runs]),flush=True)
+                  print('CORRECTED_RUNS '+json.dumps([{'role':safe(r.agent_name),'status':safe(r.status),'model':safe(r.model),'attempts':[{'http_status':e.get('http_status') if type(e.get('http_status')) is int and 100<=e['http_status']<=599 else None,'requested_model':safe(e.get('requested_model'))} for e in (r.output_references or []) if isinstance(e,dict) and e.get('kind')=='whiteboard_provider_attempt']} for r in runs]),flush=True)
                   directory=job_directory(get_settings().products_root,product,task.id)/'stages'
                   store=CheckpointStore(directory,payload.request,models=payload.models.model_dump(),visual_review=payload.visual_review,image_provider='claudehub')
                   cls=WhiteboardStoryboard
