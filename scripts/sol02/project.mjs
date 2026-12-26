@@ -1,4 +1,4 @@
-import {actions, groundPoses} from './actions.mjs';
+import {actions, groundPoses, carriedPosition} from './actions.mjs';
 import {
   choice, frame, id, integer, interval, list, MAX_FRAMES, number, point, record,
   requireThat, size, tagged, text, validate,
@@ -16,7 +16,11 @@ const entity = catalog('kind', {
   gate: {initialOpenness: choice('open', 'closed')},
   seat: {assembly: id, gate: id},
 }, {id, position: point, size});
-for (const variant of entity.oneOf) variant.properties.material = id;
+for (const variant of entity.oneOf) {
+  variant.properties.material = id;
+  if(variant.properties.kind.const==='prop') variant.properties.initialHolder=id;
+  if(variant.properties.kind.const==='actor') variant.properties.facing=choice(-1,1);
+}
 const action = catalog('type', Object.fromEntries(Object.entries(actions)
   .map(([name, def]) => [name, def.fields])), {id, ...interval});
 const start = catalog('kind', {
@@ -47,6 +51,7 @@ const projectSchema = record({
 });
 const initialState = e => ({
   position: e.position,
+  ...(e.kind === 'prop' && e.initialHolder ? {holder:e.initialHolder} : {}),
   ...(e.kind === 'actor' ? {pose: e.initialPose, seat: null} : {}),
   ...(e.kind === 'assembly' ? {power: e.initialPower} : {}),
   ...(e.kind === 'gate' ? {openness: e.initialOpenness} : {}),
@@ -151,6 +156,7 @@ export function compileProject(input) {
   register(p.sound.cues, '$.sound.cues', ids);
 
   for (const {item, path} of indexed(p.world.objects, '$.world.objects')) {
+    if (item.kind === 'prop'&&item.initialHolder) ref(entities,item.initialHolder,path+'.initialHolder','actor');
     if (item.kind === 'wearable') ref(entities, item.actor, `${path}.actor`, 'actor');
     if (item.kind === 'seat') {
       ref(entities, item.assembly, `${path}.assembly`, 'assembly');
@@ -242,6 +248,8 @@ export function compileProject(input) {
     const {committed, running} = checkpoints.findLast(checkpoint => checkpoint.f <= index);
     const state = new Map(committed);
     for (const stage of running) applySample(state, stage, index, entities);
+    for(const [oid,value] of state) if(value.holder)
+      state.set(oid,{...value,position:carriedPosition(value.holder,state,entities)});
     const shot = shots.find(s => active(s.item, index)).item;
     const mount = shot.mount;
     const cameraPosition = mount.kind === 'fixed' ? mount.position :

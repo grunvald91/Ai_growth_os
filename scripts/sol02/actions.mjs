@@ -1,6 +1,6 @@
 import {choice, id, point, requireThat} from './schema.mjs';
 
-export const groundPoses = ['stand', 'look-at-wrist', 'gesture'];
+export const groundPoses = ['stand', 'look-at-wrist', 'gesture', 'stumble', 'reach'];
 export const seatedPoses = ['sit', 'seated-gesture'];
 const read = (object, channel) => ({object, channel, write: false});
 const write = (object, channel) => ({object, channel, write: true});
@@ -33,6 +33,16 @@ const seatWorldPosition = (a, entities, state) => {
   return seat.position.map((v, i) => v + position[i]);
 };
 
+// Generic parcel state: one object, explicit owner, bounded transfer and flight.
+export const carriedPosition=(actor,state,entities)=>{
+  const p=state.get(actor).position, facing=entities.get(actor).facing??1;
+  return [p[0]+facing*.43,p[1]+1.22,p[2]];
+};
+const parcelClaims=a=>[write(a.prop,'holder'),write(a.prop,'position'),read(a.actor,'position')];
+const parcelRefs={actor:'actor',prop:'prop'};
+const parcelFields={actor:id,prop:id};
+const parcelPoint=(a,b,p,arc=0)=>a.map((v,i)=>v+(b[i]-v)*p+(i===1?arc*Math.sin(Math.PI*p):0));
+const heldBy=(a,{state,path})=>requireThat(state.get(a.prop).holder===a.actor,'PROP_NOT_HELD',path);
 /** Trusted built-ins only. Add fields, kind refs, resource claims, precondition and sampler together. */
 export const actions = Object.freeze({
   move: movement,
@@ -89,6 +99,33 @@ export const actions = Object.freeze({
     sample: (a, _state, p) => p === 1 ? [
       [a.actor, {pose: 'stand', seat: null, position: a.to}], [a.seat, {occupant: null}],
     ] : [[a.actor, {pose: 'unboarding'}]],
+  },
+  'parcel-release': {
+    fields:{...parcelFields,to:point},refs:parcelRefs,claims:parcelClaims,
+    check:(a,ctx)=>{heldBy(a,ctx);requireThat(a.to[1]>.2,'FLIGHT_BELOW_FLOOR',ctx.path);},
+    sample:(a,state,p,entities)=>[[a.prop,{holder:p===0?a.actor:null,
+      position:parcelPoint(carriedPosition(a.actor,state,entities),a.to,p,.20)}]],
+  },
+  'parcel-catch': {
+    fields:parcelFields,refs:parcelRefs,claims:parcelClaims,
+    check:(a,{state,entities,path})=>{
+      requireThat(state.get(a.prop).holder===null,'PROP_ALREADY_HELD',path);
+      requireThat(Math.hypot(...carriedPosition(a.actor,state,entities).map((v,i)=>v-state.get(a.prop).position[i]))<=.65,
+        'CATCH_OUT_OF_REACH',path);
+    },
+    sample:(a,state,p,entities)=>[[a.prop,{holder:p===1?a.actor:null,
+      position:parcelPoint(state.get(a.prop).position,carriedPosition(a.actor,state,entities),p,.04)}]],
+  },
+  'parcel-transfer': {
+    fields:{...parcelFields,receiver:id},refs:{...parcelRefs,receiver:'actor'},
+    claims:a=>[...parcelClaims(a),read(a.receiver,'position')],
+    check:(a,ctx)=>{
+      heldBy(a,ctx);
+      const x=carriedPosition(a.actor,ctx.state,ctx.entities),y=carriedPosition(a.receiver,ctx.state,ctx.entities);
+      requireThat(a.actor!==a.receiver&&Math.hypot(...x.map((v,i)=>v-y[i]))<=.35,'TRANSFER_OUT_OF_REACH',ctx.path);
+    },
+    sample:(a,state,p,entities)=>[[a.prop,{holder:p===0?a.actor:p===1?a.receiver:null,
+      position:parcelPoint(carriedPosition(a.actor,state,entities),carriedPosition(a.receiver,state,entities),p)}]],
   },
   'attempt-start': {
     fields: {assembly: id, driver: id, outcome: choice('running', 'off')},

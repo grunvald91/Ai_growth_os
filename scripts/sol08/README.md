@@ -1,0 +1,27 @@
+# SOL-08 — automatic semantic staging (synthetic acceptance)
+
+Stacked on approved SOL-07 #671. No UI, model credentials, production job registration,
+sound generation or deployment. The existing SOL-06 orchestrator owns the operation
+ledger, cache and tenant/project namespace. Seven bounded role contracts are projected
+into independent location/type/actor/fragment scopes. The demonstration uses explicit
+public synthetic role replies, not model generation. It calls the SOL-07 pipeline to
+produce the accepted handoff at runtime, expands motion macros with shared code and
+compiles the resulting SOL-02 project; it does not read the historic final SOL-02 film.
+
+The initial catalog is deliberately narrow: one outdoor location, calibrated voxel
+rig proportions, door/car/watch/parcel/curb, explicit macro coverage and exact
+semantic state vocabulary for the two acceptance stories. A name/action/state
+outside that vocabulary returns unsupported. Alternatives require owner approval.
+SOL-02 is extended with typed parcel ownership, release, catch and handover actions,
+while its closed schema, state sampling and resource claims remain in force.
+The visual sidecar records bounded wardrobe, environment, face, camera and lighting
+decisions. Generic staging uses SOL-03 actor IK, gait, boarding, gate and vehicle
+constructors. No generated JavaScript is accepted. Initial timeline may grow to
+fit calibrated action timings; dialogue is preserved exactly, playback silent.
+
+The GitHub Actions artifact contains generated SOL-07 and SOL-02 JSON, individual
+role replies, motion-hash and frame-state experiments, calls/cache records,
+unsupported evidence, MP4s, contact sheets, physical trace, FFprobe, time and sampled
+RSS. It explicitly distinguishes synthetic role decisions from actual neural generation.
+Sampled visibility/contact diagnostics are not proof of all collisions or a substitute
+for visual independent review; any review flags remain listed, not concealed.
