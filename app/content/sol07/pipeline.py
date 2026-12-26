@@ -217,6 +217,7 @@ class ScenarioPipeline:
             topic_review=unwrap(audit,'topic')
             boundaries=[unwrap(audit,s.id) for s in audit_graph[1:]]
             issues.extend(verify_audits(brief,outline,usable,topic_review,boundaries))
+            issues=list({(x['fragment_id'],x['agent'],x['code'],x['message']):x for x in issues}.values())
             blocking=[x for x in issues if x['severity']=='blocking']
             if not blocking or round_no==MAX_CORRECTIONS or topic_review['verdict']!='matching':
                 break

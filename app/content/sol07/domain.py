@@ -225,6 +225,8 @@ class ScenarioDomain:
         elif role.output_field=='fact_check':
             if result['fact_id']!=step.item_id:
                 raise ContractViolation('scope_mismatch')
+            if not result['conclusion'].strip() or not result['explanation'].strip():
+                raise ContractViolation('invalid_output')
         elif role.output_field=='topic_review':
             ids=[f['id'] for f in context['sequence_actual']]
             if [x['fragment_id'] for x in result['functions']]!=ids or any(x['fragment_id'] not in ids for x in result['issues']):

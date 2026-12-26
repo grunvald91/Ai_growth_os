@@ -263,3 +263,56 @@ def test_duration_routes_to_real_constraint(tmp_path,defect,agent):
 def test_contract_minimum_agrees_with_required_phases():
     assert Outline.model_json_schema()['properties']['fragments']['minItems']==5
     assert Dramaturgy.model_json_schema()['properties']['beats']['minItems']==5
+
+
+def test_supported_question_with_claim_is_distinguished_from_open_question(tmp_path):
+    from scripts.sol07.fixtures import source, fact, line
+    c=bottle()
+    src=source('pressure','https://doi.org/10.3139/217.1693','PET bottle contains pressurized liquid')
+    f=fact('f-pressure','В бутылке находится жидкость под давлением.',src)
+    c['sources'].append(src)
+    c['research']['facts'].append(f)
+    c['outline']['fragments'][1]['facts']=[f['id']]
+    c['local']['s2']['event']['facts']=[f['id']]
+    text='Если жидкость под давлением, как изменится донышко?'
+    c['local']['s2']['dialogue']['lines']=[line('s2',1,text,facts=[f['id']])]
+    result=run(tmp_path,c)
+    assert result['status']=='complete'
+    checks=result['passport']['fragments']['s2']['review']['speech_checks']
+    assert checks[0]['kind']=='question_with_claim' and checks[0]['verdict']=='supported'
+    assert text in result['passport']['voiceover_text']
+
+
+def test_owner_cta_alone_exceeds_duration_no_artist_retry(tmp_path):
+    c=courier(30);c['brief']['cta_position']='middle';c['brief']['cta']='а '*100
+    a=FixtureAdapter(c)
+    result=run(tmp_path,c,a)
+    assert result['status']=='needs_review'
+    p=result['passport']
+    assert any(x['agent']=='owner' and x['code']=='duration' and x['severity']=='blocking' for x in p['issues'])
+    assert not p['corrections']
+    assert next(t['text'] for t in p['timeline'] if t['kind']=='cta')==c['brief']['cta']
+
+
+def test_two_different_local_repairs_allowed_but_never_third(tmp_path):
+    c=courier()
+    a=FixtureAdapter(c)
+    async def adapter(role,payload):
+        response=await a(role,payload)
+        if role.output_field=='scene' and payload['scope_id']=='s2':
+            item=json.loads(response['output'])
+            feedback=payload['context'].get('feedback',[])
+            if not feedback:
+                item['scene']['action']='Статичное окружение.'
+            elif feedback[0]['round']==1:
+                item['scene']['objects'].append('invented')
+            else:
+                item['scene']['result']='Иной результат, не соответствующий событию.'
+            response['output']=json.dumps(item,ensure_ascii=False)
+        return response
+    result=run(tmp_path,c,adapter)
+    p=result['passport']
+    assert result['status']=='needs_review' and len(p['corrections'])==2
+    assert sum(field=='scene' and fid=='s2' for _,field,fid,_ in a.calls)==3
+    assert p['corrections'][0]['targets']==p['corrections'][1]['targets']=={'s2':['director']}
+    assert any(x['code']=='contradiction' for x in p['issues'])

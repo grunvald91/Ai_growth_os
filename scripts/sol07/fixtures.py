@@ -273,8 +273,8 @@ class FixtureAdapter:
                 for l in dialogue['lines']:
                     bad='солнечн' in l['text'].casefold()
                     question=l['text'].endswith('?')
-                    kind='unsupported_premise' if bad else 'open_question' if question else 'non_factual' if l['text']==UNCERTAIN_TEXT else 'statement'
-                    verdict='insufficient' if bad or (not question and not l['facts'] and l['text']!=UNCERTAIN_TEXT) else 'not_factual' if question or l['text']==UNCERTAIN_TEXT else 'supported'
+                    kind='unsupported_premise' if bad else 'question_with_claim' if question and l['facts'] else 'open_question' if question else 'non_factual' if l['text']==UNCERTAIN_TEXT else 'statement'
+                    verdict='insufficient' if bad or (not question and not l['facts'] and l['text']!=UNCERTAIN_TEXT) else 'not_factual' if (question and not l['facts']) or l['text']==UNCERTAIN_TEXT else 'supported'
                     checks.append({'line_id':l['id'],'kind':kind,'verdict':verdict,'fact_ids':l['facts'],'explanation':'Синтетическая проверка реплики.'})
             value['speech_checks']=checks
         if field=='review' and fid=='s2':

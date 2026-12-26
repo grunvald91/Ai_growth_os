@@ -162,20 +162,21 @@ def verify(brief: Brief, outline, dramaturgy, research, rows):
             findings.append(issue(key,'owner','duration',
                 f'CTA занимает {cta_seconds} с и выводит итог за предел {brief.duration} с; текст владельца не меняется автоматически.',
                 'blocking' if cta_seconds>=brief.duration else 'advisory'))
-        worst=max((x for x in timeline if x['kind']=='scene'),key=lambda x:x['seconds'])
-        fid=worst['fragment_id']
-        # All tied maxima constrain the duration; asking only one agent is ineffective.
-        limit=worst['seconds']
-        if worst['action_seconds']>=limit-.011:
-            findings.append(issue(fid,'screenwriter','duration',
-                f'Оценка действия {worst["action_seconds"]} с удерживает итог; локально сократи action_seconds на доступную часть превышения {excess} с, не нарушая действие.'))
-        if worst['director_seconds']>=limit-.011:
-            findings.append(issue(fid,'director','duration',
-                f'Длительность сцены {worst["director_seconds"]} с удерживает итог; сократи постановку на доступную часть превышения {excess} с.'))
-        if worst['speech_seconds']>=limit-.011:
-            detail=(f'Паузы занимают {worst["pause_seconds"]} с; ' if worst['pause_seconds'] else '')
-            findings.append(issue(fid,'dialogue_writer','duration',
-                f'Речь занимает {worst["speech_seconds"]} с. {detail}Сократи речь или паузы на доступную часть превышения {excess} с, не меняя утверждённых слов.'))
+        if cta_seconds<brief.duration:
+            worst=max((x for x in timeline if x['kind']=='scene'),key=lambda x:x['seconds'])
+            fid=worst['fragment_id']
+            # All tied maxima constrain the duration; asking only one agent is ineffective.
+            limit=worst['seconds']
+            if worst['action_seconds']>=limit-.011:
+                findings.append(issue(fid,'screenwriter','duration',
+                    f'Оценка действия {worst["action_seconds"]} с удерживает итог; локально сократи action_seconds на доступную часть превышения {excess} с, не нарушая действие.'))
+            if worst['director_seconds']>=limit-.011:
+                findings.append(issue(fid,'director','duration',
+                    f'Длительность сцены {worst["director_seconds"]} с удерживает итог; сократи постановку на доступную часть превышения {excess} с.'))
+            if worst['speech_seconds']>=limit-.011:
+                detail=(f'Паузы занимают {worst["pause_seconds"]} с; ' if worst['pause_seconds'] else '')
+                findings.append(issue(fid,'dialogue_writer','duration',
+                    f'Речь занимает {worst["speech_seconds"]} с. {detail}Сократи речь или паузы на доступную часть превышения {excess} с, не меняя утверждённых слов.'))
     elapsed=0
     for row in timeline:
         row['start']=round(elapsed,2)

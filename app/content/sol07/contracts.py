@@ -302,7 +302,7 @@ LOCAL_ROLES = {
     'director':role('director','scene',Scene,'topic duration fragment entities event beat dialogue feedback',
         'Поставь только этот смысловой фрагмент в наблюдаемые действия: место, участники, предметы; дословно включи event.action в наблюдаемое действие, '
         'связанные реплики, начальное состояние, действие, результат, конечное состояние, реакция, '
-        'время и звуковые события. Не подменяй действие статичным окружением; не выбирай геометрию, '
+        'время и звуковые события. Учитывай исправленное event.action_seconds, а не устаревшую исходную оценку. Не подменяй действие статичным окружением; не выбирай геометрию, '
         'камеру, музыку или освещение. Пример: не заводится — попытка запуска, неуспех, реакция.',
         scope='scene'),
     'qa_story':role('qa_story','review',Review,'topic genre intrigue fragment entities facts answer_facts approved_lines research_status cta_position duration sequence event beat dialogue scene',
