@@ -1,0 +1,69 @@
+name: Scoped repair input guard read-only audit
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/whiteboard-legacy-failure-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.repository == 'grunvald91/Ai_growth_os'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 8
+    env:
+      SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+      HOST: 155.212.162.47
+      HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+    steps:
+      - name: Inspect exact candidate guard reason without provider calls
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$SSHPASS"
+          if ! command -v sshpass >/dev/null; then sudo apt-get -y -qq install sshpass >/dev/null; fi
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519 "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkey"
+          ssh-keygen -lf "$RUNNER_TEMP/hostkey" | grep -Fq "SHA256:$HOST_FP "
+          cat "$RUNNER_TEMP/hostkey" >> ~/.ssh/known_hosts
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' <<'PY'
+          import json, re, sys
+          from collections import Counter
+          from sqlalchemy import select
+          from app.core.config import get_settings
+          from app.db.session import SessionLocal
+          from app.models.domain import AgentRun
+          from app.content.whiteboard.completed_repair import _selected, _scope, _candidate_payload, _candidate_source, _grant_row, DIR_NAME, RUN_PREFIX
+          from app.content.whiteboard.jobs import job_directory
+          from app.content.whiteboard.story_validation import story_text_issues, story_text_metrics, factual_text_issues
+          from app.content.whiteboard.contracts import factual_beats
+          from app.content.whiteboard.checkpoints import CheckpointStore
+          from app.content.whiteboard.motion_direction import MotionStoryboard
+          from app.content.whiteboard.shorts import blocking_story_issues
+          from app.content.whiteboard.adapters import closing_beat
+          from dataclasses import asdict
+          try:
+              with SessionLocal() as db:
+                  pid,tid=_selected(db)
+                  task,source,state,payload,value=_scope(db,pid,tid)
+                  candidate=_candidate_payload(db,task,source,value,payload)
+                  root=job_directory(get_settings().products_root,pid,tid)
+                  grant=_grant_row(db,source)
+                  if grant is None or value.get('completed_content_repair'):
+                      raise RuntimeError('scope')
+                  _,draft,_,_,_=_candidate_source(root,payload,candidate)
+                  store=CheckpointStore(root/DIR_NAME/'stages',candidate.request,models=candidate.models.model_dump(),visual_review=True,image_provider='claudehub')
+                  primed=MotionStoryboard.model_validate_json(store.load('storyboard',limit=64000))
+                  if primed!=draft:
+                      raise RuntimeError('draft')
+                  runs=list(db.scalars(select(AgentRun).where(AgentRun.task_id==tid,AgentRun.agent_name.like(RUN_PREFIX+'%'))))
+                  authored=factual_beats(draft,candidate.request)
+                  print('INPUT_GUARD '+json.dumps({'issues':story_text_issues(draft,candidate.request),'metrics':asdict(story_text_metrics(draft,candidate.request)),
+                      'per_beat':[{'index':i,'issues':factual_text_issues(b.narration)} for i,(_,b) in enumerate(authored)],
+                      'roles_count':len(draft.packaging.roles or []) if draft.packaging else None,'roles':draft.packaging.roles if draft.packaging else None,
+                      'blocking':blocking_story_issues([b for _,b in authored],draft.packaging,position=candidate.request.cta_position,cut=len(authored),owner_cta=closing_beat(candidate.request).narration),
+                      'candidate_runs':len(runs),'run_statuses':dict(Counter(r.status for r in runs))}),flush=True)
+          except Exception as exc:
+              print('AUDIT_ERROR_TYPE='+type(exc).__name__,flush=True)
+              raise SystemExit(1) from None
+          PY
