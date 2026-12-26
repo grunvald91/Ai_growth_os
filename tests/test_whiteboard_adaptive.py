@@ -107,15 +107,34 @@ async def test_worker_uses_actual_scene_count_and_keeps_approved_ceiling(environ
             saved.content = json.dumps(value)
             db.commit()
 
+    # A genuine short explanation may remove redundant scenes in Auto.
+    # The previous fixture consisted solely of placeholder-like three-word
+    # "first/second line" strings, which is intentionally no longer accepted.
+    original = story(2)
+    texts = [
+        ('Плотность', 'Лёд плавает, потому что его плотность меньше плотности жидкой воды.',
+         'Сравни одинаковые объёмы льда и воды, покажи лёд на поверхности.'),
+        ('Структура', 'При замерзании молекулы образуют более разреженную структуру, поэтому одинаковая масса занимает больший объём.',
+         'Сравни расположение молекул в жидкой воде и кристалле льда.'),
+        ('Объём', 'Лёд занимает больше места.', 'Покажи увеличенный объём при замерзании.'),
+        ('Вывод', 'Поэтому он не тонет.', 'Покажи плавающий лёд на поверхности воды.'),
+    ]
+    original = original.model_copy(update={'scenes': [
+        scene.model_copy(update={'beats': [
+            beat.model_copy(update={'label':texts[2*i+j][0], 'narration':texts[2*i+j][1],
+                                    'visual':texts[2*i+j][2]})
+            for j,beat in enumerate(scene.beats)]})
+        for i,scene in enumerate(original.scenes)]})
+    short = original.model_copy(update={'scenes':[original.scenes[0]]})
     def build(settings, payload, store):
         pipe = fake_factory(settings, payload, store)
 
         class Planner:
             async def plan(self, req):
-                return story(2)
+                return original
 
             async def review(self, draft, req):
-                return story(1)
+                return short
 
         pipe.storyboard = Planner()
         pipe.quality_reviewer = Planner()
@@ -129,7 +148,7 @@ async def test_worker_uses_actual_scene_count_and_keeps_approved_ceiling(environ
         state = json.loads(saved.content)
         assert state["calls"] == prior_attempts + 6  # draft, editor, image, regions, two speech clips
         assert state["actual_scene_count"] == 1
-        assert state["suggested_youtube_title"] == story(1).suggested_title()
+        assert state["suggested_youtube_title"] == short.suggested_title()
         public_state = api.job_state(db, product_id, task_id)
         assert public_state["suggested_youtube_title"] == state["suggested_youtube_title"]
         assert "Заголовок для YouTube" in api.job_html(public_state, product_id)
