@@ -151,19 +151,27 @@ class ScenarioProjection:
             candidate=next(x for x in self.doc['research']['facts'] if x['id']==step.item_id)
             source=next(x for x in self.doc['evidence'] if x['id']==candidate['reference_id'])
             common.update(candidate=candidate,source=source)
-        elif self.doc['phase']=='audit':
+        elif self.doc['phase'] in ('audit','cta'):
             research=self.doc.get('research') or {}
             rows=self.doc['rows']
             sequence=[]
             for fid,f in self.fragments.items():
                 r=rows[fid]
                 sequence.append({'id':fid,'phase':f['phase'],'planned_event':f['event'],
+                                 'planned_before':f['before'],'planned_after':f['after'],
                                  'event':r['event'],'beat':r['beat'],
                                  'speech':[{k:l[k] for k in ('id','speaker','text','facts','reveals_answer')} for l in r['dialogue']['lines']],
                                  'scene':{k:r['scene'][k] for k in ('action','result','before','after')},
                                  'state_changes':transitions(r['scene']['before'],r['scene']['after'])})
             common.update(question=research.get('question',brief.subject),main_idea=self.doc['outline']['main_idea'],
                           sequence_actual=sequence)
+            if cfg.output_field=='cta_review':
+                common['cta']=self.doc['cta']
+                # Exact spoken lines and observable events in order, without unrelated metadata.
+                common['sequence_actual']=[
+                    {'id':x['id'],'phase':x['phase'],'speech':x['speech'],
+                     'action':x['scene']['action'],'result':x['scene']['result'],
+                     'event_result':x['event']['result']} for x in sequence]
             if cfg.output_field=='boundary_review':
                 index=list(self.fragments).index(step.item_id)
                 common.update(left=sequence[index-1],right=sequence[index])
@@ -186,13 +194,13 @@ class ScenarioDomain:
     version='sol07-scenario-v2'
 
     async def prepare(self, doc, steps, roles):
-        if doc.get('phase') not in ('research','facts','plan','fragments','audit') or len(encode(doc))>175_000:
+        if doc.get('phase') not in ('research','facts','plan','fragments','audit','cta') or len(encode(doc))>175_000:
             raise ValueError('invalid scenario snapshot')
         projection=ScenarioProjection(doc)
         sources=[Source.model_validate(v) for v in doc.get('evidence',[])]
         if len(sources)>5 or not unique([x.id for x in sources]):
             raise ValueError('invalid source snapshot')
-        if doc['phase'] in ('fragments','audit'):
+        if doc['phase'] in ('fragments','audit','cta'):
             Outline.model_validate(doc['outline'])
             Dramaturgy.model_validate(doc['dramaturgy'])
         world={'ids':{'object':[], 'scene':([x['id'] for x in doc['research']['facts'] if x['verdict']=='supported'] if doc['phase']=='facts' else list(projection.fragments))}}
@@ -231,6 +239,9 @@ class ScenarioDomain:
             ids=[f['id'] for f in context['sequence_actual']]
             if [x['fragment_id'] for x in result['functions']]!=ids or any(x['fragment_id'] not in ids for x in result['issues']):
                 raise ContractViolation('scope_mismatch')
+        elif role.output_field=='cta_review':
+            if any(not x['explanation'].strip() for x in result.values()):
+                raise ContractViolation('invalid_output')
         elif role.output_field=='boundary_review':
             ids=[context['left']['id'],context['right']['id']]
             if [result['left_id'],result['right_id']]!=ids or any(x['fragment_id'] not in ids for x in result['issues']):

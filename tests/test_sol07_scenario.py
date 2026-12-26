@@ -7,7 +7,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from app.content.sol06.store import StaleRevision
-from app.content.sol07.contracts import Brief, LOCAL_ROLES, PLAN_ROLES, FACT_ROLES, AUDIT_ROLES, Outline, Dramaturgy
+from app.content.sol07.contracts import Brief, LOCAL_ROLES, PLAN_ROLES, FACT_ROLES, AUDIT_ROLES, CTA_ROLES, Outline, Dramaturgy
 from app.content.sol07.pipeline import ScenarioPipeline, ALL_ROLES
 from scripts.sol07.fixtures import FixtureAdapter, not_today, courier, bottle, traffic, no_sources
 
@@ -137,7 +137,7 @@ def test_tenant_namespace_revision_and_schema(tmp_path):
     assert len(a.calls)==count*2
     with pytest.raises(StaleRevision):
         run(tmp_path,c,a,revision=1)
-    for cfg in list(PLAN_ROLES.values())+list(LOCAL_ROLES.values())+list(FACT_ROLES.values())+list(AUDIT_ROLES.values()):
+    for cfg in list(PLAN_ROLES.values())+list(LOCAL_ROLES.values())+list(FACT_ROLES.values())+list(AUDIT_ROLES.values())+list(CTA_ROLES.values()):
         Draft202012Validator.check_schema(cfg.response_schema)
         assert cfg.response_schema['additionalProperties'] is False
         assert 'text' not in cfg.response_schema['properties']
@@ -316,3 +316,191 @@ def test_two_different_local_repairs_allowed_but_never_third(tmp_path):
     assert sum(field=='scene' and fid=='s2' for _,field,fid,_ in a.calls)==3
     assert p['corrections'][0]['targets']==p['corrections'][1]['targets']=={'s2':['director']}
     assert any(x['code']=='contradiction' for x in p['issues'])
+
+
+
+@pytest.mark.parametrize('text,position,field,code',[
+    ('Выступы защищают газировку от солнечного света. Подпишись!', 'middle','facts','unsupported_fact'),
+    ('Почему эти ножки не дают напитку выцветать?', 'middle','premises','unsupported_fact'),
+    ('Подпишись: благодаря ножкам ёмкость не деформируется и стоит ровно.', 'middle','early_reveal','early_reveal'),
+    ('Лепестки сохраняют форму основания и дают устойчивую опору. Лайк!', 'end','repeats_answer','duplicate_answer'),
+    ('Посмотри, как бутылка в конце падает и разбивается. Подпишись!', 'middle','consistency','contradiction'),
+])
+def test_custom_cta_independent_check_uses_final_speech_and_position(tmp_path,text,position,field,code):
+    c=bottle();a=FixtureAdapter(c)
+    brief={**c['brief'],'cta':text,'cta_position':position}
+    async def adapter(role,payload):
+        response=await a(role,payload)
+        if role.output_field=='cta_review':
+            ctx=payload['context']
+            assert ctx['cta']['text']==text and ctx['cta']['position']==position
+            assert ctx['cta']['before_reveal']==(position=='middle')
+            assert ctx['cta']['after_fragment']==('s2' if position=='middle' else 's5')
+            assert ctx['sequence_actual'][3]['speech'][0]['text']==c['research']['facts'][0]['claim']
+            assert ctx['sequence_actual'][3]['action']==c['local']['s4']['scene']['action']
+            assert ctx['research']['answer_fact_ids']==['f1','f2']
+            result=json.loads(response['output'])
+            result['cta_review'][field]={'verdict':'violation','explanation':'Контрольный независимый ответ: '+text}
+            response['output']=json.dumps(result,ensure_ascii=False)
+        return response
+    out=run(tmp_path,c,adapter,brief=brief)
+    p=out['passport']
+    assert out['status']=='needs_review' and not p['handoff_ready']
+    assert p['cta_audit']['review'][field]['verdict']=='violation'
+    assert any(x['agent']=='owner' and x['fragment_id']=='cta' and x['code']==code for x in p['issues'])
+    assert not p['corrections']
+    assert next(t['text'] for t in p['timeline'] if t['kind']=='cta')==text
+    assert text in p['voiceover_text'] and text in p['narrator_text']
+    assert sum(field=='cta_review' for _,field,_,_ in a.calls)==1
+    assert all(not repair for _,_,_,repair in a.calls)
+
+
+@pytest.mark.parametrize('position,code',[('middle','early_reveal'),('end','duplicate_answer')])
+def test_literal_cta_answer_cannot_be_approved_by_erroneous_critic(tmp_path,position,code):
+    c=bottle();a=FixtureAdapter(c)  # intentionally returns clear for every CTA check
+    text=c['research']['facts'][0]['claim']
+    out=run(tmp_path,c,a,brief={**c['brief'],'cta':text,'cta_position':position})
+    assert out['status']=='needs_review' and not out['passport']['handoff_ready']
+    assert any(i['agent']=='owner' and i['code']==code for i in out['passport']['issues'])
+    assert not out['passport']['corrections']
+
+
+def test_cta_only_edit_reuses_all_creative_work_even_after_repair(tmp_path):
+    c=bottle();a=FixtureAdapter(c,['missing_action'])
+    first=run(tmp_path,c,a)
+    assert first['status']=='complete' and first['passport']['corrections']
+    assert first['passport']['cta_audit']['mode']=='neutral_template'
+    assert not any(field=='cta_review' for _,field,_,_ in a.calls)
+    before=len(a.calls)
+    text='Если интересна такая демонстрация, подпишись.'
+    second=run(tmp_path,c,a,revision=2,brief={**c['brief'],'cta':text})
+    assert second['status']=='complete'
+    assert [field for _,field,_,_ in a.calls[before:]]==['cta_review']
+    assert second['passport']['fragments']==first['passport']['fragments']
+    assert second['passport']['outline']==first['passport']['outline']
+    assert second['passport']['corrections']==first['passport']['corrections']
+    restart=FixtureAdapter(c,['missing_action'])
+    assert run(tmp_path,c,restart,revision=2,brief={**c['brief'],'cta':text})['passport']==second['passport']
+    assert not restart.calls
+    third=run(tmp_path,c,restart,revision=3,brief={**c['brief'],'cta':'Подпишись на канал.'})
+    assert third['status']=='complete' and third['passport']['cta_audit']['mode']=='neutral_template'
+    assert not restart.calls
+
+
+def test_cta_only_time_overrun_is_owner_issue_not_artist_repair(tmp_path):
+    c=bottle();a=FixtureAdapter(c)
+    first=run(tmp_path,c,a)
+    assert first['status']=='complete'
+    before=len(a.calls)
+    text='Подпишись, чтобы узнать больше. '+'ещё '*25
+    out=run(tmp_path,c,a,revision=2,brief={**c['brief'],'cta':text})
+    assert out['status']=='needs_review' and not out['passport']['handoff_ready']
+    assert any(i['agent']=='owner' and i['code']=='duration' for i in out['passport']['issues'])
+    assert out['passport']['corrections']==[]
+    assert [field for _,field,_,_ in a.calls[before:]]==['cta_review']
+
+
+def test_cta_missing_independent_result_fails_closed(tmp_path):
+    c=bottle();a=FixtureAdapter(c)
+    async def adapter(role,payload):
+        response=await a(role,payload)
+        if role.output_field=='cta_review':
+            response['output']='{}'
+        return response
+    out=run(tmp_path,c,adapter,brief={**c['brief'],'cta':'Можешь подписаться.'})
+    p=out['passport']
+    assert out['status']=='needs_review' and not p['handoff_ready']
+    assert p['cta_audit']['review'] is None
+    assert any(x['agent']=='owner' and x['fragment_id']=='cta' for x in p['issues'])
+    assert not p['corrections']
+
+
+@pytest.mark.parametrize('side,bad',[('after','посылка потеряна навсегда'),('before','коробка уже у получателя')])
+def test_outline_only_state_conflict_cannot_handoff(tmp_path,side,bad):
+    c=courier()
+    f=c['outline']['fragments'][1]
+    f[side]=deepcopy(f[side])  # mutate ONLY outline, not shared fixture states
+    next(x for x in f[side] if x['object_id']=='parcel')['value']=bad
+    a=FixtureAdapter(c)
+    out=run(tmp_path,c,a)
+    p=out['passport']
+    assert out['status']=='needs_review' and not p['handoff_ready']
+    assert p['initial_outline']['fragments'][1][side]==f[side]
+    assert p['fragments']['s2']['event'][side]==p['fragments']['s2']['scene'][side]
+    assert any(x['agent']=='screenwriter' and x['fragment_id']=='s2' and x['code']=='state_transition'
+               and 'outline.'+side in x['message'] for x in p['issues'])
+    assert len(p['corrections'])==1 and p['corrections'][0]['targets']=={'s2':['screenwriter']}
+    assert all(row['status']=='cached' for step,row in out['fragments']['steps'].items() if not step.startswith('s2.'))
+
+
+def test_scene_duplicate_state_and_changes_fail_closed(tmp_path):
+    c=courier()
+    c['local']['s2']['scene']['after']=deepcopy(c['local']['s2']['scene']['after'])
+    c['local']['s2']['scene']['after'].append(deepcopy(c['local']['s2']['scene']['after'][0]))
+    out=run(tmp_path,c)
+    assert out['status']=='needs_review' and not out['passport']['handoff_ready']
+    assert any(x['agent']=='director' and x['code']=='state_transition' for x in out['passport']['issues'])
+
+
+def test_approved_passport_has_one_state_chain_and_identical_transitions(tmp_path):
+    from app.content.sol07.domain import state_map, transitions
+    p=run(tmp_path,courier())['passport']
+    previous={}
+    for f in p['outline']['fragments']:
+        r=p['fragments'][f['id']]
+        for side in ('before','after'):
+            assert state_map(f[side])==state_map(r['event'][side])==state_map(r['scene'][side])
+        for oid,value in state_map(f['before']).items():
+            assert oid not in previous or previous[oid]==value
+        previous.update(state_map(f['after']))
+        assert p['state_changes'][f['id']]==transitions(f['before'],f['after'])
+
+
+def test_alternate_semantic_fact_error_uses_explicit_critic_response(tmp_path):
+    # No 'солнечн' keyword: the stub supplies a predefined independent verdict,
+    # demonstrating routing/filtering, NOT the semantic abilities of a model.
+    c=bottle();a=FixtureAdapter(c)
+    claim='Рельеф донышка сохраняет цвет напитка при ярком освещении.'
+    async def adapter(role,payload):
+        response=await a(role,payload)
+        field=role.output_field
+        item=json.loads(response['output'])
+        if field=='research':
+            false=deepcopy(item[field]['facts'][0])
+            false.update(id='f-alt',claim=claim)
+            item[field]['facts'].append(false)
+            item[field]['answer_fact_ids'].append('f-alt')
+        elif field=='fact_check' and payload['scope_id']=='f-alt':
+            assert payload['context']['candidate']['claim']==claim
+            assert payload['context']['candidate']['evidence_quote']==c['sources'][0]['claim']
+            item[field].update(verdict='insufficient',conclusion='Цитата относится к механике опоры.',
+                               explanation='Причина сохранения цвета в цитате отсутствует.')
+        response['output']=json.dumps(item,ensure_ascii=False)
+        return response
+    p=run(tmp_path,c,adapter)['passport']
+    assert p['handoff_ready'] and claim not in p['voiceover_text']
+    assert p['fact_checks']['f-alt']['verdict']=='insufficient' and p['evidence_warnings']
+
+
+def test_alternate_boundary_critic_verdict_routes_only_responsible_scene(tmp_path):
+    c=courier();a=FixtureAdapter(c)
+    wrong='Картон рассыпался на части, содержимое осталось на асфальте.'
+    async def adapter(role,payload):
+        response=await a(role,payload)
+        field=role.output_field
+        item=json.loads(response['output'])
+        if field=='scene' and payload['scope_id']=='s4' and not payload['context'].get('feedback'):
+            item[field]['result']+=' '+wrong
+        elif field=='boundary_review':
+            left,right=payload['context']['left'],payload['context']['right']
+            if left['id']=='s4' and wrong in left['scene']['result']:
+                assert left['event']['after']==left['scene']['after']
+                assert left['planned_after']==left['event']['after']
+                assert 'Доставка завершена' in right['scene']['result']
+                item[field].update(verdict='contradicted',issues=[{'fragment_id':'s4','agent':'director',
+                    'code':'contradiction','severity':'blocking','message':'Содержимое осталось на асфальте, целая посылка не могла быть вручена.'}])
+        response['output']=json.dumps(item,ensure_ascii=False)
+        return response
+    p=run(tmp_path,c,adapter)['passport']
+    assert p['handoff_ready'] and p['corrections'][0]['targets']=={'s4':['director']}
+    assert wrong not in p['fragments']['s4']['scene']['result']

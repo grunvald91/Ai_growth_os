@@ -11,13 +11,13 @@ from app.content.sol06.engine import Orchestrator, Step
 from app.content.sol06.store import ProjectStore, StaleRevision, encode
 from app.content.whiteboard.contracts import WhiteboardRequest
 from app.content.whiteboard.science import retrieved_references
-from .contracts import Brief, Source, PLAN_ROLES, LOCAL_ROLES, FACT_ROLES, AUDIT_ROLES
+from .contracts import Brief, Source, PLAN_ROLES, LOCAL_ROLES, FACT_ROLES, AUDIT_ROLES, CTA_ROLES
 from .domain import ScenarioDomain, supported, verify_semantics, transitions
-from .verify import verify, verify_audits
+from .verify import verify, verify_audits, cta_context, verify_cta, NEUTRAL_CTA
 
 MAX_CORRECTIONS=2
-ALL_ROLES=set(PLAN_ROLES)|set(LOCAL_ROLES)|set(FACT_ROLES)|set(AUDIT_ROLES)
-CHECKERS={'qa_story',*FACT_ROLES,*AUDIT_ROLES}
+ALL_ROLES=set(PLAN_ROLES)|set(LOCAL_ROLES)|set(FACT_ROLES)|set(AUDIT_ROLES)|set(CTA_ROLES)
+CHECKERS={'qa_story',*FACT_ROLES,*AUDIT_ROLES,*CTA_ROLES}
 
 
 async def collect_evidence(brief, product_id):
@@ -86,7 +86,7 @@ class ScenarioPipeline:
         self._engines={phase:Orchestrator(self.root/('sol07-'+phase),self.adapter,
             role_set(roles,self.assignments),max_parallel=max_parallel,domain=ScenarioDomain())
             for phase,roles in (('research',{'researcher':PLAN_ROLES['researcher']}),('facts',FACT_ROLES),
-                                ('plan',PLAN_ROLES),('fragments',LOCAL_ROLES),('audit',AUDIT_ROLES))}
+                                ('plan',PLAN_ROLES),('fragments',LOCAL_ROLES),('audit',AUDIT_ROLES),('cta',CTA_ROLES))}
 
     def engine(self,phase,roles):
         return self._engines[phase]
@@ -248,6 +248,27 @@ class ScenarioPipeline:
                 break
             corrections=next_corrections
             round_no+=1
+        # CTA does not participate in author feedback or trigger a creative
+        # repair round. Check the final actual sequence, not a preliminary draft.
+        cta=cta_context(brief,outline,timeline)
+        cta_run=None
+        cta_review=None
+        cta_audit={'mode':'off'}
+        if cta is not None:
+            cta_audit={'mode':'neutral_template' if cta['text'] in NEUTRAL_CTA else 'independent',
+                       'context':cta}
+            if cta['text'] not in NEUTRAL_CTA:
+                cta_run=await self.engine('cta',CTA_ROLES).run(**ident,revision=revision,
+                    passport={'phase':'cta','brief':data,'outline':outline,'dramaturgy':dramaturgy,
+                              'research':usable,'rows':rows,'cta':cta},
+                    steps=[Step('cta','cta_checker',project)],inputs={})
+                if cta_run['status']=='complete':
+                    cta_review=unwrap(cta_run,'cta')
+                cta_audit.update(status=cta_run['status'],review=cta_review)
+            else:
+                cta_audit['status']='complete'
+        issues.extend(verify_cta(cta,usable,rows,cta_review))
+        blocking=[x for x in issues if x['severity']=='blocking']
         spoken=[]
         mapping=[]
         for t in timeline:
@@ -270,6 +291,7 @@ class ScenarioPipeline:
                   'research':research or {'status':'skipped'},'fact_checks':fact_checks,'evidence_warnings':evidence_warnings,
                   'outline':effective_outline,'initial_outline':outline,'dramaturgy':dramaturgy,
                   'topic_review':topic_review,'boundary_reviews':boundaries,'state_changes':state_changes,
+                  'cta_audit':cta_audit,
                   'fragments':rows,'objects':outline['entities'],'timeline':timeline,
                   'speech_action':mapping,'voiceover_text':'\n'.join(spoken),
                   'narrator_text':'\n'.join((t['text'] if t['kind']=='cta' else x['text'])
@@ -282,7 +304,7 @@ class ScenarioPipeline:
                   'issues':issues,'corrections':corrections,
                   'handoff_ready':not blocking,'target':'SOL-08 (semantic requirements only; SOL-02 geometry not compiled)'}
         return {'status':'complete' if not blocking else 'needs_review','stage':'scenario',
-                'planning':planned,'fragments':run,'audit':audit,'passport':passport}
+                'planning':planned,'fragments':run,'audit':audit,'cta_check':cta_run,'passport':passport}
 
 
 async def run_claimed_task(task,*,product_id,runner,revision,brief):

@@ -112,7 +112,7 @@ def bottle():
     src2=source('patent','https://patentimages.storage.googleapis.com/98/21/2c/030710c23eb8c9/AU684126B2.pdf#page=10',
                 'a plurality of at least three (preferably five) feet evenly disposed around the longitudinal axis of the bottle')
     fs=[fact('f1','Пять выступов помогают донышку сохранять форму и бутылке стоять на опоре.',src1),
-        fact('f2','Пять опор — распространённый вариант, но конструкция допускает и другое число.',src2)]
+        fact('f2','В этом патенте предусмотрено не менее трёх опор, предпочтительно пять.',src2)]
     brief=Brief(topic='Почему у пластиковой бутылки газировки пять выступов на дне?',genre='information',duration=30,cta_position='middle',cta='Подпишись, чтобы узнать больше.')
     es=[entity('table','location','Демонстрационный стол'),entity('bottle','prop','Прозрачная бутылка газировки'),
         entity('model','prop','Условная модель дна'),entity('surface','prop','Ровная опорная поверхность')]
@@ -126,15 +126,15 @@ def bottle():
 
 
 def traffic():
-    src1=source('piarc','https://www.jkr.gov.my/sites/default/files/upload/2013-Q3%20PIARC%20Routes%20%5BRoad%20Safety%5D.pdf#page=45',
-                'France’s Law of 1793 imposed the longstanding custom of yielding to the right when meeting at a crossroads.')
-    src2=source('un','https://digitallibrary.un.org/record/1476566/files/E_CN-2_95-EN.pdf#page=14',
-                'Iceland, Ireland, Sweden, and the United Kingdom retained the left-hand rule.')
-    src3=source('un-economy','https://digitallibrary.un.org/record/1476566/files/E_CN-2_95-EN.pdf#page=14',
-                'financial and economic circumstances are likely to preclude, for many years, any change')
-    fs=[fact('f1','Во Франции закон 1793 года закрепил прежний обычай разъезда справа.',src1),
-        fact('f2','Великобритания сохраняла левостороннее движение.',src2),
-        fact('f3','Экономические обстоятельства затрудняли унификацию правил движения.',src3)]
+    src1=source('nmm','https://nationalmotormuseum.org.uk/help-centre/motoring-firsts/when-were-the-first-driving-tests-introduced/',
+                'The keep left rule did not become law in Britain until the increase in horse traffic made some sort of enforcement essential.')
+    src2=source('sweden','https://onlinepubs.trb.org/Onlinepubs/hrr/1968/234/234.pdf#page=34',
+                'Sweden on September 3, 1967, when that country, a nation of 8 million people and 2 million motor vehicles, changed from left-hand to right-hand traffic.')
+    src3=source('coordination','https://onlinepubs.trb.org/Onlinepubs/hrr/1968/234/234.pdf#page=34',
+                'International traffic developments were cited as rendering closer coordination of traffic regulations a necessity.')
+    fs=[fact('f1','В Британии правило держаться левой стороны стало законом с ростом конного движения.',src1),
+        fact('f2','В 1967 году Швеция перешла с левостороннего движения на правостороннее.',src2),
+        fact('f3','При переходе Швеции ссылались на необходимость согласования правил международного движения.',src3)]
     brief=Brief(topic='Почему в одних странах правостороннее движение, а в других левостороннее?',genre='information',duration=60,cta_position='middle')
     es=[entity('board','location','Условная карта дорог'),entity('roads','prop','Два одинаковых дорожных макета'),
         entity('cars','prop','Две пары машин'),entity('history','prop','Исторические надписи')]
@@ -142,7 +142,7 @@ def traffic():
       ('board','Есть два противоположных правила','Две пары машин едут по зеркальным полосам двух макетов','Различие заметно',{'cars':'едут по зеркальным полосам'},4,[line('s1',1,'Почему машины едут по разным сторонам?')],[],'Интерес'),
       ('board','Зритель ещё не знает историю','Машины останавливаются на двух макетах; стрелки показывают зеркальные направления полос','Сравнение готово',{'cars':'остановлены'},4,[],[],'Интрига'),
       ('board','Предстоит сравнить происхождение и сохранение','На макетах рядом с автомобилями появляются силуэты старых конных повозок и исторические шкалы','Вопрос о прошлом открыт',{'history':'пустые шкалы'},3,[],[],'Ожидание'),
-      ('board','У каждой системы есть история','На одной шкале появляется Франция 1793, на другой Великобритания; условные машины и дорожная разметка показывают, что смена правила затрагивает всю систему','Различаются исторический обычай и практическая сложность перехода',{'history':'исторические примеры и сложность перехода показаны','cars':'на своих полосах'},15,[line('s4',1,fs[0]['claim'],facts=['f1'],answer=True),line('s4',2,fs[1]['claim'],facts=['f2'],answer=True),line('s4',3,fs[2]['claim'],facts=['f3'],answer=True)],[],'Разгадка'),
+      ('board','У каждой системы есть история','На шкалах показаны конное движение в Британии и переход Швеции в 1967 году; машины на соседних макетах согласуют полосы у условной границы','Различаются историческое закрепление правила и необходимость согласования при переходе',{'history':'исторические примеры и согласование правил показаны','cars':'на своих полосах'},15,[line('s4',1,fs[0]['claim'],facts=['f1'],answer=True),line('s4',2,fs[1]['claim'],facts=['f2'],answer=True),line('s4',3,fs[2]['claim'],facts=['f3'],answer=True)],[],'Разгадка'),
       ('board','Ответ уже раскрыт','Две пары машин разъезжаются по своим правилам без столкновения','Две согласованные системы в сравнении',{'cars':'разъехались'},4,[],[],'Ясность'),
     ],sources=[src1,src2,src3],facts=fs,answers=['f1','f2','f3'])
 
@@ -197,6 +197,11 @@ class FixtureAdapter:
             value={'fact_id':fid,'verdict':'insufficient' if bad else 'supported',
                    'conclusion':'Цитата о форме и опоре.' if bad else claim,
                    'explanation':'Цитата не подтверждает защиту от света.' if bad else 'Подготовленный контрольный ответ имитатора.'}
+        elif field=='cta_review':
+            # Prepared stub, not a semantic classifier. Tests provide explicit
+            # independent adverse verdicts and assert the actual request contents.
+            value={k:{'verdict':'clear','explanation':'Подготовленный контрольный ответ имитатора.'}
+                   for k in ('facts','premises','early_reveal','repeats_answer','consistency')}
         elif field=='topic_review':
             matched=ctx['topic']==self.case['brief']['topic']
             functions=[]

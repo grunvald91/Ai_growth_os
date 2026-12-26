@@ -4,10 +4,12 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from .domain import state_map
-from .contracts import Brief
+from .domain import state_map, transitions
+from .contracts import Brief, DEFAULT_CALL_TO_ACTION
 
 UNCERTAIN_TEXT='Надёжного подтверждения ответа пока нет.'
+# Exact, pre-reviewed neutral requests only. No prefix, regex or fuzzy exemption.
+NEUTRAL_CTA=frozenset((DEFAULT_CALL_TO_ACTION,'Подпишись, чтобы узнать больше.','Подпишись на канал.','Подпишитесь на канал.'))
 WORDS=re.compile(r'[\w]+(?:[-’][\w]+)*',re.UNICODE)
 
 
@@ -51,13 +53,24 @@ def verify(brief: Brief, outline, dramaturgy, research, rows):
         if not all(e[k].strip() for k in ('cause','action','result')):
             add('screenwriter','missing_action','Нет причины, наблюдаемого действия или результата.')
         for side in ('before','after'):
-            vals=state_map(e[side])
-            if set(vals)!=ids or len(e[side])!=len(ids) or any(not v.strip() for v in vals.values()):
-                add('screenwriter','state_transition','Не задано однозначное состояние каждого объекта.')
+            for data,agent,label in ((f,'screenwriter','outline'),(e,'screenwriter','event'),(s,'director','scene')):
+                vals=state_map(data[side])
+                if set(vals)!=ids or len(data[side])!=len(ids) or any(not v.strip() for v in vals.values()):
+                    add(agent,'state_transition',f'{label}.{side}: не задано однозначное состояние каждого объекта.')
+            planned_states,actual_states=state_map(f[side]),state_map(e[side])
+            for oid in sorted(planned_states.keys()|actual_states.keys()):
+                if planned_states.get(oid)!=actual_states.get(oid):
+                    add('screenwriter','state_transition',
+                        f'{oid}: outline.{side} «{planned_states.get(oid)}» ≠ event.{side} «{actual_states.get(oid)}». Локально согласуй событие с планом и соседними фрагментами.'[:400])
+        # Equality of all three representations + continuity of this canonical
+        # event chain implies continuity of the outline and scene chain as well.
+        # Avoid blaming a neighboring scene for a conflicting original plan.
         for oid,val in state_map(e['before']).items():
             if oid in previous and previous[oid]!=val:
-                add('screenwriter','state_transition',f'{oid}: предыдущий итог «{previous[oid]}», начало «{val}».')
+                add('screenwriter','state_transition',f'{oid}: предыдущий итог «{previous[oid]}», начало «{val}».'[:400])
         previous.update(state_map(e['after']))
+        if transitions(f['before'],f['after'])!=transitions(e['before'],e['after']):
+            add('screenwriter','state_transition','Изменения состояния outline и event не совпадают.')
         if (b['role'],b['reveals_answer'])!=(planned['role'],planned['reveals_answer']):
             add('dramaturge','early_reveal','Изменена согласованная роль бита или граница ответа.')
         if b['role'] in ('HOOK','QUESTION') and not b['first_second'].strip():
@@ -92,8 +105,6 @@ def verify(brief: Brief, outline, dramaturgy, research, rows):
             if spoken in seen_lines and lid not in required:
                 add('dialogue_writer','duplicate_answer','Повтор текста из '+seen_lines[spoken])
             seen_lines[spoken]=fid
-            if brief.cta_position!='off' and spoken==norm(brief.cta):
-                add('dialogue_writer','duplicate_cta','CTA добавляется только программно.')
             line_facts=set(line['facts'])
             if not line_facts<=set(f['facts']) or len(line_facts)!=len(line['facts']):
                 add('dialogue_writer','unsupported_fact','Ссылка на недоступный факт: '+lid)
@@ -125,8 +136,9 @@ def verify(brief: Brief, outline, dramaturgy, research, rows):
             add('director','unknown_object','Сцена меняет предметы, место или участников.')
         if s['scene_id']!=fid or s['speech_ids']!=[x['id'] for x in lines]:
             add('director','speech_action','ID сцены или порядок связанных реплик неверен.')
-        if state_map(s['before'])!=state_map(e['before']) or state_map(s['after'])!=state_map(e['after']):
-            add('director','state_transition','Границы состояния не совпадают с событием сценариста.')
+        if (state_map(s['before'])!=state_map(e['before']) or state_map(s['after'])!=state_map(e['after'])
+                or transitions(s['before'],s['after'])!=transitions(e['before'],e['after'])):
+            add('director','state_transition','Границы или изменения состояния сцены не совпадают с событием сценариста.')
         if e['result'] not in s['result']:
             add('director','contradiction','Результат сцены не сохраняет результат сценариста.')
         if not s['action'].strip() or not s['result'].strip() or e['action'] not in s['action']:
@@ -156,13 +168,13 @@ def verify(brief: Brief, outline, dramaturgy, research, rows):
                              'seconds':seconds,'speech_seconds':seconds,'kind':'cta','text':brief.cta})
     total=round(sum(x['seconds'] for x in timeline),2)
     if brief.duration!='auto' and total>brief.duration:
-        excess=round(total-brief.duration,2)
         cta_seconds=sum(x['seconds'] for x in timeline if x['kind']=='cta')
-        if cta_seconds and total-cta_seconds<=brief.duration:
-            findings.append(issue(key,'owner','duration',
-                f'CTA занимает {cta_seconds} с и выводит итог за предел {brief.duration} с; текст владельца не меняется автоматически.',
-                'blocking' if cta_seconds>=brief.duration else 'advisory'))
-        if cta_seconds<brief.duration:
+        scene_total=round(total-cta_seconds,2)
+        if cta_seconds and (scene_total<=brief.duration or cta_seconds>=brief.duration):
+            findings.append(issue('cta','owner','duration',
+                f'CTA занимает {cta_seconds} с и выводит итог за предел {brief.duration} с; текст владельца не меняется автоматически.'))
+        if scene_total>brief.duration and cta_seconds<brief.duration:
+            excess=round(scene_total-brief.duration,2)
             worst=max((x for x in timeline if x['kind']=='scene'),key=lambda x:x['seconds'])
             fid=worst['fragment_id']
             # All tied maxima constrain the duration; asking only one agent is ineffective.
@@ -211,4 +223,43 @@ def verify_audits(brief,outline,research,topic,boundaries):
         if b['verdict']!='consistent' and not any(i['severity']=='blocking' for i in b['issues']):
             findings.append(issue(b['right_id'],'director','state_transition',
                                   'Неподтверждённая непрерывность с предыдущим фрагментом: '+b['explanation'][:250]))
+    return findings
+
+
+def cta_context(brief, outline, timeline):
+    if brief.cta_position=='off':
+        return None
+    cut=next(i for i,t in enumerate(timeline) if t['kind']=='cta')
+    key=next(i for i,t in enumerate(timeline)
+             if t['fragment_id']==next(f['id'] for f in outline['fragments'] if f['phase']=='key'))
+    return {'text':timeline[cut]['text'],'position':brief.cta_position,
+            'after_fragment':timeline[cut-1]['fragment_id'],
+            'before_fragment':timeline[cut+1]['fragment_id'] if cut+1<len(timeline) else None,
+            'before_reveal':cut<key}
+
+
+def verify_cta(context,research,rows,review):
+    if context is None:
+        return []
+    findings=[]
+    def add(code,message):
+        findings.append(issue('cta','owner',code,message[:400]))
+    text=norm(context['text'])
+    answer_ids=set((research or {}).get('answer_fact_ids',[]))
+    for f in (research or {}).get('facts',[]):
+        if f['id'] in answer_ids and norm(f['claim']) and norm(f['claim']) in text:
+            add('early_reveal' if context['before_reveal'] else 'duplicate_answer',
+                'CTA дословно содержит основной ответ: '+f['id'])
+    if any(norm(l['text'])==text for r in rows.values() for l in r['dialogue']['lines']):
+        add('duplicate_cta','CTA дублирует фактическую реплику сценария.')
+    if context['text'] not in NEUTRAL_CTA:
+        if review is None:
+            add('unsupported_fact','Независимая проверка пользовательского CTA не завершена.')
+        else:
+            codes={'facts':'unsupported_fact','premises':'unsupported_fact','early_reveal':'early_reveal',
+                   'repeats_answer':'duplicate_answer','consistency':'contradiction'}
+            for k,code in codes.items():
+                check=review[k]
+                if check['verdict']!='clear':
+                    add(code,f'CTA {k} ({check["verdict"]}): {check["explanation"]}')
     return findings
