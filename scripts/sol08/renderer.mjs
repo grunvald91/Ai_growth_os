@@ -95,7 +95,7 @@ export function createStaging(bundle){
           const door=registry.get(gate.gate),inside=anchor.x<door.position[0];
           const point=g.panel.point(inside?g.panel.inside:[.154,1.018,.825]);
           const u=progress(f,gate),grip=smooth(u/.15)*(1-smooth((u-.29)/.19));
-          touch[1]={point,weight:grip,kind:'handle'};
+          touch[inside?1:0]={point,weight:grip,kind:'handle'};
         }else{
           const marker=gate.to==='open'?g.panel.outer:g.panel.inner;
           touch[gate.to==='open'?1:0]={point:g.panel.point(marker),weight,kind:'handle'};
@@ -257,7 +257,7 @@ export function createStaging(bundle){
           const edge=o.position[0]-o.size[0]/2;
           toeDistance=Math.hypot(Math.max(0,edge-toe.x,toe.x-(o.position[0]+o.size[0]/2)),
             Math.max(0,toe.y-(o.position[1]+o.size[1]/2),-toe.y),Math.max(0,Math.abs(toe.z-o.position[2])-o.size[2]/2));
-          emit(a,'toe',toe,[rig.root]);emit(a,'obstacle',from(o.position),[models.get(curbId)]);
+          emit(a,'toe',toe,[primary.shoeRoots[1]]);emit(a,'obstacle',from(o.position),[models.get(curbId)]);
         }
       }else if(['release','catch','transfer'].includes(m)&&parcelInfo){
         emit(a,'parcel',from(parcelInfo.center),[models.get(parcelInfo.id)]);

@@ -215,7 +215,7 @@ export function actor(parent, id, {displayTime=null, wardrobe=null, showWatch=tr
       .setFromUnitVectors(rigUp,vec(.66,.53,-.53).normalize());
     watch.quaternion.slerp(presentation,p.presentWatch);
     return {face:worldPoint(head,.195,.015,0),mouth:worldPoint(head,.237,-.096,0),head:worldPoint(head,0,.01,0),torso:worldPoint(torso,.125,.01,0),watch:watch.position.clone(),hands:handPoints,feet:p.feet,legJoints,
-      torsoVolume,palmVolumes:hands.map(x=>x.palm),handRoots:hands.map(x=>x.h),boardingVolumes:p.boarding?{pelvis:pelvisBox,legs:legJoints.map((j,i)=>[...j.volumes,...shoes[i].children])}:null};
+      torsoVolume,palmVolumes:hands.map(x=>x.palm),handRoots:hands.map(x=>x.h),shoeRoots:shoes,boardingVolumes:p.boarding?{pelvis:pelvisBox,legs:legJoints.map((j,i)=>[...j.volumes,...shoes[i].children])}:null};
   }
   return {setPose,root:g,watch,watchCase,watchMarks,displayTime};
 }

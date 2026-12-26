@@ -58,3 +58,21 @@ def test_semantic_translation_fixture_variants(tmp_path,phrase):
             assert r['status']=='planned'
             assert [x['action_type'] for x in r['roles']['semantic.s2']['actions']]==['trip_on']
     asyncio.run(scenario())
+
+
+def test_independent_audit_detects_missing_action(tmp_path):
+    import json
+    class DroppedClause(SyntheticRoles):
+        async def __call__(self,role,payload):
+            result=await super().__call__(role,payload)
+            if role.output_field=='semantic' and payload['scope_id']=='s1':
+                obj=json.loads(result['output'])
+                obj['semantic']['actions'].pop()
+                result['output']=json.dumps(obj,ensure_ascii=False)
+            return result
+    async def scenario():
+        name,p=await source(tmp_path/'source',not_today)
+        r=await Pipeline(tmp_path/'work',DroppedClause()).run(tenant_id='test',project_id=name,revision=1,passport=p)
+        assert r['status']=='unsupported'
+        assert any(x['missing']=='semantic_coverage' for x in r['unsupported'])
+    asyncio.run(scenario())

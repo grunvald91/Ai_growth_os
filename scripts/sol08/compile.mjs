@@ -210,7 +210,7 @@ export function assemble(planned){
         }
         if(ch==='power'){
           const lastAction=actions.findLast(a=>a.assembly===id&&a.end<=f.end);
-          const ended=lastAction?compiled.actionBoundary(lastAction.id).target[id]:o;
+          const ended=lastAction?compiled.actionBoundary(lastAction.id).target[id]:compiled.frameAt(0).objects[id];
           assert(ended.power===value,'Physical power state contradiction '+k);
         }
         if(ch==='posture')assert(Boolean(o.seat)===(value==='seated'),'Physical posture contradiction '+k);
