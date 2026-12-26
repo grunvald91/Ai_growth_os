@@ -36,6 +36,11 @@ MARKER = "owner-chat-completed-content-repair-20261227-v1"
 DIR_NAME = "completed-content-repair-v1"
 MARKER_V2 = "owner-chat-completed-content-repair-20261227-v2"
 DIR_NAME_V2 = "completed-content-repair-v2"
+MARKER_V3 = "owner-chat-completed-content-repair-20261227-v3"
+DIR_NAME_V3 = "completed-content-repair-v3"
+FAILED_REVIEWER = "gemini-flash-3.8"
+RESERVE_REVIEWER = "grok-4.7"
+OPTIONAL_AUTHOR = "claude-sonnet-5-5"
 ORIGINAL_ROLES = ("HOOK", "QUESTION", "CLUE", "MECHANISM", "REVEAL", "PAYOFF")
 REPAIRED_ROLES = ("HOOK", "QUESTION", "CLUE", "MECHANISM", "MECHANISM", "CLUE",
                   "MECHANISM", "REVEAL", "PAYOFF", "PAYOFF")
@@ -200,13 +205,13 @@ def _candidate_payload(db, task, source, value, payload):
 
 
 def _revision_config(revision):
-    if type(revision) is not int or revision not in (1, 2):
+    if type(revision) is not int or revision not in (1, 2, 3):
         raise ReadinessError("repair_source_invalid")
-    return (MARKER, DIR_NAME) if revision == 1 else (MARKER_V2, DIR_NAME_V2)
+    return {1: (MARKER, DIR_NAME), 2: (MARKER_V2, DIR_NAME_V2), 3: (MARKER_V3, DIR_NAME_V3)}[revision]
 
 
 def _grant_row(db, source, marker=MARKER):
-    if marker not in (MARKER, MARKER_V2):
+    if marker not in (MARKER, MARKER_V2, MARKER_V3):
         raise ReadinessError("repair_source_invalid")
     grants = list(db.scalars(select(Approval).where(
         Approval.product_id == source.product_id, Approval.artifact_id == source.id,
@@ -310,25 +315,121 @@ def _v2_grant_data(db, task, source, root, candidate, draft, data, current):
     return repaired, revised
 
 
+def _verify_v2_anchor(db, source, grant_data):
+    prior = _grant_row(db, source)
+    base = {k: v for k, v in grant_data.items() if k not in {"revision", "prior_zero_grant_id",
+        "prior_zero_grant_digest", "prior_candidate_manifest_sha256", "repaired_draft_sha256",
+        "metadata_repair", "prior_attempts"}}
+    if (prior is None or str(prior.id) != grant_data.get("prior_zero_grant_id")
+            or prior.reason != _json(base) or digest(prior.reason) != grant_data.get("prior_zero_grant_digest")
+            or grant_data.get("revision") != 2 or grant_data.get("prior_attempts") != 0
+            or grant_data.get("metadata_repair") != "packaging_roles_only"
+            or grant_data.get("max_attempts") != CAP):
+        raise ReadinessError("repair_source_invalid")
+    return base
+
+
+def _failed_review_proof(run, source_id, prior_id):
+    traces = run.output_references or []
+    if (run.agent_name != RUN_PREFIX + "science_review" or run.status != "failed"
+            or run.model != FAILED_REVIEWER or run.provider != "configured_text"
+            or not run.finished_at or not run.started_at
+            or run.input_references != [str(source_id), str(prior_id)]
+            or len(traces) != 1 or not isinstance(traces[0], dict)
+            or traces[0].get("kind") != "whiteboard_provider_attempt"
+            or traces[0].get("requested_model") != FAILED_REVIEWER
+            or type(traces[0].get("http_status")) is not int or traces[0]["http_status"] != 502):
+        raise ReadinessError("repair_source_invalid")
+    return {"id": str(run.id), "trace_digest": digest(_json(traces)), "model": FAILED_REVIEWER,
+            "http_status": 502}
+
+
+def _v3_rows(db, task_id, source_id, prior_id, current_id):
+    rows = list(db.scalars(select(AgentRun).where(AgentRun.task_id == task_id,
+        AgentRun.agent_name.like(RUN_PREFIX + "%"))))
+    prior = [r for r in rows if str(prior_id) in (r.input_references or [])]
+    current = [r for r in rows if current_id is not None and str(current_id) in (r.input_references or [])]
+    if len(prior) != 1 or len(rows) != len(prior) + len(current):
+        raise ReadinessError("repair_source_invalid")
+    proof = _failed_review_proof(prior[0], source_id, prior_id)
+    if any(str(source_id) not in (r.input_references or []) for r in current):
+        raise ReadinessError("repair_source_invalid")
+    return proof, rows
+
+
+def _v3_grant_data(db, task, source, root, candidate, draft, data, current):
+    prior = _grant_row(db, source, MARKER_V2)
+    if prior is None:
+        raise ReadinessError("repair_source_invalid")
+    prior_data = json.loads(prior.reason)
+    if (_verify_v2_anchor(db, source, prior_data) != data
+            or prior_data["prior_candidate_manifest_sha256"] != _sha(root / DIR_NAME / "stages" / "manifest.json", limit=64_000)
+            or candidate.models.storyboard != "kimi-k3" or science_recheck_model(candidate.models) != FAILED_REVIEWER
+            or RESERVE_REVIEWER not in candidate.storyboard_reserves):
+        raise ReadinessError("repair_source_invalid")
+    proof, _ = _v3_rows(db, task.id, source.id, prior.id, current.id if current else None)
+    revised = _normalize_exact_roles(draft, candidate.request)
+    if digest(revised.model_dump_json()) != prior_data["repaired_draft_sha256"]:
+        raise ReadinessError("repair_source_invalid")
+    prior_dir = root / DIR_NAME_V2
+    prior_output = prior_dir / "output"
+    if (prior_dir.is_symlink() or prior_output.is_symlink() or not prior_output.is_dir()
+            or any(prior_output.iterdir()) or (prior_dir / "prepared.json").exists()
+            or (prior_dir / "prepared.json").is_symlink()):
+        raise ReadinessError("repair_source_invalid")
+    manifest = _sha(prior_dir / "stages" / "manifest.json", limit=64_000)
+    prior_store = CheckpointStore(prior_dir / "stages", candidate.request,
+                                  models=candidate.models.model_dump(), visual_review=True, image_provider="claudehub")
+    prior_story = MotionStoryboard.model_validate_json(prior_store.load("storyboard", limit=64_000))
+    prior_stages = prior_store._read_manifest()["stages"]
+    allowed = {"storyboard", "science-sources", "scene-04-beat-02-speech", "science-review"}
+    if (prior_story != revised or set(prior_stages) - allowed
+            or prior_stages.get("science-review", {}).get("status") != "interrupted_or_failed"
+            or any(stage.get("status") != "complete" for name, stage in prior_stages.items() if name != "science-review")):
+        raise ReadinessError("repair_source_invalid")
+    # Reserve reviewer cannot also write the correction. Only the originally
+    # frozen third-family author can be offered, if present in the free catalogue.
+    candidate = JobRequest.model_validate(candidate.model_copy(update={
+        "storyboard_reserves": [OPTIONAL_AUTHOR] if OPTIONAL_AUTHOR in candidate.storyboard_reserves else []
+    }).model_dump())
+    next_data = {**data, "revision": 3, "prior_v2_grant_id": str(prior.id),
+        "prior_v2_grant_digest": digest(prior.reason), "prior_v2_manifest_sha256": manifest,
+        "prior_failed_review": proof, "prior_attempts": 1, "max_new_attempts": CAP - 1,
+        "repaired_draft_sha256": digest(revised.model_dump_json()),
+        "prior_candidate_request_digest": data["candidate_request_digest"],
+        "candidate_request_digest": digest(candidate.model_dump_json()),
+        "reviewer_model": RESERVE_REVIEWER, "author_reserve": candidate.storyboard_reserves}
+    return revised, candidate, next_data
+
+
 def _verify_grant(db, task, source, grant, grant_data):
     revision = grant_data.get("revision", 1)
     marker, _ = _revision_config(revision)
     actual = _grant_row(db, source, marker)
     if actual is None or actual.id != grant.id or actual.reason != _json(grant_data):
         raise ReadinessError("repair_source_invalid")
+    if revision < 3 and _grant_row(db, source, MARKER_V3) is not None:
+        raise ReadinessError("repair_source_invalid")
     if revision == 1:
-        # A new append-only v2 grant permanently supersedes v1 before any spend.
         if _grant_row(db, source, MARKER_V2) is not None:
             raise ReadinessError("repair_source_invalid")
+    elif revision == 2:
+        _verify_v2_anchor(db, source, grant_data)
     else:
-        prior = _grant_row(db, source)
-        base = {k: v for k, v in grant_data.items() if k not in {"revision", "prior_zero_grant_id",
-            "prior_zero_grant_digest", "prior_candidate_manifest_sha256", "repaired_draft_sha256",
-            "metadata_repair", "prior_attempts"}}
-        if (prior is None or str(prior.id) != grant_data.get("prior_zero_grant_id")
-                or prior.reason != _json(base) or digest(prior.reason) != grant_data.get("prior_zero_grant_digest")
-                or grant_data.get("prior_attempts") != 0 or grant_data.get("metadata_repair") != "packaging_roles_only"
-                or grant_data.get("max_attempts") != CAP):
+        prior = _grant_row(db, source, MARKER_V2)
+        if prior is None or str(prior.id) != grant_data.get("prior_v2_grant_id") or digest(prior.reason) != grant_data.get("prior_v2_grant_digest"):
+            raise ReadinessError("repair_source_invalid")
+        prior_data = json.loads(prior.reason)
+        base = _verify_v2_anchor(db, source, prior_data)
+        if (any(grant_data.get(k) != v for k, v in base.items() if k != "candidate_request_digest")
+                or grant_data.get("prior_candidate_request_digest") != base.get("candidate_request_digest")
+                or grant_data.get("repaired_draft_sha256") != prior_data.get("repaired_draft_sha256")
+                or grant_data.get("prior_attempts") != 1 or grant_data.get("max_new_attempts") != CAP - 1
+                or grant_data.get("reviewer_model") != RESERVE_REVIEWER
+                or grant_data.get("author_reserve") not in ([], [OPTIONAL_AUTHOR])):
+            raise ReadinessError("repair_source_invalid")
+        proof, _ = _v3_rows(db, task.id, source.id, prior.id, grant.id)
+        if proof != grant_data.get("prior_failed_review"):
             raise ReadinessError("repair_source_invalid")
 
 
@@ -341,6 +442,12 @@ class CandidateLedger:
     def _runs(self, db):
         rows = list(db.scalars(select(AgentRun).where(AgentRun.task_id == self.task_id,
             AgentRun.agent_name.like(RUN_PREFIX + "%"))))
+        if self.grant_data.get("revision") == 3:
+            old = [r for r in rows if str(r.id) == self.grant_data["prior_failed_review"]["id"]]
+            if len(old) != 1 or any(str(self.grant_id) not in (r.input_references or [])
+                                   for r in rows if r not in old):
+                raise ReadinessError("repair_source_invalid")
+            return rows
         if any(str(self.grant_id) not in (r.input_references or []) for r in rows):
             raise ReadinessError("repair_source_invalid")
         return rows
@@ -365,7 +472,8 @@ class CandidateLedger:
         with self.factory() as db:
             source = self._check(db)
             rows = self._runs(db)
-            matching = [r for r in rows if r.agent_name == RUN_PREFIX + stage]
+            current = [r for r in rows if str(self.grant_id) in (r.input_references or [])]
+            matching = [r for r in current if r.agent_name == RUN_PREFIX + stage]
             if (len(rows) >= CAP or len(matching) >= STAGE_LIMITS[stage]
                     or any(r.status == "running" for r in rows)):
                 raise ReadinessError("call_limit")
@@ -386,7 +494,7 @@ class CandidateLedger:
                         or any(r.agent_name == RUN_PREFIX + "science_corrected_review" for r in rows)):
                     raise ReadinessError("repair_source_invalid")
             model = (reserve_model if stage == "science_correction_reserve"
-                     else science_recheck_model(models) if stage in {"science_review", "science_corrected_review"}
+                     else self.grant_data.get("reviewer_model", science_recheck_model(models)) if stage in {"science_review", "science_corrected_review"}
                      else models.storyboard if stage in {"science_correction", "visual_decision"}
                      else models.regions if stage in {"regions", "visual_review"}
                      else models.image if stage in {"image", "image_revision"}
@@ -497,10 +605,13 @@ async def prepare(session_factory, settings, *, factory=None, readiness=None, pr
             original, draft, corrected, sources, draft_hash = _candidate_source(root, payload, candidate)
             grant_data = _grant_data(task, source, result, root, candidate, draft_hash)
             grant = _grant_row(db, source, marker)
-            if revision == 1 and _grant_row(db, source, MARKER_V2) is not None:
+            if (revision < 3 and _grant_row(db, source, MARKER_V3) is not None
+                    or revision == 1 and _grant_row(db, source, MARKER_V2) is not None):
                 raise ReadinessError("repair_source_invalid")
             if revision == 2:
                 draft, grant_data = _v2_grant_data(db, task, source, root, candidate, draft, grant_data, grant)
+            elif revision == 3:
+                draft, candidate, grant_data = _v3_grant_data(db, task, source, root, candidate, draft, grant_data, grant)
             if grant is None:
                 grant = Approval(product_id=product_id, artifact_id=source.id, action_type=RESUME_ACTION,
                     risk_level="YELLOW", status="approved", requested_by="owner",
@@ -541,7 +652,12 @@ async def prepare(session_factory, settings, *, factory=None, readiness=None, pr
                 ("critic_model", candidate.models.regions), ("regions_model", candidate.models.regions),
                 ("storyboard_model", candidate.models.storyboard))):
             raise ReadinessError("repair_source_invalid")
-        independent = science_recheck_model(candidate.models)
+        independent = grant_data.get("reviewer_model", science_recheck_model(candidate.models))
+        if revision == 3:
+            available = await (readiness or preflight)(job_settings, candidate.models, candidate.request.voice,
+                storyboard_candidates=(independent,))
+            if not available or available.get("storyboard_model") != independent:
+                raise ReadinessError("claudehub_storyboard_unavailable")
         if independent.casefold().split("/")[-1].split("-")[0] == candidate.models.storyboard.casefold().split("/")[-1].split("-")[0]:
             raise ReadinessError("repair_source_invalid")
         if factory is None:
@@ -549,6 +665,13 @@ async def prepare(session_factory, settings, *, factory=None, readiness=None, pr
             factory = build_pipeline
         pipeline = factory(job_settings, candidate, destination,
                            critic_model=candidate.models.regions, science_model=independent)
+        if revision == 3:
+            if getattr(pipeline.science_reviewer, "model", None) != independent:
+                raise ReadinessError("repair_source_invalid")
+            # Both factual reviews use the same independently approved reserve.
+            if not hasattr(pipeline.science_recheck, "model"):
+                raise ReadinessError("repair_source_invalid")
+            pipeline.science_recheck.model = independent
         pipeline.strict_science_repair = True
         if progress is not None:
             pipeline.progress = progress
