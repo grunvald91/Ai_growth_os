@@ -1,0 +1,83 @@
+name: Legacy video failure read-only audit
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/whiteboard-legacy-failure-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.repository == 'grunvald91/Ai_growth_os'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 8
+    env:
+      SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+      HOST: 155.212.162.47
+      HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+    steps:
+      - name: Pin production host and read exact two approved jobs without mutation
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          if ! command -v sshpass >/dev/null; then sudo apt-get -y -qq install sshpass >/dev/null; fi
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519 "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkey"
+          ssh-keygen -lf "$RUNNER_TEMP/hostkey" | grep -Fq "SHA256:$HOST_FP "
+          cat "$RUNNER_TEMP/hostkey" >> ~/.ssh/known_hosts
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' <<'PY'
+          import json, re
+          from collections import Counter
+          from sqlalchemy import select
+          from app.core.config import get_settings
+          from app.db.session import SessionLocal
+          from app.models.domain import Task, Product, AgentRun
+          from app.content.whiteboard.jobs import AGENT, records, LEGACY_START, LEGACY_CUTOFF, LEGACY_TOPUP_MARKER, job_directory, call_limit, budgeted_attempts, legacy_grant_remaining
+          def token(value):
+              return value if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_:.\-/]{1,120}', value) and not value.startswith(('sk-','sk_')) else None
+          def audit():
+              with SessionLocal() as db:
+                  product=db.execute(select(Product.id).where(Product.slug=='servgo')).scalar_one()
+                  tasks=list(db.scalars(select(Task).where(Task.product_id==product,Task.assigned_agent==AGENT,Task.created_at>=LEGACY_START,Task.created_at<=LEGACY_CUTOFF).order_by(Task.created_at.desc(),Task.id.desc()).limit(2)))
+                  if len(tasks)!=2:
+                      raise RuntimeError('scope')
+                  for n,task in enumerate(tasks,1):
+                      _, saved, _, payload=records(db,task)
+                      value=json.loads(saved.content)
+                      cap=value.get('owner_chat_paid_attempt_cap') or {}
+                      if cap.get('authorization')!=LEGACY_TOPUP_MARKER:
+                          raise RuntimeError('grant')
+                      quality=value.get('storyboard_quality_result') or {}
+                      science=value.get('science_review_result') or {}
+                      diag=value.get('diagnostic') or {}
+                      runs=list(db.scalars(select(AgentRun).where(AgentRun.task_id==task.id).order_by(AgentRun.started_at,AgentRun.id)))
+                      out=job_directory(get_settings().products_root,product,task.id)
+                      manifest=out/'stages'/'manifest.json'
+                      stage_keys=[]
+                      if manifest.is_file():
+                          data=json.loads(manifest.read_text())
+                          for name in ('stages','completed','entries'):
+                              obj=data.get(name)
+                              if isinstance(obj,dict):
+                                  stage_keys.extend(k for k in obj if token(k))
+                      print('VIDEO_FAILURE_AUDIT '+json.dumps({'index':n,'status':task.status.value,'error':token(value.get('error')),
+                          'failed_stage':token(value.get('failed_stage')),'exception_type':token(diag.get('exception_type')),
+                          'diagnostic_reason_code':token(diag.get('reason')),'http_status':diag.get('http_status'),
+                          'active_model':token(value.get('active_storyboard_model')),
+                          'remaining_budget':call_limit(value,payload)-budgeted_attempts(value),'hard_remaining':legacy_grant_remaining(value),
+                          'quality':{'status':token(quality.get('status')),'reason':token(quality.get('reason')),
+                          'media_blocked':quality.get('media_blocked'),'blocking_codes':[token(x) for x in quality.get('blocking_story_issues',[])],
+                          'advisory_codes':[token(x) for x in quality.get('advisory_story_issues',[])]},
+                          'science':{'status':token(science.get('status')),'model_status':token(science.get('model_status')),
+                          'finding_verdicts':dict(Counter(token(x.get('verdict')) or 'unknown' for x in science.get('findings',[]) if isinstance(x,dict))),
+                          'verified_source_count':len(science.get('verified_source_ids',[])),
+                          'source_links_count':len(science.get('source_links',[]))},
+                          'new_runs':[{'stage':token(x.agent_name),'model':token(x.model),'status':token(x.status),'error':token(x.error)} for x in runs[cap['baseline_runs']:]],
+                          'checkpoint_stages':stage_keys,
+                          'output_verified':(out/'output'/'video.mp4').is_file() and (out/'output'/'video.mp4').stat().st_size>0 and bool(value.get('artifact_id'))}),flush=True)
+          try:
+              audit()
+          except Exception as exc:
+              print('AUDIT_BLOCKED='+type(exc).__name__,flush=True)
+              raise SystemExit(1) from None
+          PY
