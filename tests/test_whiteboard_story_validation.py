@@ -49,7 +49,7 @@ def test_actual_failure_shape_synthetic_regression():
     edited = _story([_FULL[0], _FULL[1], _FULL[2], _FULL[3].replace("постепенно", "постепенно сейчас")])
     bad = _story(["A hint appears...", "Look over there for now.", "...pressure...", "...vapor..."],
                  labels=["Water moves", "Air over water", "Pressure", "Vapor"],
-                 visuals=["macro...", "picture", "diagram", "chart"])
+                 visuals=["macro...", "picture", "diagram", "chart..."])
     assert (story_text_metrics(draft, request).scenes,
             story_text_metrics(draft, request).factual_words,
             story_text_metrics(draft, request).cta_words) == (5, 127, 10)
@@ -97,13 +97,16 @@ def test_auto_valid_short_explanation_does_not_need_sixty_seconds():
     "На YouTube можно посмотреть несколько объяснений.",
     "Подключение Wi-Fi использует радиосигнал.",
     "В формуле E=mc² энергия связана с массой.",
-    "Это работает… но только при достаточном нагревании."
+    "Это работает… но только при достаточном нагревании.",
+    "Лёд тает.",
+    "Соль? Почему она действует?",
+    "NaCl понижает температуру замерзания."
 ])
 def test_technical_names_formulas_and_normal_ellipsis_are_not_blocked(spoken):
     assert not factual_text_issues(spoken)
 
 
-@pytest.mark.parametrize("spoken", ["...масса...", "TBD, ...", "The water evaporates slowly.", "Схема...", "Пар."])
+@pytest.mark.parametrize("spoken", ["...масса...", "TBD, ...", "The water evaporates slowly.", "Схема...", "Пар.", "Лёд melts", "Соль. Лёд. Рассол."])
 def test_incomplete_or_foreign_authored_utterances_fail(spoken):
     assert factual_text_issues(spoken)
 

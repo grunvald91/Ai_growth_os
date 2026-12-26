@@ -653,8 +653,8 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
             returned = latest is not None and latest.status == 'completed' and any(
                 isinstance(e, dict) and e.get('kind') == 'whiteboard_provider_attempt' and e.get('http_status') == 200
                 for e in (latest.output_references or []))
-            if (not payload.request.content_guard_version or not returned or
-                    sum(e.get('code') == code for e in value.get('errors') or []) != 1):
+            if (not payload.request.content_guard_version or not returned or value.get('content_storyboard_reserve_used')
+                    or sum(e.get('code') == code for e in value.get('errors') or []) != 1):
                 return False
             chain = [payload.models.storyboard, *payload.storyboard_reserves]
             index = chain.index(effective_storyboard_model(value, payload)) + 1
@@ -692,6 +692,8 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
     delay = PROVIDER_POLL_DELAY if provider_wait and used >= limit else resume_delay(code, value)
     if next_storyboard and next_storyboard != effective_storyboard_model(value, payload):
         value['active_storyboard_model'] = next_storyboard
+        if code == 'storyboard_content_invalid':
+            value['content_storyboard_reserve_used'] = True
     db.add(Approval(product_id=task.product_id, artifact_id=source.id, action_type=AUTO_RESUME_ACTION,
                     risk_level='YELLOW', status='approved', requested_by='policy', decided_by='policy:auto_resume',
                     decided_at=now, reason=f'auto resume {used + 1}/{limit} after {code} at {value.get("failed_stage")}; '

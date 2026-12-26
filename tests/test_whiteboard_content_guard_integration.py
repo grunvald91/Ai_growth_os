@@ -132,3 +132,48 @@ def test_science_not_factual_cannot_override_invalid_text():
         rows.sources,request,candidate)
     assert not evidence_supported(assessment,request,candidate)
     assert science_fallback(assessment,request,candidate,rows) is None
+
+
+@pytest.mark.asyncio
+async def test_strict_science_unverified_only_repair_rechecks_and_rejects_unresolved(tmp_path):
+    from app.content.whiteboard.science import ScienceSources, assess_fact_review, correction_basis
+    from app.content.whiteboard.contracts import factual_narrations
+    request=req(science_mode='scientific',science_policy_version=2)
+    original=story(1)
+    sources=ScienceSources(sources=[])
+    def assessment(candidate):
+        return assess_fact_review(json.dumps({'status':'blocked','summary':'Independent review needs further evidence.',
+            'findings':[{'claim':line,'verdict':'unverified','explanation':'No adequate evidence found.',
+                         'reference_id':None,'evidence_quote':None} for line in factual_narrations(candidate,request)]}),
+            sources.sources,request,candidate)
+    assert correction_basis(assessment(original),request,original,sources) is None
+    assert correction_basis(assessment(original),request,original,sources,allow_unverified=True)
+    class Reviewer:
+        calls=0
+        async def prepare_sources(self, request, checkpoints=None):
+            return sources
+        def use_prepared_sources(self, bundle):
+            pass
+        async def review(self,candidate,request):
+            self.calls+=1
+            return assessment(candidate)
+    class Corrector:
+        calls=0
+        def configure_science_context(self,context):
+            pass
+        async def repair_science(self,original,request,review):
+            self.calls+=1
+            return original
+    primary, recheck, corrector=Reviewer(),Reviewer(),Corrector()
+    images,speech,renderer=Images(),FakeSpeech(),FakeRenderer()
+    store=CheckpointStore(tmp_path/'stages',request,models=MODELS)
+    # The provider prepare_sources fixture must populate the same real source checkpoint.
+    async def cached_sources(): return sources
+    await store.json_stage('science-sources',cached_sources,ScienceSources)
+    p=pipeline(Planner(original),images,speech,renderer,checkpoints=store,science_reviewer=primary)
+    p.strict_science_repair=True
+    p.science_corrector,p.science_recheck=corrector,recheck
+    with pytest.raises(ReadinessError,match='science_unsupported'):
+        await p.produce(request,tmp_path/'video.mp4',approval_verified=True)
+    assert primary.calls==1 and corrector.calls==1 and recheck.calls==1
+    assert images.calls==0 and not speech.seen

@@ -134,7 +134,7 @@ def test_independent_probe_and_decode_real_encoded_mp4(tmp_path: Path):
                     times=[2, 2, 2])
     duration = spec["reported_duration"]
     destination = tmp_path / "video.mp4"
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=90x160:r=20:c=white",
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=90x160:r=20:c=white,drawbox=x=12:y=20:w=55:h=45:color=black:t=fill",
                     "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000",
                     "-t", str(duration), "-c:v", "libx264", "-pix_fmt", "yuv420p",
                     "-c:a", "aac", str(destination)], check=True)
@@ -144,6 +144,7 @@ def test_independent_probe_and_decode_real_encoded_mp4(tmp_path: Path):
     result = validate_media_readiness(destination, spec["scenes"], spec["request"], duration)
     assert result["duration_seconds"] == pytest.approx(duration, abs=0.18)
     assert result["caption_count"] == 3
+    assert result["nonblank_sampled_frames"] == result["sampled_frames"]
     spec["manifest"]["video_sha256"] = "0" * 64
     destination.with_suffix(".json").write_text(json.dumps(spec["manifest"]), encoding="utf-8")
     with pytest.raises(MediaReadinessError, match="media_digest"):
@@ -169,3 +170,104 @@ def test_speech_clip_validation_before_caching_uses_actual_pcm():
         validate_speech_clip(wav(0, 2), narration)
     with pytest.raises(MediaReadinessError, match="media_probe_failed"):
         validate_speech_clip(b"not audio", narration)
+
+
+def test_frame_sample_validation_rejects_missing_and_blank_but_not_static():
+    from app.content.whiteboard.media_validation import (
+        FRAME_HEIGHT, FRAME_WIDTH, _validate_frame_samples,
+    )
+    stride = FRAME_WIDTH * FRAME_HEIGHT
+    blank = bytes([240]) * stride
+    diagram = bytes([0]) * 100 + bytes([240]) * (stride - 100)
+    with pytest.raises(MediaReadinessError, match="media_video_decode"):
+        _validate_frame_samples(b"", 2)
+    with pytest.raises(MediaReadinessError, match="media_video_frames"):
+        _validate_frame_samples(diagram, 8)
+    with pytest.raises(MediaReadinessError, match="media_blank_video"):
+        _validate_frame_samples(blank * 4, 2)
+    assert _validate_frame_samples(diagram * 4, 2)["nonblank_sampled_frames"] == 4
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="local media tools required")
+@pytest.mark.parametrize("style,duration_mode,position,custom,logo,padded", [
+    ("whiteboard_marker", "auto", "middle", True, False, False),
+    ("motion_lite", "auto", "end", False, False, False),
+    ("whiteboard_marker", 30, "off", False, False, True),
+    ("motion_lite", 30, "middle", True, True, False),
+    ("whiteboard_marker", 60, "end", False, True, False),
+    ("motion_lite", 60, "off", False, False, True),
+])
+def test_protected_media_gate_accepts_actual_marker_and_motion_bundles(
+        tmp_path, style, duration_mode, position, custom, logo, padded):
+    from PIL import Image, ImageDraw
+    from app.content.whiteboard.adapters import with_call_to_action
+    from app.content.whiteboard.contracts import (
+        WhiteboardBeat, WhiteboardRegion, WhiteboardRegionPlan, WhiteboardScene,
+        WhiteboardSceneAssets, WhiteboardStoryboard,
+    )
+    from app.content.whiteboard.motion_style import MotionStyledRenderer
+    from app.content.whiteboard.render import MarkerSweepRenderer
+
+    def tone(seconds):
+        return subprocess.check_output([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=24000",
+            "-t", str(seconds), "-c:a", "libmp3lame", "-f", "mp3", "pipe:1",
+        ])
+
+    spoken, cta_audio = tone(1.5), tone(2.2)
+    scenes_n = 2 if duration_mode == "auto" else 3 if duration_mode == 30 else 6
+    kwargs = dict(product_id=uuid4(), topic="Почему образуются капли воды?",
+                  duration_seconds=duration_mode, scenes=6 if duration_mode != 30 else 3,
+                  quality_policy_version=0 if padded else 2, visual_style=style,
+                  cta_position=position,
+                  call_to_action="Подпишитесь и задайте вопрос." if custom else "")
+    logo_bytes = None
+    if logo:
+        logo_image = io.BytesIO()
+        Image.new("RGBA", (90, 50), (255, 0, 0, 255)).save(logo_image, format="PNG")
+        logo_bytes = logo_image.getvalue()
+        kwargs.update(logo_position="end_card", logo_asset_id=uuid4(),
+                      logo_sha256=hashlib.sha256(logo_bytes).hexdigest())
+    request = WhiteboardRequest(**kwargs)
+    scene = WhiteboardScene(title="Состояния воды", beats=[
+        WhiteboardBeat(label="Испарение", narration="Вода постепенно превращается в пар.",
+                       visual="Синяя фигура на светлом фоне."),
+        WhiteboardBeat(label="Конденсация", narration="При охлаждении появляются маленькие капли.",
+                       visual="Красная фигура на светлом фоне."),
+    ])
+    story = with_call_to_action(WhiteboardStoryboard(scenes=[scene] * scenes_n), request)
+    assets = []
+    for item in story.scenes:
+        image = Image.new("RGB", (180, 320), "white")
+        draw = ImageDraw.Draw(image)
+        boxes, chunks = [], []
+        for j, beat in enumerate(item.beats):
+            x, y = 25, 22 + j * 96
+            draw.rectangle((x, y, x + 85, y + 55), fill=("blue", "red", "green")[j])
+            boxes.append(WhiteboardRegion(beat_index=j, box=(
+                100, int((y - 8) * 1000 / 320), 700, int((y + 65) * 1000 / 320))))
+            chunks.append(cta_audio if beat.narration in (
+                DEFAULT_CALL_TO_ACTION, "Подпишитесь на канал и поставьте лайк!",
+                request.call_to_action) else spoken)
+        out = io.BytesIO()
+        image.save(out, format="PNG")
+        assets.append(WhiteboardSceneAssets(
+            item, out.getvalue(), tuple(chunks), WhiteboardRegionPlan(regions=boxes)))
+    renderer = (MotionStyledRenderer if style == "motion_lite" else MarkerSweepRenderer)(
+        width=180, height=320, fps=5)
+    renderer.logo_bytes = logo_bytes
+    destination = tmp_path / "protected.mp4"
+    duration = renderer.render_sync(tuple(assets), destination, request)
+    result = validate_media_readiness(destination, tuple(assets), request, duration)
+    assert result["content_beats"] == scenes_n * 2
+    assert result["caption_count"] == scenes_n * 2 + (position != "off")
+    assert result["nonblank_sampled_frames"] > 0
+    if padded:
+        assert duration == duration_mode
+    elif duration_mode == "auto":
+        assert duration < 30
+    if position == "off":
+        assert result["cta_seconds"] == 0
+    if logo:
+        manifest = json.loads(destination.with_suffix(".json").read_text())
+        assert manifest["logo_end_card"] is True

@@ -877,6 +877,7 @@ async def studio_topic_quote(product_id: UUID, request: Request, db: Session = D
             'image_recovery_reserve': IMAGE_RECOVERY_RESERVE,
             'science_review': requires_science_review(draft),
             'science_repair': science_repair,
+            'content_guard_version': draft.content_guard_version,
             'storyboard_quality': bool(draft.quality_policy_version)}
 
 
