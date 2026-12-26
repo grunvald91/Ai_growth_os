@@ -1,0 +1,74 @@
+name: Scoped completed content repair encrypted manual v4 prepare
+on:
+  workflow_run:
+    workflows: ["Deploy Growth (production)"]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  scope:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.repository == 'grunvald91/Ai_growth_os'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      selected: ${{ steps.scope.outputs.selected }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        run: |
+          set -euo pipefail
+          if git diff --name-only --diff-filter=A HEAD^ HEAD -- .github/workflows/whiteboard-completed-content-repair-prepare-v4.yml | grep -Fxq .github/workflows/whiteboard-completed-content-repair-prepare-v4.yml; then
+            echo 'selected=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'selected=false' >> "$GITHUB_OUTPUT"
+          fi
+  prepare:
+    needs: scope
+    if: needs.scope.outputs.selected == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 140
+    concurrency:
+      group: growth-production
+      cancel-in-progress: false
+    env:
+      SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+      HOST: 155.212.162.47
+      HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Pin production host
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          if ! command -v sshpass >/dev/null; then sudo apt-get -y -qq install sshpass >/dev/null; fi
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519 "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkey"
+          ssh-keygen -lf "$RUNNER_TEMP/hostkey" | grep -Fq "SHA256:$HOST_FP "
+          cat "$RUNNER_TEMP/hostkey" >> ~/.ssh/known_hosts
+      - name: Verify exact deployed release and guard, provider key and SEO pause
+        env:
+          NEW_PROVIDER_KEY: ${{ secrets.API }}
+        run: |
+          set -euo pipefail
+          test -n "$NEW_PROVIDER_KEY"
+          sha="$(git rev-parse HEAD)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          for unit in api worker; do
+            printf '%s' "$NEW_PROVIDER_KEY" | sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "docker exec -i ai-growth-os-$unit-1 python -c 'import os, sys, hmac; from app.content.whiteboard.completed_repair import MARKER_V4; from app.content.whiteboard.contracts import WhiteboardRequest; ok = MARKER_V4 == \"owner-chat-completed-content-repair-20261227-v4\" and \"content_guard_version\" in WhiteboardRequest.model_fields and os.environ.get(\"RELEASE_SHA\") == sys.argv[1] and hmac.compare_digest(os.environ.get(\"XAI_API_KEY\", \"\").encode(), sys.stdin.buffer.read()) and all(os.environ.get(k, \"\").lower() == \"false\" for k in (\"SEO_AUTORUN_ENABLED\", \"SEO_SERVGO_AUTORUN_ENABLED\")); sys.exit(\"runtime verification blocked\") if not ok else None; print(\"release_match=yes guard_present=yes provider_key_match=yes seo_paused=yes\")' $sha"
+          done
+      - name: Prepare only exact independently validated replacement, preserve live original
+        run: |
+          set -euo pipefail
+          encrypted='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'
+          [[ "$encrypted" =~ ^[A-Za-z0-9+/=]+$ ]]
+          [[ "$(printf '%s' "$encrypted" | base64 -d | sha256sum | cut -d' ' -f1)" == "addb18347d97f49e68893b72a839ea33f36a8f8eeaa311e777ffc69f30f75f22" ]]
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 "root@$HOST" "docker exec -i ai-growth-os-worker-1 python - prepare-v4 --ciphertext '$encrypted' --cipher-sha 'addb18347d97f49e68893b72a839ea33f36a8f8eeaa311e777ffc69f30f75f22' --patch-sha '2202abbcc6e2f6dfd7a0feed67f861afcafba0330a5d893260dcc8a27854452b' --cert-sha 'f1a759c1c99bbb4326b2b2f4bba0a8cf50d1e7c1889595f22b01712d1508d0fd'" < scripts/operations/whiteboard_completed_repair.py
