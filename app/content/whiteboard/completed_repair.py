@@ -34,6 +34,11 @@ from .science import ScienceSources, deicing_reference_anchors
 
 MARKER = "owner-chat-completed-content-repair-20261227-v1"
 DIR_NAME = "completed-content-repair-v1"
+MARKER_V2 = "owner-chat-completed-content-repair-20261227-v2"
+DIR_NAME_V2 = "completed-content-repair-v2"
+ORIGINAL_ROLES = ("HOOK", "QUESTION", "CLUE", "MECHANISM", "REVEAL", "PAYOFF")
+REPAIRED_ROLES = ("HOOK", "QUESTION", "CLUE", "MECHANISM", "MECHANISM", "CLUE",
+                  "MECHANISM", "REVEAL", "PAYOFF", "PAYOFF")
 CAP = 36
 EXPECTED_OLD_MP4_BYTES = 618504
 RUN_PREFIX = "whiteboard_completed_repair_"
@@ -194,10 +199,18 @@ def _candidate_payload(db, task, source, value, payload):
         "image_recovery": False}).model_dump())
 
 
-def _grant_row(db, source):
+def _revision_config(revision):
+    if type(revision) is not int or revision not in (1, 2):
+        raise ReadinessError("repair_source_invalid")
+    return (MARKER, DIR_NAME) if revision == 1 else (MARKER_V2, DIR_NAME_V2)
+
+
+def _grant_row(db, source, marker=MARKER):
+    if marker not in (MARKER, MARKER_V2):
+        raise ReadinessError("repair_source_invalid")
     grants = list(db.scalars(select(Approval).where(
         Approval.product_id == source.product_id, Approval.artifact_id == source.id,
-        Approval.action_type == RESUME_ACTION, Approval.decided_by == MARKER)))
+        Approval.action_type == RESUME_ACTION, Approval.decided_by == marker)))
     if len(grants) > 1 or (grants and (grants[0].status != "approved" or grants[0].requested_by != "owner")):
         raise ReadinessError("repair_source_invalid")
     return grants[0] if grants else None
@@ -242,10 +255,81 @@ def _grant_data(task, source, result, root, candidate, draft_hash):
         "max_attempts": CAP, "owner_authorization": "2026-12-27T00:29+03:00"}
 
 
+def _normalize_exact_roles(draft, request):
+    """Repair the audited metadata only; no authored text is changed."""
+    from .story_validation import story_text_issues, story_text_metrics
+    metrics = story_text_metrics(draft, request)
+    if (draft.packaging is None or tuple(draft.packaging.roles or ()) != ORIGINAL_ROLES
+            or metrics.scenes != 5 or metrics.factual_beats != 10 or metrics.factual_words != 122
+            or story_text_issues(draft, request) != ("PACKAGING_COVERAGE",)):
+        raise ReadinessError("repair_source_invalid")
+    data = draft.model_dump()
+    original_data = draft.model_dump()
+    data["packaging"]["roles"] = list(REPAIRED_ROLES)
+    repaired = MotionStoryboard.model_validate(data)
+    restored = repaired.model_dump()
+    restored["packaging"]["roles"] = list(ORIGINAL_ROLES)
+    if restored != original_data or story_text_issues(repaired, request):
+        raise ReadinessError("repair_source_invalid")
+    _validate_initial_draft(repaired, request)
+    return repaired
+
+
+def _v2_grant_data(db, task, source, root, candidate, draft, data, current):
+    """Bind a new grant to the exact existing *zero-call* failed v1 revision."""
+    prior = _grant_row(db, source)
+    if prior is None or prior.reason != _json(data):
+        raise ReadinessError("repair_source_invalid")
+    prior_dir = root / DIR_NAME
+    prior_output = prior_dir / "output"
+    if (prior_dir.is_symlink() or prior_output.is_symlink() or not prior_output.is_dir()
+            or any(prior_output.iterdir())
+            or (prior_dir / "prepared.json").exists() or (prior_dir / "prepared.json").is_symlink()):
+        raise ReadinessError("repair_source_invalid")
+    manifest = prior_dir / "stages" / "manifest.json"
+    prior_hash = _sha(manifest, limit=64_000)
+    prior_store = CheckpointStore(prior_dir / "stages", candidate.request, models=candidate.models.model_dump(),
+                                  visual_review=True, image_provider="claudehub")
+    prior_story = MotionStoryboard.model_validate_json(prior_store.load("storyboard", limit=64_000))
+    prior_stages = prior_store._read_manifest()["stages"]
+    allowed = {"storyboard", "science-sources", "scene-04-beat-02-speech"}
+    if (prior_story != draft or set(prior_stages) - allowed
+            or any(stage.get("status") != "complete" for stage in prior_stages.values())):
+        raise ReadinessError("repair_source_invalid")
+    rows = list(db.scalars(select(AgentRun).where(AgentRun.task_id == task.id,
+        AgentRun.agent_name.like(RUN_PREFIX + "%"))))
+    # Creation requires zero total attempts. An existing v2 grant may resume
+    # completed checkpoints, but any v1 or alien attempt permanently blocks.
+    if rows and (current is None or any(str(current.id) not in (r.input_references or []) for r in rows)):
+        raise ReadinessError("repair_source_invalid")
+    repaired = _normalize_exact_roles(draft, candidate.request)
+    revised = {**data, "revision": 2, "prior_zero_grant_id": str(prior.id),
+        "prior_zero_grant_digest": digest(prior.reason), "prior_candidate_manifest_sha256": prior_hash,
+        "repaired_draft_sha256": digest(repaired.model_dump_json()), "metadata_repair": "packaging_roles_only",
+        "prior_attempts": 0}
+    return repaired, revised
+
+
 def _verify_grant(db, task, source, grant, grant_data):
-    actual = _grant_row(db, source)
+    revision = grant_data.get("revision", 1)
+    marker, _ = _revision_config(revision)
+    actual = _grant_row(db, source, marker)
     if actual is None or actual.id != grant.id or actual.reason != _json(grant_data):
         raise ReadinessError("repair_source_invalid")
+    if revision == 1:
+        # A new append-only v2 grant permanently supersedes v1 before any spend.
+        if _grant_row(db, source, MARKER_V2) is not None:
+            raise ReadinessError("repair_source_invalid")
+    else:
+        prior = _grant_row(db, source)
+        base = {k: v for k, v in grant_data.items() if k not in {"revision", "prior_zero_grant_id",
+            "prior_zero_grant_digest", "prior_candidate_manifest_sha256", "repaired_draft_sha256",
+            "metadata_repair", "prior_attempts"}}
+        if (prior is None or str(prior.id) != grant_data.get("prior_zero_grant_id")
+                or prior.reason != _json(base) or digest(prior.reason) != grant_data.get("prior_zero_grant_digest")
+                or grant_data.get("prior_attempts") != 0 or grant_data.get("metadata_repair") != "packaging_roles_only"
+                or grant_data.get("max_attempts") != CAP):
+            raise ReadinessError("repair_source_invalid")
 
 
 class CandidateLedger:
@@ -392,14 +476,15 @@ def _result_content(task_id, candidate, output):
         "storyboard_quality": output.storyboard_quality}
 
 
-async def prepare(session_factory, settings, *, factory=None, readiness=None, progress=None):
+async def prepare(session_factory, settings, *, factory=None, readiness=None, progress=None, revision=1):
     """Explicit owner-authorized operation; no publication and no task requeue."""
+    marker, dir_name = _revision_config(revision)
     if not getattr(settings, "motion_lite_enabled", False):
         raise ReadinessError("motion_lite_disabled")
     with session_factory() as db:
         product_id, task_id = _selected(db)
     root = job_directory(settings.products_root, product_id, task_id)
-    repair_dir = root / DIR_NAME
+    repair_dir = root / dir_name
     if repair_dir.is_symlink():
         raise ReadinessError("repair_source_invalid")
     with _Lock(root / "job.lock"):
@@ -411,11 +496,15 @@ async def prepare(session_factory, settings, *, factory=None, readiness=None, pr
             candidate = _candidate_payload(db, task, source, value, payload)
             original, draft, corrected, sources, draft_hash = _candidate_source(root, payload, candidate)
             grant_data = _grant_data(task, source, result, root, candidate, draft_hash)
-            grant = _grant_row(db, source)
+            grant = _grant_row(db, source, marker)
+            if revision == 1 and _grant_row(db, source, MARKER_V2) is not None:
+                raise ReadinessError("repair_source_invalid")
+            if revision == 2:
+                draft, grant_data = _v2_grant_data(db, task, source, root, candidate, draft, grant_data, grant)
             if grant is None:
                 grant = Approval(product_id=product_id, artifact_id=source.id, action_type=RESUME_ACTION,
                     risk_level="YELLOW", status="approved", requested_by="owner",
-                    decided_by=MARKER, decided_at=datetime.now(timezone.utc), reason=_json(grant_data))
+                    decided_by=marker, decided_at=datetime.now(timezone.utc), reason=_json(grant_data))
                 db.add(grant)
                 db.flush()
             else:
@@ -534,18 +623,20 @@ def _read_prepared(repair_dir):
     return json.loads(path.read_bytes())
 
 
-def inspect_prepared(session_factory, settings):
+def inspect_prepared(session_factory, settings, *, revision=1):
     """Return only safe aggregate metadata; private candidate remains local."""
+    marker, dir_name = _revision_config(revision)
     with session_factory() as db:
         product_id, task_id = _selected(db)
         task, source, _, payload, value = _scope(db, product_id, task_id)
-        grant = _grant_row(db, source)
+        grant = _grant_row(db, source, marker)
         root = job_directory(settings.products_root, product_id, task_id)
-        snapshot = _read_prepared(root / DIR_NAME)
+        snapshot = _read_prepared(root / dir_name)
         if (grant is None or snapshot["grant_id"] != str(grant.id) or grant.reason != _json(snapshot["grant_data"])
                 or snapshot["grant_data"].get("topic_digest") != digest(payload.request.topic)):
             raise ReadinessError("repair_source_invalid")
-        path = root / "output" if value.get("completed_content_repair") else root / DIR_NAME / "output"
+        _verify_grant(db, task, source, grant, snapshot["grant_data"])
+        path = root / "output" if value.get("completed_content_repair") else root / dir_name / "output"
         if output_hashes(path) != snapshot["output_hashes"]:
             raise ReadinessError("repair_source_invalid")
         if value.get("completed_content_repair"):
@@ -572,12 +663,13 @@ def _verify_published_result(db, task, value, snapshot):
         raise ReadinessError("repair_source_invalid")
 
 
-def publish(session_factory, settings, *, expected_sha256):
+def publish(session_factory, settings, *, expected_sha256, revision=1):
     """Explicit second-phase release only after exact candidate review."""
+    grant_marker, dir_name = _revision_config(revision)
     with session_factory() as db:
         product_id, task_id = _selected(db)
     root = job_directory(settings.products_root, product_id, task_id)
-    repair_dir = root / DIR_NAME
+    repair_dir = root / dir_name
     live, staged = root / "output", repair_dir / "output"
     with _Lock(root / "job.lock"):
         snapshot = _read_prepared(repair_dir)
@@ -585,13 +677,14 @@ def publish(session_factory, settings, *, expected_sha256):
             raise ReadinessError("repair_source_invalid")
         with session_factory() as db:
             task, source, state, payload, value = _scope(db, product_id, task_id, lock=True)
-            grant = _grant_row(db, source)
+            grant = _grant_row(db, source, grant_marker)
             data = snapshot["grant_data"]
             if (grant is None or snapshot["grant_id"] != str(grant.id) or grant.reason != _json(data)
                     or data["request_digest"] != digest(source.content)
                     or data.get("topic_digest") != digest(payload.request.topic)
                     or data["source_manifest_sha256"] != _sha(root / "stages" / "manifest.json", limit=64_000)):
                 raise ReadinessError("repair_source_invalid")
+            _verify_grant(db, task, source, grant, data)
             marker = value.get("completed_content_repair")
             if marker:
                 if (marker.get("grant_id") != str(grant.id) or marker.get("video_sha256") != expected_sha256
@@ -627,7 +720,7 @@ def publish(session_factory, settings, *, expected_sha256):
                     storyboard_quality_result=result_data["storyboard_quality"],
                     completed_content_repair={"grant_id":str(grant.id), "video_sha256":expected_sha256,
                         "prior_artifact_id":str(old.id), "attempts":snapshot["attempts"],
-                        "backup_directory":DIR_NAME + "/output"})
+                        "backup_directory":dir_name + "/output"})
                 state.content = _json(value)
                 _verify_published_result(db, task, value, snapshot)
                 db.commit()
