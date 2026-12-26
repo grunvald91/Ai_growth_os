@@ -88,42 +88,7 @@ jobs:
               raise SystemExit(1) from None
           PY
           then
-            grep -E '^AUDIT_PRIVATE_ERROR=[A-Za-z]+
-            exit 1
-          fi
-          test -s "$RUNNER_TEMP/science.json"
-          cat > "$RUNNER_TEMP/science.crt" <<'CERT'
-          -----BEGIN CERTIFICATE-----
-          MIIEMTCCApmgAwIBAgIUdTxNV+/D20Ej9iEEg/t6bg0ZRxswDQYJKoZIhvcNAQEL
-          BQAwKDEmMCQGA1UEAwwdU2VydkdvLXJlYWRvbmx5LXNjaWVuY2UtYXVkaXQwHhcN
-          MjYxMjI2MDc0NDU0WhcNMjYxMjI3MDc0NDU0WjAoMSYwJAYDVQQDDB1TZXJ2R28t
-          cmVhZG9ubHktc2NpZW5jZS1hdWRpdDCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCC
-          AYoCggGBAKtZyXmW/4yAWTIOoU0lbTNwU8P3Pm14xPOt+YmK5P4O/sl3BFIHVGgD
-          oSvo3btItlTzWXLEiH7P17z2iq3g2794i1eCDsGXveZLkKUuTAcsE9fVNDCH8efu
-          fF2i9aUCe/XGs2GQ5pwrFl0i3LGbvMfKCgulCD5prI7pssL7T7+kpD/foG2pex5q
-          87whmX0Ina921icZIHpnTL7VNHbK1Twcgnigs2zWS50QoHqoa6b26mfmQPDpx3Ao
-          1WouuoFvi2titN2V7cAqHCqOkRKn8VFmdtG12IJ7F4JvgJAiFuPDzfzXgFqJGXV2
-          4ruAzbXc8ZxsU8aoSwJUev91jcmHcV+f7oIEiys5bYSmZGzDDpW9WY8aO+BYQMNO
-          o6ksqkD4EMjrGW/LA6NZ438DIa7ZRzh9w26vazAY53EjTw1VqRWvpgt1aWn1U1OT
-          ANQECQsFvUgVbZDea4aaE2IbEAwm1mqlpyFwM+zlTK910sx8070SJJiCpPfxSlle
-          AGhgqUvJPQIDAQABo1MwUTAdBgNVHQ4EFgQUylwWWp4Zr6GTcC1cZTT4kPg1afYw
-          HwYDVR0jBBgwFoAUylwWWp4Zr6GTcC1cZTT4kPg1afYwDwYDVR0TAQH/BAUwAwEB
-          /zANBgkqhkiG9w0BAQsFAAOCAYEAZjjoWMTczmTPEGPPGbJiy80VjNbGUVa/Vqw4
-          hsTsvmWbfUyWpb6rX2FSD3mllZMGYaSdsq2fL+ahFduSKeVLNj/T/vBiQF1oO6/G
-          DGSe7QfX/9I1KG+SoCyvSy+JMGPRCoAWo9jnmyboVkToE/c3zZlarX/XpbDs5WIo
-          091C8GnNfaGskSXETwlGNKRya0JHXeBHabSVZTZ2V8hTMxZPcwTAReNShogT7x4N
-          7mvFDwJs6RGSS/612slPhWPvbGf1xbHCpBbMJ9uxZn7kS2UCKcAf4RPaF/KVxBTT
-          BqwkAnjcS5zH8VD7LXnbXVMa6A1v6K+blSoxtNo/njXc22E1rim7po+muIh5+n7t
-          CW/gtk2yn77JylGdCCnH37X/2+xYgtgGSjvxUAktwwoBxb9D0CYjyqYdIi6zMO8V
-          ymMugaFcoVWLpsjwIJnrtGIrS/YyFWeaRcjcs4H20BBO1khogCs7Zzi3CYFRPZCL
-          7ZdUPKObPbvDgVp+rco+tFGoM3xT
-          -----END CERTIFICATE-----
-          CERT
-          openssl cms -encrypt -binary -aes256 -in "$RUNNER_TEMP/science.json" -outform DER -out "$RUNNER_TEMP/science.der" "$RUNNER_TEMP/science.crt"
-          echo "ENCRYPTED_AUDIT_BEGIN"
-          base64 -w 100 "$RUNNER_TEMP/science.der"
-          echo "ENCRYPTED_AUDIT_END"
- "$RUNNER_TEMP/science.err" || true
+            grep -E '^AUDIT_PRIVATE_ERROR=[A-Za-z]+$' "$RUNNER_TEMP/science.err" || true
             echo "Read-only query failed; private stderr withheld"
             exit 1
           fi
