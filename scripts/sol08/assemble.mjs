@@ -78,11 +78,11 @@ await write('cta-regression.json',{text:call.text,after_fragment:'s2',voice:[cal
   launch:profile.launch,impact:profile.impact,all_object_frames_equal:true,...await read('courier-cta-cache.json')});
 
 const addressed=[];
-for(const fragment of ['s1','s3','s5']){
+for(const fragment of ['s1','s2','s3','s5']){
   for(const field of ['steps','primitive']){
     const plan=await read('courier-base-plan.json');
     const role=plan.roles['action.'+fragment];
-    const expected=role.steps[0].action_id;
+    const expected=role.steps[0].action_id,single=role.steps.length===1;
     if(field==='steps')delete role.steps;
     else role.steps[0].motion='stand';
     const result=assemble(plan);
@@ -92,7 +92,7 @@ for(const fragment of ['s1','s3','s5']){
     assert.equal(problem.fragment_id,fragment);
     assert.equal(problem.role,'action_animator');
     assert.equal(problem.repair_type,'replace_motion_selection');
-    assert.equal(problem.action_id,field==='primitive'?expected:null);
+    assert.equal(problem.action_id,field==='primitive'||single?expected:null);
     addressed.push(problem);
   }
 }
@@ -111,3 +111,9 @@ for(const inside of [false,true])for(const opening of [false,true]){
     coast_samples:samples.filter(s=>s.coasting).length});
 }
 await write('door-profile-regression.json',doorProfiles);
+
+const innerDoor=assemble(await read('door-inside-close-plan.json'));
+assert.equal(innerDoor.status,'assembled',JSON.stringify(innerDoor));
+const doorAction=innerDoor.project.staging.actions.find(a=>a.type==='set-gate'&&a.to==='closed');
+assert.equal(innerDoor.visual.doorUse[doorAction.id].side,'inside');
+await write('door-inside-close-base-bundle.json',innerDoor);

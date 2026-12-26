@@ -104,50 +104,51 @@ export function validateSemantic(planned){
   for(const f of planned.passport.outline.fragments){
     let role='semantic_translator', actionId=null;
     try{
-    const sem=planned.roles['semantic.'+f.id],audit=planned.roles['semantic-audit.'+f.id],anim=planned.roles['action.'+f.id];
-    assert(sem,'Missing semantic translation '+f.id);
-    role='semantic_auditor';
-    assert(audit,'Missing semantic audit '+f.id);
-    assert(audit.complete&&audit.omissions.length===0&&listEqual(audit.covered_action_ids,sem.actions.map(x=>x.action_id)),'Incomplete semantic audit '+f.id);
-    role='semantic_translator';
-    const before=factsMap(sem.before,kinds),after=factsMap(sem.after,kinds);
-    for(const xs of [sem.before,sem.after]){
-      assert(listEqual([...new Set(xs.map(x=>x.entity_id))],f.objects),'State scope mismatch '+f.id);
-    }
-    if(first){
-      for(const [id,k] of Object.entries(kinds)){
-        if(k==='actor')for(const [ch,v] of Object.entries({posture:'standing',activity:'idle',balance:'stable',attention:'none',reaction:'none'}))state.set(id+'|'+ch,v);
-      }
-      for(const [k,v] of before)state.set(k,v);
-      for(const [id,k] of Object.entries(kinds)){
-        const needed=k==='actor'?['zone','posture']:channels[k];
-        for(const ch of needed)assert(state.has(id+'|'+ch),'Missing initial typed state '+id+'|'+ch);
-      }
-      for(const [k,v] of state)initial.set(k,v);
-      first=false;
-    }
-    ensure(before,f.id+' before');
-    snapshots[f.id]={before:Object.fromEntries(state)};
-    role='action_animator';
-    assert(Array.isArray(anim?.steps)&&anim.steps.length===sem.actions.length&&!anim.unsupported,'Missing action animation '+f.id);
-    for(const [i,a] of sem.actions.entries()){
-      actionId=a.action_id;role='semantic_translator';
-      assert(a.source_fragment_id===f.id&&!known.has(a.action_id)&&a.dependencies.every(x=>known.has(x)),'Invalid action link/dependency '+a.action_id);
-      assert(a.required===true,'Unapproved optional action '+a.action_id);
-      if(a.action_type==='unsupported')throw Error('Unsupported atomic action '+a.action_id+': '+a.description);
-      const c=anim.steps[i],required=actionRule(a,kinds);
-      role='action_animator';
-      assert(c?.action_id===a.action_id&&macroFor[a.action_type]===c.motion&&c.actor===a.actor_id&&c.target===a.target_id&&c.receiver===a.receiver_id,'Primitive does not cover '+a.action_id);
+      const sem=planned.roles['semantic.'+f.id],audit=planned.roles['semantic-audit.'+f.id],anim=planned.roles['action.'+f.id];
+      assert(sem,'Missing semantic translation '+f.id);
+      role='semantic_auditor';
+      assert(audit,'Missing semantic audit '+f.id);
+      assert(audit.complete&&audit.omissions.length===0&&listEqual(audit.covered_action_ids,sem.actions.map(x=>x.action_id)),'Incomplete semantic audit '+f.id);
       role='semantic_translator';
-      assert(sameAtoms(a.preconditions,required.preconditions,kinds)&&sameAtoms(a.expected_effects,required.expected_effects,kinds)&&sameContacts(a.contacts,required.contacts),'Invalid action contract '+a.action_id);
-      ensure(factsMap(required.preconditions,kinds),a.action_id+' preconditions');
-      for(const [k,v] of factsMap(required.expected_effects,kinds))state.set(k,v);
-      known.add(a.action_id);
-    }
-    actionId=null;
-    ensure(after,f.id+' after');
-    snapshots[f.id].after=Object.fromEntries(state);
-    atoms[f.id]=sem.actions;
+      const before=factsMap(sem.before,kinds),after=factsMap(sem.after,kinds);
+      for(const xs of [sem.before,sem.after]){
+        assert(listEqual([...new Set(xs.map(x=>x.entity_id))],f.objects),'State scope mismatch '+f.id);
+      }
+      if(first){
+        for(const [id,k] of Object.entries(kinds)){
+          if(k==='actor')for(const [ch,v] of Object.entries({posture:'standing',activity:'idle',balance:'stable',attention:'none',reaction:'none'}))state.set(id+'|'+ch,v);
+        }
+        for(const [k,v] of before)state.set(k,v);
+        for(const [id,k] of Object.entries(kinds)){
+          const needed=k==='actor'?['zone','posture']:channels[k];
+          for(const ch of needed)assert(state.has(id+'|'+ch),'Missing initial typed state '+id+'|'+ch);
+        }
+        for(const [k,v] of state)initial.set(k,v);
+        first=false;
+      }
+      ensure(before,f.id+' before');
+      snapshots[f.id]={before:Object.fromEntries(state)};
+      role='action_animator';
+      actionId=sem.actions.length===1?sem.actions[0].action_id:null;
+      assert(Array.isArray(anim?.steps)&&anim.steps.length===sem.actions.length&&!anim.unsupported,'Missing action animation '+f.id);
+      for(const [i,a] of sem.actions.entries()){
+        actionId=a.action_id;role='semantic_translator';
+        assert(a.source_fragment_id===f.id&&!known.has(a.action_id)&&a.dependencies.every(x=>known.has(x)),'Invalid action link/dependency '+a.action_id);
+        assert(a.required===true,'Unapproved optional action '+a.action_id);
+        if(a.action_type==='unsupported')throw Error('Unsupported atomic action '+a.action_id+': '+a.description);
+        const c=anim.steps[i],required=actionRule(a,kinds);
+        role='action_animator';
+        assert(c?.action_id===a.action_id&&macroFor[a.action_type]===c.motion&&c.actor===a.actor_id&&c.target===a.target_id&&c.receiver===a.receiver_id,'Primitive does not cover '+a.action_id);
+        role='semantic_translator';
+        assert(sameAtoms(a.preconditions,required.preconditions,kinds)&&sameAtoms(a.expected_effects,required.expected_effects,kinds)&&sameContacts(a.contacts,required.contacts),'Invalid action contract '+a.action_id);
+        ensure(factsMap(required.preconditions,kinds),a.action_id+' preconditions');
+        for(const [k,v] of factsMap(required.expected_effects,kinds))state.set(k,v);
+        known.add(a.action_id);
+      }
+      actionId=null;
+      ensure(after,f.id+' after');
+      snapshots[f.id].after=Object.fromEntries(state);
+      atoms[f.id]=sem.actions;
     }catch(error){
       throw Object.assign(error,{fragment_id:f.id,action_id:actionId,role,
         repair_type:role==='action_animator'?'replace_motion_selection':role==='semantic_auditor'?'review_action_coverage':'correct_typed_action'});

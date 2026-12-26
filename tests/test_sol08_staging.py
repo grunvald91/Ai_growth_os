@@ -5,7 +5,7 @@ import pytest
 
 from app.content.sol08.pipeline import Pipeline, validate_handoff
 from scripts.sol08.demo import SyntheticRoles, source
-from scripts.sol07.fixtures import courier, not_today
+from scripts.sol07.fixtures import bottle, courier, not_today
 from scripts.sol08.semantic_fixtures import homecoming, PARAPHRASES, COMPOUND, phrased
 
 
@@ -76,3 +76,12 @@ def test_independent_audit_detects_missing_action(tmp_path):
         assert r['status']=='unsupported'
         assert any(x['missing']=='semantic_coverage' for x in r['unsupported'])
     asyncio.run(scenario())
+
+
+def test_information_cannot_reveal_before_approved_cta(tmp_path):
+    _,p=asyncio.run(source(tmp_path,bottle))
+    validate_handoff(p)
+    before=p['timeline'][0]['fragment_id']
+    next(b for b in p['dramaturgy']['beats'] if b['fragment_id']==before)['reveals_answer']=True
+    with pytest.raises(ValueError,match='answer precedes CTA'):
+        validate_handoff(p)

@@ -8,7 +8,7 @@ from copy import deepcopy
 from app.content.sol07.pipeline import ScenarioPipeline
 from app.content.sol08.pipeline import Pipeline
 from scripts.sol07.fixtures import FixtureAdapter, not_today, courier
-from scripts.sol08.semantic_fixtures import (semantic_reply, audit_reply, MOTIONS, homecoming, courier_cta, PARAPHRASES, COMPOUND, phrased)
+from scripts.sol08.semantic_fixtures import (semantic_reply, audit_reply, MOTIONS, homecoming, homecoming_inside_close, courier_cta, PARAPHRASES, COMPOUND, phrased)
 
 
 class SyntheticRoles:
@@ -46,7 +46,7 @@ class SyntheticRoles:
                 'equivalent':'','extension':'Add validated motion primitive or correct semantic coverage'}}
         elif field=='facial':
             reaction=ctx['fragment']['event']['result'].casefold()
-            emotion='disappointed' if any(x in reaction for x in ('смиряется','неподвижной')) else 'afraid' if 'равновесие' in reaction or 'воздухе' in reaction else 'surprised' if 'опоздание' in reaction else 'neutral'
+            emotion='disappointed' if any(x in reaction for x in ('смиряется','неподвижной')) else 'afraid' if 'равновесие' in reaction or 'воздухе' in reaction else 'surprised' if any(x in reaction for x in ('опоздание','посылка спасена')) else 'neutral'
             value={'actors':[{'actor':a,'emotion':emotion,'gaze':'interaction','blink':'normal','onset':'after_cause'} for a in ctx['actor_ids']]}
         elif field=='camera':
             seq=next(iter(payload['dependencies'].values()))['animation']['steps']
@@ -98,6 +98,10 @@ async def main(state,out):
         write(out/(name+'-calls.json'),{'mode':'synthetic_role_choices','initial':initial_calls,
             'repeat_calls':0,'camera_edit':camera_calls,'light_edit':light_calls,'steps':normal['run']['steps']})
         write(out/(name+'-sol07.json'),p)
+    name,p=await source(state/'source',homecoming_inside_close)
+    door_plan=await Pipeline(state/'staging',SyntheticRoles()).run(tenant_id='public-fixture',project_id=name,revision=1,passport=p)
+    assert door_plan['status']=='planned',door_plan.get('unsupported')
+    write(out/'door-inside-close-plan.json',{k:v for k,v in door_plan.items() if k!='run'})
     name,p=await source(state/'source',courier_cta)
     adapter=SyntheticRoles()
     plan=await Pipeline(state/'staging',adapter).run(tenant_id='public-fixture',project_id='courier',revision=4,passport=p)

@@ -45,8 +45,9 @@ const load=async b=>{
 const tmp=await mkdtemp(join(tmpdir(),'sol08-'));
 try{
   const failures=[];
-  for(const name of ['not-today','courier','homecoming']){
+  for(const name of ['not-today','courier','homecoming','door-inside-close']){
     const base=await read(name+'-base-bundle.json'),n=base.project.frames;
+    const encodeVideo=!traceOnly&&name!=='door-inside-close';
     await load(base);
     const dir=join(tmp,name);await mkdir(dir);
     const start=performance.now(),trace=[],keySamples={};
@@ -54,7 +55,7 @@ try{
     for(const a of base.project.staging.actions)keys.add(Math.floor((a.start+a.end)/2));
     const keyIds=[...keys].sort((a,b)=>a-b);
     for(let f=0;f<n;f++){
-      if(traceOnly)trace.push(await page.evaluate(f=>window.traceFrame(f),f));
+      if(!encodeVideo)trace.push(await page.evaluate(f=>window.traceFrame(f),f));
       else{
         const sample=await page.evaluate(f=>window.renderFrame(f),f);
         const png=Buffer.from(sample.png,'base64');trace.push(sample.trace);
@@ -64,7 +65,7 @@ try{
       if(f%120===119)console.log(name+' '+(f+1)+'/'+n);
     }
     let probe=null;
-    if(!traceOnly){
+    if(encodeVideo){
     const mp4=join(out,name+'.mp4');
     ff('ffmpeg',['-v','error','-y','-framerate','24','-i',join(dir,'f-%04d.png'),
       '-c:v','libx264','-preset','fast','-crf','20','-pix_fmt','yuv420p','-movflags','+faststart',mp4]);
@@ -91,7 +92,7 @@ try{
     }
     const blocking=[],advisory=[];
     const experiments=[],cameraPixels={},cameraTraces={};
-    for(const variant of traceOnly?[]:['camera','light']){
+    for(const variant of encodeVideo?['camera','light']:[]){
       const b=await read(name+'-'+variant+'-bundle.json');await load(b);
       let changed=0;let samples=0;
       for(const f of keyIds){

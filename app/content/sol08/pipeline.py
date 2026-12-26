@@ -72,6 +72,18 @@ def validate_handoff(p):
         cursor=t['end']
         spoken.extend([t['text']] if t['kind']=='cta' else
                       [l['text'] for l in p['fragments'][t['fragment_id']]['dialogue']['lines']])
+    if p.get('genre')=='information' and p.get('cta_audit',{}).get('context',{}).get('position') in ('start','middle'):
+        answers=set(p.get('research',{}).get('answer_fact_ids',[]))
+        beats={b['fragment_id']:b for b in p['dramaturgy']['beats']}
+        for t in p['timeline']:
+            if t['kind']=='cta':
+                break
+            fid=t['fragment_id']
+            require(not beats[fid]['reveals_answer'] and not any(
+                l['reveals_answer'] or answers.intersection(l['facts'])
+                for l in p['fragments'][fid]['dialogue']['lines']), 'answer precedes CTA')
+        else:
+            require(False,'approved CTA missing from timeline')
     require('\n'.join(spoken)==p['voiceover_text'],'voiceover mismatch')
     require(cursor<=60,'SOL-02 duration ceiling')
     return deepcopy(p)

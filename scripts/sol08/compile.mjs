@@ -21,7 +21,7 @@ export function assemble(planned){
   try{semantic=validateSemantic(planned)}catch(error){return {status:'unsupported',unsupported:[{scene:error.fragment_id??null,fragment_id:error.fragment_id??null,action_id:error.action_id??null,role:error.role??'semantic_translator',repair_type:error.repair_type??'correct_typed_action',action:'typed semantic plan',missing:'semantic validation',reason:error.message,equivalent:'',extension:'Correct the semantic plan; never skip required actions.'}]};}
   const typed=(id,ch)=>semantic.initial[id+'|'+ch];
   const locs=[...new Set(fs.map(f=>f.location))];
-  const objects=[],actions=[],shots=[],speech=[],links={},frames=[],visual={actors:{},props:{},locations:{},faces:{},shots:{},stumbles:[]};
+  const objects=[],actions=[],shots=[],speech=[],links={},frames=[],visual={actors:{},props:{},locations:{},faces:{},shots:{},stumbles:[],doorUse:{}};
   const speakerMap=new Map(), locations=new Map();
   const fail=(f,why)=>({status:'unsupported',unsupported:[unsupported(f,why)]});
   if(locs.length!==1)return fail(fs[0],'Multiple locations not calibrated');
@@ -92,13 +92,22 @@ export function assemble(planned){
     const f=fs.find(x=>x.id===t.fragment_id),row=p.fragments[f.id],choices=roles['action.'+f.id].steps;
     if(choices.some(x=>x.actor!==lead))return fail(f,'Unexpected motion actor');
     try{
-      const start=cursor,needed=choices.reduce((n,x)=>n+min[x.motion],0);
+      const innerClosures=new Set();
+      let actorZone=semantic.snapshots[f.id].before[lead+'|zone'];
+      for(const choice of choices){
+        if(choice.motion==='close'&&choice.target===door&&actorZone==='inside')innerClosures.add(choice.action_id);
+        if(choice.motion==='enter')actorZone='inside';
+        if(choice.motion==='exit')actorZone='outside';
+      }
+      const closingFromInside=c=>innerClosures.has(c.action_id);
+      const duration=c=>closingFromInside(c)?92:min[c.motion];
+      const start=cursor,needed=choices.reduce((n,x)=>n+duration(x),0);
       const starts=new Map(at);
       // A free flight is physical time, not padded to a preliminary speech-free slot.
       const end=start+Math.max(needed,choices.every(x=>x.motion==='release')&&row.dialogue.lines.length===0?needed:Math.ceil(t.seconds*24),row.dialogue.lines.length);
       const surplus=end-start-needed;
       for(let i=0;i<choices.length;i++){
-        const c=choices[i],a=cursor,b=a+min[c.motion]+(i===choices.length-1?surplus:0);
+        const c=choices[i],a=cursor,b=a+duration(c)+(i===choices.length-1?surplus:0);
         const emit=(type,x,y,fields)=>add(f.id,type,x,y,fields,c.motion,c.action_id);
         const move=(x,y,to,gait='walk',gateId=null)=>{
           emit(gateId?'pass':'move',x,y,{actor:lead,to,gait,...(gateId?{gate:gateId}:{})});at.set(lead,to);
@@ -114,7 +123,16 @@ export function assemble(planned){
           case 'approach_gate':typeFor(props,c.target,'door');move(a,b,pos(doorX+.70,0,-1));break;
           case 'close':{
             assert(c.target===door||c.target===car,'invalid gate');
-            const g=c.target===door?door:gate;emit('set-gate',a,b,{gate:g,to:'closed'});
+            const g=c.target===door?door:gate;
+            if(closingFromInside(c)){
+              // Reach the outer end of an outward-swung panel from its inner face.
+              // Step into the already open aperture, then draw the panel while stepping back.
+              const inside=at.get(lead),reachAt=a+36;
+              move(a,reachAt,pos(doorX+.30,0,-.84),'walk',g);
+              const gateId=emit('set-gate',reachAt,b,{gate:g,to:'closed'});
+              visual.doorUse[gateId]={side:'inside',step_back:true};
+              move(reachAt,b,inside);
+            }else emit('set-gate',a,b,{gate:g,to:'closed'});
             if(g===door)houseOpen=false;else carOpen=false;break;}
           case 'watch':typeFor(props,c.target,'watch');emit('pose',a,b,{actor:lead,to:'look-at-wrist'});break;
           case 'approach_car':typeFor(props,c.target,'car');move(a,b,pos(carX+.15,0,-1.2),'run');break;

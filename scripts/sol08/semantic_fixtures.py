@@ -35,6 +35,21 @@ def homecoming():
         ('porch','Мужчина оказался в помещении','Мужчина останавливается в прихожей','Спокойно стоит внутри',{'visitor':'стоит в помещении'},1.5,[],[],'Спокойно'),
     ])
 
+def homecoming_inside_close():
+    c=homecoming()
+    c['name']='homecoming-inside-close'
+    action='Мужчина закрывает за собой входную дверь'
+    f=c['outline']['fragments'][-1]
+    row=c['local'][f['id']]
+    f['event']=action
+    for part in ('event','scene'):
+        row[part]['action']=action
+        row[part]['result']='Дверь закрыта, мужчина остался внутри'
+    for states in (f['after'],row['event']['after'],row['scene']['after']):
+        next(state for state in states if state['object_id']=='oak-entry')['value']='закрыта'
+    return c
+
+
 # Explicit fixture labels. Exact phrases only here, never in the compiler. An
 # unrecognized fixture is reported as an unsupported atom, not a guessed action.
 CLAUSES={
@@ -55,6 +70,7 @@ CLAUSES={
  'Мужчина открывает входную дверь за ручку':('open_gate',),
  'Мужчина переступает порог внутрь дома':('cross_in',),
  'Мужчина останавливается в прихожей':('stand',),
+ 'Мужчина закрывает за собой входную дверь':('close_gate',),
 }
 MOTIONS={'open_gate':'open','close_gate':'close','cross_out':'exit','cross_in':'enter','observe_time':'watch',
  'approach_vehicle':'approach_car','board_vehicle':'board','failed_ignition':'start_fail','react_failure':'react',

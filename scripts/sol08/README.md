@@ -40,3 +40,29 @@ pixel encoding, uploads separate diagnostics promptly, then runs the full MP4
 and camera/light comparisons. Preflight alone is not video acceptance. The full
 job fails on blocking diagnostics and always uploads the evidence. The third
 story uses distinct stable IDs and reordered existing actions.
+
+## SOL-08.2 composition, editing and continuity
+
+The renderer samples candidate views throughout an action. It checks actor
+landmarks, visible contact markers, projected subject extent and frame
+margin. Long action windows require at least 80% visibility and at most
+0.4 seconds of continuous occlusion. Contact inserts evaluate the portion
+where the key or handle is in use, and short physical events evaluate the
+event and neighboring samples. Tight framing is permitted on an intentional
+detail. Reports include actual frame ranges for shots and occlusions, with
+a 0.7-second minimum for ordinary shots.
+
+The trip, release, flight, catch and recovery share a single selected
+camera. The report measures the gap between each hand contact point and
+the projected parcel envelope during flight. The parcel retains its
+ballistic trajectory and the same ownership transitions throughout.
+
+A CTA adds approved speech at the semantic boundary. The action clock
+continues, and speech after the CTA cannot begin before it ends. The
+courier regression compares every physical and camera sample during the
+stumble through recovery with and without a CTA. The inside-door closure
+regression has its own generated SOL-07 passport and is trace-only.
+
+The source of the before measurements is the SOL-08.1 artifact linked in
+`staging-comparison.json`. All role outputs in these demonstrations come
+from synthetic fixtures.
