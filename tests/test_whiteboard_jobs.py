@@ -1323,15 +1323,15 @@ def test_exact_owner_topup_preserves_original_usage_and_bounds_all_begun_calls(e
             source,state,approval,payload=records(db,task)
             assert (source.content,approval.reason)==originals[tid]
             value=json.loads(state.content)
-            assert budgeted_attempts(value)==14 and call_limit(value,payload)==50
-            assert value['attempts_started']==26 and value['owner_chat_paid_attempt_cap']['max_additional']==36
+            assert budgeted_attempts(value)==14 and call_limit(value,payload)==57
+            assert value['attempts_started']==26 and value['owner_chat_paid_attempt_cap']['max_additional']==43
             grant=next(g for g in grants if g.artifact_id==source.id)
             assert json.loads(grant.reason)['authorization']==LEGACY_TOPUP_AUTHORIZATION
         task=owner_task(db,product_id,ids[0])
         task.status=TaskStatus.RUNNING
         db.commit()
     ledger=CallLedger(factory,product_id,ids[0])
-    for _ in range(36):
+    for _ in range(43):
         run=ledger.begin('storyboard')
         ledger.finish(run,error='synthetic gateway error',outage_status=502)
     with pytest.raises(ReadinessError,match='call_limit'):
@@ -1340,8 +1340,8 @@ def test_exact_owner_topup_preserves_original_usage_and_bounds_all_begun_calls(e
         task=owner_task(db,product_id,ids[0])
         _,state,_,payload=records(db,task)
         value=json.loads(state.content)
-        assert budgeted_attempts(value)==50 and value['provider_outage_attempts']==12
-        assert value['attempts_started']==62
+        assert budgeted_attempts(value)==57 and value['provider_outage_attempts']==12
+        assert value['attempts_started']==69
         assert len(list(db.scalars(select(Task))))==2
 
 

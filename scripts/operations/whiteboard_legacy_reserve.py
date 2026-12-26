@@ -1,6 +1,6 @@
 """One-time owner-authorized reserve grant for the exact two earlier video jobs.
 No provider call here, no new jobs, no original request writes. The explicit
---topup-approved mode is restricted to the two audited originals and adds 14 each.
+--topup-approved mode is restricted to the two audited originals and adds 14 ordinary and up to 7 bounded contingency slots each.
 """
 import json
 import sys
@@ -74,11 +74,11 @@ def grant_two(db, settings, *, apply=False, topup=False):
         elif topup and (remaining != 22 or budgeted_attempts(value) != 14 or payload.request.duration_seconds != 'auto'
                         or payload.request.scenes != 6 or not payload.visual_review or payload.request.quality_policy_version != 2 or needed != 36):
             reason = 'audited_original_parameters_mismatch'
-        elif needed > remaining + (14 if topup else 0):
+        elif needed > remaining + (21 if topup else 0):
             reason = "remaining_budget_insufficient"
         report(index, status=task.status.value, duration=payload.request.duration_seconds, scenes=payload.request.scenes,
                visual_review=payload.visual_review, quality_policy=payload.request.quality_policy_version,
-               remaining=remaining, approved_additional=14 if topup else 0, available=remaining+(14 if topup else 0),
+               remaining=remaining, approved_additional=14 if topup else 0, contingency=7 if topup else 0, available=remaining+(21 if topup else 0),
                configured_reserve_match=all(model in configured for model in LEGACY_RESERVE_CANDIDATES),
                required=needed, completed_provider_stages=completed,
                eligible=reason is None, reason=reason)
@@ -95,14 +95,14 @@ def grant_two(db, settings, *, apply=False, topup=False):
     for index, (task, source, state, value, payload, remaining, run_count, _) in enumerate(plan, 1):
         baseline_started = started_attempts(value)
         original_extra_calls = int(value.get('extra_calls', 0))
-        remaining += 14 if topup else 0
+        remaining += 21 if topup else 0
         data = {"request_digest": digest(source.content), "task_id": str(task.id),
             "primary": payload.models.storyboard, "reserves": list(LEGACY_RESERVE_CANDIDATES),
             "baseline_started": baseline_started, "baseline_runs": run_count,
-            "max_additional": remaining, "call_limit": 50 if topup else 36}
+            "max_additional": remaining, "call_limit": 57 if topup else 36}
         if topup:
             data.update(baseline_budgeted=14, authorization=LEGACY_TOPUP_AUTHORIZATION, original_extra_calls=original_extra_calls)
-            value['extra_calls'] = original_extra_calls + 14
+            value['extra_calls'] = original_extra_calls + 21
         grant = Approval(product_id=product.id, artifact_id=source.id, action_type=RESUME_ACTION,
             risk_level="YELLOW", status="approved", requested_by="owner", decided_by=marker,
             decided_at=datetime.now(timezone.utc), reason=json.dumps(data, sort_keys=True))
@@ -119,10 +119,10 @@ def grant_two(db, settings, *, apply=False, topup=False):
         db.flush()
         _, _, _, effective = records(db, task, lock=True)
         if (effective.storyboard_reserves != list(LEGACY_RESERVE_CANDIDATES)
-                or (topup and (call_limit(value, effective) != 50 or budgeted_attempts(value) != 14))):
+                or (topup and (call_limit(value, effective) != 57 or budgeted_attempts(value) != 14))):
             raise RuntimeError("grant_readback_failed")
     db.commit()
-    print("LEGACY_VIDEO_BOTH_GRANTED; no_new_jobs; approved_topup_per_job=" + str(14 if topup else 0), flush=True)
+    print("LEGACY_VIDEO_BOTH_GRANTED; no_new_jobs; approved_topup_per_job=" + str(14 if topup else 0) + "; contingency_per_job=" + str(7 if topup else 0), flush=True)
     return ids, True
 
 def monitor(settings, ids):

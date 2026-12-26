@@ -38,6 +38,9 @@ LEGACY_TOPUP_AUTHORIZATION = {
     'confirmation_ref': 'owner-confirmation-20261226T062834Z-exactly-14-each',
     'confirmed_at': '2026-12-26T06:28:34Z',
     'additional_per_job': 14,
+    'contingency_per_job': 7,
+    'contingency_confirmation_ref': 'owner-confirmation-20261226T062902Z-bounded-internal-ceilings',
+    'contingency_confirmed_at': '2026-12-26T06:29:02Z',
 }
 LEGACY_RESUME_MARKER = 'owner-chat-resume-two-20261225T211205Z'
 LEGACY_RESERVE_CANDIDATES = ('kimi-k3', 'grok-4.7', 'claude-sonnet-5-5')
@@ -167,12 +170,12 @@ def legacy_storyboard_payload(db, task, source, state, approval, payload):
             created = created.replace(tzinfo=timezone.utc)
         topup = grant.decided_by == LEGACY_TOPUP_MARKER
         budget_valid = (
-            type(data['max_additional']) is int and data['max_additional'] == 36 and data['call_limit'] == 50
+            type(data['max_additional']) is int and data['max_additional'] == 43 and data['call_limit'] == 57
             and data['baseline_budgeted'] == 14
             and data['authorization'] == LEGACY_TOPUP_AUTHORIZATION
             and type(data['original_extra_calls']) is int
             and data['original_extra_calls'] >= 0
-            and value.get('extra_calls') == data['original_extra_calls'] + 14
+            and value.get('extra_calls') == data['original_extra_calls'] + 21
             and budgeted_attempts(value) >= 14
             and data['baseline_runs'] == data['baseline_started']
             if topup else
@@ -372,7 +375,7 @@ def call_limit(value, payload) -> int:
     credits = min(IMAGE_RECOVERY_RESERVE, max(0, int(value.get('image_recovery_failures', 0)))) if image_recovery_enabled(payload) else 0
     limit = payload.max_api_calls + int(value.get('extra_calls', 0)) + credits
     if legacy_grant_active(value):
-        return min(limit, 50 if value['owner_chat_paid_attempt_cap']['authorization'] == LEGACY_TOPUP_MARKER else 36)
+        return min(limit, 57 if value['owner_chat_paid_attempt_cap']['authorization'] == LEGACY_TOPUP_MARKER else 36)
     return limit
 
 
