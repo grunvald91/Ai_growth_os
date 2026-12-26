@@ -382,14 +382,15 @@ export function createStaging(bundle){
     const shotId=group??(watchAct?.id??boardAct?.id??shot.id);
     const house=doorId&&(gateAct?.gate===doorId||passAct?.gate===doorId);
     const latch=carId&&gateAct?.gate===carId+'-door'&&gateAct.to==='closed';
-    const scale=insert||critical&&(engineAct||latch||critical.to==='seated-gesture'||critical.type==='parcel-transfer')?'close':plan.scale;
+    const innerPull=v.doorUse?.[critical?.id]?.step_back;
+    const scale=insert||critical&&(engineAct||latch||innerPull||critical.to==='seated-gesture'||critical.type==='parcel-transfer')?'close':plan.scale;
     if(calibration?.collect){
       const options=[{eye:eye.clone(),target:target.clone(),fov}];
       const aim=target.clone();
       const push=(c,t,field)=>options.push({eye:c,target:t.clone(),fov:field});
       if(house){
         const dp=from(registry.get(doorId).position),sign=p.hips.x<dp.x?-1:1;
-        const retreat=v.doorUse?.[gateAct?.id]?.step_back;
+        const retreat=innerPull;
         const xValues=retreat?[-1.58,-1.35,-1.1,-.82,-.60]:
           sign<0?[-.44,-.70,-.9,-1.30,-1.6]:[.65,.85,1.27,1.66,2.1,2.55];
         for(const x of xValues)for(const y of [1.32,1.76,2.07])for(const z of (retreat?[-.88,-.54,-.27,.20,.45,.75,.98]:[-1.40,-1.05,.72,1.05,1.42])){
@@ -398,6 +399,21 @@ export function createStaging(bundle){
           const lens=Math.min(96,Math.max(61,2*Math.atan(1.18/c.distanceTo(t))*180/Math.PI));
           push(c,t,lens+(plan.scale==='wide'?5:0));
         }
+        if(retreat){
+          // An inward-side pull is framed over the near shoulder. The
+          // camera may recede with the actor while facing the latch.
+          for(const y of [1.50,1.78,1.98,2.22,2.48,2.68])for(const x of [-.24,-.44,-.68,-1.02])
+            for(const z of [-.49,-.27,.23,.40,.65,.90]){
+              const c=vec(dp.x+x,y,dp.z+z);
+              const t=vec(dp.x+.24,1.13,dp.z-.09),endTarget=vec(dp.x-.29,1.20,dp.z+.18);
+              push(c,t,76);
+              if(Math.abs(z)<.5&&y<2.1){
+                const start=c.clone().add(vec(.31,0,0)),end=c.clone().add(vec(-.60,.07,0));
+                options.push({eye:start,target:t,fov:78,endEye:end,endTarget});
+              }
+            }
+        }
+
       }else if(carId&&(gateAct||engineAct||critical?.to==='seated-gesture')){
         const cp=from(frame.objects[carId].position);
         const points=markerSpecs.flatMap(x=>x.points.slice(0,1));
@@ -424,7 +440,13 @@ export function createStaging(bundle){
       return options;
     }
     const chosen=calibration?.candidate??(group&&calibratedCameras.get(group));
-    if(chosen){eye.copy(chosen.eye);target.copy(chosen.target);fov=chosen.fov;}
+    if(chosen){
+      eye.copy(chosen.eye);target.copy(chosen.target);fov=chosen.fov;
+      if(chosen.endEye){
+        const u=gateAct?smooth((progress(f,gateAct)-.13)/.77):1;
+        eye.lerp(chosen.endEye,u);target.lerp(chosen.endTarget,u);
+      }
+    }
     setCamera(eye,target,fov);
     const keyEvents=markerSpecs.filter(m=>!(latch&&m.marker==='actor')).map(m=>({action_id:m.action_id,marker:m.marker,...measureMarker(m)}));
     const cameraCollision=cameraInside(eye);
@@ -471,7 +493,8 @@ export function createStaging(bundle){
       relative(center,yaw,x*size[0]/2,y*size[1]/2,z*size[2]/2))));
   }
   const windows=acts.filter(a=>['set-gate','pass','attempt-start','parcel-transfer'].includes(a.type)||
-    a.type==='pose'&&a.to==='seated-gesture').map(a=>({id:a.id,start:a.start,end:a.end}));
+    a.type==='pose'&&a.to==='seated-gesture').map(a=>({id:a.id,start:a.start,end:a.end,
+      detail:Boolean(v.doorUse?.[a.id]?.step_back)}));
   for(const x of v.stumbles??[])windows.push({id:'catch-'+x.launch,start:x.shotStart,end:x.end,launch:x.launch,impact:x.impact,contact:x.start});
   for(const w of windows){
     const sample=u=>w.start+Math.floor((w.end-w.start-1)*u);
@@ -491,7 +514,7 @@ export function createStaging(bundle){
         Math.min(c.flightGap??0,20)*2-(scale!=='close'?Math.max(0,-c.head.margin)*100:0);
     };
     // Rank at two anchors, then score the shortlisted views at every phase.
-    const anchors=w.launch==null?[sample(.28),sample(.54),sample(.78)]:[w.contact,w.launch+3,w.impact,w.impact+2,w.end-8];
+    const anchors=w.detail?[sample(.19),sample(.31),sample(.43),sample(.64),sample(.78)]:w.launch==null?[sample(.28),sample(.54),sample(.78)]:[w.contact,w.launch+3,w.impact,w.impact+2,w.end-8];
     const short=options.map((option,i)=>({option,i,score:anchors.reduce((total,f)=>total+score(option,f),0)}))
       .sort((a,b)=>b.score-a.score).slice(0,18);
     let best=null;
