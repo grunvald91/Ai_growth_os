@@ -236,6 +236,68 @@ class CheckpointStore:
                 self._write_manifest(state)
             return review, gate
 
+    def recover_corrected_science_annotation(self, raw, *, source_run_id, response_sha256, apply=False):
+        """Recover exactly the previously billed independent recheck, never re-author."""
+        from uuid import UUID
+        from .contracts import WhiteboardStoryboard
+        from .science import (ScienceSources, FactReview, assess_fact_review, effective_source_rows,
+                              evidence_supported, science_fallback, correction_basis, validate_science_correction)
+        request = WhiteboardRequest.model_validate(self.identity['request'])
+        if request.science_policy_version < 2 or not re.fullmatch(r'[0-9a-f]{64}', response_sha256):
+            raise CheckpointError('Invalid corrected science recovery provenance')
+        provenance = {'source_run_id': str(UUID(str(source_run_id))), 'response_sha256': response_sha256,
+                      'repair': 'envelope_status_only'}
+        with self._lock():
+            state = self._read_manifest()
+            stages = state['stages']
+            name = 'science-corrected-review'
+            stage = stages.get(name)
+            if not stage or stage.get('status') not in ('interrupted_or_failed', 'complete'):
+                raise CheckpointError('Corrected review not interrupted')
+            basis = ['storyboard', 'science-review', 'science-sources', 'science-corrected-sources']
+            stored = {key: self._cached(key, stages[key], limit=64_000) for key in basis + ['science-corrected-storyboard']}
+            source_hashes = {key: stages[key]['sha256'] for key in basis}
+            if stages['science-corrected-storyboard'].get('science_repair_source') != source_hashes:
+                raise CheckpointError('Corrected storyboard provenance changed')
+            source_hashes['science-corrected-storyboard'] = stages['science-corrected-storyboard']['sha256']
+            story_model = WhiteboardStoryboard
+            if request.visual_style == 'motion_lite':
+                from .motion_direction import MotionStoryboard
+                story_model = MotionStoryboard
+            original = story_model.model_validate_json(stored['storyboard'])
+            corrected = story_model.model_validate_json(stored['science-corrected-storyboard'])
+            prior_review = FactReview.model_validate_json(stored['science-review'])
+            prior_sources = ScienceSources.model_validate_json(stored['science-sources'])
+            prior_sources = ScienceSources(sources=effective_source_rows(request, prior_sources.sources))
+            verdicts = correction_basis(prior_review, request, original, prior_sources)
+            if verdicts is None:
+                raise CheckpointError('Original blocked review provenance changed')
+            validate_science_correction(original, corrected, request, verdicts)
+            # FactReviewer.use_prepared_sources uses this exact snapshot directly.
+            prepared = ScienceSources.model_validate_json(stored['science-corrected-sources'])
+            review = assess_fact_review(raw, prepared.sources, request, corrected)
+            supported = evidence_supported(review, request, corrected)
+            fallback = science_fallback(review, request, corrected, prepared)
+            gate = 'editorial_fallback' if fallback else 'supported' if supported else 'blocked'
+            if gate == 'blocked':
+                return review, gate
+            data = review.model_dump_json().encode()
+            if len(data) > 64_000:
+                raise CheckpointError('Recovered corrected review exceeds limit')
+            if stage.get('status') == 'complete':
+                if (stage.get('offline_annotation_recovery') != provenance
+                        or stage.get('science_repair_source') != source_hashes
+                        or self._cached(name, stage, limit=64_000) != data):
+                    raise CheckpointError('Existing corrected review recovery differs')
+                return review, gate
+            if apply:
+                self._atomic_write(self._path(name + '.data'), data)
+                stage.update(status='complete', size_bytes=len(data), sha256=hashlib.sha256(data).hexdigest(),
+                             recovered_without_provider=True, offline_annotation_recovery=provenance,
+                             science_repair_source=source_hashes)
+                self._write_manifest(state)
+            return review, gate
+
     def record_science_correction(self, name):
         """Bind corrected output to the immutable original story, review and sources."""
         if name not in {'science-corrected-storyboard', 'science-corrected-review'}:

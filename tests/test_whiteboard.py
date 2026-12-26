@@ -273,3 +273,24 @@ async def test_pipeline_disallows_unapproved_paid_execution(tmp_path):
     with pytest.raises(PermissionError):
         await pipeline.produce(request(request_generation=True), tmp_path / "no.mp4")
     assert planner.calls == 0
+
+@pytest.mark.parametrize('verdict,expected', [('supported','supported'),('not_factual','supported'),
+                                               ('unverified','blocked'),('contradicted','blocked')])
+def test_science_envelope_alias_never_overrides_explicit_findings(verdict, expected):
+    from app.content.whiteboard.science import parse_fact_review
+    data={'status':'unexpected_label','summary':'Independent scientific review.',
+          'findings':[{'claim':'A specific factual claim.','verdict':verdict,'explanation':'A sufficiently detailed explanation.',
+                       'reference_id':'WEB1' if verdict=='supported' else None,
+                       'evidence_quote':'exact evidence' if verdict=='supported' else None}]}
+    review=parse_fact_review(json.dumps(data))
+    assert review.status==expected
+    assert review.findings[0].verdict==verdict
+    if verdict=='supported':
+        from app.content.whiteboard.science import assess_fact_review, evidence_supported
+        story=storyboard()
+        req=request(science_policy_version=2)
+        assessment=assess_fact_review(json.dumps(data),[],req,story)
+        assert not evidence_supported(assessment,req,story)
+    data['findings'][0]['verdict']='unexpected'
+    with pytest.raises(ValidationError):
+        parse_fact_review(json.dumps(data))

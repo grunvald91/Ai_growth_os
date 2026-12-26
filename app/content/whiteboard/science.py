@@ -645,11 +645,16 @@ def parse_fact_review(raw: str) -> FactReview:
     if not isinstance(data, dict):
         return FactReview.model_validate(data)
     result = {k: data[k] for k in ("status", "findings", "summary") if k in data}
-    # Some JSON-capable providers return "ok" for a completed affirmative
-    # review. The strict model and evidence gate still require every explicit
-    # verdict, narrated claim, source ID and exact supporting quote.
-    if result.get("status") == "ok":
-        result["status"] = "supported"
+    # Provider summary labels are not evidence. Preserve canonical explicit
+    # statuses; for other non-empty string labels derive the envelope only
+    # from every explicit per-claim verdict. Missing/invalid findings still
+    # fail strict validation and the provenance/coverage gate below.
+    status = result.get("status")
+    if isinstance(status, str) and status.strip() and status not in {"supported", "blocked"}:
+        items = result.get("findings")
+        result["status"] = ("supported" if isinstance(items, list) and items and all(
+            isinstance(item, dict) and item.get("verdict") in ("supported", "not_factual")
+            for item in items) else "blocked")
     summary = result.get("summary")
     if isinstance(summary, str) and len(summary) > 800:
         result["summary"] = summary[:799].rstrip() + "…"

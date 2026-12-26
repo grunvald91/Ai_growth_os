@@ -22,7 +22,7 @@ MARKER='owner-chat-legacy-science-annotation-recovery-20261226'
 def utc(value):
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
 
-def select_capture(directory, attempt):
+def select_capture(directory, attempt, *, corrected=False):
     if (attempt.model!='gemini-flash-3.8' or attempt.status!='failed'
             or attempt.error!='provider_call_failed_billing_unknown:ValidationError'
             or not attempt.started_at or not attempt.finished_at):
@@ -47,12 +47,15 @@ def select_capture(directory, attempt):
     if len(hits)!=1:
         raise RuntimeError('unique_capture_required')
     raw,content=hits[0]
-    if len(content)!=4621:
+    if len(content)!=(4488 if corrected else 4621):
         raise RuntimeError('unexpected_capture_length')
     envelope=re.fullmatch(r"\s*```(?:json)?[ \t]*\r?\n(.*?)\r?\n[ \t]*```\s*",content,flags=re.I|re.S)
     data=json.loads(envelope.group(1) if envelope else content)
     overlong=[i for i,f in enumerate(data['findings']) if isinstance(f.get('explanation'),str) and len(f['explanation'])>600]
-    if overlong!=[3]:
+    if corrected:
+        if not isinstance(data.get('status'),str) or not data['status'].strip() or data['status'] in ('supported','blocked'):
+            raise RuntimeError('unexpected_corrected_annotation_structure')
+    elif overlong!=[3]:
         raise RuntimeError('unexpected_annotation_structure')
     return content,hashlib.sha256(raw).hexdigest()
 
@@ -140,6 +143,71 @@ def recover(db, settings, *, apply=False, repair=False):
         print('SCIENCE_RECOVERY_REQUEUED_ONLY_INDEX1; prior_counts_preserved; no_original_reviewer_repeat; targeted_repair='+str(repair),flush=True)
     return task.id,True
 
+CORRECTED_MARKER=LEGACY_SCIENCE_REPAIR_MARKER+'-envelope-recovery'
+
+def recover_corrected(db, settings, *, apply=False):
+    """Continue the same repaired story, without authoring or reviewing again."""
+    product=db.execute(select(Product).where(Product.slug=='servgo').with_for_update()).scalar_one()
+    ids=list(db.scalars(select(Task.id).where(Task.product_id==product.id,Task.assigned_agent==AGENT,
+        Task.created_at>=LEGACY_START,Task.created_at<=LEGACY_CUTOFF).order_by(Task.created_at.desc(),Task.id.desc()).limit(2)))
+    if len(ids)!=2:
+        raise RuntimeError('scope')
+    task=owner_task(db,product.id,ids[0],lock=True)
+    source,state,approval,payload=records(db,task,lock=True)
+    value=json.loads(state.content)
+    other=owner_task(db,product.id,ids[1])
+    _,other_state,_,_=records(db,other)
+    other_output=job_directory(settings.products_root,product.id,other.id)/'output'/'video.mp4'
+    if other.status!=TaskStatus.COMPLETED or not other_output.is_file() or other_output.stat().st_size==0 or not json.loads(other_state.content).get('artifact_id'):
+        raise RuntimeError('expected_completed_other_video')
+    prior=db.scalar(select(Approval.id).where(Approval.product_id==product.id,Approval.artifact_id==source.id,
+        Approval.action_type==RESUME_ACTION,Approval.decided_by==CORRECTED_MARKER,Approval.status=='approved').limit(1))
+    if prior:
+        print('CORRECTED_RECOVERY_ALREADY_APPLIED',flush=True)
+        return task.id, True
+    cap=value.get('owner_chat_paid_attempt_cap') or {}
+    diagnostic=value.get('diagnostic') or {}
+    if (cap.get('authorization')!=LEGACY_TOPUP_MARKER or task.status!=TaskStatus.FAILED
+            or approval.status!='approved' or value.get('failed_stage')!='science_corrected_review'
+            or value.get('error')!='generation_failed' or diagnostic.get('exception_type')!='ValidationError'
+            or diagnostic.get('validation_types')!=['literal_error']
+            or budgeted_attempts(value)!=19 or call_limit(value,payload)!=57 or legacy_grant_remaining(value)!=38
+            or value.get('active_storyboard_model')!='kimi-k3' or not payload.science_repair):
+        raise RuntimeError('unexpected_corrected_failure')
+    all_runs=list(db.scalars(select(AgentRun).where(AgentRun.task_id==task.id).order_by(AgentRun.started_at,AgentRun.id)))
+    if [(run.agent_name,run.status) for run in all_runs[cap['baseline_runs']:]] != [
+            ('whiteboard_storyboard','completed'),('whiteboard_storyboard_quality','completed'),
+            ('whiteboard_science_review','failed'),('whiteboard_science_correction','completed'),
+            ('whiteboard_science_corrected_review','failed')]:
+        raise RuntimeError('unexpected_corrected_stages')
+    attempts=[run for run in all_runs if run.agent_name=='whiteboard_science_corrected_review']
+    if len(attempts)!=1:
+        raise RuntimeError('unique_corrected_attempt_required')
+    directory=job_directory(settings.products_root,product.id,task.id)/'stages'
+    store=CheckpointStore(directory,payload.request,models=payload.models.model_dump(),
+                          visual_review=payload.visual_review,image_provider='claudehub')
+    raw,sha=select_capture(directory,attempts[0],corrected=True)
+    review,gate=store.recover_corrected_science_annotation(raw,source_run_id=attempts[0].id,response_sha256=sha,apply=apply)
+    from collections import Counter
+    print('CORRECTED_RECOVERY_GATE '+json.dumps({'gate':gate,'verdict_counts':dict(Counter(f.verdict for f in review.findings)),
+        'source_count':len(review.verified_source_ids),'remaining':legacy_grant_remaining(value),'provider_calls':0}),flush=True)
+    if gate=='blocked':
+        return task.id,False
+    if apply:
+        resume_job(db,product.id,task.id,confirmed=True,decided_by=CORRECTED_MARKER,extra_calls=0)
+        resumed=owner_task(db,product.id,task.id)
+        _,resumed_state,_,resumed_payload=records(db,resumed)
+        resumed_value=json.loads(resumed_state.content)
+        exact_queued=(resumed.status==TaskStatus.QUEUED and resumed_value.get('stage')=='queued')
+        if (resumed_value.get('owner_chat_paid_attempt_cap')!=cap
+                or (exact_queued and (budgeted_attempts(resumed_value)!=19 or legacy_grant_remaining(resumed_value)!=38))
+                or not 19<=budgeted_attempts(resumed_value)<=57 or not 0<=legacy_grant_remaining(resumed_value)<=38
+                or call_limit(resumed_value,resumed_payload)!=57 or resumed.status not in
+                (TaskStatus.QUEUED,TaskStatus.RUNNING,TaskStatus.COMPLETED,TaskStatus.FAILED)):
+            raise RuntimeError('corrected_resume_changed_budget')
+        print('CORRECTED_RECOVERY_ONLY_INDEX1; no_repeat_author_or_reviewer; prior_counts_preserved',flush=True)
+    return task.id,True
+
 def monitor(settings, tid):
     for _ in range(40):
         with SessionLocal() as db:
@@ -160,7 +228,10 @@ if __name__=='__main__':
     try:
         settings=get_settings()
         with SessionLocal() as db:
-            tid,ok=recover(db,settings,apply='--apply' in sys.argv,repair='--repair-blocked' in sys.argv)
+            if '--recover-corrected' in sys.argv:
+                tid,ok=recover_corrected(db,settings,apply='--apply' in sys.argv)
+            else:
+                tid,ok=recover(db,settings,apply='--apply' in sys.argv,repair='--repair-blocked' in sys.argv)
         if ok and '--apply' in sys.argv:
             monitor(settings,tid)
     except Exception as exc:

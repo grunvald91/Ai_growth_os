@@ -1472,3 +1472,78 @@ async def test_exact_legacy_science_recovery_requeues_only_failed_job_without_ne
         with factory() as db:
             rows=list(db.scalars(select(AgentRun).where(AgentRun.task_id==failed_id,AgentRun.agent_name.in_(['whiteboard_science_correction','whiteboard_science_corrected_review'])).order_by(AgentRun.started_at)))
             assert [(r.agent_name,r.model) for r in rows]==[('whiteboard_science_correction','kimi-k3'),('whiteboard_science_corrected_review','gemini-flash-3.8')]
+        from scripts.operations.whiteboard_legacy_science_recover import recover_corrected, CORRECTED_MARKER
+        import os
+        from app.content.whiteboard.science import parse_fact_review
+        # The author and the independent reviewer have each already sent one
+        # request. Only the reviewer envelope was invalid, not the content.
+        corrected=story.model_copy(update={'scenes':[story.scenes[0].model_copy(update={
+            'beats':[story.scenes[0].beats[0].model_copy(update={'narration':'Уточнённая проверяемая реплика.'}),
+                     *story.scenes[0].beats[1:]]}),*story.scenes[1:]]})
+        async def corrected_cb(): return corrected
+        await store.json_stage('science-corrected-sources',source_cb,ScienceSources)
+        await store.json_stage('science-corrected-storyboard',corrected_cb,type(corrected))
+        store.record_science_correction('science-corrected-storyboard')
+        with pytest.raises(ValueError): await store.json_stage('science-corrected-review',fail,FactReview)
+        with factory() as db:
+            failed=owner_task(db,product_id,failed_id)
+            _,state,_,payload=records(db,failed)
+            val=json.loads(state.content)
+            assert budgeted_attempts(val)==19 and legacy_grant_remaining(val)==38
+            val.update(stage='failed',failed_stage='science_corrected_review',error='generation_failed',
+                       diagnostic={'exception_type':'ValidationError','validation_types':['literal_error']})
+            state.content=json.dumps(val)
+            failed.status=TaskStatus.FAILED
+            corrected_runs=list(db.scalars(select(AgentRun).where(AgentRun.task_id==failed_id,
+                AgentRun.agent_name.in_(['whiteboard_science_correction','whiteboard_science_corrected_review']))))
+            now=datetime.now(timezone.utc)
+            for row in corrected_runs:
+                row.started_at=now-timedelta(seconds=2 if row.agent_name=='whiteboard_science_correction' else 1)
+                row.finished_at=now+timedelta(seconds=10)
+                row.output_references=[{'kind':'whiteboard_provider_attempt','requested_model':row.model,'http_status':200}]
+                row.error=None if row.agent_name=='whiteboard_science_correction' else 'provider_call_failed_billing_unknown:ValidationError'
+                row.status='completed' if row.agent_name=='whiteboard_science_correction' else 'failed'
+            for row in db.scalars(select(AgentRun).where(AgentRun.task_id==failed_id,
+                    AgentRun.agent_name.in_(['whiteboard_storyboard','whiteboard_storyboard_quality','whiteboard_science_review']))):
+                row.started_at=now-timedelta(seconds={'whiteboard_storyboard':60,'whiteboard_storyboard_quality':50,'whiteboard_science_review':40}[row.agent_name])
+                row.finished_at=row.started_at+timedelta(seconds=5)
+            db.commit()
+        os.utime(capture,(now.timestamp()-37,now.timestamp()-37))
+        corrected_findings=[{'claim':claim,'verdict':'unverified','explanation':'Достаточное пояснение.',
+               'reference_id':None,'evidence_quote':None} for claim in factual_narrations(corrected,payload.request)]
+        corrected_findings[0]['verdict']='contradicted'
+        def write_corrected_capture():
+            data={'status':'partially_supported','summary':'Независимая проверка ответа.', 'findings':corrected_findings}
+            data['findings'][3]['explanation']='Достаточное пояснение.'
+            data['findings'][3]['explanation']+='a'*(4488-len(json.dumps(data)))
+            content=json.dumps(data)
+            assert len(content)==4488
+            assert parse_fact_review(content).status=='blocked'
+            path=directory/'storyboard-response-corrected-test.json'
+            path.write_text(json.dumps({'http_status':200,'body':json.dumps({'model':'gemini-flash-3.8',
+                'choices':[{'finish_reason':'stop','message':{'content':content}}]})}))
+            return path
+        write_corrected_capture()
+        with factory() as db:
+            assert recover_corrected(db,settings,apply=False)==(failed_id,False)
+            assert owner_task(db,product_id,failed_id).status==TaskStatus.FAILED
+        corrected_findings[0]['verdict']='unverified'
+        corrected_capture=write_corrected_capture()
+        original_corrected_capture=corrected_capture.read_bytes()
+        with factory() as db:
+            assert recover_corrected(db,settings,apply=False)==(failed_id,True)
+            assert recover_corrected(db,settings,apply=True)==(failed_id,True)
+            assert recover_corrected(db,settings,apply=True)==(failed_id,True)
+            failed=owner_task(db,product_id,failed_id)
+            source,state,approval,payload=records(db,failed)
+            val=json.loads(state.content)
+            assert failed.status==TaskStatus.QUEUED
+            assert (source.content,approval.reason)==originals[failed_id]
+            assert budgeted_attempts(val)==19 and legacy_grant_remaining(val)==38 and call_limit(val,payload)==57
+            assert len(list(db.scalars(select(Approval).where(Approval.decided_by==CORRECTED_MARKER))))==1
+            assert len(list(db.scalars(select(AgentRun).where(AgentRun.task_id==failed_id))))==31
+            assert owner_task(db,product_id,other_id).status==TaskStatus.COMPLETED
+        assert (await store.json_stage('science-corrected-review',forbidden,FactReview)).status=='blocked'
+        store.record_science_correction('science-corrected-review')
+        assert corrected_capture.read_bytes()==original_corrected_capture
+        assert output.read_bytes()==b'original-completed-mp4'
