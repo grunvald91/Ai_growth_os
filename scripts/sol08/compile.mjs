@@ -99,6 +99,7 @@ export function assemble(planned){
     if(choices.some(x=>x.actor!==lead))return fail(f,'Unexpected motion actor');
     try{
       const start=cursor,needed=choices.reduce((n,x)=>n+min[x.motion],0);
+      const starts=new Map(at);
       const end=start+Math.max(needed,Math.ceil(t.seconds*24),row.dialogue.lines.length);
       const surplus=end-start-needed;
       for(let i=0;i<choices.length;i++){
@@ -165,8 +166,11 @@ export function assemble(planned){
       }
       const cam=roles['camera.'+f.id];
       const subject=cam.subject;
-      shots.push({id:'shot-'+f.id,start,end,subject,focus:'center',fov:cam.scale==='wide'?64:cam.scale==='close'?38:50,
-        mount:{kind:'fixed',position:pos(cam.angle==='front'?3.4:cam.angle==='three_quarter'?1.9:.7,2,-5)}});
+      const offset=pos(cam.angle==='front'?3.4:cam.angle==='three_quarter'?1.9:.7,2.4,-3.9);
+      const target=starts.get(subject)??starts.get(lead);
+      const mount=cam.movement==='follow'?{kind:'follow',actor:starts.has(subject)?subject:lead,offset}:
+        {kind:'fixed',position:target.map((x,i)=>x+offset[i])};
+      shots.push({id:'shot-'+f.id,start,end,subject,focus:subject===watch?'wrist':starts.has(subject)?'face':'center',fov:cam.scale==='wide'?64:cam.scale==='close'?38:50,mount});
       visual.shots['shot-'+f.id]=cam;visual.faces[f.id]=roles['face.'+f.id];frames.push({fragment_id:f.id,start,end});
       links['shot-'+f.id]={fragment_id:f.id};
       const lines=row.dialogue.lines;

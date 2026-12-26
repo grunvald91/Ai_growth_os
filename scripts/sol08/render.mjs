@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {boxSeparation} from '../sol03/checks.mjs';
 import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
 import {readFile,writeFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
@@ -96,13 +97,23 @@ try{
     }
     assert.equal(pageError,null);
     const flags=[];
+    const clearance={};
+    for(const t of trace.filter(x=>x.boardingProbe)){
+      const p=t.boardingProbe;
+      for(const solid of p.solids)for(const [part,b] of [['pelvis',p.pelvis],...p.legs.flatMap((leg,i)=>leg.map((b,j)=>[i+'-'+j,b]))]){
+        if(solid.kind==='seat-pad'&&(part==='pelvis'||part.endsWith('-0')||part.endsWith('-2')))continue;
+        const gap=boxSeparation(b,solid);
+        if(!clearance[solid.kind]||gap<clearance[solid.kind].meters)clearance[solid.kind]={meters:gap,frame:t.f,part,solid:solid.name};
+      }
+    }
+    if(Object.values(clearance).some(x=>x.meters<-.008))flags.push('boarding/seated geometry penetration in oriented-bounds probe');
     if(Math.min(...floors)<-.005)flags.push('floor penetration');
     if(drift>.005)flags.push('planted foot drift');
     if(Math.max(0,...contacts)>.10)flags.push('one or more requested full-weight contacts exceed 10 cm');
     if(visibility.some(x=>!x.inFrame||!x.clear))flags.push('some sampled attention markers not fully visible');
     await write(name+'-render-checks.json',{mode:'synthetic_role_choices',probe,seconds:(performance.now()-start)/1000,
       min_sole:Math.min(...floors),max_planted_drift:drift,max_knee_degrees:Math.max(...knee),max_knee_delta:kneeJump,
-      contact_samples:contacts.length,max_contact_error:Math.max(0,...contacts),
+      contact_samples:contacts.length,max_contact_error:Math.max(0,...contacts),boarding_clearance:clearance,
       visibility_samples:visibility.length,visibility_in_frame:visibility.filter(x=>x.inFrame).length,
       visibility_clear:visibility.filter(x=>x.clear).length,review_flags:flags,experiments,
       physical_gate:'limited sampled diagnostics, not continuous collision simulation'});

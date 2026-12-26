@@ -2,7 +2,7 @@ import * as T from 'three';
 import {compileProject} from '../sol02/project.mjs';
 import {actor} from '../sol03/actor.mjs';
 import {street,townhouse,vehicle,lighting} from '../sol03/sets.mjs';
-import {box,root,from,vec,smooth,worldPoint} from '../sol03/geometry.mjs';
+import {box,root,from,vec,smooth,worldPoint,orientedBounds} from '../sol03/geometry.mjs';
 import {boarding,gait,hipHeight,sides,stance,relative,progress,windowed} from '../sol03/motion.mjs';
 
 const colors={red:0xc44945,blue:0x396b9c,green:0x557c5c,brown:0xa98158,gold:0xe8a047,grey:0x65727e};
@@ -152,7 +152,7 @@ export function createStaging(bundle){
     const watchId=Object.entries(v.props).find(([,x])=>x.kind==='watch')?.[0];
     const carId=Object.keys(v.props).find(x=>v.props[x].kind==='car');
     const doorId=Object.keys(v.props).find(x=>v.props[x].kind==='door');
-    const target=primary.torso.clone(), eye=target.clone().add(vec(plan.angle==='front'?3.4:plan.angle==='three_quarter'?1.9:.7,1.1,-3.9));
+    const target=primary.torso.clone(), eye=from(shot.cameraPosition);
     let fov=plan.scale==='wide'?67:plan.scale==='close'?38:55, focusPoints=[primary.face,primary.torso];
     camera.up.set(0,1,0);
     if(subject===watchId&&macro.some(a=>a.type==='pose'&&a.to==='look-at-wrist')){
@@ -187,7 +187,13 @@ export function createStaging(bundle){
         ![...rigs.values()].some(r=>{let n=hit.object;while(n){if(n===r.root)return true;n=n.parent}return false}));
       return {ndc:arr(ndc),inFrame:Math.abs(ndc.x)<1&&Math.abs(ndc.y)<1&&ndc.z<1&&ndc.z>-1,clear:!blocked};
     }
-    return {f,fragment:fid,physical,parcel:parcelInfo,objects:frame.objects,actions:frame.actions,
+    const vehicle=[...vehicles.values()][0],leadMarks=marks.get(lead);
+    const boardingProbe=leadMarks.boardingVolumes?{
+      pelvis:orientedBounds(leadMarks.boardingVolumes.pelvis),
+      legs:leadMarks.boardingVolumes.legs.map(parts=>parts.map(orientedBounds)),
+      solids:vehicle.boardingSolids.map(({name,kind,mesh})=>({name,kind,...orientedBounds(mesh)}))
+    }:null;
+    return {f,fragment:fid,physical,parcel:parcelInfo,boardingProbe,objects:frame.objects,actions:frame.actions,
       camera:{position:arr(eye),target:arr(target),fov,visibility:focusPoints.map(visible)}};
   }
   return {scene,camera,setFrame,project};
