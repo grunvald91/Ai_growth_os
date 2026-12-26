@@ -109,7 +109,7 @@ class Projection:
 
 
 class Domain:
-    version='sol08-v1'
+    version='sol08-v2'
 
     async def prepare(self,doc,steps,roles):
         require(len(encode(doc))<175000,'bounded snapshot')
@@ -124,7 +124,28 @@ class Domain:
             raise ContractViolation('invalid_output')
         if field=='prop' and result['kind']!=context['capability']:
             raise ContractViolation('scope_mismatch')
+        if field=='semantic':
+            allowed=context['entity_ids']
+            for side in ('before','after'):
+                facts=result[side]
+                if set(x['entity_id'] for x in facts)!=set(allowed['objects']) or len({(x['entity_id'],x['channel']) for x in facts})!=len(facts):
+                    raise ContractViolation('scope_mismatch')
+            known=set()
+            for a in result['actions']:
+                if a['source_fragment_id']!=step.item_id or a['action_id'] in known or not set(a['dependencies'])<=known or a['actor_id'] not in allowed['actors'] or any(x is not None and x not in allowed['objects'] for x in (a['target_id'],a['receiver_id'])) or any(x['entity_id'] not in allowed['objects'] for x in a['preconditions']+a['expected_effects']) or any(x['actor_id'] not in allowed['actors'] or x['target_id'] not in allowed['objects'] for x in a['contacts']):
+                    raise ContractViolation('scope_mismatch')
+                known.add(a['action_id'])
+        if field=='semantic_audit':
+            semantic=next(v['semantic'] for v in dependencies.values() if 'semantic' in v)
+            ids={a['action_id'] for a in semantic['actions']}
+            if len(set(result['covered_action_ids']))!=len(result['covered_action_ids']) or not set(result['covered_action_ids'])<=ids or (result['complete'] and (result['omissions'] or set(result['covered_action_ids'])!=ids)):
+                raise ContractViolation('invalid_output')
         if field=='animation':
+            semantic=next(v['semantic'] for v in dependencies.values() if 'semantic' in v)
+            audit=next(v['semantic_audit'] for v in dependencies.values() if 'semantic_audit' in v)
+            expected={x['action_id']:x for x in semantic['actions']}
+            if result['steps'] and (not audit['complete'] or any(x['action_type']=='unsupported' and x['required'] for x in expected.values()) or [x['action_id'] for x in result['steps']]!=[x['action_id'] for x in semantic['actions']] or any((x['actor'],x['target'],x['receiver'])!=(expected[x['action_id']]['actor_id'],expected[x['action_id']]['target_id'],expected[x['action_id']]['receiver_id']) for x in result['steps'])):
+                raise ContractViolation('invalid_output')
             if bool(result['steps'])==bool(result['unsupported']):
                 raise ContractViolation('invalid_output')
             allowed=context['entity_ids']
@@ -176,9 +197,13 @@ class Pipeline:
         for f in fs:
             fid=f['id'];view=fragment_view(p,f);people=[x for x in f['objects'] if x in actors]
             # Only the current fragment and relevant local design choices are visible.
-            add('action.'+fid,'action_animator',fid,{'fragment':view,
-                'library':list(Motion.__args__),'entity_ids':{'actors':people,'objects':f['objects']}},
-                ['environment.'+f['location']]+['character.'+x for x in people]+
+            ids={'actors':people,'objects':f['objects']}
+            sem_context={'fragment':view,'entity_ids':ids,'capabilities':{x:props[x] for x in f['objects'] if x in props}}
+            add('semantic.'+fid,'semantic_translator',fid,sem_context)
+            add('semantic-audit.'+fid,'semantic_auditor',fid,sem_context,['semantic.'+fid])
+            add('action.'+fid,'action_animator',fid,{
+                'library':list(Motion.__args__),'entity_ids':ids},
+                ['semantic.'+fid,'semantic-audit.'+fid,'environment.'+f['location']]+['character.'+x for x in people]+
                 ['prop.'+k for k in sorted({props[x] for x in f['objects'] if x in props})])
             add('face.'+fid,'facial_director',fid,{'fragment':{'event':view['event'],'lines':view['lines']},
                 'actor_ids':people},['action.'+fid])
@@ -192,7 +217,16 @@ class Pipeline:
         if run['status']!='complete':
             return {'status':'partial','run':run,'source_digest':digest(p)}
         results={k:next(iter(v.values())) for k,v in run['results'].items()}
-        missing=[{'scene':f['id'],**results['action.'+f['id']]['unsupported']} for f in fs
-                 if results['action.'+f['id']]['unsupported']]
+        missing=[]
+        for f in fs:
+            fid=f['id']
+            for a in results['semantic.'+fid]['actions']:
+                if a['required'] and a['action_type']=='unsupported':
+                    missing.append({'scene':fid,'action_id':a['action_id'],**unsupported(fid,a['description'],'atomic_action','No calibrated primitive')})
+            audit=results['semantic-audit.'+fid]
+            if not audit['complete']:
+                missing.append(unsupported(fid,'; '.join(audit['omissions']) or f['event'],'semantic_coverage','Independent coverage audit rejected the plan'))
+            if results['action.'+fid]['unsupported'] and not any(x['scene']==fid for x in missing):
+                missing.append({'scene':fid,**results['action.'+fid]['unsupported']})
         return {'status':'unsupported' if missing else 'planned','unsupported':missing,
                 'passport':p,'roles':results,'props':props,'run':run,'source_digest':digest(p)}

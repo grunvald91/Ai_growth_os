@@ -176,7 +176,7 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           ./node_modules/.bin/playwright install --only-shell chromium
           if ! command -v ffmpeg || ! command -v ffprobe; then bash ../ci/install_media_tools.sh; fi
-      - name: Render both automatically compiled projects
+      - name: Render three automatically compiled projects
         if: steps.sol08_scope.outputs.changed == 'true'
         run: python -m scripts.sol08.measure "$OUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -41,7 +41,21 @@ export const carriedPosition=(actor,state,entities)=>{
 const parcelClaims=a=>[write(a.prop,'holder'),write(a.prop,'position'),read(a.actor,'position')];
 const parcelRefs={actor:'actor',prop:'prop'};
 const parcelFields={actor:id,prop:id};
-const parcelPoint=(a,b,p,arc=0)=>a.map((v,i)=>v+(b[i]-v)*p+(i===1?arc*Math.sin(Math.PI*p):0));
+const parcelPoint=(a,b,p)=>a.map((v,i)=>v+(b[i]-v)*p);
+const gravity=[0,-9.81,0];
+const ballistic=(origin,velocity,t)=>origin.map((v,i)=>v+velocity[i]*t+.5*gravity[i]*t*t);
+const velocityAt=(velocity,t)=>velocity.map((v,i)=>v+gravity[i]*t);
+const launch=(a,state,entities,fps)=>{
+  const origin=a.launch_position??carriedPosition(a.actor,state,entities);
+  const duration=(a.end-a.start)/fps;
+  const velocity=a.launch_velocity??a.to.map((v,i)=>(v-origin[i]-.5*gravity[i]*duration*duration)/duration);
+  return {origin,velocity,duration};
+};
+const settle=(from,to,velocity,p,duration)=>{
+  // Cubic Hermite: position and velocity are continuous at impact, end at rest.
+  const h00=2*p**3-3*p*p+1,h10=p**3-2*p*p+p,h01=-2*p**3+3*p*p;
+  return from.map((v,i)=>h00*v+h10*duration*velocity[i]+h01*to[i]);
+};
 const heldBy=(a,{state,path})=>requireThat(state.get(a.prop).holder===a.actor,'PROP_NOT_HELD',path);
 /** Trusted built-ins only. Add fields, kind refs, resource claims, precondition and sampler together. */
 export const actions = Object.freeze({
@@ -101,20 +115,35 @@ export const actions = Object.freeze({
     ] : [[a.actor, {pose: 'unboarding'}]],
   },
   'parcel-release': {
-    fields:{...parcelFields,to:point},refs:parcelRefs,claims:parcelClaims,
-    check:(a,ctx)=>{heldBy(a,ctx);requireThat(a.to[1]>.2,'FLIGHT_BELOW_FLOOR',ctx.path);},
-    sample:(a,state,p,entities)=>[[a.prop,{holder:p===0?a.actor:null,
-      position:parcelPoint(carriedPosition(a.actor,state,entities),a.to,p,.20)}]],
+    fields:{...parcelFields,to:point},optionalFields:{launch_position:point,launch_velocity:point},
+    refs:parcelRefs,claims:parcelClaims,
+    check:(a,ctx)=>{
+      heldBy(a,ctx);
+      const {origin,velocity,duration}=launch(a,ctx.state,ctx.entities,ctx.fps);
+      requireThat(Math.hypot(...origin.map((v,i)=>v-carriedPosition(a.actor,ctx.state,ctx.entities)[i]))<=.35,
+        'RELEASE_OUT_OF_REACH',ctx.path);
+      requireThat(Math.hypot(...ballistic(origin,velocity,duration).map((v,i)=>v-a.to[i]))<.001&&
+        origin[1]>.2&&a.to[1]>.2,'INVALID_BALLISTIC_PATH',ctx.path);
+    },
+    sample:(a,state,p,entities,fps)=>{
+      const {origin,velocity,duration}=launch(a,state,entities,fps),t=p*duration;
+      return [[a.prop,{holder:null,grip:'in_flight',grippers:[],settling:false,
+        position:ballistic(origin,velocity,t),velocity:velocityAt(velocity,t)}]];
+    },
   },
   'parcel-catch': {
-    fields:parcelFields,refs:parcelRefs,claims:parcelClaims,
+    fields:parcelFields,optionalFields:{settle_to:point},refs:parcelRefs,claims:parcelClaims,
     check:(a,{state,entities,path})=>{
-      requireThat(state.get(a.prop).holder===null,'PROP_ALREADY_HELD',path);
-      requireThat(Math.hypot(...carriedPosition(a.actor,state,entities).map((v,i)=>v-state.get(a.prop).position[i]))<=.65,
+      const prop=state.get(a.prop);
+      requireThat(prop.holder===null&&prop.grip==='in_flight','PROP_NOT_IN_FLIGHT',path);
+      requireThat(Math.hypot(...carriedPosition(a.actor,state,entities).map((v,i)=>v-prop.position[i]))<=.65,
         'CATCH_OUT_OF_REACH',path);
     },
-    sample:(a,state,p,entities)=>[[a.prop,{holder:p===1?a.actor:null,
-      position:parcelPoint(state.get(a.prop).position,carriedPosition(a.actor,state,entities),p,.04)}]],
+    sample:(a,state,p,entities,fps)=>{
+      const prop=state.get(a.prop),to=a.settle_to??carriedPosition(a.actor,state,entities);
+      return [[a.prop,{holder:a.actor,grip:'held',grippers:[a.actor],settling:p<1,
+        position:settle(prop.position,to,prop.velocity??[0,0,0],p,(a.end-a.start)/fps),velocity:p===1?null:prop.velocity}]];
+    },
   },
   'parcel-transfer': {
     fields:{...parcelFields,receiver:id},refs:{...parcelRefs,receiver:'actor'},
@@ -124,8 +153,12 @@ export const actions = Object.freeze({
       const x=carriedPosition(a.actor,ctx.state,ctx.entities),y=carriedPosition(a.receiver,ctx.state,ctx.entities);
       requireThat(a.actor!==a.receiver&&Math.hypot(...x.map((v,i)=>v-y[i]))<=.35,'TRANSFER_OUT_OF_REACH',ctx.path);
     },
-    sample:(a,state,p,entities)=>[[a.prop,{holder:p===0?a.actor:p===1?a.receiver:null,
-      position:parcelPoint(carriedPosition(a.actor,state,entities),carriedPosition(a.receiver,state,entities),p)}]],
+    sample:(a,state,p,entities)=>{
+      const shared=p>=.30&&p<.9,done=p>=.9;
+      return [[a.prop,{holder:done?a.receiver:a.actor,grip:done?'transferred':shared?'shared_grip':'held',
+        grippers:done?[a.receiver]:shared?[a.actor,a.receiver]:[a.actor],settling:false,velocity:null,
+        position:parcelPoint(carriedPosition(a.actor,state,entities),carriedPosition(a.receiver,state,entities),p)}]];
+    },
   },
   'attempt-start': {
     fields: {assembly: id, driver: id, outcome: choice('running', 'off')},

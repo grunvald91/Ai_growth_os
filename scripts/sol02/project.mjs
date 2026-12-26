@@ -23,6 +23,10 @@ for (const variant of entity.oneOf) {
 }
 const action = catalog('type', Object.fromEntries(Object.entries(actions)
   .map(([name, def]) => [name, def.fields])), {id, ...interval});
+for(const variant of action.oneOf){
+  const def=actions[variant.properties.type.const];
+  Object.assign(variant.properties,def.optionalFields??{});
+}
 const start = catalog('kind', {
   absolute: {frame},
   action: {action: id, edge: choice('start', 'end')},
@@ -51,7 +55,7 @@ const projectSchema = record({
 });
 const initialState = e => ({
   position: e.position,
-  ...(e.kind === 'prop' && e.initialHolder ? {holder:e.initialHolder} : {}),
+  ...(e.kind === 'prop' && e.initialHolder ? {holder:e.initialHolder,grip:'held',grippers:[e.initialHolder],settling:false,velocity:null} : {}),
   ...(e.kind === 'actor' ? {pose: e.initialPose, seat: null} : {}),
   ...(e.kind === 'assembly' ? {power: e.initialPower} : {}),
   ...(e.kind === 'gate' ? {openness: e.initialOpenness} : {}),
@@ -129,10 +133,10 @@ function boundaries(stages) {
   return [...points].sort((a, b) => a - b);
 }
 
-function applySample(state, stage, frameIndex, entities) {
+function applySample(state, stage, frameIndex, entities, fps) {
   const {item, def, before} = stage;
   const patches = def.sample(item, before, (frameIndex - item.start) / (item.end - item.start),
-    entities);
+    entities,fps);
   for (const [id, patch] of patches) {
     state.set(id, {...state.get(id), ...patch});
   }
@@ -233,11 +237,11 @@ export function compileProject(input) {
   for (const f of boundaries(stages)) {
     committed = new Map(committed);
     for (const stage of stages.filter(a => a.item.end === f)) {
-      applySample(committed, stage, f, entities);
+      applySample(committed, stage, f, entities,fps);
     }
     for (const stage of stages.filter(a => a.item.start === f)) {
       stage.before = committed;
-      stage.def.check?.(stage.item, {state: committed, entities, path: stage.path});
+      stage.def.check?.(stage.item, {state: committed, entities, path: stage.path,fps});
     }
     checkpoints.push({f, committed, running: stages.filter(s => active(s.item, f))});
   }
@@ -247,8 +251,8 @@ export function compileProject(input) {
       'FRAME_OUT_OF_RANGE', '$.frame');
     const {committed, running} = checkpoints.findLast(checkpoint => checkpoint.f <= index);
     const state = new Map(committed);
-    for (const stage of running) applySample(state, stage, index, entities);
-    for(const [oid,value] of state) if(value.holder)
+    for (const stage of running) applySample(state, stage, index, entities,fps);
+    for(const [oid,value] of state) if(value.holder&&!value.settling&&value.grip!=='shared_grip')
       state.set(oid,{...value,position:carriedPosition(value.holder,state,entities)});
     const shot = shots.find(s => active(s.item, index)).item;
     const mount = shot.mount;
@@ -275,12 +279,18 @@ export function compileProject(input) {
     const claims = stage.def.claims(stage.item, {entities});
     const affected = new Set([...Object.keys(stage.def.refs).map(ref => stage.item[ref]), ...claims.map(r => r.object)]);
     const after = new Map(stage.before);
-    applySample(after, stage, stage.item.end, entities);
+    applySample(after, stage, stage.item.end, entities,fps);
     const select = state => Object.fromEntries([...affected].map(id => [id, state.get(id)]));
     return structuredClone({initial:select(stage.before), target:select(after), claims});
   }
 
   return Object.freeze({id: p.id, fps, frames, frameAt, actionBoundary,
+    terminalState:()=>{
+      const state=new Map(checkpoints.at(-1).committed);
+      for(const [oid,value] of state)if(value.holder&&!value.settling&&value.grip!=='shared_grip')
+        state.set(oid,{...value,position:carriedPosition(value.holder,state,entities)});
+      return structuredClone(Object.fromEntries(state));
+    },
     snapshot: () => structuredClone(p),
     tracks: () => structuredClone({shots: shots.map(s => s.item),
       speech: speech.map(s => s.item), sound: cues.map(c => c.item)}),

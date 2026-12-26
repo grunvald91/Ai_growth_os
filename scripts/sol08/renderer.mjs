@@ -4,6 +4,7 @@ import {actor} from '../sol03/actor.mjs';
 import {street,townhouse,vehicle,lighting} from '../sol03/sets.mjs';
 import {box,root,from,vec,smooth,worldPoint,orientedBounds} from '../sol03/geometry.mjs';
 import {boarding,gait,hipHeight,sides,stance,relative,progress,windowed} from '../sol03/motion.mjs';
+import {stumbleSample} from './kinematics.mjs';
 
 const colors={red:0xc44945,blue:0x396b9c,green:0x557c5c,brown:0xa98158,gold:0xe8a047,grey:0x65727e};
 const active=(a,f)=>a.start<=f&&f<a.end;
@@ -47,7 +48,7 @@ export function createStaging(bundle){
   const camera=new T.PerspectiveCamera(54,720/1280,.035,56),ray=new T.Raycaster();
   const acts=def.staging.actions;
   const bounds=new Map(acts.map(a=>[a.id,project.actionBoundary(a.id)]));
-  const lead=Object.keys(v.actors).find(x=>v.actors[x].facing===1);
+  const lead=v.lead;
   const meshes=new Map([...models,...rigs.entries()].map(([id,m])=>[id,m.root??m]));
   function setFrame(f){
     const frame=project.frameAt(f),shot=frame.shot;
@@ -56,22 +57,26 @@ export function createStaging(bundle){
     const poses=new Map(),marks=new Map(),physical=[];
     for(const [id,g] of gates){
       const a=macro.find(x=>x.type==='set-gate'&&x.gate===id);
-      g.panel.set(a?(a.to==='open'?progress(f,a):1-progress(f,a)):frame.objects[id].openness==='open'?1:0);
+      const u=a?progress(f,a):0,phase=g.kind==='house'?smooth((u-.24)/.70):u;
+      g.panel.set(a?(a.to==='open'?phase:1-phase):frame.objects[id].openness==='open'?1:0);
     }
     for(const [id,rig] of rigs){
       const state=frame.objects[id],anchor=from(state.position),heading0=v.actors[id].facing===-1?Math.PI:0;
       const moving=macro.find(a=>a.actor===id&&['move','pass'].includes(a.type));
       const b=acts.find(a=>a.actor===id&&a.type==='board'&&f>=a.start);
       const walk=moving?gait(from(bounds.get(moving.id).initial[id].position),from(bounds.get(moving.id).target[id].position),
-        moving,f,{startHeading:heading0,endHeading:heading0}):null;
+        moving,f,{startHeading:heading0,endHeading:heading0,continuousHeight:true}):null;
       const board=b?boarding(from(bounds.get(b.id).initial[id].position),from(bounds.get(b.id).target[id].position),progress(f,b)):null;
       const hips=board?.hips??walk?.hips??anchor.clone().setY(hipHeight);
+      const profile=(v.stumbles??[]).find(x=>x.actor===id&&x.start<=f&&f<x.end);
+      const stumblePose=stumbleSample(f,profile);
+      if(profile)hips.copy(relative(hips,heading0,stumblePose.shift,stumblePose.drop,0));
       const heading=board?.heading??walk?.heading??heading0;
       const feet=board?.feet??walk?.feet??sides.map(s=>({at:stance(anchor,heading,s),plant:'idle:'+s,yaw:heading}));
       const poseAction=macro.find(a=>a.actor===id&&a.type==='pose');
-      const watch=poseAction?.to==='look-at-wrist'?pulse(f,poseAction):0;
-      const stumble=poseAction?.to==='stumble'?pulse(f,poseAction):0;
-      const reach=poseAction?.to==='reach'?pulse(f,poseAction):0;
+      const watch=poseAction?.to==='look-at-wrist'?windowed(f,poseAction.start,poseAction.start+12,poseAction.end-12,poseAction.end):0;
+      const stumble=stumblePose.lean/.44;
+      const reach=profile&&f>=profile.launch&&f<=profile.settle?1:0;
       const react=poseAction?.to==='seated-gesture'?pulse(f,poseAction):0;
       const engine=macro.find(a=>a.driver===id&&a.type==='attempt-start');
       const effort=pulse(f,engine);
@@ -81,17 +86,19 @@ export function createStaging(bundle){
       const touch=[null,null];
       const car=[...vehicles.values()][0];
       if(engine&&car){
-        touch[0]={point:car.steeringPoint(),weight:effort};touch[1]={point:car.ignition(),weight:effort};
+        touch[0]={point:car.steeringPoint(),weight:effort,kind:'steering'};touch[1]={point:car.ignition(),weight:effort,kind:'ignition'};
       }
       const gate=macro.find(a=>a.type==='set-gate');
       if(gate&&id===lead){
         const g=gates.get(gate.gate),weight=pulse(f,gate);
         if(g.kind==='house'){
-          const point=g.panel.point(g.panel.inside);
-          touch[1]={point,weight:weight*.8};
+          const door=registry.get(gate.gate),inside=anchor.x<door.position[0];
+          const point=g.panel.point(inside?g.panel.inside:[.154,1.018,.825]);
+          const u=progress(f,gate),grip=smooth(u/.15)*(1-smooth((u-.29)/.19));
+          touch[1]={point,weight:grip,kind:'handle'};
         }else{
           const marker=gate.to==='open'?g.panel.outer:g.panel.inner;
-          touch[gate.to==='open'?1:0]={point:g.panel.point(marker),weight};
+          touch[gate.to==='open'?1:0]={point:g.panel.point(marker),weight,kind:'handle'};
         }
       }
       const face=v.faces[fid]?.actors.find(a=>a.actor===id);
@@ -101,11 +108,11 @@ export function createStaging(bundle){
         emotion:intensity>.01?(face?.emotion??'neutral'):'neutral',intensity,
         blink,gaze:[0,face?.gaze==='down'?-.6:face?.gaze==='interaction'?-.3:0]};
       const p={hips,heading,feet,wrists,touch,lean:(walk?.lean??0)*.3,
-        leanAngle:-(walk?.lean??0)-stumble*.30-reach*.12-effort*.08-react*.06,
+        leanAngle:-(walk?.lean??0)-stumblePose.lean-effort*.08-react*.06,
         twist:(walk?.stride??0)*-.11,roll:(walk?.sway??0)*.035+stumble*.12,
         headYaw:0,headTilt:-watch*.38-stumble*.16+react*.22,blink,look:watch,
         emotion:intensity,facial,grip:[.20,.20],presentWatch:watch,
-        boarding:board,seatedKnees:board?{weight:board.kneeSeated,z:[null,1.1],trailUp:board.trailKneeUp,trailPole:.45,trailPoleZ:-.40}:null};
+        stumblePose,boarding:board,seatedKnees:board?{weight:board.kneeSeated,z:[null,1.1],trailUp:board.trailKneeUp,trailPole:.45,trailPoleZ:-.40}:null};
       poses.set(id,p);
     }
     // A single prop mesh and a single ownership track. Drive carried position
@@ -116,85 +123,162 @@ export function createStaging(bundle){
       const [id]=parcelEntry,st=frame.objects[id],g=models.get(id);
       const transfer=macro.find(a=>a.type==='parcel-transfer'),catching=macro.find(a=>a.type==='parcel-catch'),
         release=macro.find(a=>a.type==='parcel-release');
-      let center=from(st.position);
-      if(st.holder&&poses.has(st.holder)){
-        const p=poses.get(st.holder);
-        center=p.hips.clone().add(vec(v.actors[st.holder].facing*.43,1.22-hipHeight,0));
+      const carry=who=>{
+        const p=poses.get(who);
+        return relative(p.hips,p.heading,.43+p.stumblePose.extension,1.22-hipHeight+p.stumblePose.lift,0);
+      };
+      let center=from(st.position),yaw=0;
+      const previousTransfer=acts.findLast(a=>a.type==='parcel-transfer'&&a.prop===id&&f>=a.start);
+      const carrier=st.holder&&poses.get(st.holder);
+      if(carrier){
+        yaw=carrier.heading;
+        // Transfer preserves the object's world orientation; a subsequent
+        // change in the receiver's heading rotates it relative to that grip.
+        if(previousTransfer&&st.holder===previousTransfer.receiver)yaw+=Math.PI;
+        if(!st.settling)center=carry(st.holder);
       }
-      if(transfer){const u=progress(f,transfer),a=poses.get(transfer.actor),b=poses.get(transfer.receiver);
-        center=a.hips.clone().add(vec(.43,1.22-hipHeight,0)).lerp(b.hips.clone().add(vec(-.43,1.22-hipHeight,0)),smooth(u));}
-      g.position.copy(center);
+      if(transfer){
+        const u=progress(f,transfer),a=poses.get(transfer.actor);
+        center=carry(transfer.actor).lerp(carry(transfer.receiver),smooth(u));yaw=a.heading;
+      }
+      if(release||catching){yaw=(v.stumbles??[]).find(x=>x.prop===id&&x.launch<=f&&f<x.end)?.heading??yaw;}
+      g.position.copy(center);g.rotation.y=yaw;
       const helpers=new Map();
       if(st.holder)helpers.set(st.holder,1);
       if(transfer){
         const u=progress(f,transfer);
-        helpers.set(transfer.actor,1-smooth((u-.65)/.25));
+        helpers.set(transfer.actor,1-smooth((u-.69)/.21));
         helpers.set(transfer.receiver,smooth(u/.30));
       }
-      if(catching)helpers.set(catching.actor,smooth(progress(f,catching)/.65));
-      if(release)helpers.set(release.actor,1-smooth(progress(f,release)/.25));
+      // A ballistic release has no supporting hand. Aim toward the free
+      // object during reach; on the actual impact frame acquire both grips.
+      if(release)helpers.set(release.actor, 1-.2*Math.sin(Math.PI*progress(f,release)));
+      if(catching)helpers.set(catching.actor,1);
       for(const [who,weight] of helpers){
-        const p=poses.get(who);
-        for(const [i,s] of sides.entries())p.touch[i]={point:center.clone().add(vec(0,0,s*.20)),weight};
-        p.grip=[.6,.6];
+        const p=poses.get(who),direction=Math.cos(p.heading-yaw)>=0?1:-1;
+        // Grasp the near corners in the parcel's local frame. Opposing
+        // participants use different corners, not the same palm coordinates.
+        for(const [i,s] of sides.entries())p.touch[i]={
+          point:relative(center,yaw,-direction*.135,.065,direction*s*(release ? .20+.045*Math.sin(Math.PI*progress(f,release)):.20)),weight,kind:release?'reach':'parcel',target:id};
+        p.grip=[.6*weight,.6*weight];
       }
-      parcelInfo={id,holder:st.holder,center:arr(center),helpers:[...helpers]};
+      parcelInfo={id,holder:st.holder,grip:st.grip,grippers:st.grippers,settling:st.settling,
+        center:arr(center),yaw,helpers:[...helpers],velocity:st.velocity};
     }
     for(const [id,p] of poses){
       const m=rigs.get(id).setPose(p);marks.set(id,m);
       physical.push({id,hips:arr(p.hips),feet:m.feet.map((x,i)=>({point:arr(x.at),plant:x.plant,
         sole:+(x.at.y-.107).toFixed(5),knee:m.legJoints[i].kneeDeg,joint:arr(m.legJoints[i].knee),error:m.legJoints[i].error})),
-        hands:m.hands.map(x=>arr(x.tip)),contacts:p.touch.map((x,i)=>x?{weight:x.weight,distance:x.point.distanceTo(m.hands[i].tip)}:null),
-        seat:frame.objects[id].seat,boarding:p.boarding?.seatSupport??false});
+        hands:m.hands.map(x=>arr(x.tip)),wrists:m.hands.map(x=>arr(x.wrist)),
+        contacts:p.touch.map((x,i)=>x?{kind:x.kind,weight:x.weight,distance:x.point.distanceTo(m.hands[i].tip)}:null),
+        seat:frame.objects[id].seat,boarding:p.boarding?.seatSupport??false,lean:p.leanAngle,heading:p.heading});
     }
     const plan=v.shots[shot.id]??{subject:lead,scale:'medium',angle:'side',movement:'follow'};
-    const subject=plan.subject, primary=marks.get(subject)??marks.get(lead),p=poses.get(subject)??poses.get(lead);
+    const subject=plan.subject, primary=marks.get(lead),p=poses.get(lead),rig=rigs.get(lead);
     const watchId=Object.entries(v.props).find(([,x])=>x.kind==='watch')?.[0];
     const carId=Object.keys(v.props).find(x=>v.props[x].kind==='car');
     const doorId=Object.keys(v.props).find(x=>v.props[x].kind==='door');
+    const curbId=Object.keys(v.props).find(x=>v.props[x].kind==='curb');
     const target=primary.torso.clone(), eye=from(shot.cameraPosition);
-    let fov=plan.scale==='wide'?67:plan.scale==='close'?38:55, focusPoints=[primary.face,primary.torso];
+    const watchAct=macro.find(a=>a.type==='pose'&&a.to==='look-at-wrist');
+    const gateAct=macro.find(a=>a.type==='set-gate'),passAct=macro.find(a=>a.type==='pass');
+    const boardAct=macro.find(a=>a.type==='board'),engineAct=macro.find(a=>a.type==='attempt-start');
+    const transfer=macro.find(a=>a.type==='parcel-transfer');
+    const shoulder=plan.scale==='wide'?1.13:1;
+    let fov=plan.scale==='wide'?67:plan.scale==='close'?38:55;
     camera.up.set(0,1,0);
-    if(subject===watchId&&macro.some(a=>a.type==='pose'&&a.to==='look-at-wrist')){
-      const rig=rigs.get(lead),point=worldPoint(rig.watchCase,0,.041,0);
-      target.copy(point);const normal=worldPoint(rig.watchCase,0,1.041,0).sub(point).normalize();
-      camera.up.copy(worldPoint(rig.watchCase,0,.041,-1).sub(point).normalize());
-      eye.copy(point).addScaledVector(normal,.75).addScaledVector(camera.up,.031);fov=31;focusPoints=[point];
-    }else if(carId&&p.boarding&&frame.objects[lead].seat&& !macro.some(a=>a.type==='set-gate')){
+    if(watchAct&&p.presentWatch>.98){
+      const point=worldPoint(rig.watchCase,0,.043,0);
+      target.copy(point);const normal=worldPoint(rig.watchCase,0,1.043,0).sub(point).normalize();
+      camera.up.copy(worldPoint(rig.watchCase,0,.043,-1).sub(point).normalize());
+      eye.copy(point).addScaledVector(normal,.65*shoulder).addScaledVector(camera.up,.025);fov=31;
+    }else if(carId&&p.boarding&&frame.objects[lead].seat&&!gateAct){
       const cp=from(frame.objects[carId].position);
-      target.copy(primary.face).add(vec(.04,-.16,.02));eye.copy(cp).add(vec(.56,1.43,.34));fov=69;
-    }else if(carId&&macro.some(a=>a.type==='board'||a.type==='set-gate'&&a.gate===carId+'-door')){
+      target.copy(primary.face).add(vec(.03,-.21,.02));eye.copy(cp).add(vec(.56,1.43,.34));fov=74;
+    }else if(carId&&(boardAct||gateAct?.gate===carId+'-door')){
       const cp=from(frame.objects[carId].position);
-      target.copy(cp).add(vec(.10,.91,-.76));eye.copy(cp).add(vec(-1.68,2.1,-3.3));fov=57;
-    }else if(subject===doorId&&macro.some(a=>a.type==='set-gate'||a.type==='pass')){
-      target.copy(primary.torso).lerp(from(registry.get(doorId).position),.35);
-      eye.copy(target).add(vec(plan.angle==='front'?2.8:1.7,1.1,-3.8));fov=plan.scale==='wide'?72:65;
-    }else if(parcelInfo&&macro.some(a=>a.type==='parcel-transfer')){
-      const other=marks.get(Object.keys(v.actors).find(x=>x!==lead));
-      target.copy(from(parcelInfo.center)).add(vec(0,.15,0));eye.copy(target).add(vec(.25,.55,-3.9));fov=64;
-      focusPoints=[from(parcelInfo.center),primary.face,other.face,...primary.hands.map(x=>x.tip),...other.hands.map(x=>x.tip)];
+      target.copy(cp).add(vec(.10,.91,-.76));eye.copy(cp).add(vec(-1.68,2.1,-3.3));fov=60;
+    }else if(doorId&&(gateAct?.gate===doorId||passAct?.gate===doorId||p.hips.x<registry.get(doorId).position[0])){
+      const dp=from(registry.get(doorId).position);
+      const inside=p.hips.x<dp.x;
+      target.copy(primary.torso).lerp(dp,.30);
+      if(inside)eye.copy(dp).add(vec(-1.55, .81, 1.18*shoulder));
+      else eye.copy(dp).add(vec(2.6*shoulder,.95,1.25));
+      fov=inside?82:65;
+    }else if(transfer&&parcelInfo){
+      target.copy(from(parcelInfo.center)).add(vec(0,.15,0));
+      eye.copy(target).add(vec(.20,.95,3.55*shoulder));fov=59;
     }else if(parcelInfo){
-      target.lerp(from(parcelInfo.center),.32);focusPoints.push(from(parcelInfo.center));
+      target.copy(primary.torso).lerp(from(parcelInfo.center),.32);
+      if(macro.some(a=>bundle.links[a.id]?.macro==='trip')){
+        target.lerp(from(registry.get(curbId).position).add(vec(0,.65,0)),.45);
+      }
+      eye.copy(target).add(vec(1.7*shoulder,1.1,3.65));fov=60;
     }
     camera.position.copy(eye);camera.fov=fov;camera.updateProjectionMatrix();camera.lookAt(target);
     scene.updateMatrixWorld(true);camera.updateMatrixWorld(true);
-    function visible(point){
+    function belongs(node,root){while(node){if(node===root)return true;node=node.parent;}return false;}
+    function visible(point,ignore=[]){
       const ndc=point.clone().project(camera),line=point.clone().sub(camera.position);
-      ray.set(camera.position,line.clone().normalize());ray.far=Math.max(0,line.length()-.08);
-      // Conservative ray evidence; transparency and the actor's own meshes
-      // need separate self-occlusion review.
-      const blocked=ray.intersectObjects(scene.children,true).some(hit=>hit.object.isMesh&&!hit.object.material.transparent&&
-        ![...rigs.values()].some(r=>{let n=hit.object;while(n){if(n===r.root)return true;n=n.parent}return false}));
+      ray.set(camera.position,line.clone().normalize());ray.far=Math.max(0,line.length()-.018);
+      const blocked=ray.intersectObjects(scene.children,true).some(hit=>{
+        let n=hit.object;while(n){if(!n.visible)return false;n=n.parent;}
+        return hit.object.isMesh&&!hit.object.material.transparent&&!ignore.some(x=>x&&belongs(hit.object,x));
+      });
       return {ndc:arr(ndc),inFrame:Math.abs(ndc.x)<1&&Math.abs(ndc.y)<1&&ndc.z<1&&ndc.z>-1,clear:!blocked};
     }
+    const keyEvents=[];
+    const emit=(a,name,point,ignore=[])=>keyEvents.push({action_id:bundle.links[a.id].action_id,marker:name,...visible(point,ignore)});
+    const actorMarker=a=>emit(a,'actor',primary.torso,[rig.root]);
+    const toe=relative(primary.feet[1].at,primary.feet[1].yaw??p.heading,.1935,-.05,0);
+    let toeDistance=null;
+    for(const a of macro){
+      const m=bundle.links[a.id]?.macro;
+      if(!m)continue;
+      if(m==='watch'){
+        if(p.presentWatch>.98){
+          for(const [i,mark] of rig.watchMarks.filter(x=>x.on).entries())
+            emit(a,'dial-'+i,worldPoint(rig.watchCase,...mark.point),[rig.watchCase]);
+        }
+      }else if(m==='open'||m==='close'){
+        actorMarker(a);
+        for(const [i,t] of p.touch.entries())if(t?.kind==='handle'&&t.weight>.95)
+          emit(a,'handle',t.point,[gates.get(a.gate)?.panel.node,primary.handRoots[i]]);
+      }else if(['exit','enter','approach_gate','approach_car','approach_recipient','stand','recover','carry_run','react','board'].includes(m)){
+        actorMarker(a);
+      }else if(m==='start_fail'){
+        actorMarker(a);
+        for(const [i,t] of p.touch.entries())if(t&&t.weight>.8)
+          emit(a,t.kind,t.point,[primary.handRoots[i]]);
+      }else if(m==='trip'){
+        actorMarker(a);
+        if(macro.some(q=>q.type==='pose'&&q.to==='stumble')){
+          const o=registry.get(curbId);
+          const edge=o.position[0]-o.size[0]/2;
+          toeDistance=Math.hypot(Math.max(0,edge-toe.x,toe.x-(o.position[0]+o.size[0]/2)),
+            Math.max(0,toe.y-(o.position[1]+o.size[1]/2),-toe.y),Math.max(0,Math.abs(toe.z-o.position[2])-o.size[2]/2));
+          emit(a,'toe',toe,[rig.root]);emit(a,'obstacle',from(o.position),[models.get(curbId)]);
+        }
+      }else if(['release','catch','transfer'].includes(m)&&parcelInfo){
+        emit(a,'parcel',from(parcelInfo.center),[models.get(parcelInfo.id)]);
+        if(m==='catch'||m==='transfer'&&parcelInfo.grip==='shared_grip'){
+          for(const [who,weight] of parcelInfo.helpers)if(weight>.95){
+            const r=marks.get(who);
+            for(const [i,h] of r.hands.entries())emit(a,who+'-hand-'+i,h.tip,[r.handRoots[i],models.get(parcelInfo.id)]);
+          }
+        }
+      }
+    }
+    const parcelProbe=parcelInfo?{box:orientedBounds(models.get(parcelInfo.id).children[0]),
+      actors:[...marks].map(([id,m])=>({id,torso:orientedBounds(m.torsoVolume),palms:m.palmVolumes.map(orientedBounds)}))}:null;
     const vehicle=[...vehicles.values()][0],leadMarks=marks.get(lead);
     const boardingProbe=leadMarks.boardingVolumes?{
       pelvis:orientedBounds(leadMarks.boardingVolumes.pelvis),
       legs:leadMarks.boardingVolumes.legs.map(parts=>parts.map(orientedBounds)),
       solids:vehicle.boardingSolids.map(({name,kind,mesh})=>({name,kind,...orientedBounds(mesh)}))
     }:null;
-    return {f,fragment:fid,physical,parcel:parcelInfo,boardingProbe,objects:frame.objects,actions:frame.actions,
-      camera:{position:arr(eye),target:arr(target),fov,visibility:focusPoints.map(visible)}};
+    return {f,fragment:fid,physical,parcel:parcelInfo,parcelProbe,toeDistance,boardingProbe,objects:frame.objects,actions:frame.actions,keyEvents,
+      camera:{position:arr(eye),target:arr(target),fov,visibility:keyEvents}};
   }
   return {scene,camera,setFrame,project};
 }

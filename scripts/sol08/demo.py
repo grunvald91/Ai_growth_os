@@ -8,6 +8,7 @@ from copy import deepcopy
 from app.content.sol07.pipeline import ScenarioPipeline
 from app.content.sol08.pipeline import Pipeline
 from scripts.sol07.fixtures import FixtureAdapter, not_today, courier
+from scripts.sol08.semantic_fixtures import (semantic_reply, audit_reply, MOTIONS, homecoming, PARAPHRASES, COMPOUND, phrased)
 
 
 class SyntheticRoles:
@@ -28,29 +29,21 @@ class SyntheticRoles:
         elif field=='prop':
             value={'kind':ctx['capability'],'color':{'door':'brown','car':'gold','watch':'grey','parcel':'brown','curb':'grey'}[ctx['capability']],
                    'profile':'standard'}
+        elif field=='semantic':
+            value=semantic_reply(ctx)
+        elif field=='semantic_audit':
+            sem=next(v['semantic'] for v in payload['dependencies'].values() if 'semantic' in v)
+            value=audit_reply(ctx,sem)
         elif field=='animation':
-            event=ctx['fragment']['event']['action']
-            ids=ctx['entity_ids'];lead=ids['actors'][0];receiver=ids['actors'][1] if len(ids['actors'])>1 else None
-            # Explicit scripted decisions at the role boundary; no coordinates, frames or final projects.
-            kinds={v['prop']['kind']:v['prop'] for v in payload['dependencies'].values() if 'prop' in v}
-            type_ids={key:next((x for x in ids['objects'] if x==key or x=={'door':'door','car':'car','watch':'watch','parcel':'parcel','curb':'curb'}[key]),None) for key in kinds}
-            def m(name,kind=None,receiver_id=None):
-                return {'motion':name,'actor':lead,'target':type_ids.get(kind),'receiver':receiver_id}
-            choices=[
-                ('открывает дверь и выходит',[m('open','door'),m('exit','door')]),
-                ('закрывает дверь и смотрит',[m('close','door'),m('watch','watch')]),
-                ('бежит к машине',[m('approach_car','car'),m('open','car'),m('board','car'),m('close','car')]),
-                ('стартер крутится',[m('start_fail','car')]),
-                ('опускает плечи',[m('react')]),
-                ('прижимает посылку',[m('carry_run','parcel')]),
-                ('задевает носком',[m('trip','curb')]),
-                ('Посылка вылетает',[m('release','parcel')]),
-                ('ловит коробку',[m('catch','parcel'),m('recover')]),
-                ('подходит к получателю',[m('approach_recipient',None,receiver),m('transfer','parcel',receiver)]),
-            ]
-            steps=next((x for phrase,x in choices if phrase in event),[])
-            value={'steps':steps,'unsupported':None if steps else {'action':event,'missing':'motion',
-                'reason':'No synthetic role decision for this motion','equivalent':'','extension':'Add validated motion primitive'}}
+            sem=next(v['semantic'] for v in payload['dependencies'].values() if 'semantic' in v)
+            audit=next(v['semantic_audit'] for v in payload['dependencies'].values() if 'semantic_audit' in v)
+            missing=next((x for x in sem['actions'] if x['action_type'] not in MOTIONS),None)
+            steps=[{'action_id':x['action_id'],'motion':MOTIONS[x['action_type']],
+                    'actor':x['actor_id'],'target':x['target_id'],'receiver':x['receiver_id']}
+                   for x in sem['actions']] if audit['complete'] and not missing else []
+            value={'steps':steps,'unsupported':None if steps else {'action':missing['description'] if missing else 'semantic audit',
+                'missing':'motion' if missing else 'semantic coverage','reason':'No supported primitive or incomplete semantic audit',
+                'equivalent':'','extension':'Add validated motion primitive or correct semantic coverage'}}
         elif field=='facial':
             reaction=ctx['fragment']['event']['result'].casefold()
             emotion='disappointed' if any(x in reaction for x in ('смиряется','неподвижной')) else 'afraid' if 'равновесие' in reaction or 'воздухе' in reaction else 'surprised' if 'опоздание' in reaction else 'neutral'
@@ -59,7 +52,7 @@ class SyntheticRoles:
             seq=next(iter(payload['dependencies'].values()))['animation']['steps']
             subject=ctx['actor_ids'][0]
             if any(x['motion']=='watch' for x in seq):subject=next(x['target'] for x in seq if x['motion']=='watch')
-            elif any(x['motion']=='exit' for x in seq):subject=next(x['target'] for x in seq if x['motion']=='exit')
+            elif any(x['motion'] in ('exit','enter','open','close') for x in seq):subject=next(x['target'] for x in seq if x['motion'] in ('exit','enter','open','close'))
             value={'subject':subject,'scale':'wide' if ctx['shot_revision']=='alternate' else 'medium',
                    'angle':'front' if ctx['shot_revision']=='alternate' else 'three_quarter',
                    'movement':'follow'}
@@ -85,7 +78,7 @@ async def source(root,maker):
 
 async def main(state,out):
     out.mkdir(parents=True,exist_ok=True)
-    for maker in (not_today,courier):
+    for maker in (not_today,courier,homecoming):
         name,p=await source(state/'source',maker)
         adapter=SyntheticRoles();runner=Pipeline(state/'staging',adapter)
         args=dict(tenant_id='public-fixture',project_id=name,passport=p)
@@ -105,13 +98,14 @@ async def main(state,out):
         write(out/(name+'-calls.json'),{'mode':'synthetic_role_choices','initial':initial_calls,
             'repeat_calls':0,'camera_edit':camera_calls,'light_edit':light_calls,'steps':normal['run']['steps']})
         write(out/(name+'-sol07.json'),p)
-    name,p=await source(state/'source',courier)
-    q=deepcopy(p)
-    q['fragments']['s2']['event']['action']='Курьер телепортируется сквозь стену'
-    q['fragments']['s2']['scene']['action']=q['fragments']['s2']['event']['action']
-    adapter=SyntheticRoles()
-    result=await Pipeline(state/'staging',adapter).run(tenant_id='public-fixture',project_id='unsupported',revision=1,passport=q)
-    assert result['status']=='unsupported'
+    for i,phrase in enumerate(PARAPHRASES):
+        name,p=await source(state/'source',phrased(phrase,'paraphrase-'+str(i+1)))
+        result=await Pipeline(state/'staging',SyntheticRoles()).run(tenant_id='public-fixture',project_id=name,revision=1,passport=p)
+        assert result['status']=='planned',result.get('unsupported')
+        write(out/(name+'-plan.json'),{k:v for k,v in result.items() if k!='run'})
+    name,p=await source(state/'source',phrased(COMPOUND,'unsupported-compound'))
+    result=await Pipeline(state/'staging',SyntheticRoles()).run(tenant_id='public-fixture',project_id=name,revision=1,passport=p)
+    assert result['status']=='unsupported' and any(x['action']=='сальто' for x in result['unsupported'])
     write(out/'unsupported.json',result['unsupported'])
     write(out/'manual-interventions.json',{'project_edits':[], 'synthetic_roles':'Human-prepared bounded choices; no model generation or hand-authored final project.',
         'limitations':['Only calibrated outdoor constructors and motion vocabulary; other actions/locations return unsupported.',
