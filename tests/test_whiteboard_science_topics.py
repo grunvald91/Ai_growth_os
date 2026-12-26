@@ -913,3 +913,85 @@ async def test_official_source_search_is_bounded_and_reads_page_not_snippet(monk
     assert "actual excerpt" in rows[0]["claim"]
     assert hits.count(("GET", "imo.org")) == 1
     assert hits.count(("POST", "html.duckduckgo.com")) <= 3
+
+
+@pytest.mark.asyncio
+async def test_offline_science_annotation_recovery_preserves_fact_gate_and_checkpoints(tmp_path):
+    import json
+    from app.content.whiteboard.checkpoints import CheckpointStore, CheckpointError
+    from app.content.whiteboard.science import ScienceSources, FactReview, factual_narrations
+    from test_whiteboard import storyboard
+    request=science_request(topic='Как работает обычная дверь?',science_mode='scientific',science_policy_version=2)
+    story=storyboard()
+    store=CheckpointStore(tmp_path,request,models={'storyboard':'kimi-k3','image':'gpt-image-2.6',
+        'regions':'gemini-flash-3.8','speech':'speechify/simba-3.5'},visual_review=True,image_provider='claudehub')
+    async def story_cb(): return story
+    async def source_cb(): return ScienceSources(sources=[])
+    async def fail(): raise ValueError('synthetic parser failure')
+    await store.json_stage('storyboard',story_cb,type(story))
+    await store.json_stage('science-sources',source_cb,ScienceSources)
+    with pytest.raises(ValueError):
+        await store.json_stage('science-review',fail,FactReview)
+    original_story=store.load('storyboard')
+    original_sources=store.load('science-sources')
+    findings=[{'claim':claim,'verdict':'unverified','explanation':'Длинное пояснение. '*50,
+               'reference_id':None,'evidence_quote':None} for claim in factual_narrations(story,request)]
+    raw=json.dumps({'status':'blocked','summary':'Недостаточно научных подтверждений.','findings':findings},ensure_ascii=False)
+    run_id=uuid4()
+    review,gate=store.recover_science_annotation(raw,source_run_id=run_id,response_sha256='a'*64,apply=False)
+    assert gate=='editorial_fallback'
+    assert [f.claim for f in review.findings]==[f['claim'] for f in findings]
+    assert all(f.verdict=='unverified' and f.reference_id is None and f.evidence_quote is None and len(f.explanation)<=600 for f in review.findings)
+    with pytest.raises(CheckpointError):
+        store.load('science-review')
+    altered=json.loads(raw)
+    altered['findings'][0]['verdict']='contradicted'
+    _,bad_gate=store.recover_science_annotation(json.dumps(altered),source_run_id=run_id,response_sha256='a'*64,apply=True)
+    assert bad_gate=='blocked'
+    with pytest.raises(CheckpointError):
+        store.load('science-review')
+    store.recover_science_annotation(raw,source_run_id=run_id,response_sha256='a'*64,apply=True)
+    assert FactReview.model_validate_json(store.load('science-review'))==review
+    assert store.load('storyboard')==original_story and store.load('science-sources')==original_sources
+    store.recover_science_annotation(raw,source_run_id=run_id,response_sha256='a'*64,apply=True)
+    with pytest.raises(CheckpointError):
+        store.recover_science_annotation(raw,source_run_id=run_id,response_sha256='b'*64,apply=True)
+
+
+def test_science_parser_trims_annotation_only_not_claim_evidence_or_verdict():
+    import json
+    from app.content.whiteboard.science import parse_fact_review
+    from pydantic import ValidationError
+    item={'claim':'Точный текст проверяемой реплики.','verdict':'supported','explanation':'Пояснение. '*80,
+          'reference_id':'CR1','evidence_quote':'Точная цитата из источника.'}
+    data={'status':'supported','summary':'Достаточно подробный итог проверки.','findings':[item]}
+    finding=parse_fact_review(json.dumps(data)).findings[0]
+    assert len(finding.explanation)<=600
+    for name in ('claim','verdict','reference_id','evidence_quote'):
+        assert getattr(finding,name)==item[name]
+    data['findings'][0]['verdict']='contradicted'
+    with pytest.raises(ValidationError):
+        parse_fact_review(json.dumps(data))
+
+
+def test_offline_capture_selection_requires_unique_http_200_stop_response(tmp_path):
+    import json
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from scripts.operations.whiteboard_legacy_science_recover import select_capture
+    now=datetime.now(timezone.utc)
+    attempt=SimpleNamespace(model='gemini-flash-3.8',status='failed',error='provider_call_failed_billing_unknown:ValidationError',
+        started_at=now-timedelta(seconds=5),finished_at=now+timedelta(seconds=5),
+        output_references=[{'kind':'whiteboard_provider_attempt','http_status':200,'requested_model':'gemini-flash-3.8'}])
+    data={'status':'blocked','summary':'x','findings':[{'explanation':'short'} for _ in range(3)]+[{'explanation':'a'*601}]}
+    data['summary']+='x'*(4621-len(json.dumps(data)))
+    content=json.dumps(data)
+    assert len(content)==4621
+    packet={'http_status':200,'body':json.dumps({'model':attempt.model,'choices':[{'finish_reason':'stop','message':{'content':content}}]})}
+    path=tmp_path/'storyboard-response-a.json'
+    path.write_text(json.dumps(packet))
+    recovered,digest=select_capture(tmp_path,attempt)
+    assert recovered==content and len(digest)==64
+    (tmp_path/'storyboard-response-b.json').write_text(json.dumps(packet))
+    with pytest.raises(RuntimeError,match='unique_capture_required'):
+        select_capture(tmp_path,attempt)

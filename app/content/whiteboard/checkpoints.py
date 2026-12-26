@@ -179,6 +179,56 @@ class CheckpointStore:
                 raise CheckpointError('Stage has not completed')
             return self._cached(name, stage, limit=limit)
 
+    def recover_science_annotation(self, raw, *, source_run_id, response_sha256, apply=False):
+        """Recover one already-paid, captured science review without a provider call.
+
+        Every semantic field still goes through the same parser and evidence
+        gates, bound to the exact completed storyboard and source checkpoints.
+        Only an interrupted science-review can be recovered; no other stage or
+        original provider response may be modified.
+        """
+        from uuid import UUID
+        from .contracts import WhiteboardStoryboard
+        from .science import (ScienceSources, assess_fact_review, effective_source_rows,
+                              evidence_supported, science_fallback)
+        request = WhiteboardRequest.model_validate(self.identity['request'])
+        if request.science_policy_version < 2 or not re.fullmatch(r'[0-9a-f]{64}', response_sha256):
+            raise CheckpointError('Invalid science recovery provenance')
+        provenance = {'source_run_id': str(UUID(str(source_run_id))), 'response_sha256': response_sha256,
+                      'repair': 'explanation_length_only'}
+        with self._lock():
+            state = self._read_manifest()
+            stages = state['stages']
+            stage = stages.get('science-review')
+            if not stage or stage.get('status') not in ('interrupted_or_failed', 'complete'):
+                raise CheckpointError('Science review not interrupted')
+            story_model = WhiteboardStoryboard
+            if request.visual_style == 'motion_lite':
+                from .motion_direction import MotionStoryboard
+                story_model = MotionStoryboard
+            story = story_model.model_validate_json(self._cached('storyboard', stages['storyboard'], limit=64_000))
+            saved_sources = ScienceSources.model_validate_json(self._cached('science-sources', stages['science-sources'], limit=64_000))
+            prepared = ScienceSources(sources=effective_source_rows(request, saved_sources.sources))
+            review = assess_fact_review(raw, prepared.sources, request, story)
+            supported = evidence_supported(review, request, story)
+            fallback = science_fallback(review, request, story, prepared)
+            gate = 'editorial_fallback' if fallback else 'supported' if supported else 'blocked'
+            if gate == 'blocked':
+                return review, gate
+            data = review.model_dump_json().encode()
+            if len(data) > 64_000:
+                raise CheckpointError('Recovered science checkpoint exceeds limit')
+            if stage.get('status') == 'complete':
+                if stage.get('offline_annotation_recovery') != provenance or self._cached('science-review', stage, limit=64_000) != data:
+                    raise CheckpointError('Existing science checkpoint recovery differs')
+                return review, gate
+            if apply:
+                self._atomic_write(self._path('science-review.data'), data)
+                stage.update(status='complete', size_bytes=len(data), sha256=hashlib.sha256(data).hexdigest(),
+                             recovered_without_provider=True, offline_annotation_recovery=provenance)
+                self._write_manifest(state)
+            return review, gate
+
     def record_import(self, name, *, source_job_id, source_model_id):
         from uuid import UUID
         source_job_id = str(UUID(str(source_job_id)))
