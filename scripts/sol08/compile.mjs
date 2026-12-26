@@ -175,7 +175,7 @@ export function assemble(planned){
     if(!prior||!caught||!recovered)return fail(fs.find(x=>x.id===links[release.id].fragment_id),'Unpaired stumble/release/catch sequence');
     const move=actions.findLast(x=>x.actor===release.actor&&x.type==='move'&&x.end===prior.start);
     if(!move)return fail(fs[0],'Missing obstacle approach');
-    const profile={actor:release.actor,prop:release.prop,start:prior.start,shotStart:Math.max(move.start,move.end-20),launch:release.start,impact:caught.start,
+    const profile={actor:release.actor,prop:release.prop,start:prior.start,shotStart:Math.max(move.start,move.end-18),launch:release.start,impact:caught.start,
       settle:caught.end,end:recovered.end,anchor:move.to,heading:visual.actors[release.actor].facing===-1?Math.PI:0};
     const launch=heldAt(profile.anchor,profile.heading,stumbleSample(profile.launch,profile));
     const previous=heldAt(profile.anchor,profile.heading,stumbleSample(profile.launch-1,profile));

@@ -35,7 +35,7 @@ export function doorSwing(u,inside,opening){
   const coastEnd=.94, drive=drivenTo-drivenFrom, coast=coastEnd-drivenTo;
   const v=2/(drive+coast);
   const t=clamp((u-drivenFrom)/drive), q=clamp((u-drivenTo)/coast);
-  return {grip:u<=drivenTo?grip:1-smooth((u-drivenTo)/.10),
+  return {grip:u<=drivenTo?grip:1-smooth((u-drivenTo)/.045),
     sweep:u<=drivenTo?v*drive*t*t/2:v*(drive+coast*(2*q-q*q))/2,
     driven:u>=drivenFrom&&u<drivenTo,coasting:u>=drivenTo&&u<coastEnd};
 }

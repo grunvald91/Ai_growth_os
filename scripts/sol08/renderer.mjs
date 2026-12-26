@@ -181,7 +181,7 @@ export function createStaging(bundle){
           // only then blend back to the free-arm pose. Approaching grips use
           // the same path in reverse. No solid is crossed on release.
           const air=release?Math.sin(Math.PI*progress(f,release)):0;
-          const out=release ? .095*air : .22*(1-weight),back=release ? .115*air : .08*(1-weight);
+          const out=release ? .095*air : .22*(1-weight),back=release ? .235*air : .08*(1-weight);
           p.touch[i]={point:relative(center,yaw,-direction*(.11+back),.045,direction*s*(.20+out)),
             normal:relative(vec(),yaw,0,0,-direction*s),tangent:relative(vec(),yaw,direction,0,0),
             weight,poseWeight:release?1:smooth(weight/.30),kind:release||weight<.999?'reach':'parcel',target:id};
@@ -251,7 +251,9 @@ export function createStaging(bundle){
         target.lerp(from(registry.get(curbId).position).add(vec(0,.65,0)),.45);
       }
       const tripping=macro.some(a=>bundle.links[a.id]?.macro==='trip');
-      eye.copy(target).add(tripping?vec(-1.15*shoulder,1.2,3.0):vec(1.7*shoulder,1.5,3.4));fov=60;
+      const approaching=macro.some(a=>bundle.links[a.id]?.macro==='approach_recipient');
+      eye.copy(target).add(tripping?vec(-1.15*shoulder,1.2,3.0):
+        approaching?vec(-1.4*shoulder,1.5,3.4):vec(1.7*shoulder,1.5,3.4));fov=60;
     }
     const catchSequence=(v.stumbles??[]).find(x=>x.shotStart<=f&&f<x.end);
     if(catchSequence){
@@ -350,21 +352,24 @@ export function createStaging(bundle){
         }
       }
     }
-    const critical=gateAct??passAct??engineAct??transfer??macro.find(a=>a.type==='pose'&&a.to==='seated-gesture');
+    const tail=acts.at(-1),holdingShot=macro.length===0&&f>=tail.end&&
+      (tail.type==='parcel-transfer'||tail.type==='pose'&&tail.to==='seated-gesture')?tail:null;
+    const critical=gateAct??passAct??engineAct??transfer??macro.find(a=>a.type==='pose'&&a.to==='seated-gesture')??holdingShot;
     const group=catchSequence?'catch-'+catchSequence.launch:critical?.id;
     const insert=watchAct&&p.presentWatch>.98;
     const shotId=group??(watchAct?.id??boardAct?.id??shot.id);
     const house=doorId&&(gateAct?.gate===doorId||passAct?.gate===doorId);
-    const scale=insert||critical&&(engineAct||gateAct?.gate===carId+'-door'&&gateAct.to==='closed'||critical.to==='seated-gesture'||transfer)?'close':plan.scale;
+    const latch=carId&&gateAct?.gate===carId+'-door'&&gateAct.to==='closed';
+    const scale=insert||critical&&(engineAct||latch||critical.to==='seated-gesture'||critical.type==='parcel-transfer')?'close':plan.scale;
     if(calibration?.collect){
       const options=[{eye:eye.clone(),target:target.clone(),fov}];
       const aim=target.clone();
       const push=(c,t,field)=>options.push({eye:c,target:t.clone(),fov:field});
       if(house){
         const dp=from(registry.get(doorId).position),sign=p.hips.x<dp.x?-1:1;
-        const xValues=sign<0?[.58,.9,1.3,1.60]:[.85,1.27,1.66,2.1,2.55];
+        const xValues=sign<0?[.44,.70,.9,1.30,1.6]:[.65,.85,1.27,1.66,2.1,2.55];
         for(const x of xValues)for(const y of [1.32,1.76,2.07])for(const z of [-1.40,-1.05,.72,1.05,1.42]){
-          const c=dp.clone().add(vec(sign*x,y,z));
+          const c=vec(dp.x+sign*x,y,dp.z+z);
           const t=vec(dp.x+(gateAct?.to==='closed'?.40:sign*.24),1.08,dp.z);
           const lens=Math.min(96,Math.max(61,2*Math.atan(1.18/c.distanceTo(t))*180/Math.PI));
           push(c,t,lens+(plan.scale==='wide'?5:0));
@@ -378,7 +383,7 @@ export function createStaging(bundle){
           if(d>.34)push(c,aim,Math.min(96,Math.max(69,78/d*.95))+(plan.scale==='wide'?3:0));
         }
       }else if(parcelInfo){
-        for(const y of [.65,1.15,2.2])for(const x of [-1.65,.35,1.65])for(const z of [-3.1,-2.5,2.5,3.1]){
+        for(const y of [.65,1.15,2.2,2.9])for(const x of [-1.65,-.45,.25,1.65])for(const z of [-3.1,-1.7,.1,1.7,3.1]){
           const c=target.clone().add(vec(x,y,z));
           push(c,aim,(catchSequence?57:62)+(plan.scale==='wide'?4:0));
         }
@@ -388,7 +393,7 @@ export function createStaging(bundle){
     const chosen=calibration?.candidate??(group&&calibratedCameras.get(group));
     if(chosen){eye.copy(chosen.eye);target.copy(chosen.target);fov=chosen.fov;}
     setCamera(eye,target,fov);
-    const keyEvents=markerSpecs.map(m=>({action_id:m.action_id,marker:m.marker,...measureMarker(m)}));
+    const keyEvents=markerSpecs.filter(m=>!(latch&&m.marker==='actor')).map(m=>({action_id:m.action_id,marker:m.marker,...measureMarker(m)}));
     const cameraCollision=cameraInside(eye);
     const actorView=anatomy.map(m=>({marker:m.marker,...measureMarker(m)}));
     const body=anatomy.flatMap(m=>['head','chest','pelvis','foot-0','foot-1'].includes(m.marker)?m.points:[]);
@@ -410,7 +415,10 @@ export function createStaging(bundle){
       const [x0,y0,x1,y1]=subjectFrame.bounds;
       return Math.hypot(Math.max(0,x0-q.x,q.x-x1)*360,Math.max(0,y0-q.y,q.y-y1)*640);
     })):null;
-    const composition={actionVisible,body:bodyFrame,head:headFrame,subject:subjectFrame,actor:actorView,flightGap};
+    const panel=house?gates.get(doorId).panel:null;
+    const doorFrame=panel?extents([[0,.32,.18],[0,1.79,.72],panel.outer].map(q=>panel.point(q))):null;
+    const composition={actionVisible,body:bodyFrame,head:headFrame,subject:subjectFrame,
+      actor:actorView,door:doorFrame,flightGap};
     if(calibration?.candidate)return {composition,keyEvents,cameraCollision,scale};
     const parcelProbe=parcelInfo?{box:orientedBounds(models.get(parcelInfo.id).children[0]),
       actors:[...marks].map(([id,m])=>({id,torso:orientedBounds(m.torsoVolume),palms:m.palmVolumes.map(orientedBounds),arms:m.armVolumes.flat().map(orientedBounds),fingers:m.fingerVolumes.flat().map(orientedBounds)}))}:null;
@@ -440,19 +448,21 @@ export function createStaging(bundle){
       const {composition:c,keyEvents,cameraCollision,scale}=setFrame(f,{candidate:option});
       if(cameraCollision)return -2000;
       const specific=keyEvents.filter(m=>m.marker!=='actor');
-      const coverage=specific.length?specific.filter(m=>m.inFrame&&m.clear).length/specific.length:1;
+      const coverage=specific.length?specific.filter(m=>m.inFrame&&m.clear).length/specific.length:.75;
       const margin=Math.min(.3,c.subject.margin);
       const size=Math.min(1,c.subject.height/(scale==='close'?90:470));
-      return coverage*60+(c.actionVisible?55:0)+margin*15+size*10+
-        Math.min(c.flightGap??0,15)*.6-(scale!=='close'?Math.max(0,-c.head.margin)*100:0);
+      return coverage*100+(c.actionVisible?70:0)+margin*15+size*10+
+        (c.door?Math.min(.2,c.door.margin)*35:0)+
+        Math.min(c.flightGap??0,20)*2-(scale!=='close'?Math.max(0,-c.head.margin)*100:0);
     };
     // Rank at two anchors, then score the shortlisted views at every phase.
-    const short=options.map((option,i)=>({option,i,score:score(option,sample(.30))+score(option,sample(.62))}))
-      .sort((a,b)=>b.score-a.score).slice(0,12);
+    const anchors=w.launch==null?[sample(.28),sample(.54),sample(.78)]:[w.contact,w.launch+3,w.impact+2];
+    const short=options.map((option,i)=>({option,i,score:anchors.reduce((total,f)=>total+score(option,f),0)}))
+      .sort((a,b)=>b.score-a.score).slice(0,18);
     let best=null;
     for(const {option,i} of short){
       const scores=frames.map(f=>score(option,f));
-      const total=scores.reduce((a,b)=>a+b,0)/scores.length+.32*Math.min(...scores)-i*.0001;
+      const total=scores.reduce((a,b)=>a+b,0)/scores.length+.40*Math.min(...scores)-i*.0001;
       if(!best||total>best.total)best={option,total};
     }
     if(best)calibratedCameras.set(w.id,best.option);

@@ -214,7 +214,8 @@ try{
         driven_frames:driven.map(x=>x.f),coasting_frames:frames.filter(t=>t.doors[a.gate].coasting).map(x=>x.f),maxDrivenError,passed});
     }
     const establishing=name==='not-today'?summary(trace.slice(0,24).map(t=>({frame:t.f,
-      clear:t.camera.composition.actionVisible&&t.camera.composition.head.margin>.025}))):null;
+      clear:t.camera.composition.actionVisible&&t.camera.composition.head.margin>.025&&
+        t.camera.composition.door?.margin>-.05}))):null;
     if(establishing&&(establishing.visible_fraction<.8||establishing.longest_occlusion_seconds>.4))
       blocking.push('opening shot does not establish the actor at the door');
     const compositionChecks=[];
@@ -232,7 +233,7 @@ try{
       if(!markers.size)blocking.push('no key marker for '+atom.action_id);
       const required=atom.action_type==='observe_time'?['dial-0']:
         atom.action_type==='trip_on'?['toe','obstacle','actor']:
-        ['open_gate','close_gate'].includes(atom.action_type)?['actor','handle']:
+        ['open_gate','close_gate'].includes(atom.action_type)?(atom.action_type==='close_gate'&&base.visual.props[atom.target_id]?.kind==='car'?['handle']:['actor','handle']):
         atom.action_type==='failed_ignition'?['actor','ignition','steering']:
         atom.action_type==='react_failure'?['actor','face','facepalm']:
         atom.action_type==='handover_prop'?['parcel',...([atom.actor_id,atom.receiver_id].flatMap(a=>[a+'-hand-0',a+'-hand-1']))]:
@@ -247,7 +248,7 @@ try{
         const contactWindow=rows.filter(r=>Math.abs(center-r.frame)<=1);
         const short=rows.length<10;
         const passed=name.startsWith('dial-')?longest>=12&&stats.visible_fraction>=.8:
-          short?short&&contactWindow.some(r=>r.frame===center&&r.clear)&&contactWindow.filter(r=>r.clear).length>=Math.min(2,contactWindow.length):
+          short?contactWindow.some(r=>r.frame===center&&r.clear)&&contactWindow.filter(r=>r.clear).length>=Math.min(2,contactWindow.length):
           stats.visible_fraction>=.8&&stats.longest_occlusion_seconds<=.4;
         markerChecks.push({action_id:atom.action_id,marker:name,...stats,clear,longest,
           contact_window:contactWindow,passed});
@@ -256,16 +257,20 @@ try{
       const main=['open_gate','close_gate','cross_in','cross_out','trip_on','release_prop','catch_prop','regain_balance',
         'failed_ignition','react_failure','handover_prop'].includes(atom.action_type);
       if(main){
-        const rows=samples.map(t=>({frame:t.f,clear:t.camera.composition.actionVisible}));
+        const motivatedInsert=atom.action_type==='failed_ignition'||
+          atom.action_type==='close_gate'&&base.visual.props[atom.target_id]?.kind==='car';
+        const content=motivatedInsert?samples.filter(t=>t.keyEvents.some(m=>m.marker!=='actor')):samples;
+        const rows=content.map(t=>({frame:t.f,clear:t.camera.composition.actionVisible}));
         const stats=summary(rows);
         const phases=['start','preparation','contact','development','completion','reaction'].map((phase,i)=>{
           const at=samples[Math.floor((samples.length-1)*i/5)],c=at.camera.composition;
           return {phase,frame:at.f,visible:c.actionVisible,subject_px:[c.subject.width,c.subject.height],
             border_margin:c.subject.margin,head_margin:c.head.margin};
         });
-        const passed=rows.length<10?rows[Math.floor(rows.length/2)].clear:
+        const passed=rows.length<10?Boolean(rows[Math.floor(rows.length/2)]?.clear):
           stats.visible_fraction>=.8&&stats.longest_occlusion_seconds<=.4;
-        compositionChecks.push({action:atom.action_type,action_id:atom.action_id,...stats,phases,passed});
+        const chest=summary(samples.map(t=>({frame:t.f,clear:t.camera.composition.actor.find(m=>m.marker==='chest').clear})));
+        compositionChecks.push({action:atom.action_type,action_id:atom.action_id,...stats,chest,phases,passed});
         if(!passed)blocking.push('composition not readable: '+atom.action_id+' '+atom.action_type);
       }
       for(const contact of atom.contacts){
@@ -290,16 +295,21 @@ try{
         if(!passed)blocking.push('mandatory contact failed: '+atom.action_id+' '+contact.kind+' '+contact.actor_id);
       }
     }
+    let ctaComparison=null;
     if(name==='courier'){
       const variant=await read('courier-cta-bundle.json');
       await load(variant);
+      const mismatches=[];let checked=0;
       for(const x of catchShots)for(let f=x.start;f<x.end;f++){
         const frame=await page.evaluate(f=>window.traceFrame(f),f);
+        checked++;
         for(const key of ['physical','parcel','camera','actions'])
-          if(JSON.stringify(frame[key])!==JSON.stringify(trace[f][key]))blocking.push('CTA changed '+key+' at frame '+f);
+          if(JSON.stringify(frame[key])!==JSON.stringify(trace[f][key]))mismatches.push({field:key,frame:f});
       }
+      ctaComparison={...await read('cta-regression.json'),render_samples:checked,mismatches,passed:!mismatches.length};
+      if(mismatches.length)blocking.push('CTA modified the rendered interaction');
     }
-    const report={shots,catch_shots:catchShots,door_checks:doorChecks,establishing,composition_checks:compositionChecks,mode:traceOnly?'synthetic_role_choices_trace_only':'synthetic_role_choices',probe,seconds:(performance.now()-start)/1000,
+    const report={cta_comparison:ctaComparison,shots,catch_shots:catchShots,door_checks:doorChecks,establishing,composition_checks:compositionChecks,mode:traceOnly?'synthetic_role_choices_trace_only':'synthetic_role_choices',probe,seconds:(performance.now()-start)/1000,
       min_sole:Math.min(...floors),max_planted_drift:drift,max_knee_degrees:Math.max(...knee),max_knee_delta:kneeJump,knee_peak:kneePeak,
       contact_samples:contacts.length,max_contact_error:Math.max(0,...contacts),boarding_clearance:clearance,
       parcel_full_contact_samples:parcelContacts.length,parcel_max_contact:contactPeak,missing_grip:missingGrip,parcel_clearance:parcelClearance,
@@ -311,6 +321,16 @@ try{
     if(blocking.length)failures.push({name,blocking});
 
   }
+  const previous={commit:'f7a190d595297d7df687d17d72f9d30e8b1ddeba',
+    artifact:'https://github.com/grunvald91/Ai_growth_os/actions/runs/51988206950/artifacts/17928701199',
+    homecoming_open_chest:{visible_fraction:29/48,occlusion_frames:19},
+    courier_review_cut_frames:[108,115,123],courier_full_grip_max_m:2.220446049250313e-16};
+  const home=await read('homecoming-render-checks.json'),courier=await read('courier-render-checks.json');
+  const first=await read('not-today-render-checks.json');
+  await write('staging-comparison.json',{previous,current:{
+    homecoming_open_chest:home.composition_checks.find(x=>x.action==='open_gate')?.chest,
+    courier_catch_shots:courier.catch_shots,courier_full_grip_max_m:courier.parcel_max_contact?.distance,
+    not_today_first_second:first.establishing}});
   await write('acceptance.json',{trace_only:traceOnly,accepted:failures.length===0,failures});
   assert.equal(failures.length,0,JSON.stringify(failures));
 }finally{await browser.close();await new Promise(ok=>server.close(ok));await rm(tmp,{recursive:true,force:true});}
