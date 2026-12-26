@@ -111,7 +111,12 @@ def recover(db, settings, *, apply=False):
         # The worker may claim the job immediately after resume_job commits.
         # A concurrent legitimate next-stage attempt must not be mistaken for
         # an expanded allowance; verify the frozen cap and nondecreasing use.
-        if (not 17<=budgeted_attempts(resumed_value)<=57 or not 0<=legacy_grant_remaining(resumed_value)<=40
+        resumed_grant=db.scalar(select(Approval.id).where(Approval.product_id==product.id,Approval.artifact_id==source.id,
+            Approval.action_type==RESUME_ACTION,Approval.decided_by==MARKER,Approval.status=='approved').limit(1))
+        exact_queued=(resumed.status==TaskStatus.QUEUED and resumed_value.get('stage')=='queued')
+        if (resumed_grant is None or resumed_value.get('owner_chat_paid_attempt_cap')!=cap
+                or (exact_queued and (budgeted_attempts(resumed_value)!=17 or legacy_grant_remaining(resumed_value)!=40))
+                or not 17<=budgeted_attempts(resumed_value)<=57 or not 0<=legacy_grant_remaining(resumed_value)<=40
                 or call_limit(resumed_value,resumed_payload)!=57 or resumed.status not in
                 (TaskStatus.QUEUED,TaskStatus.RUNNING,TaskStatus.COMPLETED,TaskStatus.FAILED)):
             raise RuntimeError('resume_readback_changed_budget')
