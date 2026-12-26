@@ -1472,4 +1472,3 @@ async def test_exact_legacy_science_recovery_requeues_only_failed_job_without_ne
         with factory() as db:
             rows=list(db.scalars(select(AgentRun).where(AgentRun.task_id==failed_id,AgentRun.agent_name.in_(['whiteboard_science_correction','whiteboard_science_corrected_review'])).order_by(AgentRun.started_at)))
             assert [(r.agent_name,r.model) for r in rows]==[('whiteboard_science_correction','kimi-k3'),('whiteboard_science_corrected_review','gemini-flash-3.8')]
-
