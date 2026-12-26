@@ -43,13 +43,13 @@ def report(update):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("phase", choices=("prepare", "inspect", "publish", "prepare-v2", "inspect-v2", "publish-v2"))
+    parser.add_argument("phase", choices=("prepare", "inspect", "publish", "prepare-v2", "inspect-v2", "publish-v2", "prepare-v3", "inspect-v3", "publish-v3"))
     parser.add_argument("--expected-sha256")
     args = parser.parse_args()
     try:
         settings = get_settings()
-        revision = 2 if args.phase.endswith("-v2") else 1
-        phase = args.phase.removesuffix("-v2")
+        revision = 3 if args.phase.endswith("-v3") else 2 if args.phase.endswith("-v2") else 1
+        phase = args.phase.removesuffix("-v3").removesuffix("-v2")
         if phase == "prepare":
             asyncio.run(prepare(SessionLocal, settings, progress=report, revision=revision))
         elif phase == "publish":
