@@ -19,7 +19,7 @@ def phrased(text,name):
 def courier_cta():
     c=courier()
     c['name']='courier-cta'
-    c['brief']=c['brief'].model_copy(update={'cta_position':'middle','cta':'Подпишись, чтобы узнать больше.'})
+    c['brief'].update(cta_position='middle',cta='Подпишись, чтобы узнать больше.')
     return c
 
 
