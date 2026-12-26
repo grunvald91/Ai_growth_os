@@ -835,6 +835,7 @@ def whiteboard_confirmation(task_id, state):
                  f"Рисунки: {state['models']['image']}.",
                  f"Озвучка: {state['models']['speech']} · {state['request']['voice']}.",
                  f"Научное подтверждение: {'включено' if state['request'].get('science_mode') == 'scientific' else 'выключено'}.",
+                 *(['Если найдены противоречия: одна точечная правка и одна независимая перепроверка.'] if state.get('science_repair_enabled') else []),
                  f"Проверка рисунков: {'да' if state['visual_review_enabled'] else 'нет'}.",
                  f"Проверка логики: {quality_text}.",
                  f"Это платная генерация: до {state['max_api_calls']} обращений к ИИ.",

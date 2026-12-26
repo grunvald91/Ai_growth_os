@@ -51,14 +51,22 @@ LEGACY_CUTOFF = datetime(2026, 12, 25, 21, 12, 5, tzinfo=timezone.utc)
 
 
 
-def required_calls(request: WhiteboardRequest, *, visual_review: bool = False) -> int:
+def required_calls(request: WhiteboardRequest, *, visual_review: bool = False, science_repair: bool = False) -> int:
     """Calls a video needs when nothing fails: script, a picture and region plan per scene,
     one speech call per beat (two per scene, plus an optional call to action). With the picture review: the critic, the author's decision and,
     at worst, one redrawn picture per scene."""
     beats = 2 * request.scenes + int(request.cta_position != "off")
     calls = 1 + 2 * request.scenes + beats
     return (calls + (2 + request.scenes if visual_review else 0)
-            + (1 if requires_science_review(request) else 0) + int(request.quality_policy_version != 0))
+            + (1 if requires_science_review(request) else 0) + int(request.quality_policy_version != 0)
+            + (2 if science_repair and requires_science_review(request) else 0))
+
+
+def owner_science_repair_fits(request, *, visual_review, owner_workspace, explicit_limit=None):
+    """Automatic owner-only opt-in; explicit ceilings are never enlarged."""
+    return (owner_workspace and request.science_policy_version >= 2 and requires_science_review(request)
+            and (explicit_limit is None or explicit_limit >= required_calls(
+                request, visual_review=visual_review, science_repair=True)))
 
 
 def with_storyboard_quality(request, *, visual_review, explicit_limit=None):
@@ -106,8 +114,8 @@ class JobRequest(Contract):
             raise ValueError('Image recovery requires ClaudeHub')
         if self.visual_review and self.max_api_calls < 18 and not self.repair_regenerate_images:
             raise ValueError('One visual review and up to three redraws require at least 18 calls')
-        if (self.request.scenes > 3 and not self.repair_regenerate_images
-                and self.max_api_calls < required_calls(self.request, visual_review=self.visual_review)):
+        if ((self.request.scenes > 3 or self.science_repair) and not self.repair_regenerate_images
+                and self.max_api_calls < required_calls(self.request, visual_review=self.visual_review, science_repair=self.science_repair)):
             raise ValueError('The one-minute video needs more calls than this limit')
         if self.image_provider == 'claudehub' and self.models.image not in CLAUDEHUB_IMAGE_MODELS:
             raise ValueError('ClaudeHub image generation must use a supported image model')
@@ -257,7 +265,7 @@ def science_repair_payload(db, task, source, state, approval, payload):
     return payload.model_copy(update={'science_repair': True})
 
 
-def queue_job(db, request: WhiteboardRequest, models: WhiteboardModels, *, max_api_calls=25, visual_review=False, image_provider='openrouter', storyboard_reserves=()):
+def queue_job(db, request: WhiteboardRequest, models: WhiteboardModels, *, max_api_calls=25, visual_review=False, image_provider='openrouter', storyboard_reserves=(), science_repair=False):
     # New approvals are v1. Do not alter already persisted legacy requests:
     # only requests entering the queue path are upgraded.
     if request.science_policy_version == 0:
@@ -268,14 +276,16 @@ def queue_job(db, request: WhiteboardRequest, models: WhiteboardModels, *, max_a
         request.background_notes, request.reference_materials,
     )):
         raise ValueError('Sensitive text is not allowed')
-    if max_api_calls < required_calls(request, visual_review=visual_review):
+    if max_api_calls < required_calls(request, visual_review=visual_review, science_repair=science_repair):
         raise ValueError('The call limit is below what this video needs')
     product = db.scalar(select(Product).where(Product.id == request.product_id).with_for_update())
     if product is None:
         raise LookupError('Product not found')
+    if science_repair and product.slug != OUTAGE_PILOT_SLUG:
+        raise ValueError('Science correction policy is not enabled for this workspace')
     payload = JobRequest(request=request.model_copy(update={'request_generation': True}),
                          models=models, max_api_calls=max_api_calls, visual_review=visual_review, image_provider=image_provider,
-                          image_recovery=image_provider == 'claudehub', storyboard_reserves=list(storyboard_reserves))
+                          image_recovery=image_provider == 'claudehub', storyboard_reserves=list(storyboard_reserves), science_repair=science_repair)
     return _persist_job(db, product, payload, commit=True)
 
 
@@ -637,8 +647,10 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
         remaining = call_limit(value, payload) - budgeted_attempts(value)
         if legacy_grant_active(value):
             remaining = min(remaining, legacy_grant_remaining(value))
-        minimum = required_calls(payload.request,
-                                 visual_review=payload.visual_review if legacy_grant_active(value) else False)
+        owner_workspace = db.get(Product, task.product_id)
+        preserve_visual = legacy_grant_active(value) or (owner_workspace is not None and owner_workspace.slug == OUTAGE_PILOT_SLUG)
+        minimum = required_calls(payload.request, visual_review=payload.visual_review if preserve_visual else False,
+                                 science_repair=payload.science_repair)
         if next_storyboard is None or remaining < minimum:
             return False
     limit = min(attempts, 3) if code == 'science_sources_missing' else attempts

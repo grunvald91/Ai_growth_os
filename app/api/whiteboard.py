@@ -19,9 +19,9 @@ from app.content.whiteboard.science import requires_science_review
 from app.content.whiteboard.topics import suggest_company_video_topics, suggest_company_create_topics
 from app.content.whiteboard.selector_ui import topic_picker_html
 from app.content.whiteboard.image_recovery import IMAGE_RECOVERY_RESERVE
-from app.content.whiteboard.jobs import (AGENT, MAX_API_CALLS, TOP_UP_STEP, TOP_UP_TOTAL, approve_job, call_limit, can_resume, can_top_up, cancel_job,
-                                         digest, job_directory, owner_task, queue_job, records, required_calls, with_storyboard_quality, resume_job, can_switch_to_fish, resume_with_fish, started_attempts, budgeted_attempts, not_sent_attempts, outage_attempts)
-from app.content.whiteboard.runtime import (MESSAGES, ReadinessError, generation_profile, preflight, scoped_settings, storyboard_quality_model, WhiteboardModels,
+from app.content.whiteboard.jobs import (AGENT, OUTAGE_PILOT_SLUG, MAX_API_CALLS, TOP_UP_STEP, TOP_UP_TOTAL, approve_job, call_limit, can_resume, can_top_up, cancel_job,
+                                         digest, job_directory, owner_task, queue_job, records, required_calls, owner_science_repair_fits, with_storyboard_quality, resume_job, can_switch_to_fish, resume_with_fish, started_attempts, budgeted_attempts, not_sent_attempts, outage_attempts)
+from app.content.whiteboard.runtime import (MESSAGES, ReadinessError, generation_profile, preflight, scoped_settings, storyboard_quality_model, WhiteboardModels, storyboard_model,
                                             DEFAULT_IMAGE_MODEL, CLAUDEHUB_IMAGE_MODELS, SingleCallStoryboardLLM)
 from app.content.whiteboard.image_models import VideoImageModel, image_model_options
 from app.content.whiteboard.checkpoints import CheckpointError
@@ -76,6 +76,7 @@ def job_state(db, product_id, task_id):
     return {'task_id': str(task.id), 'status': task.status.value, 'request': payload.request.model_dump(mode='json'),
             'models': payload.models.model_dump(), 'max_api_calls': payload.max_api_calls,
             'storyboard_reserves': payload.storyboard_reserves,
+            'science_repair_enabled': payload.science_repair,
             'visual_review_enabled': payload.visual_review,
             'image_provider': payload.image_provider,
             'image_recovery': payload.image_recovery,
@@ -100,6 +101,14 @@ def _load(db, product_id, task_id):
         raise HTTPException(404, 'Задание не найдено') from None
     except (ReadinessError, ValueError):
         raise HTTPException(409, MESSAGES['approval_invalid']) from None
+
+
+def _automatic_video_limit(needed, product, reserves, *, recovery_budget=False):
+    # The successful storyboard call is already included in needed. Reserve
+    # at most two attempts per approved model, including the primary, minus
+    # that successful call (never more than seven). Other tenants unchanged.
+    slack = 2 * (1 + len(reserves)) - 1 if reserves and product.slug == OUTAGE_PILOT_SLUG else 0
+    return min(MAX_API_CALLS, needed + slack + (5 if recovery_budget else 0))
 
 
 def _queue(db, product, body, settings):
@@ -134,14 +143,17 @@ def _queue(db, product, body, settings):
                                 reference_materials=body.reference_materials, science_mode='scientific' if body.science_mode == 'scientific' else 'general',
                                 science_policy_version=2, **logo)
     request = with_storyboard_quality(request, visual_review=body.visual_review, explicit_limit=body.max_api_calls)
-    needed = required_calls(request, visual_review=body.visual_review)
+    science_repair = owner_science_repair_fits(request, visual_review=body.visual_review,
+        owner_workspace=product.slug == OUTAGE_PILOT_SLUG, explicit_limit=body.max_api_calls)
+    needed = required_calls(request, visual_review=body.visual_review, science_repair=science_repair)
     if body.max_api_calls is not None and body.max_api_calls < needed:
         raise HTTPException(422, f'Для этого видео нужно не меньше {needed} вызовов. Выберите лимит {needed} или больше, либо минимальный автоматический лимит.')
-    limit = body.max_api_calls or min(MAX_API_CALLS, needed + (5 if body.recovery_budget else 0))
+    reserves = SingleCallStoryboardLLM(settings).fallback_models(models.storyboard)[:3]
+    limit = body.max_api_calls or _automatic_video_limit(needed, product, reserves, recovery_budget=body.recovery_budget)
     try:
         return queue_job(db, request, models, max_api_calls=limit,
                          visual_review=body.visual_review, image_provider='claudehub',
-                         storyboard_reserves=SingleCallStoryboardLLM(settings).fallback_models(models.storyboard)[:3])
+                         storyboard_reserves=reserves, science_repair=science_repair)
     except ValueError:
         raise HTTPException(422, 'Проверьте тему, призыв и лимит вызовов. Ключи и персональные данные нельзя включать в видео.') from None
 
@@ -576,7 +588,7 @@ def job_html(state, product_id, *, error=None):
     return body
 
 
-def creation_form(product_id, *, fields=None, error=None, durations=None):
+def creation_form(product_id, *, fields=None, error=None, durations=None, owner_default=False):
     fields = fields or {}
     base = f'/studio/products/{product_id}/whiteboard'
     profile = fields.get('profile', 'gemini_ru')
@@ -602,8 +614,8 @@ def creation_form(product_id, *, fields=None, error=None, durations=None):
     )
     call_options = ''.join(
         f'<option value="{value}"' + (' selected' if maximum == str(value) else '') + f'>{label}</option>'
-        for value, label in [('auto', 'Минимум без запаса на ошибки'),
-                             ('robust', 'Автозавершение · до 5 дополнительных вызовов'),
+        for value, label in [('auto', 'Автоматически, с резервом сценариста' if owner_default else 'Минимум без запаса на ошибки'),
+                             ('robust', 'Автозавершение · ещё до 5 вызовов' if owner_default else 'Автозавершение · до 5 дополнительных вызовов'),
                              (19, '19'), (25, '25'), (34, '34'), (45, '45')]
     )
     feedback = f'<p class="sg-warning" role="alert">{esc(error)}</p>' if error else ''
@@ -834,8 +846,8 @@ def studio_create_platforms(product_id: UUID, db: Session = Depends(get_db)):
 
 @router.get('/studio/products/{product_id}/whiteboard/quote.json')
 @router.post('/studio/products/{product_id}/whiteboard/quote.json')
-async def studio_topic_quote(product_id: UUID, request: Request, db: Session = Depends(get_db)):
-    _owner_product(db, product_id)
+async def studio_topic_quote(product_id: UUID, request: Request, db: Session = Depends(get_db), settings=Depends(get_settings)):
+    product = _owner_product(db, product_id)
     q = await _studio_form(request) if request.method == 'POST' else request.query_params
     try:
         seconds = parse_video_duration(q.get('duration_seconds', '30'))
@@ -847,8 +859,14 @@ async def studio_topic_quote(product_id: UUID, request: Request, db: Session = D
         raw = q.get('max_api_calls', 'auto')
         draft = with_storyboard_quality(draft, visual_review=visual,
             explicit_limit=None if raw in ('auto', 'robust') else int(raw))
-        needed = required_calls(draft, visual_review=visual)
-        limit = needed if raw == 'auto' else min(MAX_API_CALLS, needed + 5) if raw == 'robust' else int(raw)
+        science_repair = owner_science_repair_fits(draft, visual_review=visual,
+            owner_workspace=product.slug == OUTAGE_PILOT_SLUG,
+            explicit_limit=None if raw in ('auto', 'robust') else int(raw))
+        needed = required_calls(draft, visual_review=visual, science_repair=science_repair)
+        reserves = (SingleCallStoryboardLLM(settings).fallback_models(storyboard_model(settings))[:3]
+                    if product.slug == OUTAGE_PILOT_SLUG and raw in ('auto', 'robust') else ())
+        limit = (_automatic_video_limit(needed, product, reserves, recovery_budget=raw == 'robust')
+                 if raw in ('auto', 'robust') else int(raw))
         if not 13 <= limit <= MAX_API_CALLS:
             raise ValueError('Invalid limit')
     except (TypeError, ValueError, KeyError, ValidationError):
@@ -856,6 +874,7 @@ async def studio_topic_quote(product_id: UUID, request: Request, db: Session = D
     return {'required_calls': needed, 'limit': limit, 'allowed': limit >= needed,
             'image_recovery_reserve': IMAGE_RECOVERY_RESERVE,
             'science_review': requires_science_review(draft),
+            'science_repair': science_repair,
             'storyboard_quality': bool(draft.quality_policy_version)}
 
 
@@ -869,7 +888,7 @@ async def studio_index(product_id: UUID, db: Session = Depends(get_db), settings
             error = MESSAGES['configuration_missing']
     except ValueError:
         error = MESSAGES['configuration_missing']
-    body = creation_form(product_id, error=error, durations=task_durations(db))
+    body = creation_form(product_id, error=error, durations=task_durations(db), owner_default=product.slug == OUTAGE_PILOT_SLUG)
     tasks = list(db.scalars(select(Task).where(Task.product_id == product_id, Task.assigned_agent == AGENT)
                            .order_by(Task.created_at.desc(), Task.id.desc()).limit(20)))
     body += history_html([_load(db, product_id, task.id) for task in tasks], product_id)
@@ -894,7 +913,7 @@ async def studio_create(product_id: UUID, request: Request, db: Session = Depend
                          reference_materials=fields.get('reference_materials', ''),
                          science_mode=fields.get('science_mode', 'general'))
     except ValueError:
-        return page(product, 'Создать анимацию', creation_form(product_id, fields=fields, durations=task_durations(db),
+        return page(product, 'Создать анимацию', creation_form(product_id, fields=fields, durations=task_durations(db), owner_default=product.slug == OUTAGE_PILOT_SLUG,
                     error='Тема: 8–400 символов. Призыв: не короче 6 и не длиннее 200 символов, либо пусто. Выберите длину видео и вариант генерации.'), status=422)
     auto_start = fields.get('wb_paid_start') == 'yes'
     if auto_start:
@@ -903,13 +922,13 @@ async def studio_create(product_id: UUID, request: Request, db: Session = Depend
                 or fields.get('wb_topic_choice') != body.topic
                 or body.topic not in {item['topic'] for item in topics}):
             return page(product, 'Создать анимацию',
-                        creation_form(product_id, fields=fields, durations=task_durations(db),
+                        creation_form(product_id, fields=fields, durations=task_durations(db), owner_default=product.slug == OUTAGE_PILOT_SLUG,
                                       error='Недействительное подтверждение выбранной темы.'),
                         status=409)
     try:
         task = _queue(db, product, body, settings)
     except HTTPException as exc:
-        return page(product, 'Создать анимацию', creation_form(product_id, fields=fields, durations=task_durations(db), error=exc.detail), status=exc.status_code)
+        return page(product, 'Создать анимацию', creation_form(product_id, fields=fields, durations=task_durations(db), owner_default=product.slug == OUTAGE_PILOT_SLUG, error=exc.detail), status=exc.status_code)
     if auto_start:
         state = job_state(db, product_id, task.id)
         try:

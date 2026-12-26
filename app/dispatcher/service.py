@@ -1346,7 +1346,7 @@ def _apply_video_draft_patch(db, ctx, conversation, user, card_id, revision, raw
         patch = parse_video_patch(raw)
         task = replace_pending_video_draft(
             db, ctx.product.id, old_id, request_digest=card.params["request_digest"],
-            revise=lambda original: revised_video(original, ctx.settings, patch), decided_by=ctx.account,
+            revise=lambda original: revised_video(original, ctx.settings, patch, owner_workspace=ctx.product.slug == 'servgo'), decided_by=ctx.account,
         )
         if task.id != old_id:
             state = job_state(db, ctx.product.id, task.id)

@@ -142,9 +142,9 @@ def parse_video_patch(raw):
     return {**validated, **({"topic": topic} if topic is not None else {})}
 
 
-def revised_video(payload, settings, patch):
+def revised_video(payload, settings, patch, *, owner_workspace=False):
     from app.content.whiteboard.contracts import WhiteboardRequest, SCENES_FOR_SECONDS, parse_video_duration
-    from app.content.whiteboard.jobs import JobRequest, required_calls
+    from app.content.whiteboard.jobs import JobRequest, required_calls, owner_science_repair_fits
     from app.content.whiteboard.runtime import generation_profile
     from app.privacy import PrivacyGateway
 
@@ -182,8 +182,10 @@ def revised_video(payload, settings, patch):
             f"Для этих настроек нужно не меньше {needed} вызовов, а в черновике лимит {payload.max_api_calls}. "
             "Откройте настройки видео, если хотите увеличить лимит. Черновик не изменён."
         )
+    science_repair = owner_science_repair_fits(request, visual_review=visual,
+        owner_workspace=owner_workspace or payload.science_repair, explicit_limit=payload.max_api_calls)
     return JobRequest.model_validate({**payload.model_dump(), "request": request,
-                                     "models": models, "visual_review": visual})
+                                     "models": models, "visual_review": visual, "science_repair": science_repair})
 
 
 def video_change_rows(before, after):
@@ -203,6 +205,7 @@ def video_change_rows(before, after):
             "Проверка рисунков": "Да" if state["visual_review_enabled"] else "Нет",
             "Проверка логики": "Да" if request.get("quality_policy_version") else "Нет",
             "Научная проверка": "Да" if mode == "scientific" else "Нет",
+            "Исправление фактов": "Да" if state.get("science_repair_enabled") else "Нет",
         }
 
     old, new = labels(before), labels(after)

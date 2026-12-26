@@ -1097,11 +1097,11 @@ async def test_voice_request_for_a_minute_video_with_own_call(db, product):
     assert job.status == TaskStatus.WAITING_APPROVAL
     assert payload.request.scenes == 6 and payload.request.duration_seconds == 60
     assert payload.request.call_to_action == "Напишите, про каких животных рассказать"
-    assert payload.max_api_calls == 27
+    assert payload.max_api_calls == 34  # 27 production + 7 bounded owner reserve
     card = [b for b in result["messages"][1]["blocks"] if b["type"] == "confirm"][0]
     assert "Длина: около минуты, 6 сцен." in card["details"]
     assert any("Напишите, про каких животных" in line for line in card["details"])
-    assert any("до 27 обращений" in line for line in card["details"])
+    assert any("до 34 обращений" in line for line in card["details"])
 
 
 @pytest.mark.asyncio
@@ -1109,7 +1109,7 @@ async def test_video_chip_defaults_to_thirty_seconds_and_subscribe_call(db, prod
     chip = {"label": "Видео: тема", "capability": "whiteboard_video", "params": {"topic": "Как работает онлайн-запись"}}
     result = await send(db, product, chip=chip)
     _, payload = _video_request(db)
-    assert payload.request.scenes == 3 and payload.request.call_to_action == "" and payload.max_api_calls == 15
+    assert payload.request.scenes == 3 and payload.request.call_to_action == "" and payload.max_api_calls == 22
     card = [b for b in result["messages"][1]["blocks"] if b["type"] == "confirm"][0]
     assert "Длина: около 30 секунд, 3 сцены." in card["details"]
     assert "Призыв в конце: подписаться на канал и поставить лайк." in card["details"]
