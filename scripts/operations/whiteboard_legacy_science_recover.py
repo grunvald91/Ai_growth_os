@@ -84,13 +84,18 @@ def recover(db, settings, *, apply=False):
             or budgeted_attempts(value)!=17 or call_limit(value,payload)!=57 or legacy_grant_remaining(value)!=40
             or value.get('active_storyboard_model')!='kimi-k3' or payload.request.science_policy_version<2):
         raise RuntimeError('unexpected_original_failure')
-    attempts=list(db.scalars(select(AgentRun).where(AgentRun.task_id==task.id,AgentRun.agent_name=='whiteboard_science_review')
-        .order_by(AgentRun.started_at,AgentRun.id)))
+    all_runs=list(db.scalars(select(AgentRun).where(AgentRun.task_id==task.id).order_by(AgentRun.started_at,AgentRun.id)))
+    new_runs=all_runs[cap['baseline_runs']:]
+    if [(run.agent_name,run.status) for run in new_runs] != [('whiteboard_storyboard','completed'),('whiteboard_storyboard_quality','completed'),('whiteboard_science_review','failed')]:
+        raise RuntimeError('unexpected_completed_stages')
+    attempts=[run for run in all_runs if run.agent_name=='whiteboard_science_review']
     if len(attempts)!=1:
         raise RuntimeError('unique_science_attempt_required')
     directory=job_directory(settings.products_root,product.id,task.id)/'stages'
     store=CheckpointStore(directory,payload.request,models=payload.models.model_dump(),
                           visual_review=payload.visual_review,image_provider='claudehub')
+    store.load('storyboard-draft',limit=64000)
+    store.load('storyboard-quality',limit=64000)
     raw,sha=select_capture(directory,attempts[0])
     review,gate=store.recover_science_annotation(raw,source_run_id=attempts[0].id,response_sha256=sha,apply=apply)
     from collections import Counter
@@ -100,6 +105,12 @@ def recover(db, settings, *, apply=False):
         return task.id,False
     if apply:
         resume_job(db,product.id,task.id,confirmed=True,decided_by=MARKER,extra_calls=0)
+        resumed=owner_task(db,product.id,task.id)
+        _,resumed_state,_,resumed_payload=records(db,resumed)
+        resumed_value=json.loads(resumed_state.content)
+        if (budgeted_attempts(resumed_value)!=17 or legacy_grant_remaining(resumed_value)!=40
+                or call_limit(resumed_value,resumed_payload)!=57 or resumed.status!=TaskStatus.QUEUED):
+            raise RuntimeError('resume_readback_changed_budget')
         print('SCIENCE_RECOVERY_REQUEUED_ONLY_INDEX1; prior_counts_preserved; no_reviewer_repeat',flush=True)
     return task.id,True
 

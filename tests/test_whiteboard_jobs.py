@@ -1220,7 +1220,8 @@ def _seed_legacy_pair(environment, *, long_second=False, audited=False):
             seconds = 'auto' if audited else 60 if index == 1 and long_second else 30
             req = WhiteboardRequest(product_id=product_id,topic=f"Тестовый ролик номер {index+1}",voice="Kore",
                                      duration_seconds=seconds,scenes=6 if seconds in (60,'auto') else 3,
-                                     science_mode='scientific' if audited else 'general', quality_policy_version=2 if audited else 0)
+                                     science_mode='scientific' if audited else 'general', quality_policy_version=2 if audited else 0,
+                                     science_policy_version=2 if audited else 0)
             task = queue_job(db,req,models,max_api_calls=36,image_provider="claudehub",visual_review=audited)
             task.created_at = LEGACY_START + timedelta(hours=index+1)
             db.commit()
@@ -1354,3 +1355,98 @@ def test_owner_topup_rejects_nonmatching_original_parameters(environment):
         assert not grant_two(db,settings,apply=True,topup=True)[1]
         assert list(db.scalars(select(Approval).where(Approval.decided_by==LEGACY_TOPUP_MARKER)))==[]
         assert all(owner_task(db,product_id,tid).status==TaskStatus.FAILED for tid in ids)
+
+
+@pytest.mark.asyncio
+async def test_exact_legacy_science_recovery_requeues_only_failed_job_without_new_run(environment):
+    from app.content.whiteboard.checkpoints import CheckpointStore
+    from app.content.whiteboard.science import FactReview, ScienceSources, factual_narrations
+    from app.content.whiteboard.quality import QualityReviewResult
+    from app.content.whiteboard.jobs import budgeted_attempts, legacy_grant_remaining, call_limit
+    from scripts.operations.whiteboard_legacy_reserve import grant_two
+    from scripts.operations.whiteboard_legacy_science_recover import recover, MARKER
+    from test_whiteboard import storyboard
+    factory, settings, product_id, _ = environment
+    ids, originals = _seed_legacy_pair(environment,audited=True)
+    other_id, failed_id=ids
+    with factory() as db:
+        assert grant_two(db,settings,apply=True,topup=True)[1]
+        failed=owner_task(db,product_id,failed_id)
+        _,state,_,payload=records(db,failed)
+        val=json.loads(state.content)
+        val.update(stage='failed',failed_stage='science_review',error='generation_failed',
+                   diagnostic={'exception_type':'ValidationError','validation_types':['string_too_long']},
+                   attempts_started=29,calls=17)
+        state.content=json.dumps(val)
+        failed.status=TaskStatus.FAILED
+        now=datetime.now(timezone.utc)
+        for stage,model,status in [('whiteboard_storyboard','kimi-k3','completed'),
+                                   ('whiteboard_storyboard_quality','gemini-flash-3.8','completed'),
+                                   ('whiteboard_science_review','gemini-flash-3.8','failed')]:
+            science=stage=='whiteboard_science_review'
+            db.add(AgentRun(task_id=failed_id,agent_name=stage,model=model,status=status,
+                started_at=now+timedelta(seconds=1 if science else 0),
+                finished_at=now+timedelta(seconds=15),
+                error='provider_call_failed_billing_unknown:ValidationError' if science else None,
+                output_references=[{'kind':'whiteboard_provider_attempt','requested_model':model,'http_status':200}] if science else []))
+        # Keep timestamps ordered after the historical failed starts.
+        db.flush()
+        new=list(db.scalars(select(AgentRun).where(AgentRun.task_id==failed_id).order_by(AgentRun.started_at,AgentRun.id)))[26:]
+        for index,row in enumerate(new):
+            if row.agent_name=='whiteboard_storyboard': row.started_at=now-timedelta(seconds=3)
+            elif row.agent_name=='whiteboard_storyboard_quality': row.started_at=now-timedelta(seconds=2)
+            else: row.started_at=now-timedelta(seconds=1)
+        # Exact ordering and scope are fixed; historical records predate new starts.
+        previous=list(db.scalars(select(AgentRun).where(AgentRun.task_id==failed_id,AgentRun.model=='kimi-2.7')))
+        for row in previous: row.started_at=now-timedelta(minutes=2)
+        other=owner_task(db,product_id,other_id)
+        _,other_state,_,_=records(db,other)
+        other_value=json.loads(other_state.content)
+        other_value.update(stage='completed',artifact_id=str(uuid4()))
+        other_state.content=json.dumps(other_value)
+        other.status=TaskStatus.COMPLETED
+        output=job_directory(settings.products_root,product_id,other_id)/'output'/'video.mp4'
+        output.parent.mkdir(parents=True,exist_ok=True)
+        output.write_bytes(b'original-completed-mp4')
+        db.commit()
+    directory=job_directory(settings.products_root,product_id,failed_id)/'stages'
+    store=CheckpointStore(directory,payload.request,models=payload.models.model_dump(),visual_review=True,image_provider='claudehub')
+    story=storyboard()
+    async def story_cb(): return story
+    async def source_cb(): return ScienceSources(sources=[])
+    async def quality_cb(): return QualityReviewResult(status='revised',reason='none',storyboard=story.model_dump())
+    async def fail(): raise ValueError('synthetic annotation failure')
+    await store.json_stage('storyboard-draft',story_cb,type(story))
+    await store.json_stage('storyboard-quality',quality_cb,QualityReviewResult)
+    await store.json_stage('storyboard',story_cb,type(story))
+    await store.json_stage('science-sources',source_cb,ScienceSources)
+    with pytest.raises(ValueError): await store.json_stage('science-review',fail,FactReview)
+    findings=[{'claim':claim,'verdict':'unverified','explanation':'Достаточное пояснение.',
+               'reference_id':None,'evidence_quote':None} for claim in factual_narrations(story,payload.request)]
+    data={'status':'blocked','summary':'Недостаточно научных подтверждений.','findings':findings}
+    data['findings'][3]['explanation']+='a'*(4621-len(json.dumps(data)))
+    content=json.dumps(data)
+    assert len(content)==4621
+    capture=directory/'storyboard-response-test.json'
+    capture.write_text(json.dumps({'http_status':200,'body':json.dumps({'model':'gemini-flash-3.8',
+        'choices':[{'finish_reason':'stop','message':{'content':content}}]})}))
+    original_capture=capture.read_bytes()
+    with factory() as db:
+        assert recover(db,settings,apply=False)==(failed_id,True)
+        assert owner_task(db,product_id,failed_id).status==TaskStatus.FAILED
+        assert recover(db,settings,apply=True)==(failed_id,True)
+        assert recover(db,settings,apply=True)==(failed_id,True)
+        failed=owner_task(db,product_id,failed_id)
+        source,state,approval,payload=records(db,failed)
+        val=json.loads(state.content)
+        assert failed.status==TaskStatus.QUEUED
+        assert (source.content,approval.reason)==originals[failed_id]
+        assert budgeted_attempts(val)==17 and legacy_grant_remaining(val)==40 and call_limit(val,payload)==57
+        assert len(list(db.scalars(select(Approval).where(Approval.decided_by==MARKER))))==1
+        assert len(list(db.scalars(select(AgentRun).where(AgentRun.task_id==failed_id))))==29
+        assert owner_task(db,product_id,other_id).status==TaskStatus.COMPLETED
+    async def forbidden():
+        pytest.fail('A recovered checkpoint must not call the science reviewer')
+    assert (await store.json_stage('science-review',forbidden,FactReview)).status=='blocked'
+    assert capture.read_bytes()==original_capture
+    assert output.read_bytes()==b'original-completed-mp4'
