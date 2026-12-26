@@ -1504,6 +1504,7 @@ async def test_exact_legacy_science_recovery_requeues_only_failed_job_without_ne
                 row.error=None if row.agent_name=='whiteboard_science_correction' else 'provider_call_failed_billing_unknown:ValidationError'
                 row.status='completed' if row.agent_name=='whiteboard_science_correction' else 'failed'
             for row in db.scalars(select(AgentRun).where(AgentRun.task_id==failed_id,
+                    AgentRun.model!='kimi-2.7',
                     AgentRun.agent_name.in_(['whiteboard_storyboard','whiteboard_storyboard_quality','whiteboard_science_review']))):
                 row.started_at=now-timedelta(seconds={'whiteboard_storyboard':60,'whiteboard_storyboard_quality':50,'whiteboard_science_review':40}[row.agent_name])
                 row.finished_at=row.started_at+timedelta(seconds=5)

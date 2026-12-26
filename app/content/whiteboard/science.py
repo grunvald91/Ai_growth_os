@@ -650,7 +650,11 @@ def parse_fact_review(raw: str) -> FactReview:
     # from every explicit per-claim verdict. Missing/invalid findings still
     # fail strict validation and the provenance/coverage gate below.
     status = result.get("status")
-    if isinstance(status, str) and status.strip() and status not in {"supported", "blocked"}:
+    if status == "ok":
+        # A known explicit affirmative label must still reject conflicting
+        # findings in the strict FactReview validator.
+        result["status"] = "supported"
+    elif isinstance(status, str) and status.strip() and status not in {"supported", "blocked"}:
         items = result.get("findings")
         result["status"] = ("supported" if isinstance(items, list) and items and all(
             isinstance(item, dict) and item.get("verdict") in ("supported", "not_factual")
