@@ -533,6 +533,10 @@ def parse_fact_review(raw: str) -> FactReview:
                 alternative = next((item[k].strip() for k in ("reason", "rationale")
                                     if isinstance(item.get(k), str) and len(item[k].strip()) >= 12), None)
                 finding["explanation"] = (alternative or "Модель не предоставила пояснение.")[:600]
+            elif isinstance(finding["explanation"], str) and len(finding["explanation"]) > 600:
+                # Explanations are audit annotations, not quoted evidence or claims.
+                # Keep the original raw capture; only bound this display field.
+                finding["explanation"] = finding["explanation"][:599].rstrip() + "…"
             findings.append(finding)
         result["findings"] = findings
     return FactReview.model_validate(result)
@@ -560,6 +564,18 @@ def assess_fact_review(raw: str, sources: list[dict[str, str]], request: Whitebo
     })
 
 
+def effective_source_rows(request, saved_sources):
+    """Pure source selection shared by normal science review and offline recovery."""
+    browser_anchors = incognito_reference_anchors(request)
+    if not browser_anchors:
+        return saved_sources
+    browser_ids = {row["id"] for row in browser_anchors}
+    browser_urls = {row["url"] for row in browser_anchors}
+    return (browser_anchors + [
+        row for row in saved_sources if row["id"] not in browser_ids and row["url"] not in browser_urls
+    ])[:5]
+
+
 class FactReviewer:
     def __init__(self, service, model: str):
         self.service, self.model = service, model
@@ -581,14 +597,7 @@ class FactReviewer:
                   if checkpoints is not None else await gather())
         # Supplement legacy checkpoints with exact-topic, vendor-verified
         # material. Nothing supplied by the model is promoted to a source.
-        browser_anchors = incognito_reference_anchors(request)
-        self._sources = result.sources
-        if browser_anchors:
-            browser_ids = {row["id"] for row in browser_anchors}
-            browser_urls = {row["url"] for row in browser_anchors}
-            self._sources = (browser_anchors + [
-                row for row in result.sources if row["id"] not in browser_ids and row["url"] not in browser_urls
-            ])[:5]
+        self._sources = effective_source_rows(request, result.sources)
         if not self._sources and request.science_policy_version < 2:
             raise ReadinessError("science_sources_missing")
         return ScienceSources(sources=self._sources)
