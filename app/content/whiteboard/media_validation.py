@@ -27,6 +27,8 @@ WINDOW_SAMPLES = SAMPLE_RATE // 50  # 20 ms
 # -50 dBFS absolute floor; conservative, not a voice/language classifier.
 SILENCE_RMS = 32768 * 10 ** (-50 / 20)
 MAX_DURATION = 180.0
+FRAME_SAMPLE_FPS = 2
+FRAME_WIDTH, FRAME_HEIGHT = 64, 112
 
 
 class MediaReadinessError(ValueError):
@@ -182,8 +184,10 @@ def validate_media_report(*, probe, manifest, caption_text, pcm, scenes, request
     # The renderer's approved logo end card may be 2s, regular tail .5s.
     # Preserve legacy fixed-duration padding; new/auto jobs should end naturally.
     if request.duration_seconds == "auto" or request.quality_policy_version == 2:
-        allowed_tail = 2.18 if manifest.get("logo_end_card") and request.logo_position == "end_card" else 0.68
-        _require(-MEDIA_TOLERANCE <= duration - previous <= allowed_tail, "media_unapproved_tail")
+        fps = _number(manifest.get("fps"))
+        frame_margin = max(MEDIA_TOLERANCE, 1 / fps + 0.03) if fps is not None and 5 <= fps <= 30 else MEDIA_TOLERANCE
+        expected_tail = 2.0 if manifest.get("logo_end_card") and request.logo_position == "end_card" else 0.5
+        _require(-MEDIA_TOLERANCE <= duration - previous <= expected_tail + frame_margin, "media_unapproved_tail")
     _require(content_count > 0 and content_seconds > 0
              and active_content >= min(0.65, content_words / 15)
              and active_content / content_seconds >= 0.35
@@ -215,6 +219,33 @@ def _run(args, *, input_bytes=None):
     except (OSError, subprocess.SubprocessError):
         raise MediaReadinessError("media_probe_failed") from None
     return result.stdout
+
+
+def _validate_frame_samples(frames, duration):
+    """Require decodable frames and some visible structure, not animation.
+
+    A static but readable diagram is valid. Individual blank transition
+    frames are allowed; an entirely (or almost entirely) uniform canvas is
+    not evidence of a completed visual explainer.
+    """
+    stride = FRAME_WIDTH * FRAME_HEIGHT
+    _require(frames and len(frames) % stride == 0, "media_video_decode")
+    count = len(frames) // stride
+    _require(abs(count - round(duration * FRAME_SAMPLE_FPS)) <= 2, "media_video_frames")
+    nonblank = 0
+    for i in range(0, len(frames), stride):
+        frame = frames[i:i + stride]
+        # Luma histogram, insensitive to repeated/static images. Ignore
+        # encoding noise and a few isolated artifacts.
+        hist = [0] * 256
+        for sample in frame:
+            hist[sample] += 1
+        dominant = max(range(256), key=hist.__getitem__)
+        distinct = sum(hist[j] for j in range(256) if abs(j - dominant) >= 12)
+        if distinct >= max(8, stride // 500):
+            nonblank += 1
+    _require(nonblank >= max(1, math.ceil(count * 0.10)), "media_blank_video")
+    return {"sampled_frames": count, "nonblank_sampled_frames": nonblank}
 
 
 def _pcm_from_bytes(raw):
@@ -277,10 +308,19 @@ def validate_media_readiness(destination: Path, scenes, request, reported_durati
                     "-map", "0:a:0", "-t", str(MAX_DURATION + 1), "-ac", "1",
                     "-ar", str(SAMPLE_RATE), "-f", "s16le", "pipe:1"])
         pcm = _pcm_from_bytes(raw)
-        return validate_media_report(probe=probe, manifest=manifest,
-                                     caption_text=captions.read_text(encoding="utf-8"),
-                                     pcm=pcm, scenes=scenes, request=request,
-                                     reported_duration=reported_duration)
+        report = validate_media_report(probe=probe, manifest=manifest,
+                                       caption_text=captions.read_text(encoding="utf-8"),
+                                       pcm=pcm, scenes=scenes, request=request,
+                                       reported_duration=reported_duration)
+        # Decode the actual video stream, failing on corruption. Downsample
+        # to bounded luma frames: this checks blank/missing encoded output,
+        # not OCR, animation quality or semantic visual correctness.
+        frames = _run(["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-i", str(destination),
+                       "-map", "0:v:0", "-t", str(MAX_DURATION + 1),
+                       "-vf", f"fps={FRAME_SAMPLE_FPS},scale={FRAME_WIDTH}:{FRAME_HEIGHT}:flags=area,format=gray",
+                       "-f", "rawvideo", "pipe:1"])
+        report.update(_validate_frame_samples(frames, report["duration_seconds"]))
+        return report
     except MediaReadinessError:
         raise
     except (OSError, ValueError, TypeError, OverflowError, UnicodeError):
