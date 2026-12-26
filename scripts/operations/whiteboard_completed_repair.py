@@ -43,15 +43,20 @@ def report(update):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("phase", choices=("prepare", "inspect", "publish", "prepare-v2", "inspect-v2", "publish-v2", "prepare-v3", "inspect-v3", "publish-v3"))
+    parser.add_argument("phase", choices=("prepare", "inspect", "publish", "prepare-v2", "inspect-v2", "publish-v2", "prepare-v3", "inspect-v3", "publish-v3", "prepare-v4", "inspect-v4", "publish-v4"))
     parser.add_argument("--expected-sha256")
+    parser.add_argument("--ciphertext")
+    parser.add_argument("--cipher-sha")
+    parser.add_argument("--patch-sha")
+    parser.add_argument("--cert-sha")
     args = parser.parse_args()
     try:
         settings = get_settings()
-        revision = 3 if args.phase.endswith("-v3") else 2 if args.phase.endswith("-v2") else 1
-        phase = args.phase.removesuffix("-v3").removesuffix("-v2")
+        revision = 4 if args.phase.endswith("-v4") else 3 if args.phase.endswith("-v3") else 2 if args.phase.endswith("-v2") else 1
+        phase = args.phase.removesuffix("-v4").removesuffix("-v3").removesuffix("-v2")
         if phase == "prepare":
-            asyncio.run(prepare(SessionLocal, settings, progress=report, revision=revision))
+            asyncio.run(prepare(SessionLocal, settings, progress=report, revision=revision,
+                ciphertext=args.ciphertext, cipher_sha=args.cipher_sha, patch_sha=args.patch_sha, cert_sha=args.cert_sha))
         elif phase == "publish":
             if not args.expected_sha256:
                 raise ValueError("missing candidate hash")
