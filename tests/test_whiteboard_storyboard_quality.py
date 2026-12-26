@@ -28,7 +28,12 @@ def test_one_pass_budget_is_explicit_and_legacy_requests_do_not_change():
 @pytest.mark.asyncio
 @pytest.mark.parametrize('outcome', ['accepted', 'revised', 'provider_unavailable', 'invalid_reply',
                                      'missing_packaging', 'missing_roles', 'missing_ending'])
-async def test_worker_checks_logic_once_and_always_continues_to_media(environment, outcome):
+async def test_worker_checks_logic_once_and_always_continues_to_media(environment, outcome, monkeypatch):
+    # This historic budget/editor test deliberately uses fake ID3/MP4 bytes.
+    # Real media readiness is independently exercised by protected renderer tests.
+    from app.content.whiteboard import media_validation
+    monkeypatch.setattr(media_validation, 'validate_speech_clip', lambda *_: {})
+    monkeypatch.setattr(media_validation, 'validate_media_readiness', lambda *_: {})
     factory, settings, product_id, _ = environment
     with factory() as db:
         task = api._queue(db, db.get(Product, product_id), api.CreateJob(
@@ -154,7 +159,12 @@ def test_production_factory_constructs_separate_editor_without_provider_calls(en
 
 
 @pytest.mark.asyncio
-async def test_v2_never_substitutes_author_for_missing_independent_editor(environment):
+async def test_v2_never_substitutes_author_for_missing_independent_editor(environment, monkeypatch):
+    # This historic budget/editor test deliberately uses fake ID3/MP4 bytes.
+    # Real media readiness is independently exercised by protected renderer tests.
+    from app.content.whiteboard import media_validation
+    monkeypatch.setattr(media_validation, 'validate_speech_clip', lambda *_: {})
+    monkeypatch.setattr(media_validation, 'validate_media_readiness', lambda *_: {})
     factory, settings, product_id, _ = environment
     with factory() as db:
         task = api._queue(db, db.get(Product, product_id), api.CreateJob(

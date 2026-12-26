@@ -298,7 +298,12 @@ def test_form_creates_a_minute_job_and_the_page_says_so(environment):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('seconds,scenes,limit', [(30, 3, 15), (60, 6, 27)])
-async def test_worker_finishes_inside_the_calculated_limit(environment, seconds, scenes, limit):
+async def test_worker_finishes_inside_the_calculated_limit(environment, seconds, scenes, limit, monkeypatch):
+    # This historic budget/editor test deliberately uses fake ID3/MP4 bytes.
+    # Real media readiness is independently exercised by protected renderer tests.
+    from app.content.whiteboard import media_validation
+    monkeypatch.setattr(media_validation, 'validate_speech_clip', lambda *_: {})
+    monkeypatch.setattr(media_validation, 'validate_media_readiness', lambda *_: {})
     factory, settings, product, _ = environment
     with client() as browser:
         task_id = UUID(create(browser, product, duration_seconds=seconds).json()['task_id'])
@@ -348,7 +353,12 @@ async def test_worker_finishes_inside_the_calculated_limit(environment, seconds,
 
 
 @pytest.mark.asyncio
-async def test_malformed_regions_do_not_exhaust_the_27_call_minute_video_budget(environment):
+async def test_malformed_regions_do_not_exhaust_the_27_call_minute_video_budget(environment, monkeypatch):
+    # This historic budget/editor test deliberately uses fake ID3/MP4 bytes.
+    # Real media readiness is independently exercised by protected renderer tests.
+    from app.content.whiteboard import media_validation
+    monkeypatch.setattr(media_validation, 'validate_speech_clip', lambda *_: {})
+    monkeypatch.setattr(media_validation, 'validate_media_readiness', lambda *_: {})
     from app.content.whiteboard.adapters import InvalidRegionResponse
     from app.content.whiteboard.pipeline import WhiteboardPipeline
 

@@ -229,10 +229,15 @@ async def test_full_owner_interface_worker_and_real_mp4(environment, tmp_path, m
     factory, settings, product_id, other_id = environment
     monkeypatch.setattr(api, 'preflight', ready)
     audio = tmp_path / 'tone.mp3'
-    subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1',
+    subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2',
                     '-codec:a', 'libmp3lame', str(audio)], check=True)
     def real_factory(settings, payload, store):
         pipeline = fake_factory(settings, payload, store)
+        from app.content.whiteboard.adapters import with_call_to_action
+        class Plan(FakePlanner):
+            async def plan(self, request):
+                return with_call_to_action(await super().plan(request), request)
+        pipeline.storyboard = Plan()
         class Speech:
             async def synthesize(self, *args, **kwargs): return audio.read_bytes()
         pipeline.speech = Speech()
@@ -260,8 +265,8 @@ async def test_full_owner_interface_worker_and_real_mp4(environment, tmp_path, m
         assert 'class="wb-result-player"' in page.text
         assert 'class="wb-downloads"' in page.text
         assert page.text.index('wb-result-player') < page.text.index('wb-result-technical')
-        assert '13 из 14' in page.text and 'Скачать MP4' in page.text
-        assert 'Завершено этапов: 14 из 14' in page.text
+        assert '14 из 14' in page.text and 'Скачать MP4' in page.text
+        assert 'Завершено этапов: 15 из 15' in page.text
         assert '/files/video.vtt' in page.text
         download = browser.get(url + '/files/video.mp4')
         assert download.status_code == 200 and b'ftyp' in download.content[:32]
@@ -283,10 +288,12 @@ async def test_full_owner_interface_worker_and_real_mp4(environment, tmp_path, m
         meta = browser.get(url + '/files/video.json').json()
         assert abs(meta['duration_seconds'] - 30) < .1
         assert meta['video_sha256'] == hashlib.sha256(download.content).hexdigest()
+        assert meta['content_guard']['status'] == 'passed'
+        assert meta['content_guard']['media']['caption_count'] == 7
         redirect = browser.get(f'/studio/products/{product_id}/tasks/{task_id}', follow_redirects=False)
         assert redirect.status_code == 303 and redirect.headers['location'] == url
     with factory() as db:
-        assert len(list(db.scalars(select(AgentRun)))) == 13
+        assert len(list(db.scalars(select(AgentRun)))) == 14
         assert db.get(Task, task_id).status == TaskStatus.COMPLETED
         assert len(list(db.scalars(select(Artifact).where(Artifact.kind == 'whiteboard_video')))) == 1
 

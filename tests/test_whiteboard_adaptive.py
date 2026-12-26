@@ -83,7 +83,12 @@ async def test_auto_writer_and_editor_choose_fewer_scenes_without_extra_call(mot
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("prior_attempts", [0, 1, 15])
-async def test_worker_uses_actual_scene_count_and_keeps_approved_ceiling(environment, prior_attempts):
+async def test_worker_uses_actual_scene_count_and_keeps_approved_ceiling(environment, prior_attempts, monkeypatch):
+    # This historic budget/editor test deliberately uses fake ID3/MP4 bytes.
+    # Real media readiness is independently exercised by protected renderer tests.
+    from app.content.whiteboard import media_validation
+    monkeypatch.setattr(media_validation, 'validate_speech_clip', lambda *_: {})
+    monkeypatch.setattr(media_validation, 'validate_media_readiness', lambda *_: {})
     factory, settings, product_id, _ = environment
     with factory() as db:
         task = api._queue(db, db.get(Product, product_id), api.CreateJob(
