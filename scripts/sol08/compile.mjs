@@ -75,8 +75,8 @@ export function assemble(planned){
     const id='a-'+fid+'-'+actions.length;
     actions.push({id,type,start,end,...fields});links[id]={fragment_id:fid,macro,action_id:atom};return id;
   };
-  const min={open:36,exit:44,enter:44,approach_gate:52,close:32,watch:52,approach_car:76,board:60,start_fail:56,react:40,
-    carry_run:56,trip:52,release:7,catch:8,recover:32,approach_recipient:84,transfer:42,stand:24};
+  const min={open:36,exit:44,enter:44,approach_gate:52,close:32,watch:52,approach_car:96,board:60,start_fail:56,react:40,
+    carry_run:56,trip:52,release:7,catch:8,recover:32,approach_recipient:132,transfer:42,stand:24};
   let cursor=0;
   let ownership=parcel?typed(parcel,'holder'):null,houseOpen=door&&typed(door,'openness')==='open',carOpen=car&&typed(car,'openness')==='open',boarded=false,failed=false,flight=false,trip=false;
   for(const t of p.timeline){
@@ -214,6 +214,16 @@ export function assemble(planned){
           assert(ended.power===value,'Physical power state contradiction '+k);
         }
         if(ch==='posture')assert(Boolean(o.seat)===(value==='seated'),'Physical posture contradiction '+k);
+        if(ch==='zone'){
+          const x=o.position[0],z=o.position[2];
+          const ok=value==='inside'?door&&x<doorX:
+            value==='outside'?(!door||x>=doorX):
+            value==='near_gate'?door&&Math.abs(x-doorX)<=1&&Math.abs(z+1)<=.5:
+            value==='near_vehicle'?car&&Math.abs(x-carX)<=.7&&Math.abs(z+1.2)<=.5:
+            value==='in_vehicle'?Boolean(o.seat):
+            value==='near_recipient'?recipient&&Math.abs(x-receiverX)<=1.0:false;
+          assert(ok,'Physical zone contradiction '+k);
+        }
       }
     }
   }catch(error){return fail(fs.at(-1),error.message)}

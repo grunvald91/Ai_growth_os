@@ -69,7 +69,7 @@ export function actionRule(a,kinds){
       is('car');pre=[P('posture','seated'),P('zone','in_vehicle'),O('power','off')];
       effects=[O('ignition','failed'),O('power','off')];contacts=[C('ignition'),C('steering')];break;
     case 'react_failure':
-      is('car');pre=[P('posture','seated'),O('ignition','failed')];effects=[P('reaction','disappointed')];break;
+      is('car');pre=[P('posture','seated'),O('ignition','failed')];effects=[P('reaction','disappointed')];contacts=[contact('face',A,A)];break;
     case 'run_carrying':
       is('parcel');pre=[stand,O('holder',A),O('grip','held')];effects=[P('activity','running')];contacts=[C('grasp_both')];break;
     case 'trip_on':

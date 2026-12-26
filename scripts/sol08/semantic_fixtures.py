@@ -111,7 +111,7 @@ def semantic_reply(ctx):
           'approach_vehicle':lambda:([stand],[P('zone','near_vehicle'),P('activity','idle')],[]),
           'board_vehicle':lambda:([stand,P('zone','near_vehicle'),O('openness','open')],[P('zone','in_vehicle'),P('posture','seated')],[C('seat')]),
           'failed_ignition':lambda:([P('posture','seated'),P('zone','in_vehicle'),O('power','off')],[O('ignition','failed'),O('power','off')],[C('ignition'),C('steering')]),
-          'react_failure':lambda:([P('posture','seated'),O('ignition','failed')],[P('reaction','disappointed')],[]),
+          'react_failure':lambda:([P('posture','seated'),O('ignition','failed')],[P('reaction','disappointed')],[contact('face',a,a)]),
           'run_carrying':lambda:([stand,O('holder',a),O('grip','held')],[P('activity','running')],[C('grasp_both')]),
           'trip_on':lambda:([stand,P('activity','running'),O('fixed','true')],[P('activity','tripping'),P('balance','unstable')],[C('foot_obstacle')]),
           'release_prop':lambda:([P('balance','unstable'),O('holder',a),O('grip','held')],[O('holder','none'),O('grip','in_flight'),P('activity','reaching')],[]),

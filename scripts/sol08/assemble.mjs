@@ -30,6 +30,9 @@ for(const name of ['not-today','courier','homecoming']){
   assert.deepEqual(c.frameAt(c.frames-1).objects,c.terminalState(),'Terminal state not shown');
   const corrupted=structuredClone(plans[0]);corrupted.roles['action.s2'].steps.pop();
   assert.equal(assemble(corrupted).status,'unsupported');
+  const contradiction=structuredClone(plans[0]);
+  contradiction.roles['semantic.s2'].after[0].value='contradictory-untyped-value';
+  assert.equal(assemble(contradiction).status,'unsupported');
   if(name==='courier'){
     const a=base.project.staging.actions.find(x=>x.type==='parcel-transfer');
     assert.equal(c.frameAt(a.start).objects.parcel.holder,'courier');

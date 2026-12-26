@@ -154,10 +154,11 @@ export const actions = Object.freeze({
       requireThat(a.actor!==a.receiver&&Math.hypot(...x.map((v,i)=>v-y[i]))<=.35,'TRANSFER_OUT_OF_REACH',ctx.path);
     },
     sample:(a,state,p,entities)=>{
-      const shared=p>=.30&&p<.9,done=p>=.9;
+      const shared=p>=.30&&p<.69,done=p>=.69;
+      const u=Math.max(0,Math.min(1,(p-.30)/.39)),q=u*u*(3-2*u);
       return [[a.prop,{holder:done?a.receiver:a.actor,grip:done?'transferred':shared?'shared_grip':'held',
         grippers:done?[a.receiver]:shared?[a.actor,a.receiver]:[a.actor],settling:false,velocity:null,
-        position:parcelPoint(carriedPosition(a.actor,state,entities),carriedPosition(a.receiver,state,entities),p)}]];
+        position:parcelPoint(carriedPosition(a.actor,state,entities),carriedPosition(a.receiver,state,entities),q)}]];
     },
   },
   'attempt-start': {

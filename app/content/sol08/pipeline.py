@@ -109,7 +109,7 @@ class Projection:
 
 
 class Domain:
-    version='sol08-v2'
+    version='sol08-v3'
 
     async def prepare(self,doc,steps,roles):
         require(len(encode(doc))<175000,'bounded snapshot')

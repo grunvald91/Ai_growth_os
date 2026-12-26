@@ -79,7 +79,7 @@ export function gait(fromPos,toPos,action,frame,{startHeading=0,endHeading=0,fps
     const sway=Math.sin(Math.PI*(u-(running?.27:0)))*blend;
     const hips=relative(lerpV(fromPos,toPos,travel),heading,0,hipHeight,sway*(running?.024:.036));
     hips.y+=blend*(running?.029-.068*load:.015-.030*load);
-    hips.y=blend===0?hipHeight:pelvisWithinReach(hips,bodyHeading,feet.map(p=>p.plant?p:{at:p.at.clone().setY(p.at.y+.43)}),3+blend*(running?8:5));
+    hips.y=blend===0?hipHeight:pelvisWithinReach(hips,bodyHeading,feet.map(p=>p.plant?p:{at:p.at.clone().setY(p.at.y+.43)}),3+blend*(continuousHeight?(running?12:9):(running?8:5)));
     return {hips,feet,u,rate,acc,bodyHeading,sway,blend,flight};
   }
   const {hips,feet,u,rate,acc,bodyHeading,sway,blend,flight}=sampleBody(frame);
@@ -115,8 +115,9 @@ export function gait(fromPos,toPos,action,frame,{startHeading=0,endHeading=0,fps
     const want=hips.y-Math.sqrt(Math.max(0,reachAt(flex)-horizontal2));
     // Retain a little flexion in the airborne knee before the next contact.
     // Avoid snapping the swinging leg to near full extension one frame early.
-    const required=hips.y-Math.sqrt(Math.max(0,reachAt(running?9:4)-horizontal2));
-    const inAir=smooth(q/.075)*smooth((1-q)/.075);
+    const required=hips.y-Math.sqrt(Math.max(0,reachAt(continuousHeight?(running?12:9):(running?9:4))-horizontal2));
+    const edge=continuousHeight?.16:.075;
+    const inAir=smooth(q/edge)*smooth((1-q)/edge);
     const clearance=groundAnkle+(running?.032:.019)*curve**1.5;
     p.at.y=Math.max(required,clearance,want*inAir+groundAnkle*(1-inAir));
   }

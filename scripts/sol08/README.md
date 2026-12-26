@@ -24,3 +24,19 @@ role replies, motion-hash and frame-state experiments, calls/cache records,
 unsupported evidence, MP4s, contact sheets, physical trace, FFprobe, time and sampled
 RSS. It explicitly distinguishes synthetic role decisions from actual neural generation.
 Three stories and paraphrase/compound regressions use hand-labeled synthetic role outputs. The compiler does not inspect event text to select motions. State, dependencies, contact contracts and animation coverage are checked against stable IDs. The third story reorders existing primitives and uses new entity IDs. Each required action is checked during its relevant frame interval; full parcel grip is limited to 3 cm, and failed obligations block acceptance. Reports, videos and sampled geometry evidence remain available even if acceptance fails. Sampled oriented bounds are not a complete continuous collision simulator or a substitute for independent visual review. No claims about real-model quality.
+
+## SOL-08.1 frame acceptance
+
+The semantic translation and audit outputs are synthetic fixture labels, not
+real-model evaluations. Full palm contacts now use the palm surface and item
+local axes, independently of forearm angle. The per-frame gate includes palm,
+finger, arm and torso oriented bounds against the parcel, exact grip/ownership,
+and ballistic samples including the impact frame. Mandatory contact tolerance
+remains 0.03 m. The previous review fixture had a 16.74 cm contact error and a
+missing last-frame owner; the new artifact reports all checks even if blocked.
+
+The GitHub Actions preflight runs the same physical/visibility sampling without
+pixel encoding, uploads separate diagnostics promptly, then runs the full MP4
+and camera/light comparisons. Preflight alone is not video acceptance. The full
+job fails on blocking diagnostics and always uploads the evidence. The third
+story uses distinct stable IDs and reordered existing actions.

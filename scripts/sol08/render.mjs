@@ -9,7 +9,7 @@ import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 const require=createRequire(new URL('../sol01/package.json',import.meta.url));
 const {chromium}=require('playwright');
-const out=resolve(process.argv[2]);
+const out=resolve(process.argv[2]),traceOnly=process.argv.includes('--trace-only');
 const read=async n=>JSON.parse(await readFile(join(out,n),'utf8'));
 const write=(n,v)=>writeFile(join(out,n),JSON.stringify(v,null,2)+'\n');
 const digest=b=>createHash('sha256').update(b).digest('hex');
@@ -54,20 +54,26 @@ try{
     for(const a of base.project.staging.actions)keys.add(Math.floor((a.start+a.end)/2));
     const keyIds=[...keys].sort((a,b)=>a-b);
     for(let f=0;f<n;f++){
-      const sample=await page.evaluate(f=>window.renderFrame(f),f);
-      const png=Buffer.from(sample.png,'base64');trace.push(sample.trace);
-      await writeFile(join(dir,'f-'+String(f).padStart(4,'0')+'.png'),png);
-      if(keys.has(f))keySamples[f]=digest(png);
+      if(traceOnly)trace.push(await page.evaluate(f=>window.traceFrame(f),f));
+      else{
+        const sample=await page.evaluate(f=>window.renderFrame(f),f);
+        const png=Buffer.from(sample.png,'base64');trace.push(sample.trace);
+        await writeFile(join(dir,'f-'+String(f).padStart(4,'0')+'.png'),png);
+        if(keys.has(f))keySamples[f]=digest(png);
+      }
       if(f%120===119)console.log(name+' '+(f+1)+'/'+n);
     }
+    let probe=null;
+    if(!traceOnly){
     const mp4=join(out,name+'.mp4');
     ff('ffmpeg',['-v','error','-y','-framerate','24','-i',join(dir,'f-%04d.png'),
       '-c:v','libx264','-preset','fast','-crf','20','-pix_fmt','yuv420p','-movflags','+faststart',mp4]);
-    const probe=JSON.parse(ff('ffprobe',['-v','error','-count_frames','-show_streams','-of','json',mp4])).streams[0];
+    probe=JSON.parse(ff('ffprobe',['-v','error','-count_frames','-show_streams','-of','json',mp4])).streams[0];
     assert.deepEqual([probe.width,probe.height,probe.avg_frame_rate,+probe.nb_read_frames,probe.codec_name],[720,1280,'24/1',n,'h264']);
     const select=keyIds.map(f=>'eq(n,'+f+')').join('+');
     ff('ffmpeg',['-v','error','-y','-i',mp4,'-vf',"select='"+select+"',scale=144:256,tile=5x"+Math.ceil(keyIds.length/5)+':padding=4:margin=4',
       '-frames:v','1','-threads','1',join(out,name+'-contact-sheet.png')]);
+    }
     await write(name+'-trace.json',trace);
     const floors=trace.flatMap(t=>t.physical.flatMap(a=>a.feet.map(x=>x.sole)));
     const knee=trace.flatMap(t=>t.physical.flatMap(a=>a.feet.map(x=>x.knee)));
@@ -83,22 +89,24 @@ try{
         if(delta>kneeJump){kneeJump=delta;kneePeak={frame:i,actor:b.id,leg:k,previous:a.feet[k].knee,current:b.feet[k].knee,hip_from:a.hips,hip_to:b.hips};}
       }
     }
-    const experiments=[];
-    for(const variant of ['camera','light']){
+    const blocking=[],advisory=[];
+    const experiments=[],cameraPixels={},cameraTraces={};
+    for(const variant of traceOnly?[]:['camera','light']){
       const b=await read(name+'-'+variant+'-bundle.json');await load(b);
       let changed=0;let samples=0;
       for(const f of keyIds){
         const q=await page.evaluate(f=>window.renderFrame(f),f);
-        assert.deepEqual(q.trace.physical,trace[f].physical,'camera/light changed rig');
-        assert.deepEqual(q.trace.parcel,trace[f].parcel,'camera/light changed parcel');
-        if(digest(Buffer.from(q.png,'base64'))!==keySamples[f])changed++;
+        if(JSON.stringify(q.trace.physical)!==JSON.stringify(trace[f].physical)||JSON.stringify(q.trace.parcel)!==JSON.stringify(trace[f].parcel))blocking.push(variant+' edit changed motion at frame '+f);
+        const pixels=digest(Buffer.from(q.png,'base64'));
+        if(variant==='camera'){cameraPixels[f]=pixels;cameraTraces[f]=q.trace.camera;}
+        else if(JSON.stringify(q.trace.camera)!==JSON.stringify(cameraTraces[f]))blocking.push('lighting edit changed camera at frame '+f);
+        if(pixels!==(variant==='light'?cameraPixels[f]:keySamples[f]))changed++;
         samples++;
       }
-      experiments.push({variant,samples,changed_pixels_frames:changed,motion_identical:true});
-      assert.ok(changed>0,'creative edit had no pixel effect');
+      experiments.push({variant,samples,changed_pixels_frames:changed,motion_identical:true,compared_to:variant==='light'?'camera-only':'base'});
+      if(!changed)blocking.push(variant+' edit had no pixel effect');
     }
-    assert.equal(pageError,null);
-    const blocking=[],advisory=[];
+    if(pageError!==null)blocking.push('browser reported an exception');
     const clearance={};
     for(const t of trace.filter(x=>x.boardingProbe)){
       const p=t.boardingProbe;
@@ -121,7 +129,7 @@ try{
         if(['held','transferred'].includes(pp.grip)&&pp.holder===actor.id&&full.length!==2)
           missingGrip.push({frame:t.f,actor:actor.id,grip:pp.grip});
       }
-      for(const a of t.parcelProbe.actors)for(const [part,b] of [['torso',a.torso],...a.palms.map((b,i)=>['palm-'+i,b])]){
+      for(const a of t.parcelProbe.actors)for(const [part,b] of [['torso',a.torso],...a.palms.map((b,i)=>['palm-'+i,b]),...a.arms.map((b,i)=>['arm-'+i,b]),...a.fingers.map((b,i)=>['finger-'+i,b])]){
         const gap=boxSeparation(b,t.parcelProbe.box);
         if(!parcelClearance[part]||gap<parcelClearance[part].meters)parcelClearance[part]={meters:gap,frame:t.f,actor:a.id};
       }
@@ -129,7 +137,7 @@ try{
     const contactPeak=parcelContacts.reduce((p,c)=>!p||c.distance>p.distance?c:p,null);
     if(contactPeak&&contactPeak.distance>.03)blocking.push('full parcel grip exceeds 3 cm');
     if(missingGrip.length)blocking.push('missing mandatory two-hand grip');
-    if(Object.values(parcelClearance).some(x=>x.meters<-.008))blocking.push('parcel penetration into palm or torso');
+    if(Object.values(parcelClearance).some(x=>x.meters<-.008))blocking.push('parcel penetration into hand, arm or torso');
     // All obligatory semantic contacts must have actual frame evidence. The
     // toe marker measures the distance to the obstacle volume, not a string.
     const actionChecks=[];
@@ -138,6 +146,23 @@ try{
     const finalHolder=parcelId?{expected:finalExpected,actual:last.parcel.holder,grip:last.parcel.grip,grippers:last.parcel.grippers,helpers:last.parcel.helpers}:null;
     if(finalHolder&&(finalHolder.actual!==finalExpected||finalHolder.grip!=='transferred'||finalHolder.grippers.length!==1||finalHolder.grippers[0]!==finalExpected))
       blocking.push('terminal parcel ownership not delivered');
+    const flightChecks=[];
+    for(const a of base.project.staging.actions.filter(a=>a.type==='parcel-release')){
+      const prev=trace[a.start-1].parcel.center,prev2=trace[a.start-2].parcel.center;
+      const actual=trace[a.start].parcel.center;
+      const launchError=Math.hypot(...actual.map((x,i)=>x-(2*prev[i]-prev2[i])));
+      let maxBallisticError=0;
+      for(let f=a.start;f<=a.end;f++){
+        const expected=a.launch_position.map((x,i)=>x+a.launch_velocity[i]*(f-a.start)/24+(i===1?-4.905*((f-a.start)/24)**2:0));
+        maxBallisticError=Math.max(maxBallisticError,Math.hypot(...expected.map((x,i)=>x-trace[f].parcel.center[i])));
+      }
+      const passed=launchError<=.03&&maxBallisticError<=.002;
+      flightChecks.push({action_id:a.id,launch_position_error:launchError,ballistic_position_error_including_impact:maxBallisticError,passed});
+      if(!passed)blocking.push('discontinuous release or free flight '+a.id);
+    }
+    const watchId=Object.keys(base.visual.props).find(x=>base.visual.props[x].kind==='watch');
+    const watchReadout=watchId?{expected:base.semantic.initial[watchId+'|clock'],samples:trace.filter(t=>t.watch_readout!==null).map(t=>t.watch_readout)}:null;
+    if(watchReadout&&(!watchReadout.samples.length||watchReadout.samples.some(x=>x!==watchReadout.expected)))blocking.push('watch readout differs from typed state');
     const markerChecks=[];
     for(const atom of Object.values(base.semantic.atoms).flat()){
       const intervals=base.project.staging.actions.filter(a=>base.links[a.id]?.action_id===atom.action_id);
@@ -145,13 +170,16 @@ try{
       const markers=new Map();
       for(const t of samples)for(const m of t.keyEvents.filter(x=>x.action_id===atom.action_id)){
         if(!markers.has(m.marker))markers.set(m.marker,[]);
-        markers.get(m.marker).push({frame:t.f,clear:m.clear&&m.inFrame});
+        const rows=markers.get(m.marker),existing=rows.at(-1);
+        if(existing?.frame===t.f)existing.clear||=m.clear&&m.inFrame;
+        else rows.push({frame:t.f,clear:m.clear&&m.inFrame});
       }
       if(!markers.size)blocking.push('no key marker for '+atom.action_id);
       const required=atom.action_type==='observe_time'?['dial-0']:
         atom.action_type==='trip_on'?['toe','obstacle','actor']:
         ['open_gate','close_gate'].includes(atom.action_type)?['actor','handle']:
         atom.action_type==='failed_ignition'?['actor','ignition','steering']:
+        atom.action_type==='react_failure'?['actor','facepalm']:
         atom.action_type==='handover_prop'?['parcel',...([atom.actor_id,atom.receiver_id].flatMap(a=>[a+'-hand-0',a+'-hand-1']))]:
         atom.action_type==='catch_prop'?['parcel',atom.actor_id+'-hand-0',atom.actor_id+'-hand-1']:
         atom.action_type==='release_prop'?['parcel']:['actor'];
@@ -169,7 +197,10 @@ try{
         for(const t of samples){
           const a=t.physical.find(x=>x.id===contact.actor_id);
           if(contact.kind==='foot_obstacle'&&t.toeDistance!==null)distances.push(t.toeDistance);
-          else if(contact.kind==='seat'&&a?.boarding)distances.push(0);
+          else if(contact.kind==='seat'&&a?.boarding&&t.boardingProbe){
+            const gaps=t.boardingProbe.solids.filter(s=>s.kind==='seat-pad').map(s=>Math.abs(boxSeparation(t.boardingProbe.pelvis,s)));
+            if(gaps.length)distances.push(Math.min(...gaps));
+          }
           else if(a){
             const name=['grasp_both','catch_both','shared_grip'].includes(contact.kind)?'parcel':contact.kind;
             if(contact.kind==='shared_grip'&&t.parcel?.grip!=='shared_grip')continue;
@@ -183,11 +214,11 @@ try{
         if(!passed)blocking.push('mandatory contact failed: '+atom.action_id+' '+contact.kind+' '+contact.actor_id);
       }
     }
-    const report={mode:'synthetic_role_choices',probe,seconds:(performance.now()-start)/1000,
+    const report={mode:traceOnly?'synthetic_role_choices_trace_only':'synthetic_role_choices',probe,seconds:(performance.now()-start)/1000,
       min_sole:Math.min(...floors),max_planted_drift:drift,max_knee_degrees:Math.max(...knee),max_knee_delta:kneeJump,knee_peak:kneePeak,
       contact_samples:contacts.length,max_contact_error:Math.max(0,...contacts),boarding_clearance:clearance,
       parcel_full_contact_samples:parcelContacts.length,parcel_max_contact:contactPeak,missing_grip:missingGrip,parcel_clearance:parcelClearance,
-      terminal_holder:finalHolder,action_contact_checks:actionChecks,key_visibility:markerChecks,
+      terminal_holder:finalHolder,flight_checks:flightChecks,watch_readout:watchReadout,action_contact_checks:actionChecks,key_visibility:markerChecks,
       visibility_samples:visibility.length,visibility_in_frame:visibility.filter(x=>x.inFrame).length,
       visibility_clear:visibility.filter(x=>x.clear).length,blocking,advisory,experiments,accepted:blocking.length===0,
       physical_gate:'frame-sampled oriented bounds, contact and visibility checks; not continuous collision simulation'};
@@ -195,6 +226,6 @@ try{
     if(blocking.length)failures.push({name,blocking});
 
   }
-  await write('acceptance.json',{accepted:failures.length===0,failures});
+  await write('acceptance.json',{trace_only:traceOnly,accepted:failures.length===0,failures});
   assert.equal(failures.length,0,JSON.stringify(failures));
 }finally{await browser.close();await new Promise(ok=>server.close(ok));await rm(tmp,{recursive:true,force:true});}

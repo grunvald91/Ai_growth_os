@@ -28,7 +28,7 @@ export function createStaging(bundle){
       const h=townhouse(scene,o);gates.set(id,{panel:h.door,kind:'house'});continue;
     }
     if(p.kind==='car'){
-      const c=vehicle(scene,o.position);vehicles.set(id,c);gates.set(id+'-door',{panel:c.doors.get(-1),kind:'car',car:c});continue;
+      const c=vehicle(scene,o.position,{showKey:true});vehicles.set(id,c);gates.set(id+'-door',{panel:c.doors.get(-1),kind:'car',car:c});continue;
     }
     if(p.kind==='watch')continue;
     const g=root(scene,...o.position);
@@ -57,7 +57,7 @@ export function createStaging(bundle){
     const poses=new Map(),marks=new Map(),physical=[];
     for(const [id,g] of gates){
       const a=macro.find(x=>x.type==='set-gate'&&x.gate===id);
-      const u=a?progress(f,a):0,phase=g.kind==='house'?smooth((u-.24)/.70):u;
+      const u=a?progress(f,a):0,phase=smooth((u-.24)/.70);
       g.panel.set(a?(a.to==='open'?phase:1-phase):frame.objects[id].openness==='open'?1:0);
     }
     for(const [id,rig] of rigs){
@@ -85,6 +85,7 @@ export function createStaging(bundle){
       wrists[0].lerp(relative(hips,heading,.408,.407,-.10),watch);
       const touch=[null,null];
       const car=[...vehicles.values()][0];
+      if(car&&id===lead)car.setIgnition(effort);
       if(engine&&car){
         touch[0]={point:car.steeringPoint(),weight:effort,kind:'steering'};touch[1]={point:car.ignition(),weight:effort,kind:'ignition'};
       }
@@ -98,7 +99,8 @@ export function createStaging(bundle){
           touch[inside?1:0]={point,weight:grip,kind:'handle'};
         }else{
           const marker=gate.to==='open'?g.panel.outer:g.panel.inner;
-          touch[gate.to==='open'?1:0]={point:g.panel.point(marker),weight,kind:'handle'};
+          const u=progress(f,gate),grip=gate.to==='open'?smooth(u/.22)*(1-smooth((u-.43)/.32)):smooth(u/.23)*(1-smooth((u-.76)/.24));
+          touch[gate.to==='open'?1:0]={point:g.panel.point(marker),weight:grip,kind:'handle'};
         }
       }
       const face=v.faces[fid]?.actors.find(a=>a.actor===id);
@@ -110,7 +112,7 @@ export function createStaging(bundle){
       const p={hips,heading,feet,wrists,touch,lean:(walk?.lean??0)*.3,
         leanAngle:-(walk?.lean??0)-stumblePose.lean-effort*.08-react*.06,
         twist:(walk?.stride??0)*-.11,roll:(walk?.sway??0)*.035+stumble*.12,
-        headYaw:0,headTilt:-watch*.38-stumble*.16+react*.22,blink,look:watch,
+        torsoDrop:react*.035,reactionWeight:react,headYaw:0,headTilt:-watch*.38-stumble*.16+react*.22,blink,look:watch,
         emotion:intensity,facial,grip:[.20,.20],presentWatch:watch,
         stumblePose,boarding:board,seatedKnees:board?{weight:board.kneeSeated,z:[null,1.1],trailUp:board.trailKneeUp,trailPole:.45,trailPoleZ:-.40}:null};
       poses.set(id,p);
@@ -139,7 +141,7 @@ export function createStaging(bundle){
       }
       if(transfer){
         const u=progress(f,transfer),a=poses.get(transfer.actor);
-        center=carry(transfer.actor).lerp(carry(transfer.receiver),smooth(u));yaw=a.heading;
+        center=carry(transfer.actor).lerp(carry(transfer.receiver),smooth((u-.30)/.39));yaw=a.heading;
       }
       if(release||catching){yaw=(v.stumbles??[]).find(x=>x.prop===id&&x.launch<=f&&f<x.end)?.heading??yaw;}
       g.position.copy(center);g.rotation.y=yaw;
@@ -159,18 +161,24 @@ export function createStaging(bundle){
         // Grasp the near corners in the parcel's local frame. Opposing
         // participants use different corners, not the same palm coordinates.
         for(const [i,s] of sides.entries())p.touch[i]={
-          point:relative(center,yaw,-direction*.135,.065,direction*s*(release ? .20+.045*Math.sin(Math.PI*progress(f,release)):.20)),weight,kind:release?'reach':'parcel',target:id};
+          point:relative(center,yaw,-direction*.11,.045,direction*s*(release ? .20+.045*Math.sin(Math.PI*progress(f,release)):.20)),normal:relative(vec(),yaw,0,0,-direction*s),tangent:relative(vec(),yaw,direction,0,0),weight,kind:release?'reach':'parcel',target:id};
         p.grip=[.6*weight,.6*weight];
       }
       parcelInfo={id,holder:st.holder,grip:st.grip,grippers:st.grippers,settling:st.settling,
         center:arr(center),yaw,helpers:[...helpers],velocity:st.velocity};
     }
     for(const [id,p] of poses){
-      const m=rigs.get(id).setPose(p);marks.set(id,m);
+      let m=rigs.get(id).setPose(p);
+      if(p.reactionWeight){
+        const point=m.face.clone().add(relative(vec(),p.heading,.015,.085,-.055));
+        p.touch[0]={point,weight:p.reactionWeight,kind:'face'};p.wrists[1]=relative(p.hips,p.heading,.12,.1,.23);
+        m=rigs.get(id).setPose(p);
+      }
+      marks.set(id,m);
       physical.push({id,hips:arr(p.hips),feet:m.feet.map((x,i)=>({point:arr(x.at),plant:x.plant,
         sole:+(x.at.y-.107).toFixed(5),knee:m.legJoints[i].kneeDeg,joint:arr(m.legJoints[i].knee),error:m.legJoints[i].error})),
         hands:m.hands.map(x=>arr(x.tip)),wrists:m.hands.map(x=>arr(x.wrist)),
-        contacts:p.touch.map((x,i)=>x?{kind:x.kind,weight:x.weight,distance:x.point.distanceTo(m.hands[i].tip)}:null),
+        contacts:p.touch.map((x,i)=>x?{kind:x.kind,weight:x.weight,distance:x.point.distanceTo(m.hands[i].contact)}:null),
         seat:frame.objects[id].seat,boarding:p.boarding?.seatSupport??false,lean:p.leanAngle,heading:p.heading});
     }
     const plan=v.shots[shot.id]??{subject:lead,scale:'medium',angle:'side',movement:'follow'};
@@ -194,26 +202,28 @@ export function createStaging(bundle){
       eye.copy(point).addScaledVector(normal,.65*shoulder).addScaledVector(camera.up,.025);fov=31;
     }else if(carId&&p.boarding&&frame.objects[lead].seat&&!gateAct){
       const cp=from(frame.objects[carId].position);
-      target.copy(primary.face).add(vec(.03,-.21,.02));eye.copy(cp).add(vec(.56,1.43,.34));fov=74;
+      target.copy(primary.face).add(vec(.19,-.27,.06));
+      eye.copy(cp).add(engineAct?vec(.43,1.59,.58):vec(.56,1.43,.34));fov=78;
     }else if(carId&&(boardAct||gateAct?.gate===carId+'-door')){
       const cp=from(frame.objects[carId].position);
-      target.copy(cp).add(vec(.10,.91,-.76));eye.copy(cp).add(vec(-1.68,2.1,-3.3));fov=60;
+      target.copy(cp).add(vec(.10,.91,-.76));eye.copy(cp).add(gateAct?.to==='closed'?vec(-.28,1.52,-.96):vec(-1.68,2.1,-3.3));fov=gateAct?.to==='closed'?84:60;
     }else if(doorId&&(gateAct?.gate===doorId||passAct?.gate===doorId||p.hips.x<registry.get(doorId).position[0])){
       const dp=from(registry.get(doorId).position);
       const inside=p.hips.x<dp.x;
       target.copy(primary.torso).lerp(dp,.30);
-      if(inside)eye.copy(dp).add(vec(-1.55, .81, 1.18*shoulder));
-      else eye.copy(dp).add(vec(2.6*shoulder,.95,1.25));
+      if(inside)eye.copy(dp).add(vec(-1.22, .89, 1.38*shoulder));
+      else eye.copy(dp).add(vec(2.1*shoulder,1.12,1.34));
       fov=inside?82:65;
     }else if(transfer&&parcelInfo){
       target.copy(from(parcelInfo.center)).add(vec(0,.15,0));
-      eye.copy(target).add(vec(.20,.95,3.55*shoulder));fov=59;
+      eye.copy(target).add(vec(.20,2.0,2.8*shoulder));fov=59;
     }else if(parcelInfo){
       target.copy(primary.torso).lerp(from(parcelInfo.center),.32);
       if(macro.some(a=>bundle.links[a.id]?.macro==='trip')){
         target.lerp(from(registry.get(curbId).position).add(vec(0,.65,0)),.45);
       }
-      eye.copy(target).add(vec(1.7*shoulder,1.1,3.65));fov=60;
+      const tripping=macro.some(a=>bundle.links[a.id]?.macro==='trip');
+      eye.copy(target).add(tripping?vec(-1.15*shoulder,1.2,3.0):vec(1.7*shoulder,1.5,3.4));fov=60;
     }
     camera.position.copy(eye);camera.fov=fov;camera.updateProjectionMatrix();camera.lookAt(target);
     scene.updateMatrixWorld(true);camera.updateMatrixWorld(true);
@@ -221,11 +231,11 @@ export function createStaging(bundle){
     function visible(point,ignore=[]){
       const ndc=point.clone().project(camera),line=point.clone().sub(camera.position);
       ray.set(camera.position,line.clone().normalize());ray.far=Math.max(0,line.length()-.018);
-      const blocked=ray.intersectObjects(scene.children,true).some(hit=>{
+      const blocked=ray.intersectObjects(scene.children,true).find(hit=>{
         let n=hit.object;while(n){if(!n.visible)return false;n=n.parent;}
         return hit.object.isMesh&&!hit.object.material.transparent&&!ignore.some(x=>x&&belongs(hit.object,x));
       });
-      return {ndc:arr(ndc),inFrame:Math.abs(ndc.x)<1&&Math.abs(ndc.y)<1&&ndc.z<1&&ndc.z>-1,clear:!blocked};
+      return {ndc:arr(ndc),inFrame:Math.abs(ndc.x)<1&&Math.abs(ndc.y)<1&&ndc.z<1&&ndc.z>-1,clear:!blocked,occluder:blocked?([...rigs.entries()].find(([id,r])=>belongs(blocked.object,r.root))?.[0]??([...vehicles.entries()].find(([id,r])=>belongs(blocked.object,r.root))?.[0]??'environment')):null};
     }
     const keyEvents=[];
     const emit=(a,name,point,ignore=[])=>keyEvents.push({action_id:bundle.links[a.id].action_id,marker:name,...visible(point,ignore)});
@@ -243,13 +253,14 @@ export function createStaging(bundle){
       }else if(m==='open'||m==='close'){
         actorMarker(a);
         for(const [i,t] of p.touch.entries())if(t?.kind==='handle'&&t.weight>.95)
-          emit(a,'handle',t.point,[gates.get(a.gate)?.panel.node,primary.handRoots[i]]);
+          emit(a,'handle',worldPoint(primary.handRoots[i],0,-.045,0),[primary.handRoots[i]]);
       }else if(['exit','enter','approach_gate','approach_car','approach_recipient','stand','recover','carry_run','react','board'].includes(m)){
         actorMarker(a);
+        if(m==='react')for(const [i,t] of p.touch.entries())if(t?.kind==='face'&&t.weight>.95)emit(a,'facepalm',worldPoint(primary.handRoots[i],0,-.045,0),[primary.handRoots[i]]);
       }else if(m==='start_fail'){
         actorMarker(a);
         for(const [i,t] of p.touch.entries())if(t&&t.weight>.8)
-          emit(a,t.kind,t.point,[primary.handRoots[i]]);
+          emit(a,t.kind,worldPoint(primary.handRoots[i],0,-.045,0),[primary.handRoots[i]]);
       }else if(m==='trip'){
         actorMarker(a);
         if(macro.some(q=>q.type==='pose'&&q.to==='stumble')){
@@ -264,13 +275,13 @@ export function createStaging(bundle){
         if(m==='catch'||m==='transfer'&&parcelInfo.grip==='shared_grip'){
           for(const [who,weight] of parcelInfo.helpers)if(weight>.95){
             const r=marks.get(who);
-            for(const [i,h] of r.hands.entries())emit(a,who+'-hand-'+i,h.tip,[r.handRoots[i],models.get(parcelInfo.id)]);
+            for(const [i,h] of r.hands.entries())emit(a,who+'-hand-'+i,worldPoint(r.handRoots[i],0,-.045,0),[r.handRoots[i]]);
           }
         }
       }
     }
     const parcelProbe=parcelInfo?{box:orientedBounds(models.get(parcelInfo.id).children[0]),
-      actors:[...marks].map(([id,m])=>({id,torso:orientedBounds(m.torsoVolume),palms:m.palmVolumes.map(orientedBounds)}))}:null;
+      actors:[...marks].map(([id,m])=>({id,torso:orientedBounds(m.torsoVolume),palms:m.palmVolumes.map(orientedBounds),arms:m.armVolumes.flat().map(orientedBounds),fingers:m.fingerVolumes.flat().map(orientedBounds)}))}:null;
     const vehicle=[...vehicles.values()][0],leadMarks=marks.get(lead);
     const boardingProbe=leadMarks.boardingVolumes?{
       pelvis:orientedBounds(leadMarks.boardingVolumes.pelvis),
@@ -278,6 +289,7 @@ export function createStaging(bundle){
       solids:vehicle.boardingSolids.map(({name,kind,mesh})=>({name,kind,...orientedBounds(mesh)}))
     }:null;
     return {f,fragment:fid,physical,parcel:parcelInfo,parcelProbe,toeDistance,boardingProbe,objects:frame.objects,actions:frame.actions,keyEvents,
+      watch_readout:watchAct&&p.presentWatch>.98?rig.displayTime:null,
       camera:{position:arr(eye),target:arr(target),fov,visibility:keyEvents}};
   }
   return {scene,camera,setFrame,project};

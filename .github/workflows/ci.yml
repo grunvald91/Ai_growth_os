@@ -176,6 +176,19 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           ./node_modules/.bin/playwright install --only-shell chromium
           if ! command -v ffmpeg || ! command -v ffprobe; then bash ../ci/install_media_tools.sh; fi
+      - name: Preflight all physical and visibility samples
+        if: steps.sol08_scope.outputs.changed == 'true'
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/sol08-preflight"
+          cp "$OUT"/*-base-bundle.json "$RUNNER_TEMP/sol08-preflight/"
+          node scripts/sol08/render.mjs "$RUNNER_TEMP/sol08-preflight" --trace-only
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && steps.sol08_scope.outputs.changed == 'true'
+        with:
+          name: sol08-preflight-diagnostics
+          path: ${{ runner.temp }}/sol08-preflight
+          if-no-files-found: warn
       - name: Render three automatically compiled projects
         if: steps.sol08_scope.outputs.changed == 'true'
         run: python -m scripts.sol08.measure "$OUT"

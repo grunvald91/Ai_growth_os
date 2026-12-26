@@ -234,3 +234,33 @@ test('the order of JSON arrays does not change processing of simultaneous events
   const b = compileProject(p);
   for (let i = 0; i < a.frames; i++) assert.deepEqual(a.frameAt(i), b.frameAt(i));
 });
+
+test('exclusive project end has an explicit terminal sample; a hold shows the committed state', () => {
+  const p=read();
+  p.staging.actions.push({id:'reopen-final',type:'set-gate',gate:'car-door',to:'open',start:349,end:360});
+  const exclusive=compileProject(p);
+  assert.equal(exclusive.frameAt(359).objects['car-door'].openness,'closed');
+  assert.equal(exclusive.terminalState()['car-door'].openness,'open');
+  p.staging.actions.at(-1).end=359;
+  const held=compileProject(p);
+  assert.deepEqual(held.frameAt(359).objects,held.terminalState());
+});
+
+test('parcel handover commits one receiver and displays terminal hold after shared grip',()=>{
+  const p={version:1,id:'handover-test',fps:24,frames:48,viewport:{width:720,height:1280},
+    world:{objects:[
+      {id:'sender',kind:'actor',position:[0,0,0],size:[.6,1.8,.5],initialPose:'stand',facing:1},
+      {id:'recipient',kind:'actor',position:[.98,0,0],size:[.6,1.8,.5],initialPose:'stand',facing:-1},
+      {id:'item',kind:'prop',position:[.43,1.22,0],size:[.30,.28,.40],initialHolder:'sender'}]},
+    staging:{actions:[{id:'give',type:'parcel-transfer',start:0,end:36,prop:'item',actor:'sender',receiver:'recipient'}]},
+    camera:{shots:[{id:'view',start:0,end:48,subject:'item',focus:'center',mount:{kind:'fixed',position:[0,2,4]},fov:55}]},
+    dialogue:{speakers:[],speech:[]},sound:{assets:[],cues:[]}};
+  const c=compileProject(p);
+  assert.equal(c.frameAt(0).objects.item.holder,'sender');
+  assert.deepEqual(c.frameAt(18).objects.item.grippers,['sender','recipient']);
+  assert.equal(c.frameAt(18).objects.item.grip,'shared_grip');
+  for(let f=1;f<c.frames;f++)assert.ok(Math.abs(c.frameAt(f).objects.item.position[0]-c.frameAt(f-1).objects.item.position[0])<.02,'transfer jumped across state boundary');
+  assert.equal(c.frameAt(47).objects.item.holder,'recipient');
+  assert.equal(c.frameAt(47).objects.item.grip,'transferred');
+  assert.deepEqual(c.frameAt(47).objects,c.terminalState());
+});
