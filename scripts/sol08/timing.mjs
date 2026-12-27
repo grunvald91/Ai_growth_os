@@ -125,6 +125,11 @@ export function scheduleSpeech({passport:p,estimates,fragments,actions,protected
     previous=scene;
   }
   const projectFrames=Math.max(visualFrames,voiceEnd);
+  if(projectFrames>visualFrames&&!(mode==='auto'&&settled)){
+    const cue=cues.at(-1);
+    return fail({code:'terminal_duration_conflict',reason:'The last cue exceeds the available visual ending.',
+      fragment_id:cue.fragment_id,line_id:cue.line_id,required_frames:projectFrames,available_frames:visualFrames});
+  }
   return {status:'ready',frames:projectFrames,dialogue:{speakers:[...speakers.values()],speech},links,
     timing:{version:1,source:estimates.estimate_source,status:'preliminary',fps,duration_mode:mode,
       base_visual_frames:visualFrames,project_frames:projectFrames,limit_frames:limit,

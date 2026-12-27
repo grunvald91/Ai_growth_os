@@ -103,6 +103,13 @@ assert.equal(autoOverflow.ready_for_voiceover,false);
 assert.ok(autoOverflow.timing_conflict.required_frames>autoOverflow.timing_conflict.available_frames);
 assert.equal(autoOverflow.timing_conflict.code,'line_does_not_fit_scene');
 
+const fixedSilent=structuredClone(inputs['fixed-conflict']);
+fixedSilent.passport.fragments.s5.dialogue.lines=[];
+const silentFixedOverflow=assemble(fixedSilent);
+assert.equal(silentFixedOverflow.timing_conflict?.code,'terminal_duration_conflict');
+assert.equal(silentFixedOverflow.timing_conflict.line_id,'line-cta');
+assert.equal(silentFixedOverflow.ready_for_voiceover,false);
+
 const revealCase=fragment_id=>{
   const plan=structuredClone(inputs['cta-4']);
   // A synthetic reveal marker on an existing calibrated scene avoids
@@ -124,5 +131,5 @@ const {visual_start}=safe.timing.reveals[0];
 assert.ok(visual_start>=cta(safe).end);
 const revealLine=safe.timing.cues.find(c=>c.fragment_id==='s5');
 assert.ok(revealLine.start>=cta(safe).end);
-await write('timing-conflicts-and-reveal.json',{fixed:fixedOverflow,auto:autoOverflow,
+await write('timing-conflicts-and-reveal.json',{fixed:fixedOverflow,fixed_silent_finale:silentFixedOverflow,auto:autoOverflow,
   early,before_cta:beforeCta,accepted:{cta_end:cta(safe).end,visual_start,speech_start:revealLine.start}});
