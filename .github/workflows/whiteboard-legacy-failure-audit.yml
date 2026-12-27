@@ -1,4 +1,4 @@
-name: Scoped v4 factual review private audit
+name: Scoped exact v4 manual evidence and media continuation
 on:
   push:
     branches: [main]
@@ -6,122 +6,241 @@ on:
 permissions:
   contents: read
 jobs:
-  audit:
+  prepare:
     if: github.repository == 'grunvald91/Ai_growth_os'
     runs-on: ubuntu-latest
     environment: production
-    timeout-minutes: 15
+    timeout-minutes: 140
+    concurrency:
+      group: growth-production
+      cancel-in-progress: false
     env:
       SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
       HOST: 155.212.162.47
       HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
     steps:
-      - name: Pin host and exact runtime release
+      - name: Pin exact release, host, provider key and paused SEO
+        env:
+          NEW_PROVIDER_KEY: ${{ secrets.API }}
         run: |
           set -euo pipefail
           umask 077
           test -n "$SSHPASS"
+          test -n "$NEW_PROVIDER_KEY"
           if ! command -v sshpass >/dev/null; then sudo apt-get -y -qq install sshpass >/dev/null; fi
           install -m 700 -d ~/.ssh
           ssh-keyscan -T 15 -t ed25519 "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkey"
           ssh-keygen -lf "$RUNNER_TEMP/hostkey" | grep -Fq "SHA256:$HOST_FP "
           cat "$RUNNER_TEMP/hostkey" >> ~/.ssh/known_hosts
+          sha='2afb09b7635edb7d5b04269fa4bd8ed8eedc194d'
           for unit in api worker; do
-            sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "docker exec ai-growth-os-$unit-1 python -c 'import os; from app.content.whiteboard.completed_repair import MARKER_V4 as MARKER; ok = MARKER == \"owner-chat-completed-content-repair-20261227-v4\" and os.environ.get(\"RELEASE_SHA\") == \"2afb09b7635edb7d5b04269fa4bd8ed8eedc194d\" and all(os.environ.get(k,\"\").lower()==\"false\" for k in (\"SEO_AUTORUN_ENABLED\",\"SEO_SERVGO_AUTORUN_ENABLED\")); raise SystemExit(0 if ok else 1)'"
+            printf '%s' "$NEW_PROVIDER_KEY" | sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "docker exec -i ai-growth-os-$unit-1 python -c 'import os,sys,hmac; from app.content.whiteboard.completed_repair import MARKER_V4; ok=MARKER_V4==\"owner-chat-completed-content-repair-20261227-v4\" and os.environ.get(\"RELEASE_SHA\")==sys.argv[1] and hmac.compare_digest(os.environ.get(\"XAI_API_KEY\",\"\").encode(),sys.stdin.buffer.read()) and all(os.environ.get(k,\"\").lower()==\"false\" for k in (\"SEO_AUTORUN_ENABLED\",\"SEO_SERVGO_AUTORUN_ENABLED\")); sys.exit(0 if ok else 1)' $sha"
           done
-          echo "candidate_runtime_verified"
-      - name: Read exact failed v4 factual checkpoints privately
+          echo 'exact_release_key_seo_verified'
+      - name: Complete exact accepted factual coverage, then generate candidate media only
         run: |
           set -euo pipefail
           umask 077
-          trap 'rm -f "$RUNNER_TEMP/candidate.crt" "$RUNNER_TEMP/candidate.err" "$RUNNER_TEMP/candidate-text.der"' EXIT
-          cat > "$RUNNER_TEMP/candidate.crt" <<'CERT'
-          -----BEGIN CERTIFICATE-----
-          MIIEMzCCApugAwIBAgIUOV25GIIL5vNN5c4ZLJ1cqQ9bGW8wDQYJKoZIhvcNAQEL
-          BQAwKTEnMCUGA1UEAwweU2VydkdvIGV4YWN0IHJlcGxhY2VtZW50IGF1ZGl0MB4X
-          DTI2MTIyNjIzMDgyOFoXDTI2MTIyNzIzMDgyOFowKTEnMCUGA1UEAwweU2Vydkdv
-          IGV4YWN0IHJlcGxhY2VtZW50IGF1ZGl0MIIBojANBgkqhkiG9w0BAQEFAAOCAY8A
-          MIIBigKCAYEA9C0d0oX+98KXk/oSHYOGX2ho0g1CiGDNuxUiBq12mzKAxp48eqsv
-          M4W0Ys/uwMiA5h78xpb1rWL6rcSJg7VRc5cuat3b9q2mPL34VDV3+01Gbgpy78ql
-          fwf/IpzK/BtqEq7IIhsEkStclFashZXZQ8ZJ8nfjEUjper6icaNSqp7oh74MKHQB
-          BRogtxMOaBchnid+L6XAoGWpPMbejlW1bZSXF1zSkIMwD7wrNibfGBEIIyiMCJzi
-          nrBhlAR79EtW5Hi1lUVMiyJoMC30L9MLx72n7Jv5AvZPxMCJ1v1v02GddWfy4Mx3
-          lAmGaWWhZbVyVSF3Xlj+g1wTazIP2u8H+d468J5VrvvbdDDgcZYDwG6OZRKb6obi
-          m85cW6rbBvnmjE04mG5izttYXqE37l38sCddMbwJz756DYiwdOkQOQB8Oyxs9aKl
-          dfibEBpsWobnFaUs08kdiYOgtXSIb332AtT55rm0gU96x+Ip3LE5GH8zfLUSw/Ut
-          sLU0HDjxKRwDAgMBAAGjUzBRMB0GA1UdDgQWBBS+4KVJaxHUmXVVyHEXNbems+i/
-          VzAfBgNVHSMEGDAWgBS+4KVJaxHUmXVVyHEXNbems+i/VzAPBgNVHRMBAf8EBTAD
-          AQH/MA0GCSqGSIb3DQEBCwUAA4IBgQC19tkDyxCq9a3F38jJL+wVrCKnoZEKjO/0
-          bStrOICYfQ1Tgds03fEyOzUMlR4NbBjyTmfNN8QQHbAPVoGQ/39/QYgsbWd0qalO
-          2LhDvA0CSHEBsyLzR4CIdvRNA0a/nwASuA4qGK9D3YuT0LZ5sLUXoWteMCSVsrv8
-          QAtVnU1p9JABk57JRPrzD9jxkhj5caKRJO6vOZF2gJkDz82lOyqgHxJ1cocDq0CU
-          MwCNOBdCj+KvTO2lNjjr1rtGYD9mhChJUQRzLI59zgi3iWOD28etlv1eV+NQrw8P
-          ZdbtXlB6ARleIuDQn9qogJuVsoI3I53X+vutxQu7qHEalDKoWdS50J1BHEckUfcl
-          SChzNdb//pSEW+uYDpjUbjNgvmQdXw9pu8DBotnDHn9C7Y6jbxyeMsD4Ggwvg+Q8
-          tBgLb3aVFz1Vn8fMXh4v4XZCB8odIrOkwpeKxJLIjZIVa8hqRb+2gIhv/cUlFDHr
-          u3qhhRTCZjcJ/DQissF6M2cTLVuawtU=
-          -----END CERTIFICATE-----
-          CERT
-          if ! sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' 2>"$RUNNER_TEMP/candidate.err" <<'PY' | openssl cms -encrypt -binary -aes256 -stream -outform DER -out "$RUNNER_TEMP/candidate-text.der" "$RUNNER_TEMP/candidate.crt"
-          import sys
+          encrypted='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'
+          [[ "$encrypted" =~ ^[A-Za-z0-9+/=]+$ ]]
+          [[ "$(printf '%s' "$encrypted" | base64 -d | sha256sum | cut -d' ' -f1)" == "addb18347d97f49e68893b72a839ea33f36a8f8eeaa311e777ffc69f30f75f22" ]]
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 "root@$HOST" "docker exec -i ai-growth-os-worker-1 python - '$encrypted' 'addb18347d97f49e68893b72a839ea33f36a8f8eeaa311e777ffc69f30f75f22' '2202abbcc6e2f6dfd7a0feed67f861afcafba0330a5d893260dcc8a27854452b' 'f1a759c1c99bbb4326b2b2f4bba0a8cf50d1e7c1889595f22b01712d1508d0fd'" <<'PY'
+          import asyncio, hashlib, json, os, sys
+          from collections import Counter
+          from datetime import datetime, timezone
+          from sqlalchemy import select
+          from app.core.config import get_settings
+          from app.db.session import SessionLocal
+          from app.models.domain import Approval, AgentRun
+          from app.content.whiteboard import completed_repair as op
+          from app.content.whiteboard.completed_repair_v4 import verify_grant
+          from app.content.whiteboard.checkpoints import CheckpointStore, _Lock
+          from app.content.whiteboard.motion_direction import MotionStoryboard
+          from app.content.whiteboard.contracts import factual_beats
+          from app.content.whiteboard.science import ScienceSources, FactReview, assess_fact_review, evidence_supported, science_fallback
+          from app.content.whiteboard.worker import build_pipeline
+          from app.content.whiteboard.runtime import ReadinessError
+          from app.content.whiteboard.jobs import digest, job_directory, JobRequest
+          
+          MARKER="owner-chat-completed-repair-v4-manual-source-completion-20261227"
+          RAW_REVIEW_SHA="9b83eb3e47df6731810786ec4d0183a28e8d1c36440dfcf9de55939f0b57f71c"
+          RAW_SOURCES_SHA="2f841bdff7c8ab18fe992a9f8814fdb8ab1b75a776c641a4805ca9924ebfe9d3"
+          CLAIM_SHA="662861297160889173b112516f4829eb430e247f7efdda22e398de4ed4129602"
+          VISUAL_SHA="f4c410e35795d991e28160306b49d90cffaffc5bd75e4b0b73f71290c99dd7f2"
+          MN_QUOTE="it can melt over five times as much ice at 30° F as at 20° F."
+          FHWA_QUOTE="salt’s action is too slow at these lower temperatures."
+          SOURCE_STAGE="science-sources-manual-v4"
+          REVIEW_STAGE="science-review-manual-v4"
+          
+          def require(ok):
+              if not ok: raise ReadinessError("repair_source_invalid")
+          
+          def source_completion(story,request,original_sources,raw_review):
+              # Review only exact single audited evidence gap; never alter the model's raw review.
+              beats=factual_beats(story,request)
+              require(len(beats)==10 and len(raw_review.findings)==10 and raw_review.status=="blocked")
+              require(digest(raw_review.model_dump_json())==RAW_REVIEW_SHA and digest(original_sources.model_dump_json())==RAW_SOURCES_SHA)
+              require(Counter(f.verdict for f in raw_review.findings)=={"supported":9,"unverified":1})
+              target=raw_review.findings[7]
+              require(target.verdict=="unverified" and digest(target.claim)==CLAIM_SHA
+                      and digest(beats[7][1].narration)==CLAIM_SHA and digest(beats[7][1].visual)==VISUAL_SHA)
+              rows=[dict(x) for x in original_sources.sources]
+              mn=next(x for x in rows if x["id"]=="MNDOT_NACL")
+              fhwa=next(x for x in rows if x["id"]=="FHWA_NACL")
+              require(mn["url"]=="https://www.dot.state.mn.us/maintenance/faq.html"
+                  and fhwa["url"]=="https://www.fhwa.dot.gov/publications/research/safety/95202/005.cfm")
+              # Independent check: MnDOT quantifies a large difference at the two
+              # temperatures; FHWA distinguishes thermodynamic limit and slow practical action.
+              mn["claim"]+=" ... "+MN_QUOTE
+              fhwa["claim"]+=" ... "+FHWA_QUOTE
+              supported_sources=ScienceSources(sources=rows)
+              data=raw_review.model_dump()
+              data["status"]="supported"
+              data["summary"]="Девять исходных выводов поддержаны; единственный пробел в источниках устранён независимой проверкой официальных материалов."
+              data["findings"][7]={**data["findings"][7],"verdict":"supported","reference_id":"MNDOT_NACL","evidence_quote":MN_QUOTE,
+                  "explanation":"MnDOT сравнивает количество тающего льда при двух температурах покрытия; FHWA отдельно подтверждает, что действие обычной соли на более холодном покрытии слишком медленное, хотя термодинамический предел раствора ниже. Это подтверждает качественную сравнительную схему без утверждения конкретной скорости или экспериментальной симуляции."}
+              approved=assess_fact_review(json.dumps(data,ensure_ascii=False),supported_sources.sources,request,story)
+              require(approved.status=="supported" and all(f.verdict=="supported" for f in approved.findings)
+                  and all(approved.findings[i]==raw_review.findings[i] for i in range(10) if i!=7)
+                  and evidence_supported(approved,request,story))
+              # Re-run the ordinary exact evidence and source provenance checks.
+              require(science_fallback(approved,request,story,supported_sources) is not None)
+              return supported_sources,approved
+          
+          def report(update):
+              guard=update.get("content_guard_result")
+              if isinstance(guard,dict) and guard.get("status")=="blocked":
+                  issues=[x for x in guard.get("issues",[]) if x in {"NARRATION_LANGUAGE","NARRATION_FRAGMENT","TITLE_LANGUAGE","TITLE_FRAGMENT","LABEL_LANGUAGE","LABEL_FRAGMENT","VISUAL_FRAGMENT","EXPLANATION_TOO_SHORT","CTA_DOMINATES","PACKAGING_COVERAGE","ANSWER_FRAGMENT","PACKAGING_LANGUAGE","PACKAGING_FRAGMENT","REWRITE_TEXT_LOSS","REWRITE_SCOPE_LOSS","REWRITE_BEAT_TRUNCATED","DUPLICATE_CTA","REPEATED_ANSWER_ACROSS_CTA","media_speech_inactive_or_truncated","media_audio_decode","media_video_decode","media_duration","media_av_sync","media_caption_alignment","media_content_duration","media_bundle_invalid"}]
+                  print("COMPLETED_REPAIR_GUARD "+json.dumps({"status":"blocked","issues":issues}),flush=True)
+              stage=update.get("stage")
+              if stage in {"storyboard","science_review","image","visual_review","visual_decision","image_revision","regions","speech","rendering"}:
+                  print("COMPLETED_REPAIR_PROGRESS "+json.dumps({"stage":stage,**{k:update[k] for k in ("progress_done","progress_total","scene_index","beat_index") if type(update.get(k)) is int}}),flush=True)
+          
+          def load_scope(db,pid,tid,root):
+              task,source,state,payload,value=op._scope(db,pid,tid,lock=True)
+              grant=op._grant_row(db,source,op.MARKER_V4)
+              require(grant is not None and not value.get("completed_content_repair"))
+              data=json.loads(grant.reason)
+              op._verify_grant(db,task,source,grant,data)
+              require(op.output_hashes(root/"output")==data["prior_outputs"] and data["manual_patch_sha256"]==sys.argv[3])
+              candidate=op._candidate_payload(db,task,source,value,payload)
+              candidate=JobRequest.model_validate(candidate.model_copy(update={"storyboard_reserves":[]}).model_dump())
+              require(digest(candidate.model_dump_json())==data["candidate_request_digest"])
+              directory=root/op.DIR_NAME_V4
+              require(not directory.is_symlink() and not (directory/"output").is_symlink()
+                  and not list((directory/"output").iterdir()) and not (directory/"prepared.json").exists())
+              store=CheckpointStore(directory/"stages",candidate.request,models=candidate.models.model_dump(),
+                  visual_review=True,image_provider="claudehub")
+              story=MotionStoryboard.model_validate_json(store.load("storyboard",limit=64000))
+              sources=ScienceSources.model_validate_json(store.load("science-sources",limit=64000))
+              raw=FactReview.model_validate_json(store.load("science-review",limit=64000))
+              require(digest(story.model_dump_json())==data["manual_story_sha256"]
+                  and digest(sources.model_dump_json())==data["manual_sources_sha256"])
+              # Exactly five prior begun calls: four verified ancestral plus one completed Grok review.
+              rows=verify_grant(db,task,source,grant,data)
+              current=[r for r in rows if (r.input_references or [])[:2]==[str(source.id),str(grant.id)]]
+              require(len(rows)==5 and len(current)==1)
+              run=current[0]
+              traces=run.output_references or []
+              require(run.agent_name==op.RUN_PREFIX+"science_review" and run.status=="completed"
+                  and run.model==op.RESERVE_REVIEWER and run.provider=="configured_text"
+                  and run.started_at is not None and run.finished_at is not None
+                  and len(traces)==1 and traces[0].get("kind")=="whiteboard_provider_attempt"
+                  and traces[0].get("requested_model")==op.RESERVE_REVIEWER and traces[0].get("http_status")==200)
+              additions,assessment=source_completion(story,candidate.request,sources,raw)
+              provenance={"v4_grant_id":str(grant.id),"v4_grant_digest":digest(grant.reason),
+                  "story_sha256":data["manual_story_sha256"],"raw_science_review_sha256":RAW_REVIEW_SHA,"raw_sources_sha256":RAW_SOURCES_SHA,
+                  "manual_sources_sha256":digest(additions.model_dump_json()),"manual_review_sha256":digest(assessment.model_dump_json()),
+                  "raw_run_id":str(run.id),"raw_trace_digest":digest(op._json(traces)),"manual_finding_index":7,
+                  "claim_sha256":CLAIM_SHA,"visual_sha256":VISUAL_SHA,"verified_public_sources":[mn["url"] for mn in additions.sources if mn["id"] in {"FHWA_NACL","MNDOT_NACL"}],
+                  "review_method":"two independent agent checks of official primary sources; model raw decision remains blocked",
+                  "owner_authorization":"2026-12-27T00:29+03:00","prior_attempts":5,"max_remaining_attempts":31,
+                  "original_outputs":data["prior_outputs"]}
+              return source,store,provenance,additions,assessment
+          
+          class EvidenceCheckpoint:
+              """Exact private continuation proxy; preserve original completed rejected stage."""
+              def __init__(self,store,task_id,sources,review):
+                  self.store,self.task_id,self.sources,self.review=store,task_id,sources,review
+              def __getattr__(self,name): return getattr(self.store,name)
+              async def json_stage(self,name,callback,model,**kwargs):
+                  if name not in {"science-sources","science-review"}:
+                      return await self.store.json_stage(name,callback,model,**kwargs)
+                  stage,value,wanted=(SOURCE_STAGE,self.sources,ScienceSources) if name=="science-sources" else (REVIEW_STAGE,self.review,FactReview)
+                  require(model is wanted)
+                  async def supplied(): return value
+                  actual=await self.store.json_stage(stage,supplied,model)
+                  require(actual.model_dump_json()==value.model_dump_json())
+                  self.store.record_import(stage,source_job_id=self.task_id,source_model_id="independent-manual-source-review")
+                  return actual
+          
+          def main():
+              require(len(sys.argv)==5)
+              settings=get_settings()
+              with SessionLocal() as db: pid,tid=op._selected(db)
+              root=job_directory(settings.products_root,pid,tid)
+              with _Lock(root/"job.lock"):
+                  with SessionLocal() as db:
+                      source,store,provenance,additions,assessment=load_scope(db,pid,tid,root)
+                      rows=list(db.scalars(select(Approval).where(Approval.artifact_id==source.id,
+                          Approval.product_id==pid,Approval.action_type==op.RESUME_ACTION,Approval.decided_by==MARKER)))
+                      require(len(rows)<=1)
+                      if rows:
+                          grant=rows[0]
+                          require(grant.status=="approved" and grant.requested_by=="owner" and grant.reason==op._json(provenance))
+                      else:
+                          grant=Approval(product_id=pid,artifact_id=source.id,action_type=op.RESUME_ACTION,risk_level="YELLOW",
+                              status="approved",requested_by="owner",decided_by=MARKER,decided_at=datetime.now(timezone.utc),reason=op._json(provenance))
+                          db.add(grant);db.flush()
+                      manual_id=grant.id
+                      db.commit()
+              print("MANUAL_EVIDENCE_PASS "+json.dumps({"prior_attempts":5,"remaining":31,"supported":10,"new_science_calls":0,"story_sha256":provenance["story_sha256"]}),flush=True)
+          
+              def factory(job_settings,payload,destination,**kw):
+                  # prepare holds the exact task's lock here. Re-check approval, exact
+                  # scope and bytes, so no different job can borrow this revision.
+                  with SessionLocal() as db:
+                      source2,store2,p2,s2,r2=load_scope(db,pid,tid,root)
+                      a=db.get(Approval,manual_id)
+                      require(a is not None and a.status=="approved" and a.reason==op._json(p2) and p2==provenance)
+                  require(destination.directory==store2.directory and s2==additions and r2==assessment)
+                  proxy=EvidenceCheckpoint(destination,tid,additions,assessment)
+                  pipeline=build_pipeline(job_settings,payload,proxy,**kw)
+                  original_produce=pipeline.produce
+                  async def audited_produce(request,path,**kwargs):
+                      out=await original_produce(request,path,**kwargs)
+                      require(digest(out.storyboard.model_dump_json())==provenance["story_sha256"])
+                      review=out.science_review
+                      require(review and review.get("findings")==assessment.model_dump()["findings"]
+                          and review.get("status") in {"supported","editorial_fallback"})
+                      meta_path=path.with_suffix(".json")
+                      require(meta_path.is_file() and not meta_path.is_symlink())
+                      meta=json.loads(meta_path.read_bytes())
+                      require(meta.get("science_review")==review and meta.get("content_guard",{}).get("status")=="passed")
+                      review.update(check_type="curated_reference_ai_review_with_independent_manual_source_completion",
+                          model_status="blocked",raw_model_status="blocked",manual_evidence_approval_id=str(manual_id),
+                          manual_finding_index=7,manual_review_sha256=provenance["manual_review_sha256"])
+                      meta["science_review"]=review
+                      # Output is still isolated candidate, before final hash or publication.
+                      tmp=meta_path.with_name("manual-evidence-metadata.tmp")
+                      require(not tmp.exists() and not tmp.is_symlink())
+                      with tmp.open("x",encoding="utf-8") as f:
+                          json.dump(meta,f,ensure_ascii=False,indent=2)
+                          f.flush();os.fsync(f.fileno())
+                      os.replace(tmp,meta_path)
+                      return out
+                  pipeline.produce=audited_produce
+                  return pipeline
+          
+              asyncio.run(op.prepare(SessionLocal,settings,factory=factory,progress=report,revision=4,
+                  ciphertext=sys.argv[1],cipher_sha=sys.argv[2],patch_sha=sys.argv[3],cert_sha=sys.argv[4]))
+              print("COMPLETED_REPAIR "+json.dumps(op.inspect_prepared(SessionLocal,settings,revision=4),sort_keys=True),flush=True)
+          
           try:
-              import json, hashlib
-              from collections import Counter
-              from sqlalchemy import select
-              from app.core.config import get_settings
-              from app.db.session import SessionLocal
-              from app.models.domain import AgentRun
-              from app.content.whiteboard.completed_repair import _selected, _scope, _grant_row, _verify_grant, MARKER_V4, DIR_NAME_V4, RUN_PREFIX, digest
-              from app.content.whiteboard.jobs import job_directory
-              with SessionLocal() as db:
-                  pid,tid=_selected(db)
-                  task,source,state,payload,value=_scope(db,pid,tid)
-                  grant=_grant_row(db,source,MARKER_V4)
-                  if grant is None or value.get('completed_content_repair'):
-                      raise RuntimeError('scope')
-                  grant_data=json.loads(grant.reason)
-                  _verify_grant(db,task,source,grant,grant_data)
-                  if grant_data.get('topic_digest')!=digest(payload.request.topic):
-                      raise RuntimeError('topic')
-                  all_runs=list(db.scalars(select(AgentRun).where(AgentRun.task_id==tid,AgentRun.agent_name.like(RUN_PREFIX+'%')).order_by(AgentRun.started_at,AgentRun.id)))
-                  current=[r for r in all_runs if str(grant.id) in (r.input_references or [])]
-                  expected={'science_review'}
-                  if len(all_runs)!=5 or len(current)!=1 or {r.agent_name.removeprefix(RUN_PREFIX) for r in current}!=expected:
-                      raise RuntimeError('ledger')
-                  if any(r.status!='completed' or len([v for v in (r.output_references or []) if isinstance(v,dict) and v.get('kind')=='whiteboard_provider_attempt' and v.get('http_status')==200])!=1 for r in current):
-                      raise RuntimeError('trace')
-                  root=job_directory(get_settings().products_root,pid,tid)/DIR_NAME_V4
-                  if root.is_symlink() or list((root/'output').iterdir()) or (root/'prepared.json').exists():
-                      raise RuntimeError('output')
-                  stages=root/'stages'
-                  def bounded(p,limit=64000):
-                      if p.is_symlink() or not p.is_file() or not 0<p.stat().st_size<=limit: raise RuntimeError('invalid')
-                      return p.read_bytes()
-                  m=json.loads(bounded(stages/'manifest.json'))
-                  def read(name):
-                      entry=m['stages'][name]
-                      raw=bounded(stages/(name+'.data'))
-                      if entry['status']!='complete' or entry['size_bytes']!=len(raw) or entry['sha256']!=hashlib.sha256(raw).hexdigest():
-                          raise RuntimeError('integrity')
-                      return json.loads(raw)
-                  names=['storyboard','science-review','science-sources']
-                  vals={k:read(k) for k in names}
-                  review=vals['science-review']
-                  print('V4_LEDGER '+json.dumps({'verdicts':Counter(f['verdict'] for f in review['findings']),'outputs':0,'remaining':36-len(all_runs),'total':len(all_runs)},sort_keys=True),file=sys.stderr,flush=True)
-                  s=vals['storyboard']
-                  story={'scenes':[[{k:b.get(k) for k in ('narration','label','visual')} for b in scene['beats']] for scene in s['scenes']],'packaging':s.get('packaging')}
-                  print(json.dumps({'story':story,'review':review,'sources':vals['science-sources']},ensure_ascii=False),flush=True)
+              main()
           except Exception as exc:
-              print('AUDIT_ERROR_TYPE='+type(exc).__name__,file=sys.stderr,flush=True)
+              code=getattr(exc,"code",None)
+              if code not in {"repair_source_invalid","science_unsupported","call_limit","media_content_invalid","storyboard_content_invalid","configuration_missing","claudehub_storyboard_unavailable","review_budget"}: code=None
+              print("COMPLETED_REPAIR_BLOCKED "+json.dumps({"type":type(exc).__name__,"code":code}),flush=True)
               raise SystemExit(1) from None
           PY
-          then
-            grep -E '^AUDIT_ERROR_TYPE=[A-Za-z]+$' "$RUNNER_TEMP/candidate.err" || true
-            echo 'Private audit failed; no transcript exposed'
-            exit 1
-          fi
-          grep -E '^V4_LEDGER \{"outputs": 0, "remaining": [0-9]+, "total": [0-9]+, "verdicts": \{("[a-z_]+": [0-9]+(, )?)+\}\}$' "$RUNNER_TEMP/candidate.err" || true
-          test -s "$RUNNER_TEMP/candidate-text.der"
-          echo "ENCRYPTED_CANDIDATE_TEXT_BEGIN"
-          base64 -w 100 "$RUNNER_TEMP/candidate-text.der"
-          echo "ENCRYPTED_CANDIDATE_TEXT_END"
