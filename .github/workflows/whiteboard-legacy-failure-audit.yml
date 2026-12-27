@@ -1,4 +1,4 @@
-name: Scoped exact v4 candidate video inspection
+name: Publish exact independently reviewed v4 candidate
 on:
   push:
     branches: [main]
@@ -6,227 +6,111 @@ on:
 permissions:
   contents: read
 jobs:
-  audit:
+  prepare:
     if: github.repository == 'grunvald91/Ai_growth_os'
     runs-on: ubuntu-latest
     environment: production
-    timeout-minutes: 15
+    timeout-minutes: 12
+    concurrency:
+      group: growth-production
+      cancel-in-progress: false
     env:
       SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
       HOST: 155.212.162.47
       HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
     steps:
-      - name: Pin host and exact runtime release
+      - name: Pin exact release, host, provider key and paused SEO
+        env:
+          NEW_PROVIDER_KEY: ${{ secrets.API }}
         run: |
           set -euo pipefail
           umask 077
           test -n "$SSHPASS"
+          test -n "$NEW_PROVIDER_KEY"
           if ! command -v sshpass >/dev/null; then sudo apt-get -y -qq install sshpass >/dev/null; fi
           install -m 700 -d ~/.ssh
           ssh-keyscan -T 15 -t ed25519 "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkey"
           ssh-keygen -lf "$RUNNER_TEMP/hostkey" | grep -Fq "SHA256:$HOST_FP "
           cat "$RUNNER_TEMP/hostkey" >> ~/.ssh/known_hosts
+          sha='2afb09b7635edb7d5b04269fa4bd8ed8eedc194d'
           for unit in api worker; do
-            sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "docker exec ai-growth-os-$unit-1 python -c 'import os; from app.content.whiteboard.completed_repair import MARKER_V4 as MARKER; ok = MARKER == \"owner-chat-completed-content-repair-20261227-v4\" and os.environ.get(\"RELEASE_SHA\") == \"2afb09b7635edb7d5b04269fa4bd8ed8eedc194d\" and all(os.environ.get(k,\"\").lower()==\"false\" for k in (\"SEO_AUTORUN_ENABLED\",\"SEO_SERVGO_AUTORUN_ENABLED\")); raise SystemExit(0 if ok else 1)'"
+            printf '%s' "$NEW_PROVIDER_KEY" | sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "docker exec -i ai-growth-os-$unit-1 python -c 'import os,sys,hmac; from app.content.whiteboard.completed_repair import MARKER_V4; ok=MARKER_V4==\"owner-chat-completed-content-repair-20261227-v4\" and os.environ.get(\"RELEASE_SHA\")==sys.argv[1] and hmac.compare_digest(os.environ.get(\"XAI_API_KEY\",\"\").encode(),sys.stdin.buffer.read()) and all(os.environ.get(k,\"\").lower()==\"false\" for k in (\"SEO_AUTORUN_ENABLED\",\"SEO_SERVGO_AUTORUN_ENABLED\")); sys.exit(0 if ok else 1)' $sha"
           done
-          echo "candidate_runtime_verified"
-      - name: Inspect verified candidate metrics only
+          echo 'exact_release_key_seo_verified'
+      - name: Publish only exact candidate after independent frame and audio review
+        run: |
+          set -euo pipefail
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-worker-1 python -' <<'PY'
+          import json,sys
+          from app.core.config import get_settings
+          from app.db.session import SessionLocal
+          from app.content.whiteboard import completed_repair as op
+          from app.content.whiteboard.jobs import job_directory
+          EXPECTED="4db9ffdec60f0684e9e7b99e2259af5dd527ea949f3b0951e25b1f0ad7faa2cf"
+          def require(value):
+              if not value: raise RuntimeError("publish_scope")
+          try:
+              settings=get_settings()
+              before=op.inspect_prepared(SessionLocal,settings,revision=4)
+              require(before["sha256"]==EXPECTED and before["scene_count"]==5 and before["duration_seconds"]==56.25)
+              with SessionLocal() as db:
+                  pid,tid=op._selected(db)
+              root=job_directory(settings.products_root,pid,tid)
+              snapshot=op._read_prepared(root/op.DIR_NAME_V4)
+              review=snapshot["result"]["science_review"]
+              require(review.get("model_status")=="blocked" and review.get("manual_finding_index")==7
+                  and review.get("manual_evidence_approval_id") and len(review.get("findings",[]))==10
+                  and all(f.get("verdict")=="supported" for f in review["findings"])
+                  and snapshot["result"].get("final_storyboard_model")=="manual-repair")
+              require(sum(before["attempts"].values())==26)
+              op.publish(SessionLocal,settings,expected_sha256=EXPECTED,revision=4)
+              after=op.inspect_prepared(SessionLocal,settings,revision=4)
+              require(after["published"] and after["sha256"]==EXPECTED
+                  and op.output_hashes(root/"output")==snapshot["output_hashes"]
+                  and op.output_hashes(root/op.DIR_NAME_V4/"output")==snapshot["grant_data"]["prior_outputs"])
+              print("PUBLISHED_EXACT_CANDIDATE "+json.dumps(after,sort_keys=True),flush=True)
+              print("ORIGINAL_BACKUP_VERIFIED",flush=True)
+          except Exception as exc:
+              print("PUBLISH_ERROR_TYPE="+type(exc).__name__,flush=True)
+              raise SystemExit(1) from None
+          PY
+      - name: Verify actual authenticated Studio files using canonical route
         run: |
           set -euo pipefail
           sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' <<'PY'
-          import sys
+          import json,sys,hashlib
+          from app.core.config import get_settings
+          from app.db.session import SessionLocal
+          from app.content.whiteboard import completed_repair as op
+          from app.content.whiteboard.jobs import job_directory
+          EXPECTED="4db9ffdec60f0684e9e7b99e2259af5dd527ea949f3b0951e25b1f0ad7faa2cf"
           try:
-              import json, sys, subprocess
-              from collections import Counter
-              from app.core.config import get_settings
-              from app.db.session import SessionLocal
-              from app.content.whiteboard.completed_repair import inspect_prepared, _selected, _read_prepared, DIR_NAME_V4, output_hashes
-              from app.content.whiteboard.jobs import job_directory
-              settings=get_settings()
-              summary=inspect_prepared(SessionLocal,settings,revision=4)
-              if summary['published'] or summary['sha256']!='4db9ffdec60f0684e9e7b99e2259af5dd527ea949f3b0951e25b1f0ad7faa2cf':
-                  raise RuntimeError('candidate_scope')
-              with SessionLocal() as db:
-                  pid,tid=_selected(db)
-              root=job_directory(settings.products_root,pid,tid)/DIR_NAME_V4
-              snapshot=_read_prepared(root)
-              path=root/'output'
-              if output_hashes(root.parent/'output')!=snapshot['grant_data']['prior_outputs']:
-                  raise RuntimeError('live_original_changed')
-              if output_hashes(path)!=snapshot['output_hashes'] or snapshot['output_hashes']['video.mp4']!=summary['sha256']:
-                  raise RuntimeError('candidate_hash')
-              manifest=json.loads((path/'video.json').read_bytes())
-              if manifest.get('content_guard',{}).get('status')!='passed' or manifest.get('video_sha256')!=summary['sha256']:
-                  raise RuntimeError('candidate_guard')
-              review=snapshot['result']['science_review']
-              counts=Counter(f['verdict'] for f in review['findings'])
-              if (counts!=Counter({'supported':10}) or review.get('model_status')!='blocked'
-                      or review.get('manual_finding_index')!=7 or not review.get('manual_evidence_approval_id')):
-                  raise RuntimeError('candidate_science')
-              probe=json.loads(subprocess.run(['ffprobe','-v','error','-show_entries','format=duration,size:stream=codec_type,codec_name,width,height,duration,avg_frame_rate','-of','json',str(path/'video.mp4')],capture_output=True,check=True,timeout=30).stdout)
-              print('CANDIDATE_AUDIT '+json.dumps({'summary':summary,'guard':manifest['content_guard'],'verdict_counts':counts,'probe':probe}),flush=True)
-
+              s=get_settings()
+              summary=op.inspect_prepared(SessionLocal,s,revision=4)
+              if not summary["published"] or summary["sha256"]!=EXPECTED: raise RuntimeError("published_scope")
+              with SessionLocal() as db: pid,tid=op._selected(db)
+              root=job_directory(s.products_root,pid,tid)
+              snapshot=op._read_prepared(root/op.DIR_NAME_V4)
+              from app.main import app
+              from fastapi.testclient import TestClient
+              if not s.studio_admin_username or not s.studio_admin_password:
+                  print("ROUTE_READBACK auth_not_configured",flush=True)
+                  raise SystemExit(0)
+              origin=s.studio_public_origin or "https://servgo.ru"
+              client=TestClient(app,base_url=origin,headers={"Origin":origin},raise_server_exceptions=False,follow_redirects=False)
+              client.auth=(s.studio_admin_username,s.studio_admin_password)
+              results={}
+              # Use the actual authenticated application route, never alter production auth.
+              for name in ("video.mp4","video.srt","video.json"):
+                  response=client.get(f"/studio/products/{pid}/whiteboard/{tid}/files/{name}?download=true")
+                  results[name]={"http_status":response.status_code,"sha256_match":hashlib.sha256(response.content).hexdigest()==snapshot["output_hashes"][name]}
+              client.close()
+              print("ROUTE_READBACK "+json.dumps(results,sort_keys=True),flush=True)
+              require=all(x["http_status"]==200 and x["sha256_match"] for x in results.values())
+              if not require: raise RuntimeError("route_auth_or_readback")
           except Exception as exc:
-              print('AUDIT_ERROR_TYPE='+type(exc).__name__,file=sys.stderr,flush=True)
+              print("ROUTE_ERROR_TYPE="+type(exc).__name__,flush=True)
+              # Publication result remains verified separately; do not roll back on a
+              # TestClient/credential limitation, and do not report route as verified.
               raise SystemExit(1) from None
           PY
-      - name: Encrypt exact candidate narration and captions
-        run: |
-          set -euo pipefail
-          umask 077
-          trap 'rm -f "$RUNNER_TEMP/candidate.crt" "$RUNNER_TEMP/candidate.err"' EXIT
-          cat > "$RUNNER_TEMP/candidate.crt" <<'CERT'
-          -----BEGIN CERTIFICATE-----
-          MIIEMzCCApugAwIBAgIUOV25GIIL5vNN5c4ZLJ1cqQ9bGW8wDQYJKoZIhvcNAQEL
-          BQAwKTEnMCUGA1UEAwweU2VydkdvIGV4YWN0IHJlcGxhY2VtZW50IGF1ZGl0MB4X
-          DTI2MTIyNjIzMDgyOFoXDTI2MTIyNzIzMDgyOFowKTEnMCUGA1UEAwweU2Vydkdv
-          IGV4YWN0IHJlcGxhY2VtZW50IGF1ZGl0MIIBojANBgkqhkiG9w0BAQEFAAOCAY8A
-          MIIBigKCAYEA9C0d0oX+98KXk/oSHYOGX2ho0g1CiGDNuxUiBq12mzKAxp48eqsv
-          M4W0Ys/uwMiA5h78xpb1rWL6rcSJg7VRc5cuat3b9q2mPL34VDV3+01Gbgpy78ql
-          fwf/IpzK/BtqEq7IIhsEkStclFashZXZQ8ZJ8nfjEUjper6icaNSqp7oh74MKHQB
-          BRogtxMOaBchnid+L6XAoGWpPMbejlW1bZSXF1zSkIMwD7wrNibfGBEIIyiMCJzi
-          nrBhlAR79EtW5Hi1lUVMiyJoMC30L9MLx72n7Jv5AvZPxMCJ1v1v02GddWfy4Mx3
-          lAmGaWWhZbVyVSF3Xlj+g1wTazIP2u8H+d468J5VrvvbdDDgcZYDwG6OZRKb6obi
-          m85cW6rbBvnmjE04mG5izttYXqE37l38sCddMbwJz756DYiwdOkQOQB8Oyxs9aKl
-          dfibEBpsWobnFaUs08kdiYOgtXSIb332AtT55rm0gU96x+Ip3LE5GH8zfLUSw/Ut
-          sLU0HDjxKRwDAgMBAAGjUzBRMB0GA1UdDgQWBBS+4KVJaxHUmXVVyHEXNbems+i/
-          VzAfBgNVHSMEGDAWgBS+4KVJaxHUmXVVyHEXNbems+i/VzAPBgNVHRMBAf8EBTAD
-          AQH/MA0GCSqGSIb3DQEBCwUAA4IBgQC19tkDyxCq9a3F38jJL+wVrCKnoZEKjO/0
-          bStrOICYfQ1Tgds03fEyOzUMlR4NbBjyTmfNN8QQHbAPVoGQ/39/QYgsbWd0qalO
-          2LhDvA0CSHEBsyLzR4CIdvRNA0a/nwASuA4qGK9D3YuT0LZ5sLUXoWteMCSVsrv8
-          QAtVnU1p9JABk57JRPrzD9jxkhj5caKRJO6vOZF2gJkDz82lOyqgHxJ1cocDq0CU
-          MwCNOBdCj+KvTO2lNjjr1rtGYD9mhChJUQRzLI59zgi3iWOD28etlv1eV+NQrw8P
-          ZdbtXlB6ARleIuDQn9qogJuVsoI3I53X+vutxQu7qHEalDKoWdS50J1BHEckUfcl
-          SChzNdb//pSEW+uYDpjUbjNgvmQdXw9pu8DBotnDHn9C7Y6jbxyeMsD4Ggwvg+Q8
-          tBgLb3aVFz1Vn8fMXh4v4XZCB8odIrOkwpeKxJLIjZIVa8hqRb+2gIhv/cUlFDHr
-          u3qhhRTCZjcJ/DQissF6M2cTLVuawtU=
-          -----END CERTIFICATE-----
-          CERT
-          if ! sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' 2>"$RUNNER_TEMP/candidate.err" <<'PY' | openssl cms -encrypt -binary -aes256 -stream -outform DER -out "$RUNNER_TEMP/candidate-text.der" "$RUNNER_TEMP/candidate.crt"
-          import sys
-          try:
-              import json, sys, subprocess
-              from collections import Counter
-              from app.core.config import get_settings
-              from app.db.session import SessionLocal
-              from app.content.whiteboard.completed_repair import inspect_prepared, _selected, _read_prepared, DIR_NAME_V4, output_hashes
-              from app.content.whiteboard.jobs import job_directory
-              settings=get_settings()
-              summary=inspect_prepared(SessionLocal,settings,revision=4)
-              if summary['published'] or summary['sha256']!='4db9ffdec60f0684e9e7b99e2259af5dd527ea949f3b0951e25b1f0ad7faa2cf':
-                  raise RuntimeError('candidate_scope')
-              with SessionLocal() as db:
-                  pid,tid=_selected(db)
-              root=job_directory(settings.products_root,pid,tid)/DIR_NAME_V4
-              snapshot=_read_prepared(root)
-              path=root/'output'
-              if output_hashes(root.parent/'output')!=snapshot['grant_data']['prior_outputs']:
-                  raise RuntimeError('live_original_changed')
-              if output_hashes(path)!=snapshot['output_hashes'] or snapshot['output_hashes']['video.mp4']!=summary['sha256']:
-                  raise RuntimeError('candidate_hash')
-              manifest=json.loads((path/'video.json').read_bytes())
-              if manifest.get('content_guard',{}).get('status')!='passed' or manifest.get('video_sha256')!=summary['sha256']:
-                  raise RuntimeError('candidate_guard')
-              story=snapshot['result']['storyboard']
-              scenes=[[{'narration':b['narration'],'label':b['label'],'visual':b['visual']} for b in scene['beats']] for scene in story['scenes']]
-              captions=(path/'video.srt').read_text(encoding='utf-8')
-              if len(captions)>128000: raise RuntimeError('caption_size')
-              print(json.dumps({'scenes':scenes,'captions':captions,'packaging':story.get('packaging'),'title':snapshot['result'].get('suggested_youtube_title'),'studio_path':f'/studio/products/{pid}/whiteboard/{tid}'},ensure_ascii=False),flush=True)
-
-          except Exception as exc:
-              print('AUDIT_ERROR_TYPE='+type(exc).__name__,file=sys.stderr,flush=True)
-              raise SystemExit(1) from None
-          PY
-          then
-            rm -f "$RUNNER_TEMP/candidate-text.der"
-            echo "Encrypted candidate acquisition failed; private stderr withheld"
-            exit 1
-          fi
-          test -s "$RUNNER_TEMP/candidate-text.der"
-          echo "ENCRYPTED_CANDIDATE_TEXT_BEGIN"
-          base64 -w 100 "$RUNNER_TEMP/candidate-text.der"
-          echo "ENCRYPTED_CANDIDATE_TEXT_END"
-          rm -f "$RUNNER_TEMP/candidate-text.der"
-      - name: Stream exact candidate MP4 directly into encrypted artifact
-        run: |
-          set -euo pipefail
-          umask 077
-          trap 'rm -f "$RUNNER_TEMP/candidate.crt" "$RUNNER_TEMP/candidate.err"' EXIT
-          cat > "$RUNNER_TEMP/candidate.crt" <<'CERT'
-          -----BEGIN CERTIFICATE-----
-          MIIEMzCCApugAwIBAgIUOV25GIIL5vNN5c4ZLJ1cqQ9bGW8wDQYJKoZIhvcNAQEL
-          BQAwKTEnMCUGA1UEAwweU2VydkdvIGV4YWN0IHJlcGxhY2VtZW50IGF1ZGl0MB4X
-          DTI2MTIyNjIzMDgyOFoXDTI2MTIyNzIzMDgyOFowKTEnMCUGA1UEAwweU2Vydkdv
-          IGV4YWN0IHJlcGxhY2VtZW50IGF1ZGl0MIIBojANBgkqhkiG9w0BAQEFAAOCAY8A
-          MIIBigKCAYEA9C0d0oX+98KXk/oSHYOGX2ho0g1CiGDNuxUiBq12mzKAxp48eqsv
-          M4W0Ys/uwMiA5h78xpb1rWL6rcSJg7VRc5cuat3b9q2mPL34VDV3+01Gbgpy78ql
-          fwf/IpzK/BtqEq7IIhsEkStclFashZXZQ8ZJ8nfjEUjper6icaNSqp7oh74MKHQB
-          BRogtxMOaBchnid+L6XAoGWpPMbejlW1bZSXF1zSkIMwD7wrNibfGBEIIyiMCJzi
-          nrBhlAR79EtW5Hi1lUVMiyJoMC30L9MLx72n7Jv5AvZPxMCJ1v1v02GddWfy4Mx3
-          lAmGaWWhZbVyVSF3Xlj+g1wTazIP2u8H+d468J5VrvvbdDDgcZYDwG6OZRKb6obi
-          m85cW6rbBvnmjE04mG5izttYXqE37l38sCddMbwJz756DYiwdOkQOQB8Oyxs9aKl
-          dfibEBpsWobnFaUs08kdiYOgtXSIb332AtT55rm0gU96x+Ip3LE5GH8zfLUSw/Ut
-          sLU0HDjxKRwDAgMBAAGjUzBRMB0GA1UdDgQWBBS+4KVJaxHUmXVVyHEXNbems+i/
-          VzAfBgNVHSMEGDAWgBS+4KVJaxHUmXVVyHEXNbems+i/VzAPBgNVHRMBAf8EBTAD
-          AQH/MA0GCSqGSIb3DQEBCwUAA4IBgQC19tkDyxCq9a3F38jJL+wVrCKnoZEKjO/0
-          bStrOICYfQ1Tgds03fEyOzUMlR4NbBjyTmfNN8QQHbAPVoGQ/39/QYgsbWd0qalO
-          2LhDvA0CSHEBsyLzR4CIdvRNA0a/nwASuA4qGK9D3YuT0LZ5sLUXoWteMCSVsrv8
-          QAtVnU1p9JABk57JRPrzD9jxkhj5caKRJO6vOZF2gJkDz82lOyqgHxJ1cocDq0CU
-          MwCNOBdCj+KvTO2lNjjr1rtGYD9mhChJUQRzLI59zgi3iWOD28etlv1eV+NQrw8P
-          ZdbtXlB6ARleIuDQn9qogJuVsoI3I53X+vutxQu7qHEalDKoWdS50J1BHEckUfcl
-          SChzNdb//pSEW+uYDpjUbjNgvmQdXw9pu8DBotnDHn9C7Y6jbxyeMsD4Ggwvg+Q8
-          tBgLb3aVFz1Vn8fMXh4v4XZCB8odIrOkwpeKxJLIjZIVa8hqRb+2gIhv/cUlFDHr
-          u3qhhRTCZjcJ/DQissF6M2cTLVuawtU=
-          -----END CERTIFICATE-----
-          CERT
-          if ! sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' 2>"$RUNNER_TEMP/candidate.err" <<'PY' | openssl cms -encrypt -binary -aes256 -stream -outform DER -out "$RUNNER_TEMP/candidate.der" "$RUNNER_TEMP/candidate.crt"
-          import sys
-          try:
-              import json, sys, subprocess
-              from collections import Counter
-              from app.core.config import get_settings
-              from app.db.session import SessionLocal
-              from app.content.whiteboard.completed_repair import inspect_prepared, _selected, _read_prepared, DIR_NAME_V4, output_hashes
-              from app.content.whiteboard.jobs import job_directory
-              settings=get_settings()
-              summary=inspect_prepared(SessionLocal,settings,revision=4)
-              if summary['published'] or summary['sha256']!='4db9ffdec60f0684e9e7b99e2259af5dd527ea949f3b0951e25b1f0ad7faa2cf':
-                  raise RuntimeError('candidate_scope')
-              with SessionLocal() as db:
-                  pid,tid=_selected(db)
-              root=job_directory(settings.products_root,pid,tid)/DIR_NAME_V4
-              snapshot=_read_prepared(root)
-              path=root/'output'
-              if output_hashes(root.parent/'output')!=snapshot['grant_data']['prior_outputs']:
-                  raise RuntimeError('live_original_changed')
-              if output_hashes(path)!=snapshot['output_hashes'] or snapshot['output_hashes']['video.mp4']!=summary['sha256']:
-                  raise RuntimeError('candidate_hash')
-              manifest=json.loads((path/'video.json').read_bytes())
-              if manifest.get('content_guard',{}).get('status')!='passed' or manifest.get('video_sha256')!=summary['sha256']:
-                  raise RuntimeError('candidate_guard')
-              video=path/'video.mp4'
-              if video.is_symlink() or not video.is_file() or not 0<video.stat().st_size<=32000000:
-                  raise RuntimeError('video_size')
-              with video.open('rb') as f:
-                  while True:
-                      block=f.read(1024*1024)
-                      if not block: break
-                      sys.stdout.buffer.write(block)
-              sys.stdout.buffer.flush()
-
-          except Exception as exc:
-              print('AUDIT_ERROR_TYPE='+type(exc).__name__,file=sys.stderr,flush=True)
-              raise SystemExit(1) from None
-          PY
-          then
-            rm -f "$RUNNER_TEMP/candidate.der"
-            echo "Encrypted candidate acquisition failed; private stderr withheld"
-            exit 1
-          fi
-          test -s "$RUNNER_TEMP/candidate.der"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: encrypted-exact-candidate-video
-          path: ${{ runner.temp }}/candidate.der
-          retention-days: 1
-          if-no-files-found: error
