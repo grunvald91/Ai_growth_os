@@ -16,6 +16,7 @@ import numpy as np
 from scipy.signal import butter, sosfilt, resample_poly
 from scipy.ndimage import maximum_filter1d
 
+from foley_balance import IMPORTANT, balance, foreground_gain
 from starter import CREDIT
 from synth import RATE, CATALOG, ambience_layer, provenance, render, select
 
@@ -301,6 +302,9 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
     inside = smooth(sample_frames(frames_for('inside')), 90)
     tracks = {r: np.zeros((count, 2)) for r in ROLES}
     journal = []
+    foreground_balance='ambienceSeed' in plan
+    unbalanced_actions=np.zeros_like(tracks['actions']) if foreground_balance else None
+    envelope_guide=np.zeros_like(tracks['actions']) if foreground_balance else None
     ignition_review=np.zeros((count,2))
 
     for cue in plan['cues']:
@@ -335,6 +339,23 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
         audio, atten, pan = spatialize(sig, pos, listener[sl], right[sl], inside[sl], kind,.52 if target_lufs!=-18 else .78)
         if kind == 'footstep' and cue.get('surface') == 'car-floor':
             audio *= .78
+        origin=listener[offset] if pos is None else np.asarray(pos)[0] if np.ndim(pos)>1 else np.asarray(pos)
+        source_distance=float(np.linalg.norm(origin-listener[offset]))
+        presentation_gain=1.
+        if foreground_balance and role=='actions':
+            unbalanced_actions[sl]+=audio
+            presentation_gain=foreground_gain(kind,source_distance,cue.get('gait'))
+            if kind in IMPORTANT:
+                # The physical event drives the ambient envelope. Variations of
+                # its Foley do not invalidate the independent ambience stem.
+                template=np.asarray(render(asset,seed(fid),duration),dtype=np.float64)[:count-offset]
+                guide_sl=slice(offset,offset+len(template))
+                source=pos if np.ndim(pos)<=1 else pos[:len(template)]
+                guide,_,_=spatialize(template*level,source,listener[guide_sl],right[guide_sl],inside[guide_sl],kind,.52)
+                if kind=='footstep' and cue.get('surface')=='car-floor':
+                    guide*=.78
+                envelope_guide[guide_sl]+=guide*presentation_gain
+            audio*=presentation_gain
         tracks[role][sl] += audio
         if kind in {'key-turn','starter','starter-decay'}:
             ignition_review[sl]+=audio
@@ -346,7 +367,8 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
         journal.append({**cue, 'role':role, 'asset':asset, 'seed':variant_seed, 'sourceWaveformSha256':waveform_sha, 'plannedSample':offset,
                         'onsetSample':onset, 'onsetOffsetMs':round(1000*delay/RATE,4) if delay is not None else None,
                         'endSampleExclusive':end, 'initialPan':float(pan[0]), 'initialRangeGain':float(atten[0]),
-                        'peakDbfs':db(np.max(np.abs(audio)))})
+                        'peakDbfs':db(np.max(np.abs(audio))),'sourceDistance':source_distance,
+                        'foregroundGain':presentation_gain})
 
     def bed(cue, role):
         return np.asarray(render(select(cue), seed(cue), count/RATE), dtype=np.float64)[:count] * POLICIES[role][cue] * roles.get(cue,1)
@@ -407,6 +429,12 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
         amb *= smooth(sample_frames(zone_gain),100)[:,None]
     amb *= (1 - .46 * duck[:,None])
     tracks['actions'] *= (1 - .19 * duck[:,None])
+    if foreground_balance:
+        unbalanced_actions *= (1 - .19 * duck[:,None])
+        envelope_guide *= (1 - .19 * duck[:,None])
+        tracks['atmosphere'],masking=balance(amb,unbalanced_actions,tracks['actions'],envelope_guide,
+                                             [x for x in journal if x['role']=='actions'],RATE)
+        dump(out/'foley-masking.json',masking)
     for key in tracks:
         # Keep all buses independently usable and avoid non-zero final sample.
         fade=int((.24 if atmosphere_report and key in ('atmosphere','music') else .025)*RATE)

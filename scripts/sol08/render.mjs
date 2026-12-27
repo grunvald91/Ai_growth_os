@@ -20,7 +20,7 @@ const ff=(tool,args)=>{
   return p.stdout;
 };
 const files=new Map([['/',new URL('./index.html',import.meta.url)]]);
-for(const [dir,names] of [['sol04',['face']],['sol08',['page','renderer','kinematics','review-camera']],['sol03',['actor','geometry','motion','sets']],['sol02',['project','actions','schema']]])
+for(const [dir,names] of [['sol04',['face']],['sol08',['page','renderer','kinematics','review-camera','carry-clearance']],['sol03',['actor','geometry','motion','sets']],['sol02',['project','actions','schema']]])
   for(const name of names)files.set('/'+dir+'/'+name+'.mjs',new URL('../'+dir+'/'+name+'.mjs',import.meta.url));
 for(const file of ['three.module.js','three.core.js'])files.set('/three/'+file,new URL('../sol01/node_modules/three/build/'+file,import.meta.url));
 const bodies=new Map(await Promise.all([...files].map(async([url,path])=>[url,await readFile(path)])));
@@ -47,9 +47,18 @@ const tmp=await mkdtemp(join(tmpdir(),'sol08-'));
 try{
   const failures=[];
   for(const name of single?[single]:['not-today','courier','homecoming','door-inside-close']){
-    const base=await read(name+'-base-bundle.json'),n=base.project.frames;
+    let base=await read(name+'-base-bundle.json');
+    const n=base.project.frames;
     const encodeVideo=!traceOnly&&name!=='door-inside-close';
     await load(base);
+    const carry=await page.evaluate(()=>window.carryReview);
+    if(carry){
+      await write(name+'-carry-clearance.json',carry);
+      if(carry.status!=='accepted')throw Error(JSON.stringify({status:'staging_error',
+        code:carry.code,collisions:carry.collisions.slice(0,12)}));
+    }
+    base=await page.evaluate(()=>window.physicalBundle);
+    await write(name+'-physical-bundle.json',base);
     if(base.reviewCamera){
       const review=await page.evaluate(()=>window.visibilityReview);
       await write(name+'-visibility-review.json',review);

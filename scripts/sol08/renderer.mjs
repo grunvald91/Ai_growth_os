@@ -7,6 +7,7 @@ import {box,root,from,vec,smooth,worldPoint,orientedBounds} from '../sol03/geome
 import {boarding,gait,hipHeight,sides,stance,relative,progress,windowed} from '../sol03/motion.mjs';
 import {stumbleSample,doorSwing} from './kinematics.mjs';
 import {reviewCamera} from './review-camera.mjs';
+import {boundsRadius,carryAlternatives,clearance,editCarry} from './carry-clearance.mjs';
 
 const colors={red:0xc44945,blue:0x396b9c,green:0x557c5c,brown:0xa98158,gold:0xe8a047,grey:0x65727e};
 const active=(a,f)=>a.start<=f&&f<a.end;
@@ -15,9 +16,9 @@ const pulse=(f,a)=>a?Math.sin(Math.PI*progress(f,a))**.8:0;
 const pullCut=a=>a.start+Math.round((a.end-a.start)*.39);
 
 export function createStaging(bundle){
-  const project=compileProject(bundle.project),def=project.snapshot(),v=bundle.visual;
+  let project=compileProject(bundle.project),def=project.snapshot(),v=bundle.visual;
   const speech=bundle.speechPerformance?validatePerformance(bundle.speechPerformance,{fps:def.fps,frames:def.frames,actors:Object.keys(v.actors)}):null;
-  const scene=new T.Scene();street(scene);lighting(scene);
+  const scene=new T.Scene(),streetRoot=street(scene);lighting(scene);
   const light=Object.values(v.locations)[0].light;
   const sun=scene.children.find(o=>o.isDirectionalLight);
   sun.position.x=light.key==='left'?-5:5;
@@ -26,13 +27,16 @@ export function createStaging(bundle){
   scene.children.find(o=>o.isHemisphereLight).intensity=light.fill==='strong'?2.4:1.55;
   const registry=new Map(def.world.objects.map(o=>[o.id,o]));
   const models=new Map(),gates=new Map(),rigs=new Map(),vehicles=new Map();
+  const inanimate=new Map([[streetRoot,{id:'street',kind:'object'}]]);
   for(const [id,p] of Object.entries(v.props)){
     const o=registry.get(id);
     if(p.kind==='door'){
-      const h=townhouse(scene,o);gates.set(id,{panel:h.door,kind:'house'});continue;
+      const h=townhouse(scene,o);gates.set(id,{panel:h.door,kind:'house'});
+      inanimate.set(h.door.node.parent,{id,kind:'wall'});continue;
     }
     if(p.kind==='car'){
-      const c=vehicle(scene,o.position,{showKey:true});vehicles.set(id,c);gates.set(id+'-door',{panel:c.doors.get(-1),kind:'car',car:c});continue;
+      const c=vehicle(scene,o.position,{showKey:true});vehicles.set(id,c);gates.set(id+'-door',{panel:c.doors.get(-1),kind:'car',car:c});
+      inanimate.set(c.root,{id,kind:'vehicle'});continue;
     }
     if(p.kind==='watch')continue;
     const g=root(scene,...o.position);
@@ -42,6 +46,7 @@ export function createStaging(bundle){
       box(g,0xf6e9d8,.06,.144,-.09,.12,.007,.13);
       box(g,0xc0a37c,0,0,-.201,.055,.28,.009);
     }
+    if(p.kind!=='parcel')inanimate.set(g,{id,kind:'object'});
     models.set(id,g);
   }
   for(const [id,p] of Object.entries(v.actors)){
@@ -50,7 +55,8 @@ export function createStaging(bundle){
       badge:p.distinguishing_feature==='badge'}));
   }
   const camera=new T.PerspectiveCamera(54,720/1280,.035,56),ray=new T.Raycaster();
-  const acts=def.staging.actions,calibratedCameras=new Map(),doorStates=new Map(),reviewViews=new Map();
+  let acts=def.staging.actions;
+  const calibratedCameras=new Map(),doorStates=new Map(),reviewViews=new Map();
   const cameraReviewEnabled=bundle.reviewCamera===true;
   const spokenAt=Array(def.frames).fill(null);
   if(cameraReviewEnabled)for(const row of bundle.measuredDialogue??[]){
@@ -62,7 +68,30 @@ export function createStaging(bundle){
       spokenAt[f]=row;
     }
   }
-  const bounds=new Map(acts.map(a=>[a.id,project.actionBoundary(a.id)]));
+  let bounds=new Map(acts.map(a=>[a.id,project.actionBoundary(a.id)]));
+  const carried=Object.entries(v.props).find(([,p])=>p.kind==='parcel');
+  const staticSolids=[],movingSolids=[];
+  function solid(id,kind,owner,box){
+    return {id,kind,owner,box,radius:boundsRadius(box)};
+  }
+  if(carried){
+    scene.updateMatrixWorld(true);
+    const doorRoots=new Map([...gates.entries()].map(([id,g])=>[g.panel.node,id]));
+    for(const [object,{id,kind}] of inanimate) object.traverse(mesh=>{
+      if(!mesh.isMesh||!mesh.visible)return;
+      let parent=mesh.parent,door;
+      while(parent){if(doorRoots.has(parent)){door=doorRoots.get(parent);break;}parent=parent.parent;}
+      const key=id+':'+staticSolids.length+':'+movingSolids.length;
+      const shape=orientedBounds(mesh);
+      if(door)movingSolids.push({key,door,mesh});
+      else staticSolids.push(solid(key,kind,id,shape));
+    });
+  }
+  function applyBundle(next){
+    const checked=compileProject(next.project);
+    bundle=next;v=next.visual;project=checked;def=project.snapshot();acts=def.staging.actions;
+    bounds=new Map(acts.map(a=>[a.id,project.actionBoundary(a.id)]));
+  }
   const lead=v.lead;
   const meshes=new Map([...models,...rigs.entries()].map(([id,m])=>[id,m.root??m]));
   function setFrame(f,calibration=null){
@@ -162,7 +191,7 @@ export function createStaging(bundle){
     }
     // A single prop mesh and a single ownership track. Drive carried position
     // from the very same continuous gait sample, not the linear SOL-02 root.
-    const parcelEntry=Object.entries(v.props).find(([,p])=>p.kind==='parcel');
+    const parcelEntry=carried;
     let parcelInfo=null;
     if(parcelEntry){
       const [id]=parcelEntry,st=frame.objects[id],g=models.get(id);
@@ -223,7 +252,16 @@ export function createStaging(bundle){
       const p=poses.get(knock.actor),g=gates.get(knock.gate);
       const u=progress(f,knock)*3;
       const weight=smooth((u%1)/.32)*(1-smooth(((u%1)-.55)/.36));
-      const point=g.panel.point([.055,1.31,.73]);
+      // A loaded hand leaves the side of the parcel before reaching the
+      // outer edge of the panel. Keep its path alongside the load.
+      const holding=parcelInfo?.holder===knock.actor;
+      const point=g.panel.point(holding?[.055,1.43,.93]:[.055,1.31,.73]);
+      if(holding){
+        const edge=p.touch[0].point;
+        const clearance=relative(vec(),p.heading,0,0,-.091);
+        const retreat=smooth(progress(f,knock)/.095)*smooth((1-progress(f,knock))/.095);
+        p.wrists[0].lerp(edge.clone().add(clearance).add(vec(0,.045,0)),retreat);
+      }
       p.touch[0]={point,weight,kind:'knuckle',target:knock.gate};
     }
     for(const [id,p] of poses){
@@ -239,6 +277,20 @@ export function createStaging(bundle){
         hands:m.hands.map(x=>arr(x.tip)),wrists:m.hands.map(x=>arr(x.wrist)),
         contacts:p.touch.map((x,i)=>x?{kind:x.kind,weight:x.weight,distance:x.point.distanceTo(m.hands[i].contact)}:null),
         seat:frame.objects[id].seat,boarding:p.boarding?.seatSupport??false,lean:p.leanAngle,heading:p.heading});
+    }
+    if(calibration?.physicsOnly){
+      if(!parcelInfo)return null;
+      scene.updateMatrixWorld(true);
+      const object=orientedBounds(models.get(parcelInfo.id).children[0]);
+      const actors=[...marks].flatMap(([id,m])=>{
+        const arrays=[['torso',[m.torsoVolume]],['palm',m.palmVolumes],
+          ['arm',m.armVolumes.flat()],['finger',m.fingerVolumes.flat()]];
+        return arrays.flatMap(([kind,meshes])=>meshes.map((mesh,i)=>solid(id+':'+kind+':'+i,kind,id,orientedBounds(mesh))));
+      });
+      const moving=movingSolids.map(({key,door,mesh})=>solid(key,'door',door,orientedBounds(mesh)));
+      return {f,box:object,carrier:parcelInfo.holder??parcelInfo.helpers[0]?.[0]??null,
+        solids:[...actors,...moving,...staticSolids],physical,
+        action_ids:frame.actions};
     }
     const plan=v.shots[shot.id]??{subject:lead,scale:'medium',angle:'side',movement:'follow'};
     const subject=plan.subject, primary=marks.get(lead),p=poses.get(lead),rig=rigs.get(lead);
@@ -613,6 +665,43 @@ export function createStaging(bundle){
     return [-1,1].flatMap(x=>[-1,1].flatMap(y=>[-1,1].map(z=>
       relative(center,yaw,x*size[0]/2,y*size[1]/2,z*size[2]/2))));
   }
+  let carryReview=null;
+  if(carried){
+    const tests=()=>Array.from({length:def.frames},(_,f)=>setFrame(f,{physicsOnly:true}));
+    const original=bundle;
+    const initial=clearance(tests());
+    let best=initial, selected=bundle;
+    const repairs=[];
+    // The correction does not depend on camera, speech, or story identifiers.
+    // Probe the same poses later used by the renderer and event sampler.
+    if(!bundle.carryResolution){
+      for(let attempt=0;attempt<3&&best.count;attempt++){
+        const obstruction=best.collisions.find(c=>['torso','wall','door','vehicle','object'].includes(c.kind))
+          ??best.collisions[0];
+        const radius=Math.max(...registry.get(carried[0]).size)/2+.24;
+        const plans=[...carryAlternatives(selected,obstruction,f=>project.frameAt(f).objects,radius)];
+        let replacement=null;
+        for(const patch of plans){
+          const candidate=editCarry(selected,patch);
+          try{applyBundle(candidate);}catch{continue;}
+          const outcome=clearance(tests());
+          if(outcome.count<best.count||outcome.count===best.count&&outcome.peak<best.peak){
+            best=outcome;
+            replacement={candidate,patch};
+            if(!best.count)break;
+          }
+        }
+        if(!replacement){applyBundle(selected);break;}
+        selected=replacement.candidate;repairs.push(replacement.patch);
+        applyBundle(selected);
+      }
+    }
+    const source=original.carryResolution??{maxima:initial.maxima,collisions:initial.collisions,
+      count:initial.count,repairs};
+    carryReview={...best,baseline:source};
+    if(best.count)return {scene,camera,project,setFrame,visibilityReview:null,carryReview,physicalBundle:null};
+    if(!bundle.carryResolution)applyBundle({...selected,carryResolution:source});
+  }
   const windows=acts.filter(a=>['set-gate','pass','attempt-start','parcel-transfer'].includes(a.type)||
     a.type==='pose'&&a.to==='seated-gesture').map(a=>({id:a.id,start:a.start,end:a.end,
       detail:Boolean(v.doorUse?.[a.id]?.step_back)})).flatMap(w=>{
@@ -675,5 +764,5 @@ export function createStaging(bundle){
       }
       return options;
     },(f,view)=>reviewViews.set(f,view)):null;
-  return {scene,camera,setFrame,project,visibilityReview};
+  return {scene,camera,setFrame,project,visibilityReview,carryReview,physicalBundle:bundle};
 }

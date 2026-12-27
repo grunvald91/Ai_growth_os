@@ -316,13 +316,19 @@ async def build(args, *, change=None, revision=1, roles_root=None):
     render_version=implementation(REPO,'scripts/sol02','scripts/sol03','scripts/sol04','scripts/sol08')
     probe_inputs={'bundle':checksum(probe_bundle),'renderer':render_version,
                   'events':checksum(REPO/'scripts/sol09/events.mjs')}
+    physical_name=name+'-physical-bundle.json'
+    clearance_name=name+'-carry-clearance.json'
+    required_probe={trace_name,'events.json',physical_name}
+    if any(p['kind']=='parcel' for p in bundle['visual']['props'].values()):
+        required_probe.add(clearance_name)
     def probe_stage():
         run('node','scripts/sol08/render.mjs',probe_dir,'--project',name,'--trace-only')
-        run('node','scripts/sol09/events.mjs',probe_bundle,probe_dir/trace_name,probe_events)
-        return {trace_name,'events.json'}
-    preflight=media.materialize('preflight',probe_inputs,probe_dir,{trace_name,'events.json'},probe_stage)
+        run('node','scripts/sol09/events.mjs',probe_dir/physical_name,probe_dir/trace_name,probe_events)
+        return required_probe
+    preflight=media.materialize('preflight',probe_inputs,probe_dir,required_probe,probe_stage)
+    bundle=read(probe_dir/physical_name)
     edit_file,edit_log,_=await edit_timing(roles_root,name,out,bundle,measure,performance,read(probe_events),revision)
-    run('node','scripts/sol09/retime.mjs',source,planfile,measurements,measured,edit_file)
+    run('node','scripts/sol09/retime.mjs',probe_dir/physical_name,planfile,measurements,measured,edit_file)
     bundle=read(measured)
     if bundle.get('status')=='timing_conflict':
         raise ValueError(json.dumps(bundle,ensure_ascii=False))
@@ -343,7 +349,9 @@ async def build(args, *, change=None, revision=1, roles_root=None):
     if resumed.synth_calls:
         raise ValueError('Unchanged restart synthesized speech again')
 
-    picture_files={name+'.mp4',trace_name,name+'-contact-sheet.png',name+'-visibility-review.json'}
+    picture_files={name+'.mp4',trace_name,name+'-contact-sheet.png',name+'-visibility-review.json',physical_name}
+    if clearance_name in required_probe:
+        picture_files.add(clearance_name)
     render_inputs={'world':bundle['project']['world'],'staging':bundle['project']['staging'],
                    'camera':bundle['project']['camera'],'frames':bundle['project']['frames'],'visual':bundle['visual'],
                    'measured_dialogue':bundle['measuredDialogue'],'mouths':lips,'renderer':render_version}
@@ -430,7 +438,7 @@ async def build(args, *, change=None, revision=1, roles_root=None):
         return {p.name for p in mixout.iterdir() if p.is_file()}
     mix_required={'ServGo-SOL-05.mp4','ServGo-SOL-05-no-music.mp4','mix-full.wav','mix-no-music.wav',
                   'speech.wav','music.wav','actions.wav','atmosphere.wav','synchronization.json',
-                  'loudness-and-verification.json','ambience-profile.json'}
+                  'loudness-and-verification.json','ambience-profile.json','foley-masking.json'}
     mix_receipt=media.materialize('mix',mix_inputs,mixout,mix_required,mix_stage)
     check=validate_sync(mixout,phys['events'],trace,bundle,manifest)
     table(out/'speech-times.csv',manifest['lines'],('lineId','text','speaker','voice','startSample','endSample',
