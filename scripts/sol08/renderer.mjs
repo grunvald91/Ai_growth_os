@@ -494,6 +494,16 @@ export function createStaging(bundle){
       const dialogue=reviewed.framing==='dialogue';
       target.copy(people.reduce((sum,m)=>sum.add(dialogue?m.face:m.torso),vec()).multiplyScalar(1/people.length));
       target.y+=dialogue?-.14:-.20;
+      if(reviewed.framing==='door'&&gateAct){
+        const {panel,kind}=gates.get(gateAct.gate);
+        const leaf=panel.node.children.find(m=>m.isMesh);
+        const center=worldPoint(leaf,0,0,0);
+        const opening=from(registry.get(gateAct.gate).position);
+        // Favor the stable opening while allowing the framing to follow
+        // the actual leaf. The same geometry drives house and car doors.
+        opening.y=kind==='car'?center.y+.32:1.04;
+        target.copy(opening).lerp(center,reviewed.follow);
+      }
       const direction=reviewed.angle*Math.PI/180;
       eye.copy(target).add(vec(Math.cos(direction)*reviewed.distance,reviewed.height,
                             Math.sin(direction)*reviewed.distance));
@@ -549,7 +559,8 @@ export function createStaging(bundle){
         // Test actual surface points of the moving leaf. A car occupant or
         // inside latch operator may deliberately be framed through the door
         // motion; neither a wall nor another actor can count as that action.
-        const panel=gates.get(gateAct.gate).panel.node.children.find(m=>m.isMesh);
+        const leafRoot=gates.get(gateAct.gate).panel.node;
+        const panel=leafRoot.children.find(m=>m.isMesh);
         const sizes=panel.scale.toArray(),thin=sizes.indexOf(Math.min(...sizes));
         const other=[0,1,2].filter(i=>i!==thin);
         const side=Math.sign(panel.worldToLocal(eye.clone()).getComponent(thin))||1;
@@ -561,7 +572,7 @@ export function createStaging(bundle){
           return worldPoint(panel,...coordinates);
         });
         const projected=extents(points);
-        return projected.height>38&&projected.width>16&&measureMarker({points,ignore:[panel]}).clear;
+        return projected.height>38&&projected.width>16&&measureMarker({points,ignore:[leafRoot]}).clear;
       }
       const focused=keyEvents.filter(m=>m.marker!=='actor');
       const detail=focused.some(m=>m.clear&&m.inFrame);
@@ -580,7 +591,7 @@ export function createStaging(bundle){
       const witness=hasBody?'actor':detail?'interaction':showsLeaf?'door_leaf':
         speakingSubject||closingPortrait?'portrait':null;
       review={f,action:bundle.links[dominant?.id]?.action_id??'settled',shot:shotId,
-        visible:witness!==null,witness,collision:cameraCollision,
+        visible:witness!==null,witness,collision:cameraCollision,kind:dominant?.type??'settled',
         contacts,speaker,subjectHeight:subjectFrame.height,partnerVisible};
       if(calibration?.reviewProbe)return review;
       composition.actionVisible=review.visible&&!cameraCollision;
@@ -641,12 +652,24 @@ export function createStaging(bundle){
   }
   const visibilityReview=cameraReviewEnabled?reviewCamera(def.frames,
     (f,candidate)=>setFrame(f,{reviewProbe:true,reviewCandidate:candidate}),
-    actors=>{
+    (actors,subject)=>{
       const dialogue=actors.length>0,options=[];
+      const distances=actors.length>1?[1.05,1.45,2.1,2.8]:dialogue?[1.45,2.1,2.8]:[2,3.2,4.4];
       for(let angle=0;angle<360;angle+=30){
-        for(const distance of (dialogue?[1.45,2.1,2.8]:[2,3.2,4.4])){
+        for(const distance of distances){
           for(const height of (dialogue?[.18,.58]:[.4,1.05])){
-            options.push({actors,angle,distance,height,framing:dialogue?'dialogue':'action',fov:dialogue?58:65});
+            options.push({actors,angle,distance,height,framing:dialogue?'dialogue':'action',
+              fov:actors.length>1?65:dialogue?58:65});
+          }
+        }
+      }
+      if(!dialogue&&subject.kind==='set-gate'){
+        for(let angle=0;angle<360;angle+=30){
+          for(const distance of [1.35,2.05,3,4]){
+            for(const height of [.25,.72,1.30]){
+              options.push({actors:[],angle,distance,height,follow:0,framing:'door',fov:67});
+              options.push({actors:[],angle,distance,height,follow:.45,framing:'door',fov:72});
+            }
           }
         }
       }

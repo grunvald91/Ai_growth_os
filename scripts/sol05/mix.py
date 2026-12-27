@@ -156,17 +156,25 @@ AMBIENCE_PROFILES = {
 }
 
 
-def profile_ambience(row_zones, gains, count, clock, frames, ambience_seed):
+def profile_ambience(row_zones, gains, count, clock, frames, ambience_seed, *, enclosure=None, outdoors=None):
     """Crossfade causal acoustic weights while keeping an independent seeded bed."""
     shape=(count,2)
     result=np.zeros(shape)
     zones=set(row_zones)
+    if enclosure is not None:
+        if len(enclosure)!=len(row_zones) or outdoors not in ('yard','street'):
+            raise ValueError('Invalid physical acoustic transition input')
+        zones.add(outdoors)
     assets=sorted({asset for zone in zones for asset in AMBIENCE_PROFILES[zone]})
     diagnostics={'seed':ambience_seed,'assets':{},'crossfade_ms':{'time_constant':130,'settle_95_percent':390}}
     for asset in assets:
         event_seed=seed(f'{ambience_seed}|{asset}')
         wave,events=ambience_layer(asset,count,event_seed)
         coefficients=[gains[z]*AMBIENCE_PROFILES[z].get(asset,0) for z in row_zones]
+        if enclosure is not None:
+            external=gains[outdoors]*AMBIENCE_PROFILES[outdoors].get(asset,0)
+            coefficients=[(inside*value+(1-inside)*external) if z in ('room','car') else value
+                          for value,inside,z in zip(coefficients,enclosure,row_zones)]
         weight=smooth(np.interp(clock,frames,coefficients),130)
         skew={'city':-.12,'birds':.16,'wind':.10}.get(asset,0)
         result+=wave[:,None]*weight[:,None]*np.sqrt([(1-skew)/2,(1+skew)/2])
@@ -298,7 +306,9 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
     atmosphere_report=None
     if 'ambienceSeed' in plan:
         field,atmosphere_report=profile_ambience([row['zone'] for row in motion],plan['ambienceGains'],
-                                                  count,t,frames,plan['ambienceSeed'])
+                                                  count,t,frames,plan['ambienceSeed'],
+                                                  enclosure=[row['inside'] for row in motion],
+                                                  outdoors=plan['ambienceExterior'])
         amb+=field
     else:
         for name in ('wind','city','birds'):

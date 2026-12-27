@@ -62,7 +62,7 @@ class FixtureRoles:
             if ctx['preference']:
                 style = ctx['preference']
                 pace = 'slow' if style == 'weary' else 'fast'
-            emphasized = {word.casefold() for word in cue.get('stress', [])}
+            emphasized = {word.replace('+','').casefold() for word in cue.get('stress', [])}
             emphasis = [i for i, word in enumerate(WORDS.findall(cue['text']), 1)
                         if word.casefold() in emphasized]
             value=dict(emotion=emotion,intensity=max(.15, cue.get('intensity', 70)/100),
@@ -365,11 +365,12 @@ async def build(args, *, change=None, revision=1, roles_root=None):
     phys=read(eventsfile)
     actions,labels=build_sound_tasks(phys['events'])
     ambient=next(iter(bundle['visual']['locations'].values()))['kind']
-    zones=[ambient]
+    exterior=ambient if ambient in ('yard','street') else 'yard'
+    zones=list(dict.fromkeys((ambient,exterior)))
     if any(bundle['visual']['props'][p]['kind']=='door' for p in bundle['visual']['props']):
-        zones.append('room')
+        zones.extend([] if 'room' in zones else ['room'])
     if any(bundle['visual']['props'][p]['kind']=='car' for p in bundle['visual']['props']):
-        zones.append('car')
+        zones.extend([] if 'car' in zones else ['car'])
     ambience=[('ambience-'+zone,'ambience_designer',zone,{'location':zone,'profile':zone,'preference':None})
               for zone in zones]
     music=[('score','music_editor',name+'-mix',{'beats':passport['dramaturgy']['beats'],'catalog':['music-relief','music'] if name=='homecoming' else ['music','music-relief'],'preference':None})]
@@ -413,7 +414,7 @@ async def build(args, *, change=None, revision=1, roles_root=None):
                                 end_frame=min(phys['frames'],e['frame']+21)))
     mixer=dict(version=1,fps=phys['fps'],frames=phys['frames'],listenerFrames=phys['listenerFrames'],cues=cues,
                ambienceGains={z:decisions['ambience-'+z]['gain'] for z in zones},
-               ambienceSeed=sol05.seed('sol09.1:'+name),musicAsset=score['theme'])
+               ambienceSeed=sol05.seed('sol09.1:'+name),ambienceExterior=exterior,musicAsset=score['theme'])
     settings={'music':{'music':{'urgency':1.,'light':.87,'relief':.74,'quiet':.60}[score['mood']]}}
     write_json(out/'mix-input.json',mixer)
     write_json(out/'mix-settings.json',settings)

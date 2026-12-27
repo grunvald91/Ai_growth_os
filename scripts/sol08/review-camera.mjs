@@ -73,11 +73,13 @@ export function reviewCamera(frameCount,probe,choices,override){
     const samples=[...new Set([...anchors,...rows.flatMap((r,i)=>
       r.speaker.line!==null&&(i===0||rows[i-1].speaker.line!==r.speaker.line)?[i]:[])])];
     const initial=rows.map((r,i)=>baseline[start+i]);
-    const options=choices(group);
-    const shortlist=options.map((candidate,index)=>{
+    const options=choices(group,rows[Math.floor(rows.length/2)]);
+    const ranked=options.map((candidate,index)=>{
       const s=score(samples.map(i=>probe(start+i,candidate)),samples.map(i=>initial[i]));
       return {candidate,index,s};
-    }).sort((a,b)=>b.s-a.s||a.index-b.index).slice(0,6);
+    }).sort((a,b)=>b.s-a.s||a.index-b.index);
+    const shortlist=[...new Set([...ranked.slice(0,8),
+      ...[...new Set(ranked.map(r=>r.candidate.framing))].flatMap(kind=>ranked.filter(r=>r.candidate.framing===kind).slice(0,4))])];
     let best=null,high=score(rows,initial);
     for(const {candidate} of shortlist){
       const samples=rows.map(r=>probe(r.f,candidate));
@@ -91,6 +93,16 @@ export function reviewCamera(frameCount,probe,choices,override){
 
   for(const issue of defects(baseline).filter(x=>x.code!=='speaker_occluded')){
     tryWindow(issue.start,issue.end);
+    const revised=Array.from({length:issue.end-issue.start},(_,i)=>probe(issue.start+i));
+    if(actionPass(stats(revised,actionVisible))&&!revised.some(r=>r.collision))continue;
+    // Some enclosures require separate views of the approach and the closing
+    // motion. Search the obstructed interval with a nontrivial editorial hold.
+    const unavailable=windows(revised,r=>actionVisible(r)).filter(x=>!x.key);
+    for(const {rows} of unavailable){
+      const midpoint=(rows[0].f+rows.at(-1).f)/2;
+      if(rows.length<3)continue;
+      tryWindow(Math.max(issue.start,Math.floor(midpoint-7)),Math.min(issue.end,Math.ceil(midpoint+8)));
+    }
   }
 
   // Group adjacent lines into one dialogue take when the same geometry can

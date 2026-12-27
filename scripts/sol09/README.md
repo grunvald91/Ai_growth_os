@@ -33,3 +33,39 @@ Silero supports a compact set of prosody presets; expressive labels are
 not proof of audible emotion, and the acoustic mouth shapes are not
 phoneme timestamps. The automatic editor adjusts speech placement and
 settled length and does not redesign accepted shot geometry.
+
+## SOL-09.1 review evidence
+
+The single-project render runs the same geometry as SOL-08 and checks the chosen
+camera on each frame. It tests lines of sight to the active actor, visible
+physical interaction and real moving door surfaces. A separate check samples
+the measured speaker's face and mouth against the same opaque scene meshes.
+The camera tries alternate view angles for obstructed intervals and prefers a
+continuous shot for nearby lines if both faces can be seen. Existing visible
+contact markers must survive camera changes. A failure is an explicit staging
+error and the frame ranges are retained in the artifact. The motion report
+compares the final video against compiled staging frame by frame.
+
+The voice role maps approved emotions for arbitrary words. The real local
+checkpoint receives SSML rate and pitch, with pitch for selected emphasized
+words and supplied pronunciation hints. Approved pauses are inserted into PCM.
+See the [Silero SSML controls](https://github.com/snakers4/silero-models/wiki/SSML).
+The comparison job renders WAVs from the reviewed baseline and current code,
+tests rate and pitch at a common seed, and records the measured durations and
+voiced median frequencies. Native emotion, independent attack/release
+controls, automatic lexical stress on arbitrary Russian text and word
+alignment are not guaranteed. Acting quality and accent placement remain
+listening judgments.
+
+The final reaction uses the actual last audible sample. If an auto-timed
+scene can safely settle, the editor reserves a half second after the last
+line. Longer authored action after early dialogue remains in the video.
+The four seeded soundscapes have separate spectral and level profiles,
+bounded irregular birds/traffic, and a continuous crossfade at boundaries.
+
+The eight cache experiments use the same synthesizer, renderer and mixer as
+the main build. Each report identifies an actual executed stage versus
+a verified checkpoint, and contains per-line WAV, stem, picture and master
+SHA-256 values before and after. Disabling music selects the cached
+music-free master, with no change to staging, dialogue or camera. The CI
+profiles are local Silero inference and synthetic role responses.

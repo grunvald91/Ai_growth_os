@@ -23,6 +23,19 @@ def write_json(path,value):
     Path(path).write_text(json.dumps(value,ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf-8')
 
 
+def pronunciation_for(text, stress):
+    supplied = {hint.replace('+', '').casefold():hint.index('+') for hint in stress
+                if hint.count('+') == 1 and hint.index('+')+1 < len(hint)
+                and hint[hint.index('+')+1].casefold() in 'аеёиоуыэюя'}
+    if not supplied:
+        return STRESS.get(text, text)
+    def mark(match):
+        word=match.group()
+        at=supplied.get(word.casefold())
+        return word if at is None else word[:at]+'+'+word[at:]
+    return WORDS.sub(mark,text)
+
+
 def speech_parts(request):
     plain = request['text']
     marked = request['pronunciation']
@@ -66,7 +79,7 @@ class SpeechCache:
         rate = {'normal': 'medium', 'slow': 'slow', 'fast': 'fast'}.get(choice.get('pace'), default_rate)
         request={'voice':voice['voice'],'style':style,'text':cue['text'],'rate':rate,'pitch':pitch,
                  'emphasis':sorted(set(choice.get('emphasis', []))),
-                 'pauses':approved.get('pauses',[]),'pronunciation':STRESS.get(cue['text'],cue['text'])}
+                 'pauses':approved.get('pauses',[]),'pronunciation':pronunciation_for(cue['text'],approved.get('stress',[]))}
         acoustic_request = {k:v for k,v in request.items() if k != 'style'}
         key=digest(['sol09-wav-v2',MODEL_SHA256,acoustic_request])
         path=self.cache/(key+'.wav')
@@ -119,7 +132,7 @@ class SpeechCache:
                                      'lexical_stress_supplied':request['pronunciation']!=cue['text']},
                 'requested_emotion':approved.get('emotion','neutral'),'emotion':choice.get('emotion','neutral'),
                 'unsupported':(['unknown_approved_emotion'] if approved_emotion(approved.get('emotion','neutral')) is None else [])
-                              + ['native_emotion','independent_attack_and_ending','arbitrary_lexical_stress','word_alignment'],
+                              + ['native_emotion','independent_attack_and_ending','emotion_intensity','automatic_lexical_stress','word_alignment'],
                 'pauses':request['pauses'],'text':cue['text'],'word_timings':None,
                 'audible_start':active[0]*sol04.SPF,'audible_end':min(len(samples),(active[-1]+1)*sol04.SPF),
                 'mouths':features}
@@ -162,7 +175,8 @@ def stage_dialogue(bundle,measure,out):
             startSample=begin,endSample=end,audibleStartSample=start_audible,audibleEndSample=end_audible,
             durationSeconds=len(samples)/RATE,voice=item['voice'],wordTimings=None,
             wav=item['asset'],sha256=item['sha256'],cacheKey=item['key'],pauses=item['pauses'],
-            prosody=item['prosody']))
+            prosody=item['prosody'],emotion=item['emotion'],requestedEmotion=item['requested_emotion'],
+            unsupported=item['unsupported']))
         if actor is not None:
             for f,mouth in enumerate(item['mouths'],cue['start']):
                 if mouth['mouth']!='closed':

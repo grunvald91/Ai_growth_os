@@ -129,6 +129,7 @@ jobs:
         run: |
           python -m pip install -e '.[test]' 'numpy==1.26.4' 'scipy==1.13.1'
           python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.6.0'
+          if ! command -v ffmpeg || ! command -v ffprobe; then bash scripts/ci/install_media_tools.sh; fi
           curl -4 --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 120 \
             'https://models.silero.ai/models/tts/ru/v5_cis_base_nostress.pt' -o "$RUNNER_TEMP/silero.pt"
           printf '%s  %s\n' 0405777e332906f0644e08a680f7cfdc2137ea864090079c1fdd30a43c1b8761 "$RUNNER_TEMP/silero.pt" | sha256sum --check

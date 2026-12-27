@@ -2,6 +2,8 @@
 import argparse
 from array import array
 import asyncio
+import hashlib
+import json
 from pathlib import Path
 import tempfile
 
@@ -12,7 +14,7 @@ from app.content.sol09.contracts import ROLES
 from scripts.sol04.performance import ff_samples, write_wav
 from scripts.sol04.voice import STRESS, SileroSpeechProvider
 from scripts.sol09._baseline_speech import SpeechCache as BaselineCache
-from scripts.sol09.demo import FixtureRoles, cue_input, json, sol05
+from scripts.sol09.demo import FixtureRoles, cue_input, sol05
 from scripts.sol09.speech import SpeechCache, write_json
 
 # The first five are excerpted from the approved demonstration scenarios.
@@ -88,7 +90,7 @@ async def main(model,out):
             pcm=await provider.synthesize(text,language='ru',voice='ru_dmitriy',rate=rate,pitch=pitch,emphasis=emphasis)
             path=out/('control-'+label+'.wav')
             path.write_bytes(pcm)
-            controls[label]={'applied':provider.applied_prosody,'sha256':sol05.hashlib.sha256(pcm).hexdigest(),
+            controls[label]={'applied':provider.applied_prosody,'sha256':hashlib.sha256(pcm).hexdigest(),
                              **waveform_metrics(ff_samples(path))}
         base={'id':'pause','speaker':'voice-reader','text':'Подожди здесь, я сейчас вернусь.'}
         pause_path=out/'control-pcm-pause.wav'
