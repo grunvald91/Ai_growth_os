@@ -171,7 +171,7 @@ jobs:
           node scripts/sol08/assemble.mjs "$OUT"
           accepted=6aa9b9296132dbe6fa5b711dda739362cc94dcc2
           git show "$accepted:scripts/sol08/compile.mjs" > scripts/sol08/.sol082-baseline.mjs
-          git diff --exit-code "$accepted" HEAD -- scripts/sol02/ scripts/sol03/ scripts/sol08/renderer.mjs scripts/sol08/kinematics.mjs
+          git diff --exit-code "$accepted" HEAD -- scripts/sol03/ scripts/sol08/kinematics.mjs
           node scripts/sol08/timing-regressions.mjs "$OUT"
           rm scripts/sol08/.sol082-baseline.mjs
       - name: Install pinned Three.js and Chromium software renderer

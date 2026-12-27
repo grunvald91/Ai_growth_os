@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {validatePerformance,sampleFace} from '../sol04/face.mjs';
 import {compileProject} from '../sol02/project.mjs';
 import {actor} from '../sol03/actor.mjs';
 import {street,townhouse,vehicle,lighting} from '../sol03/sets.mjs';
@@ -14,6 +15,7 @@ const pullCut=a=>a.start+Math.round((a.end-a.start)*.39);
 
 export function createStaging(bundle){
   const project=compileProject(bundle.project),def=project.snapshot(),v=bundle.visual;
+  const speech=bundle.speechPerformance?validatePerformance(bundle.speechPerformance,{fps:def.fps,frames:def.frames,actors:Object.keys(v.actors)}):null;
   const scene=new T.Scene();street(scene);lighting(scene);
   const light=Object.values(v.locations)[0].light;
   const sun=scene.children.find(o=>o.isDirectionalLight);
@@ -55,7 +57,7 @@ export function createStaging(bundle){
     const frame=project.frameAt(f),shot=frame.shot;
     const fid=bundle.fragments.find(x=>x.start<=f&&f<x.end)?.fragment_id;
     const macro=acts.filter(a=>active(a,f));
-    const poses=new Map(),marks=new Map(),physical=[];
+    const poses=new Map(),marks=new Map(),physical=[],audioGates={};
     doorStates.clear();
     for(const [id,g] of gates){
       const a=macro.find(x=>x.type==='set-gate'&&x.gate===id);
@@ -65,12 +67,13 @@ export function createStaging(bundle){
       const driveStart=g.kind==='car'&&a?.to==='closed'?.31:.24;
       const phase=smooth((u-driveStart)/(.94-driveStart));
       if(a&&g.kind==='house'){
-        const inside=v.doorUse?.[a.id]?.side==='inside'||frame.objects[lead].position[0]<registry.get(id).position[0];
+        const inside=v.doorUse?.[a.id]?.side==='inside'||frame.objects[v.gateActors?.[a.id]??lead].position[0]<registry.get(id).position[0];
         const swing=doorSwing(u,inside,a.to==='open');
         const fraction=a.to==='open'?swing.sweep:1-swing.sweep;
         g.panel.setAngle(fraction);
         doorStates.set(id,{...swing,inside,fraction,action_id:bundle.links[a.id].action_id});
       }else g.panel.set(a?(a.to==='open'?phase:1-phase):frame.objects[id].openness==='open'?1:0);
+      if(bundle.captureAudio)audioGates[id]={angle:g.panel.node.rotation.y,kind:g.kind};
     }
     for(const [id,rig] of rigs){
       const state=frame.objects[id],anchor=from(state.position);
@@ -105,7 +108,7 @@ export function createStaging(bundle){
       }
       let doorLean=0;
       const gate=macro.find(a=>a.type==='set-gate');
-      if(gate&&id===lead){
+      if(gate&&id===(v.gateActors?.[gate.id]??lead)){
         const g=gates.get(gate.gate),weight=pulse(f,gate);
         if(g.kind==='house'){
           const state=doorStates.get(gate.gate);
@@ -133,6 +136,10 @@ export function createStaging(bundle){
       const facial={mouth:'closed',strength:0,lineId:null,
         emotion:intensity>.01?(face?.emotion??'neutral'):'neutral',intensity,
         blink,gaze:[0,face?.gaze==='down'?-.6:face?.gaze==='interaction'?-.3:0]};
+      if(speech&&!calibration){
+        const mouth=sampleFace(speech,id,f);
+        Object.assign(facial,{mouth:mouth.mouth,strength:mouth.strength,lineId:mouth.lineId});
+      }
       const p={hips,heading,feet,wrists,touch,lean:(walk?.lean??0)*.3,
         leanAngle:-(walk?.lean??0)-stumblePose.lean-effort*.08-react*.06-doorLean,
         twist:(walk?.stride??0)*-.11,roll:(walk?.sway??0)*.035+stumble*.12,
@@ -198,6 +205,14 @@ export function createStaging(bundle){
       }
       parcelInfo={id,holder:st.holder,grip:st.grip,grippers:st.grippers,settling:st.settling,
         center:arr(center),yaw,helpers:[...helpers],velocity:st.velocity};
+    }
+    const knock=macro.find(a=>a.type==='knock');
+    if(knock){
+      const p=poses.get(knock.actor),g=gates.get(knock.gate);
+      const u=progress(f,knock)*3;
+      const weight=smooth((u%1)/.32)*(1-smooth(((u%1)-.55)/.36));
+      const point=g.panel.point([.055,1.31,.73]);
+      p.touch[0]={point,weight,kind:'knuckle',target:knock.gate};
     }
     for(const [id,p] of poses){
       let m=rigs.get(id).setPose(p);
@@ -494,7 +509,7 @@ export function createStaging(bundle){
       legs:leadMarks.boardingVolumes.legs.map(parts=>parts.map(orientedBounds)),
       solids:vehicle.boardingSolids.map(({name,kind,mesh})=>({name,kind,...orientedBounds(mesh)}))
     }:null;
-    return {f,fragment:fid,doors:Object.fromEntries(doorStates),physical,parcel:parcelInfo,parcelProbe,toeDistance,boardingProbe,objects:frame.objects,actions:frame.actions,keyEvents,
+    return {f,fragment:fid,...(bundle.captureAudio?{audioGates,mouths:Object.fromEntries([...poses].map(([id,p])=>[id,{mouth:p.facial.mouth,lineId:p.facial.lineId}]))}:{}),doors:Object.fromEntries(doorStates),physical,parcel:parcelInfo,parcelProbe,toeDistance,boardingProbe,objects:frame.objects,actions:frame.actions,keyEvents,
       watch_readout:watchAct&&p.presentWatch>.98?rig.displayTime:null,
       camera:{position:arr(eye),target:arr(target),fov,shot_id:shotId,scale,composition,visibility:keyEvents,collision:cameraCollision}};
   }

@@ -71,11 +71,16 @@ CLAUSES={
  'Мужчина переступает порог внутрь дома':('cross_in',),
  'Мужчина останавливается в прихожей':('stand',),
  'Мужчина закрывает за собой входную дверь':('close_gate',),
+ 'Курьер с коробкой подходит к входной двери':('approach_gate',),
+ 'Курьер стучит в закрытую дверь':('knock_gate',),
+ 'Получатель открывает входную дверь':('open_gate',),
+ 'Получатель выходит, курьер подходит к нему':('cross_out','approach_person'),
+ 'Курьер передаёт коробку и выдыхает с облегчением':('handover_prop',),
 }
 MOTIONS={'open_gate':'open','close_gate':'close','cross_out':'exit','cross_in':'enter','observe_time':'watch',
  'approach_vehicle':'approach_car','board_vehicle':'board','failed_ignition':'start_fail','react_failure':'react',
  'run_carrying':'carry_run','trip_on':'trip','release_prop':'release','catch_prop':'catch','regain_balance':'recover',
- 'approach_person':'approach_recipient','handover_prop':'transfer','approach_gate':'approach_gate','stand':'stand'}
+ 'approach_person':'approach_recipient','handover_prop':'transfer','approach_gate':'approach_gate','stand':'stand','knock_gate':'knock'}
 def atom(id,ch,v):return {'entity_id':id,'channel':ch,'value':v}
 def contact(kind,a,t):return {'kind':kind,'actor_id':a,'target_id':t}
 def read_states(rows,ctx):
@@ -92,6 +97,7 @@ def read_states(rows,ctx):
                 'бежит':{'activity':'running'},'спотыкается':{'activity':'tripping','balance':'unstable'},
                 'тянется':{'activity':'reaching'},'удерживает равновесие':{'activity':'recovered','balance':'stable'},
                 'у двери':{'zone':'near_recipient'},'держит посылку':{'activity':'holding','zone':'near_recipient'},
+                'держит коробку во дворе':{'activity':'holding','zone':'outside'},
                 'на улице':{'zone':'outside'},'сверился с часами':{'attention':'time_seen'},
                 'перед дверью':{'zone':'near_gate'},'в помещении':{'zone':'inside'},'стоит в помещении':{'zone':'inside','activity':'idle'},
             }[val]
@@ -107,14 +113,16 @@ def read_states(rows,ctx):
 
 def semantic_reply(ctx):
     f=ctx['fragment'];fid=f['id'];event=f['event']['action']
-    a=ctx['entity_ids']['actors'][0];r=next(iter(ctx['entity_ids']['actors'][1:]),None)
+    lead=ctx['entity_ids']['actors'][0];r=next(iter(ctx['entity_ids']['actors'][1:]),None)
     cap={v:k for k,v in ctx['capabilities'].items()}
     clauses=CLAUSES.get(event,('unsupported',))
     result=[]
     for i,typ in enumerate(clauses):
+        a=r if (event=='Получатель открывает входную дверь' or
+                event=='Получатель выходит, курьер подходит к нему' and typ=='cross_out') else lead
         kind={'open_gate':'car' if 'approach_vehicle' in clauses else 'door',
             'close_gate':'car' if 'board_vehicle' in clauses else 'door','cross_out':'door','cross_in':'door',
-            'observe_time':'watch','approach_gate':'door','approach_vehicle':'car','board_vehicle':'car',
+            'observe_time':'watch','knock_gate':'door','approach_gate':'door','approach_vehicle':'car','board_vehicle':'car',
             'failed_ignition':'car','react_failure':'car','run_carrying':'parcel','trip_on':'curb',
             'release_prop':'parcel','catch_prop':'parcel','handover_prop':'parcel'}.get(typ)
         t=r if typ=='approach_person' else cap.get(kind)
@@ -130,6 +138,7 @@ def semantic_reply(ctx):
           'cross_out':lambda:([stand,O('openness','open'),P('zone','inside')],[P('zone','outside'),P('activity','idle')],[]),
           'cross_in':lambda:([stand,O('openness','open'),P('zone','near_gate')],[P('zone','inside'),P('activity','idle')],[]),
           'observe_time':lambda:([O('wearer',a)],[P('attention','time_seen')],[]),
+          'knock_gate':lambda:([stand,P('zone','near_gate'),O('openness','closed')],[],[C('knuckle')]),
           'approach_gate':lambda:([stand,P('zone','outside')],[P('zone','near_gate'),P('activity','idle')],[]),
           'approach_vehicle':lambda:([stand],[P('zone','near_vehicle'),P('activity','idle')],[]),
           'board_vehicle':lambda:([stand,P('zone','near_vehicle'),O('openness','open')],[P('zone','in_vehicle'),P('posture','seated')],[C('seat')]),

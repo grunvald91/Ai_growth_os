@@ -18,7 +18,7 @@ function revealFragments(p){
   return reveal;
 }
 
-export function scheduleSpeech({passport:p,estimates,fragments,actions,protectedIntervals,visualFrames,fps}){
+export function scheduleSpeech({passport:p,estimates,fragments,actions,protectedIntervals,visualFrames,fps,measured=false}){
   const fail=fields=>conflict({fps,...fields});
   const mode=p.duration_mode;
   const limit=toFrames(mode==='auto'?60:mode,fps);
@@ -30,7 +30,7 @@ export function scheduleSpeech({passport:p,estimates,fragments,actions,protected
     return fail({code:'project_duration_limit',reason:'The calibrated visual timeline exceeds the duration limit.',
       fragment_id:fragments.at(-1).fragment_id,required_frames:visualFrames,available_frames:limit});
   }
-  if(estimates?.version!==1||estimates.estimate_source!=='sol07.speech_seconds'){
+  if(estimates?.version!==1||estimates.estimate_source!==(measured?'decoded_wav':'sol07.speech_seconds')){
     return fail({code:'missing_preliminary_timing',reason:'Re-export the approved SOL-07 speech estimates.',
       role:'dialogue_writer',required_frames:null,available_frames:null});
   }
@@ -63,7 +63,7 @@ export function scheduleSpeech({passport:p,estimates,fragments,actions,protected
         return fail({code:'missing_cta_timing',reason:'The approved CTA needs a speech estimate and preceding scene.',
           fragment_id:'cta',line_id:id,role:'dialogue_writer',required_frames:null,available_frames:null});
       }
-      const minimum=Math.max(1,toFrames(Math.max(estimate,row.seconds,row.speech_seconds??0),fps));
+      const minimum=Math.max(1,toFrames(measured?estimate:Math.max(estimate,row.seconds,row.speech_seconds??0),fps));
       const start=Math.max(previous.end,voiceEnd),end=start+minimum;
       const nextReveal=previous===last?null:fragments.find(f=>reveals.has(f.fragment_id));
       if(nextReveal&&end>nextReveal.start){
@@ -92,7 +92,7 @@ export function scheduleSpeech({passport:p,estimates,fragments,actions,protected
     const durations=minima.map(seconds=>Math.max(1,toFrames(seconds,fps)));
     const durationTotal=durations.reduce((sum,n)=>sum+n,0);
     // Retain a longer approved aggregate estimate if one is supplied.
-    if(durations.length)durations[durations.length-1]+=Math.max(0,toFrames(row.speech_seconds??0,fps)-durationTotal);
+    if(!measured&&durations.length)durations[durations.length-1]+=Math.max(0,toFrames(row.speech_seconds??0,fps)-durationTotal);
     let remaining=durations.reduce((sum,n)=>sum+n,0);
     let start=Math.max(scene.start,voiceEnd);
     // A gesture or explicit listening reaction is timed against the original
@@ -116,7 +116,7 @@ export function scheduleSpeech({passport:p,estimates,fragments,actions,protected
       remaining-=min;
       if(i<=actionBound)boundTotal-=min;
       const cap=Math.min(latest-remaining,i<=actionBound?scene.end-boundTotal:latest);
-      const end=Math.min(cap,Math.max(start+min,naturalEnd));
+      const end=measured?start+min:Math.min(cap,Math.max(start+min,naturalEnd));
       add({id:l.id,speaker:l.speaker,text:l.text,start,end,minimum:min,kind:'line',
         fragment_id:scene.fragment_id,visual_start:scene.start,visual_end:scene.end,
         latest_end:i<=actionBound?scene.end:latest});
@@ -131,7 +131,7 @@ export function scheduleSpeech({passport:p,estimates,fragments,actions,protected
       fragment_id:cue.fragment_id,line_id:cue.line_id,required_frames:projectFrames,available_frames:visualFrames});
   }
   return {status:'ready',frames:projectFrames,dialogue:{speakers:[...speakers.values()],speech},links,
-    timing:{version:1,source:estimates.estimate_source,status:'preliminary',fps,duration_mode:mode,
+    timing:{version:1,source:estimates.estimate_source,status:measured?'measured':'preliminary',fps,duration_mode:mode,
       base_visual_frames:visualFrames,project_frames:projectFrames,limit_frames:limit,
       protected_intervals:protectedIntervals,reveals:fragments.filter(f=>reveals.has(f.fragment_id))
         .map(f=>({fragment_id:f.fragment_id,visual_start:f.start})),cues}};

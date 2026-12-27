@@ -16,7 +16,9 @@ GROUPS={
 'car-door-close':(.32,'Car door strikes rubber seal'), 'seat-contact':(.24,'Seat fabric and cushion'),
 'key-turn':(.14,'Ignition contacts click'), 'starter':(.9,'Unlit starter continuously cranking'),
 'starter-decay':(.45,'Unsuccessful starter winds down'), 'run-breath':(.64,'Short winded breaths'),
-'run-cloth':(.53,'Clothes rustle while running'), 'board-cloth':(.42,'Sleeve and trousers brush cabin')},
+'knock':(.18,'Knuckles on wooden panel'), 'obstacle-hit':(.18,'Toe strikes curb'),
+'parcel-rustle':(.23,'Cardboard moving through clothing'), 'parcel-catch':(.21,'Hands arrest cardboard'),
+'parcel-transfer':(.24,'Cardboard changes grip'), 'run-cloth':(.53,'Clothes rustle while running'), 'board-cloth':(.42,'Sleeve and trousers brush cabin')},
 'music':{'watch-sting':(.63,'Bright clock discovery'), 'comic-sting':(.85,'Descending comic resolution'),
          'music':(15.,'Scurrying pizzicato suspense')},
 'atmosphere':{'wind':(15.,'Soft irregular wind'), 'city':(15.,'Distant street traffic'),
@@ -118,6 +120,14 @@ def synth(t,r,k):
         for at in np.arange(0,t[-1]+.001,gap):
             mod+=pulse(t,at+(0 if at==0 else r.uniform(0,.015)),.009,tail)
         return mag*noise(r,n,lo,hi)*mod+(.13*ring(t,0,73,.045) if k=='seat-contact' else 0)
+    if k in ('knock','obstacle-hit'):
+        fundamental,upper=(139,1050) if k=='knock' else (91,1500)
+        return (.48*ring(t,0,fundamental*r.uniform(.94,1.06),.039)
+                +.16*ring(t,0,upper,.017)+.18*noise(r,n,250,2600)*pulse(t,0,.001,.025))
+    if k in ('parcel-rustle','parcel-catch','parcel-transfer'):
+        impact=.24 if k=='parcel-catch' else .08
+        return (impact*ring(t,0,121,.041)+.18*noise(r,n,170,2100)*pulse(t,0,.004,.046)
+                +.075*noise(r,n,360,3600)*pulse(t,.029,.006,.062))
     bright=noise(r,n,760,3700)
     bass=noise(r,n,38,420)
     f=r.uniform(.93,1.07)

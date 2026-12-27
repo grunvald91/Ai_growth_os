@@ -23,7 +23,8 @@ POLICIES = {
                 'house-door-close': .34, 'car-latch': .23, 'car-door-open': .24,
                 'car-handle-pull': .12, 'board-cloth': .18, 'seat-contact': .23,
                 'car-door-close': .36, 'key-turn': .24, 'starter': .32,
-                'starter-decay': .33, 'run-cloth': .12, 'run-breath': .15},
+                'starter-decay': .33, 'knock': .28, 'obstacle-hit': .24,
+                'parcel-rustle': .14,'parcel-catch': .26,'parcel-transfer': .18, 'run-cloth': .12, 'run-breath': .15},
     'atmosphere': {'wind': .12, 'city': .11, 'birds': .045},
     'music': {'music': .19, 'watch-sting': .24, 'comic-sting': .24},
 }
@@ -181,7 +182,7 @@ def correlation(a, b):
     return float(np.dot(a, b) / max(np.linalg.norm(a)*np.linalg.norm(b), 1e-12))
 
 
-def work(source, planfile, out, rolesfile=None):
+def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enabled=True):
     start_time = time.perf_counter()
     out.mkdir(parents=True, exist_ok=True)
     plan = read(planfile)
@@ -220,17 +221,19 @@ def work(source, planfile, out, rolesfile=None):
     for cue in plan['cues']:
         kind = cue['kind']
         role = 'actions' if kind in POLICIES['actions'] else 'music'
-        if kind in MARKERS:
+        if kind in MARKERS or role=='music' and not music_enabled:
             continue
         if kind not in POLICIES[role]:
             raise ValueError(f'unhandled discrete cue: {kind}')
         pos = cue.get('position')
         fid = cue['id']
-        asset = select(kind, cue.get('surface'))
+        asset = cue.get('asset') or select(kind, cue.get('surface'))
+        if asset not in CATALOG or CATALOG[asset]['role']!=role:
+            raise ValueError(f'{fid}: disallowed sound asset')
         offset = cue['frame'] * hop
         duration = ((cue['endFrame'] - cue['frame']) * hop / RATE
                     if kind in SUSTAIN and cue.get('endFrame') else None)
-        sig = np.asarray(render(asset, seed(fid), duration), dtype=np.float64)[: count-offset]
+        sig = np.asarray(render(asset, seed(fid+str(cue['variant']) if 'variant' in cue else fid), duration), dtype=np.float64)[: count-offset]
         if not len(sig) or not np.isfinite(sig).all():
             raise ValueError(f'empty or invalid synth output {asset}')
         end = offset + len(sig)
@@ -275,7 +278,7 @@ def work(source, planfile, out, rolesfile=None):
         raise ValueError('missing ambience')
     score = np.zeros(count)
     music_spans = [c for c in plan['cues'] if c['kind'] == 'score-bed']
-    if not music_spans:
+    if music_enabled and not music_spans:
         raise ValueError('missing score span')
     for c in music_spans:
         begin, end = c['frame'] * hop, c.get('endFrame', f_total) * hop
@@ -287,7 +290,7 @@ def work(source, planfile, out, rolesfile=None):
             a,b = c['frame']*hop,c['endFrame']*hop
             run[a:b] = np.linspace(.22, 1, b-a)
     intensity = smooth(run, 110)
-    base = bed('music','music')
+    base = bed('music','music') if music_enabled else np.zeros(count)
     if len(base) < count:
         base=np.pad(base,(0,count-len(base)))
     bright = sosfilt(butter(2, 1100, btype='highpass', fs=RATE, output='sos'), base)
@@ -313,7 +316,7 @@ def work(source, planfile, out, rolesfile=None):
     wav(premix,premaster)
     raw = metrics(premix)
     premix.unlink()
-    gain_db = min(-18 - raw['integrated_lufs'], -1.7 - raw['true_peak_dbtp'])
+    gain_db = min(target_lufs - raw['integrated_lufs'], -1.7 - raw['true_peak_dbtp'])
     gain = 10 ** (gain_db/20)
     full = premaster * gain
     alt = (premaster - tracks['music']) * gain
@@ -325,6 +328,8 @@ def work(source, planfile, out, rolesfile=None):
               'musicDuckingDb':db(.21),'atmosphereDuckingDb':db(.54),'actionDuckingDb':db(.81), 'metrics':{}}
     # Ensure layers are not near silent and compare at dialogue sample offsets.
     for key,audio in {'speech':speech,**tracks}.items():
+        if key=='music' and not music_enabled:
+            continue
         if rms(audio) < .001:
             raise ValueError(f'silent or unusably quiet bus: {key}')
         report['metrics'][key]=metrics(out/f'{key}.wav')

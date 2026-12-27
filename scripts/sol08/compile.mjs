@@ -47,14 +47,14 @@ export function assemble(planned){
   const compact=env.spacing==='compact';
   const carX=compact?2.8:3.4, doorX=-3.4, curbX=2.19, receiverX=5.1;
   if(!lead||!actorIds.includes(lead))return fail(fs[0],'No lead actor');
-  if((car||door)&&env.kind!=='yard'||(parcel||curb)&&env.kind!=='street')return fail(fs[0],'Incompatible calibrated environment');
+  if((car||door)&&env.kind!=='yard'||!door&&(parcel||curb)&&env.kind!=='street')return fail(fs[0],'Incompatible calibrated environment');
   if(actorIds.length>(parcel?2:1)||actorIds.length<1)return fail(fs[0],'Unsupported actor layout');
   visual.lead=lead;
   const gate=car?car+'-door':null, seat=car?car+'-seat':null;
   const at=new Map();
   for(const id of actorIds){
     const zone=typed(id,'zone');
-    const facing=id===recipient||door&&zone!=='inside'?-1:1;
+    const facing=door?(zone==='inside'?1:-1):id===recipient?-1:1;
     const start=zone==='inside'&&door?pos(doorX-.53,0,-1):
       zone==='near_gate'&&door?pos(doorX+.70,0,-1):
       zone==='near_recipient'?pos(receiverX):
@@ -86,13 +86,14 @@ export function assemble(planned){
     actions.push({id,type,start,end,...fields});links[id]={fragment_id:fid,macro,action_id:atom};return id;
   };
   const min={open:36,exit:44,enter:44,approach_gate:52,close:32,watch:52,approach_car:96,board:60,start_fail:56,react:40,
-    carry_run:56,trip:52,release:7,catch:8,recover:32,approach_recipient:132,transfer:42,stand:24};
+    carry_run:56,trip:52,release:7,catch:8,recover:32,approach_recipient:132,transfer:42,stand:24,knock:32};
   let cursor=0;
   let ownership=parcel?typed(parcel,'holder'):null,houseOpen=door&&typed(door,'openness')==='open',carOpen=car&&typed(car,'openness')==='open',boarded=false,failed=false,flight=false,trip=false;
   for(const t of p.timeline){
     if(t.kind==='cta')continue;
     const f=fs.find(x=>x.id===t.fragment_id),row=p.fragments[f.id],choices=roles['action.'+f.id].steps;
-    if(choices.some(x=>x.actor!==lead))return fail(f,'Unexpected motion actor');
+    if(choices.some(x=>x.actor!==lead&&(!door||!['open','close','exit','stand'].includes(x.motion))))
+      return fail(f,'Unsupported secondary actor motion');
     let actionId=null;
     try{
       const innerClosures=new Set();
@@ -114,18 +115,19 @@ export function assemble(planned){
         actionId=c.action_id;
         const emit=(type,x,y,fields)=>add(f.id,type,x,y,fields,c.motion,c.action_id);
         const move=(x,y,to,gait='walk',gateId=null)=>{
-          const id=emit(gateId?'pass':'move',x,y,{actor:lead,to,gait,...(gateId?{gate:gateId}:{})});
-          at.set(lead,to);return id;
+          const id=emit(gateId?'pass':'move',x,y,{actor:c.actor,to,gait,...(gateId?{gate:gateId}:{})});
+          at.set(c.actor,to);return id;
         };
         switch(c.motion){
           case 'open': {
             assert(c.target===door||c.target===car,'invalid gate');
             const g=c.target===door?door:gate;
-            emit('set-gate',a,b,{gate:g,to:'open'});if(g===door)houseOpen=true;else carOpen=true;break;}
+            const id=emit('set-gate',a,b,{gate:g,to:'open'});if(c.actor!==lead)(visual.gateActors??={})[id]=c.actor;if(g===door)houseOpen=true;else carOpen=true;break;}
           case 'exit':typeFor(props,c.target,'door');assert(houseOpen,'closed door');
-            move(a,b,pos(doorX+.70,0,-1),'walk',door);break;
+            move(a,b,c.actor===lead?pos(doorX+.70,0,-1):pos(doorX+.60,0,-1.34),'walk',door);break;
           case 'enter':typeFor(props,c.target,'door');assert(houseOpen,'closed door');move(a,b,pos(doorX-.53,0,-1),'walk',door);break;
-          case 'approach_gate':typeFor(props,c.target,'door');move(a,b,pos(doorX+.70,0,-1));break;
+          case 'approach_gate':typeFor(props,c.target,'door');move(a,b,pos(doorX+(parcel?.66:.70),0,parcel?-.82:-1));break;
+          case 'knock':typeFor(props,c.target,'door');emit('knock',a,b,{actor:c.actor,gate:door});break;
           case 'close':{
             assert(c.target===door||c.target===car,'invalid gate');
             const g=c.target===door?door:gate;
@@ -158,9 +160,13 @@ export function assemble(planned){
             ownership=null;flight=true;break;
           case 'catch':typeFor(props,c.target,'parcel');assert(flight,'not airborne');
             emit('parcel-catch',a,b,{actor:lead,prop:parcel});ownership=lead;flight=false;break;
-          case 'stand':emit('pose',a,b,{actor:lead,to:'stand'});break;
+          case 'stand':emit('pose',a,b,{actor:c.actor,to:'stand'});break;
           case 'recover':emit('pose',a,b,{actor:lead,to:'stand'});trip=false;break;
           case 'approach_recipient':assert(c.receiver===recipient,'wrong receiver');
+            if(door){
+              const receiverPosition=at.get(recipient);
+              move(a,b,pos(receiverPosition[0]+.86,0,receiverPosition[2]));break;
+            }
             // A lateral bypass avoids crossing the curb after the stumble.
             {const q=Math.floor((b-a)/4);move(a,a+q,pos(at.get(lead)[0],0,-.9));
             move(a+q,b-q,pos(receiverX-.86,0,-.9));move(b-q,b,pos(receiverX-.86));}break;
@@ -248,7 +254,7 @@ export function assemble(planned){
             value==='near_gate'?door&&Math.abs(x-doorX)<=1&&Math.abs(z+1)<=.5:
             value==='near_vehicle'?car&&Math.abs(x-carX)<=.7&&Math.abs(z+1.2)<=.5:
             value==='in_vehicle'?Boolean(o.seat):
-            value==='near_recipient'?recipient&&Math.abs(x-receiverX)<=1.0:false;
+            value==='near_recipient'?recipient&&Math.abs(x-(door?actual[recipient].position[0]:receiverX))<=1.0:false;
           assert(ok,'Physical zone contradiction '+k);
         }
       }
