@@ -1,4 +1,4 @@
-name: Scoped v4 private patch encryption bootstrap
+name: Scoped v4 factual review private audit
 on:
   push:
     branches: [main]
@@ -27,62 +27,101 @@ jobs:
           ssh-keygen -lf "$RUNNER_TEMP/hostkey" | grep -Fq "SHA256:$HOST_FP "
           cat "$RUNNER_TEMP/hostkey" >> ~/.ssh/known_hosts
           for unit in api worker; do
-            sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "docker exec ai-growth-os-$unit-1 python -c 'import os; from app.content.whiteboard.completed_repair import MARKER_V3 as MARKER; ok = MARKER == \"owner-chat-completed-content-repair-20261227-v3\" and os.environ.get(\"RELEASE_SHA\") == \"53bc2248cdb12635f5b524e83e42594a8355ee7c\" and all(os.environ.get(k,\"\").lower()==\"false\" for k in (\"SEO_AUTORUN_ENABLED\",\"SEO_SERVGO_AUTORUN_ENABLED\")); raise SystemExit(0 if ok else 1)'"
+            sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "docker exec ai-growth-os-$unit-1 python -c 'import os; from app.content.whiteboard.completed_repair import MARKER_V4 as MARKER; ok = MARKER == \"owner-chat-completed-content-repair-20261227-v4\" and os.environ.get(\"RELEASE_SHA\") == \"2afb09b7635edb7d5b04269fa4bd8ed8eedc194d\" and all(os.environ.get(k,\"\").lower()==\"false\" for k in (\"SEO_AUTORUN_ENABLED\",\"SEO_SERVGO_AUTORUN_ENABLED\")); raise SystemExit(0 if ok else 1)'"
           done
           echo "candidate_runtime_verified"
-      - name: Create exact candidate recipient once, no provider access
+      - name: Read exact failed v4 factual checkpoints privately
         run: |
           set -euo pipefail
-          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-worker-1 python -' <<'PY'
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/candidate.crt" "$RUNNER_TEMP/candidate.err" "$RUNNER_TEMP/candidate-text.der"' EXIT
+          cat > "$RUNNER_TEMP/candidate.crt" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEMzCCApugAwIBAgIUOV25GIIL5vNN5c4ZLJ1cqQ9bGW8wDQYJKoZIhvcNAQEL
+          BQAwKTEnMCUGA1UEAwweU2VydkdvIGV4YWN0IHJlcGxhY2VtZW50IGF1ZGl0MB4X
+          DTI2MTIyNjIzMDgyOFoXDTI2MTIyNzIzMDgyOFowKTEnMCUGA1UEAwweU2Vydkdv
+          IGV4YWN0IHJlcGxhY2VtZW50IGF1ZGl0MIIBojANBgkqhkiG9w0BAQEFAAOCAY8A
+          MIIBigKCAYEA9C0d0oX+98KXk/oSHYOGX2ho0g1CiGDNuxUiBq12mzKAxp48eqsv
+          M4W0Ys/uwMiA5h78xpb1rWL6rcSJg7VRc5cuat3b9q2mPL34VDV3+01Gbgpy78ql
+          fwf/IpzK/BtqEq7IIhsEkStclFashZXZQ8ZJ8nfjEUjper6icaNSqp7oh74MKHQB
+          BRogtxMOaBchnid+L6XAoGWpPMbejlW1bZSXF1zSkIMwD7wrNibfGBEIIyiMCJzi
+          nrBhlAR79EtW5Hi1lUVMiyJoMC30L9MLx72n7Jv5AvZPxMCJ1v1v02GddWfy4Mx3
+          lAmGaWWhZbVyVSF3Xlj+g1wTazIP2u8H+d468J5VrvvbdDDgcZYDwG6OZRKb6obi
+          m85cW6rbBvnmjE04mG5izttYXqE37l38sCddMbwJz756DYiwdOkQOQB8Oyxs9aKl
+          dfibEBpsWobnFaUs08kdiYOgtXSIb332AtT55rm0gU96x+Ip3LE5GH8zfLUSw/Ut
+          sLU0HDjxKRwDAgMBAAGjUzBRMB0GA1UdDgQWBBS+4KVJaxHUmXVVyHEXNbems+i/
+          VzAfBgNVHSMEGDAWgBS+4KVJaxHUmXVVyHEXNbems+i/VzAPBgNVHRMBAf8EBTAD
+          AQH/MA0GCSqGSIb3DQEBCwUAA4IBgQC19tkDyxCq9a3F38jJL+wVrCKnoZEKjO/0
+          bStrOICYfQ1Tgds03fEyOzUMlR4NbBjyTmfNN8QQHbAPVoGQ/39/QYgsbWd0qalO
+          2LhDvA0CSHEBsyLzR4CIdvRNA0a/nwASuA4qGK9D3YuT0LZ5sLUXoWteMCSVsrv8
+          QAtVnU1p9JABk57JRPrzD9jxkhj5caKRJO6vOZF2gJkDz82lOyqgHxJ1cocDq0CU
+          MwCNOBdCj+KvTO2lNjjr1rtGYD9mhChJUQRzLI59zgi3iWOD28etlv1eV+NQrw8P
+          ZdbtXlB6ARleIuDQn9qogJuVsoI3I53X+vutxQu7qHEalDKoWdS50J1BHEckUfcl
+          SChzNdb//pSEW+uYDpjUbjNgvmQdXw9pu8DBotnDHn9C7Y6jbxyeMsD4Ggwvg+Q8
+          tBgLb3aVFz1Vn8fMXh4v4XZCB8odIrOkwpeKxJLIjZIVa8hqRb+2gIhv/cUlFDHr
+          u3qhhRTCZjcJ/DQissF6M2cTLVuawtU=
+          -----END CERTIFICATE-----
+          CERT
+          if ! sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' 2>"$RUNNER_TEMP/candidate.err" <<'PY' | openssl cms -encrypt -binary -aes256 -stream -outform DER -out "$RUNNER_TEMP/candidate-text.der" "$RUNNER_TEMP/candidate.crt"
           import sys
           try:
-              import json, os, hashlib, subprocess, shutil, stat
+              import json, hashlib
+              from collections import Counter
               from sqlalchemy import select
               from app.core.config import get_settings
               from app.db.session import SessionLocal
               from app.models.domain import AgentRun
-              from app.content.whiteboard.completed_repair import _selected, _scope, _grant_row, _verify_grant, MARKER_V3, DIR_NAME_V3, RUN_PREFIX, digest, output_hashes
-              from app.content.whiteboard.checkpoints import _Lock
+              from app.content.whiteboard.completed_repair import _selected, _scope, _grant_row, _verify_grant, MARKER_V4, DIR_NAME_V4, RUN_PREFIX, digest
               from app.content.whiteboard.jobs import job_directory
-              settings=get_settings()
               with SessionLocal() as db:
                   pid,tid=_selected(db)
-              root=job_directory(settings.products_root,pid,tid)
-              with _Lock(root/'job.lock'):
-                  with SessionLocal() as db:
-                      task,source,state,payload,value=_scope(db,pid,tid)
-                      grant=_grant_row(db,source,MARKER_V3)
-                      if grant is None or value.get('completed_content_repair'):
-                          raise RuntimeError('scope')
-                      grant_data=json.loads(grant.reason)
-                      _verify_grant(db,task,source,grant,grant_data)
-                      if grant_data.get('topic_digest')!=digest(payload.request.topic) or output_hashes(root/'output')!=grant_data['prior_outputs']:
-                          raise RuntimeError('scope')
-                      rows=list(db.scalars(select(AgentRun).where(AgentRun.task_id==tid,AgentRun.agent_name.like(RUN_PREFIX+'%'))))
-                      current=[r for r in rows if r.input_references==[str(source.id),str(grant.id)]]
-                      if len(rows)!=4 or len(current)!=3 or {r.agent_name.removeprefix(RUN_PREFIX) for r in current}!={'science_review','science_correction','science_corrected_review'} or any(r.status!='completed' for r in current):
-                          raise RuntimeError('ledger')
-                  prior=root/DIR_NAME_V3
-                  if prior.is_symlink() or (prior/'output').is_symlink() or list((prior/'output').iterdir()) or (prior/'prepared.json').exists():
+                  task,source,state,payload,value=_scope(db,pid,tid)
+                  grant=_grant_row(db,source,MARKER_V4)
+                  if grant is None or value.get('completed_content_repair'):
                       raise RuntimeError('scope')
-                  directory=root/'completed-content-repair-v4-input'
-                  if directory.is_symlink() or not shutil.which('openssl'):
-                      raise RuntimeError('key')
-                  directory.mkdir(mode=0o700,exist_ok=True)
-                  if stat.S_IMODE(directory.stat().st_mode)!=0o700: raise RuntimeError('mode')
-                  key,cert=directory/'key.pem',directory/'cert.pem'
-                  if key.is_symlink() or cert.is_symlink(): raise RuntimeError('key')
-                  if not key.exists() and not cert.exists():
-                      os.umask(0o077)
-                      subprocess.run(['openssl','req','-x509','-newkey','rsa:3072','-nodes','-keyout',str(key),'-out',str(cert),'-days','1','-subj','/CN=servgo-private-repair-v4'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=30)
-                  if not key.is_file() or not cert.is_file() or stat.S_IMODE(key.stat().st_mode)!=0o600 or not 0<cert.stat().st_size<=8192:
-                      raise RuntimeError('key')
-                  subprocess.run(['openssl','x509','-checkend','3600','-noout','-in',str(cert)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=5)
-                  raw=cert.read_text(encoding='ascii')
-                  print('V4_PUBLIC_CERT_BEGIN',flush=True)
-                  print(raw.strip(),flush=True)
-                  print('V4_PUBLIC_CERT_END',flush=True)
+                  grant_data=json.loads(grant.reason)
+                  _verify_grant(db,task,source,grant,grant_data)
+                  if grant_data.get('topic_digest')!=digest(payload.request.topic):
+                      raise RuntimeError('topic')
+                  all_runs=list(db.scalars(select(AgentRun).where(AgentRun.task_id==tid,AgentRun.agent_name.like(RUN_PREFIX+'%')).order_by(AgentRun.started_at,AgentRun.id)))
+                  current=[r for r in all_runs if str(grant.id) in (r.input_references or [])]
+                  expected={'science_review'}
+                  if len(all_runs)!=5 or len(current)!=1 or {r.agent_name.removeprefix(RUN_PREFIX) for r in current}!=expected:
+                      raise RuntimeError('ledger')
+                  if any(r.status!='completed' or len([v for v in (r.output_references or []) if isinstance(v,dict) and v.get('kind')=='whiteboard_provider_attempt' and v.get('http_status')==200])!=1 for r in current):
+                      raise RuntimeError('trace')
+                  root=job_directory(get_settings().products_root,pid,tid)/DIR_NAME_V4
+                  if root.is_symlink() or list((root/'output').iterdir()) or (root/'prepared.json').exists():
+                      raise RuntimeError('output')
+                  stages=root/'stages'
+                  def bounded(p,limit=64000):
+                      if p.is_symlink() or not p.is_file() or not 0<p.stat().st_size<=limit: raise RuntimeError('invalid')
+                      return p.read_bytes()
+                  m=json.loads(bounded(stages/'manifest.json'))
+                  def read(name):
+                      entry=m['stages'][name]
+                      raw=bounded(stages/(name+'.data'))
+                      if entry['status']!='complete' or entry['size_bytes']!=len(raw) or entry['sha256']!=hashlib.sha256(raw).hexdigest():
+                          raise RuntimeError('integrity')
+                      return json.loads(raw)
+                  names=['storyboard','science-review','science-sources']
+                  vals={k:read(k) for k in names}
+                  review=vals['science-review']
+                  print('V4_LEDGER '+json.dumps({'verdicts':Counter(f['verdict'] for f in review['findings']),'outputs':0,'remaining':36-len(all_runs),'total':len(all_runs)},sort_keys=True),file=sys.stderr,flush=True)
+                  s=vals['storyboard']
+                  story={'scenes':[[{k:b.get(k) for k in ('narration','label','visual')} for b in scene['beats']] for scene in s['scenes']],'packaging':s.get('packaging')}
+                  print(json.dumps({'story':story,'review':review,'sources':vals['science-sources']},ensure_ascii=False),flush=True)
           except Exception as exc:
               print('AUDIT_ERROR_TYPE='+type(exc).__name__,file=sys.stderr,flush=True)
               raise SystemExit(1) from None
           PY
+          then
+            grep -E '^AUDIT_ERROR_TYPE=[A-Za-z]+$' "$RUNNER_TEMP/candidate.err" || true
+            echo 'Private audit failed; no transcript exposed'
+            exit 1
+          fi
+          grep -E '^V4_LEDGER \{"outputs": 0, "remaining": [0-9]+, "total": [0-9]+, "verdicts": \{("[a-z_]+": [0-9]+(, )?)+\}\}$' "$RUNNER_TEMP/candidate.err" || true
+          test -s "$RUNNER_TEMP/candidate-text.der"
+          echo "ENCRYPTED_CANDIDATE_TEXT_BEGIN"
+          base64 -w 100 "$RUNNER_TEMP/candidate-text.der"
+          echo "ENCRYPTED_CANDIDATE_TEXT_END"
