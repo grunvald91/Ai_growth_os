@@ -111,15 +111,18 @@ const revealCase=fragment_id=>{
   for(const b of plan.passport.dramaturgy.beats)b.reveals_answer=b.fragment_id===fragment_id;
   return assemble(plan);
 };
-const early=revealCase('s4'),safe=revealCase('s5');
+const early=revealCase('s4'),beforeCta=revealCase('s2'),safe=revealCase('s5');
 assert.equal(early.timing_conflict?.code,'reveal_overlaps_cta');
 assert.equal(early.timing_conflict.fragment_id,'s4');
 assert.equal(early.timing_conflict.available_frames,7);
 assert.equal(early.ready_for_voiceover,false);
+assert.equal(beforeCta.timing_conflict?.code,'reveal_overlaps_cta');
+assert.equal(beforeCta.timing_conflict.fragment_id,'s2');
+assert.equal(beforeCta.timing_conflict.available_frames,0);
 assert.equal(safe.status,'assembled',JSON.stringify(safe));
 const {visual_start}=safe.timing.reveals[0];
 assert.ok(visual_start>=cta(safe).end);
 const revealLine=safe.timing.cues.find(c=>c.fragment_id==='s5');
 assert.ok(revealLine.start>=cta(safe).end);
 await write('timing-conflicts-and-reveal.json',{fixed:fixedOverflow,auto:autoOverflow,
-  early,accepted:{cta_end:cta(safe).end,visual_start,speech_start:revealLine.start}});
+  early,before_cta:beforeCta,accepted:{cta_end:cta(safe).end,visual_start,speech_start:revealLine.start}});

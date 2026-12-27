@@ -65,7 +65,7 @@ export function scheduleSpeech({passport:p,estimates,fragments,actions,protected
       }
       const minimum=Math.max(1,toFrames(Math.max(estimate,row.seconds,row.speech_seconds??0),fps));
       const start=Math.max(previous.end,voiceEnd),end=start+minimum;
-      const nextReveal=fragments.find(f=>f.start>=previous.end&&reveals.has(f.fragment_id));
+      const nextReveal=previous===last?null:fragments.find(f=>reveals.has(f.fragment_id));
       if(nextReveal&&end>nextReveal.start){
         return fail({code:'reveal_overlaps_cta',reason:'The compiled visual reveal starts before the CTA ends.',
           fragment_id:nextReveal.fragment_id,line_id:id,required_frames:minimum,
