@@ -8,6 +8,7 @@ renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicTone
 document.body.appendChild(renderer.domElement);
 const gl=renderer.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info');
 window.glInfo=gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL??gl.RENDERER);
+window.visibilityReview=staging.visibilityReview;
 window.traceFrame=f=>staging.setFrame(f);
 window.renderFrame=f=>{const trace=staging.setFrame(f);renderer.render(staging.scene,staging.camera);
   return {trace,png:renderer.domElement.toDataURL('image/png').split(',')[1]};};

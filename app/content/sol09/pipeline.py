@@ -6,6 +6,7 @@ from app.content.sol06.engine import Orchestrator, Step
 from app.content.sol06.store import encode
 from app.content.sol08.pipeline import Projection
 from .contracts import ROLES
+from .prosody import approved_emotion
 
 
 class Domain:
@@ -28,9 +29,13 @@ class Domain:
             raise ContractViolation('scope_mismatch')
         if field=='atmosphere' and result['profile']!=context['profile']:
             raise ContractViolation('scope_mismatch')
-        if field=='performance' and (any(i>context['cue']['word_count'] for i in result['emphasis']) or
-                                   result['emotion'] not in context['voice']['emotions']):
-            raise ContractViolation('scope_mismatch')
+        if field=='performance':
+            cue = context['cue']
+            intent = approved_emotion(cue['emotion'])
+            if (any(i > cue['word_count'] for i in result['emphasis']) or
+                    result['emotion'] not in context['voice']['emotions'] or
+                    intent is not None and result['emotion'] != intent):
+                raise ContractViolation('scope_mismatch')
         if field=='edit' and result['policy']=='settled_tail' and not context['boundaries']['settled_terminal']:
             raise ContractViolation('scope_mismatch')
         return {field:result}

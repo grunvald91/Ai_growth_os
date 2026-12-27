@@ -11,6 +11,7 @@ import tempfile
 import numpy as np
 
 from app.content.sol06.store import digest
+from app.content.sol09.prosody import approved_emotion
 from app.content.sol07.verify import WORDS
 from scripts.sol04 import performance as sol04
 from scripts.sol04.voice import MODEL_SHA256, PRESETS, STRESS, SileroSpeechProvider, read_plan
@@ -20,6 +21,34 @@ RATE=sol04.SR
 
 def write_json(path,value):
     Path(path).write_text(json.dumps(value,ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf-8')
+
+
+def speech_parts(request):
+    plain = request['text']
+    marked = request['pronunciation']
+    words = list(WORDS.finditer(plain))
+    breaks = {x['after_word']: x['ms'] for x in request['pauses']}
+    if any(i < 1 or i > len(words) for i in breaks):
+        raise ValueError('Approved pause refers to a missing lexical word')
+    marks = [i for i, char in enumerate(marked) if char != '+'] + [len(marked)]
+    # Include any accent marker immediately before a span.
+    def offset(i):
+        return marks[i] - (i < len(plain) and marks[i] > 0 and marked[marks[i]-1] == '+')
+    def part(start, end, pause):
+        left, right = offset(start), offset(end)
+        spans = tuple((offset(w.start())-left, offset(w.end())-left)
+                      for i, w in enumerate(words, 1)
+                      if i in request['emphasis'] and start <= w.start() < end)
+        return marked[left:right], pause, spans
+    start = 0
+    for index, pause in sorted(breaks.items()):
+        end = words[index-1].end()
+        while end < len(plain) and plain[end] in ' .,!?…:;—–':
+            end += 1
+        yield part(start, end, pause)
+        start = end
+    if start < len(plain):
+        yield part(start, len(plain), 0)
 
 
 class SpeechCache:
@@ -32,9 +61,14 @@ class SpeechCache:
         self.hits=0
 
     async def line(self,cue,voice,choice,approved,destination):
-        request={'voice':voice['voice'],'style':choice['style'],'text':cue['text'],
+        style = choice['style']
+        default_rate, pitch = PRESETS[style]
+        rate = {'normal': 'medium', 'slow': 'slow', 'fast': 'fast'}.get(choice.get('pace'), default_rate)
+        request={'voice':voice['voice'],'style':style,'text':cue['text'],'rate':rate,'pitch':pitch,
+                 'emphasis':sorted(set(choice.get('emphasis', []))),
                  'pauses':approved.get('pauses',[]),'pronunciation':STRESS.get(cue['text'],cue['text'])}
-        key=digest(['sol09-wav-v1',MODEL_SHA256,request])
+        acoustic_request = {k:v for k,v in request.items() if k != 'style'}
+        key=digest(['sol09-wav-v2',MODEL_SHA256,acoustic_request])
         path=self.cache/(key+'.wav')
         with (self.cache/(key+'.lock')).open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX)
@@ -47,7 +81,7 @@ class SpeechCache:
                 with tempfile.TemporaryDirectory(dir=self.cache) as tmp:
                     temp=Path(tmp)
                     validated=temp/'voice.json'
-                    line=dict(id=cue['id'],speaker=cue['speaker'],**{k:v for k,v in request.items() if k!='pauses'})
+                    line=dict(id=cue['id'],speaker=cue['speaker'],**{k:request[k] for k in ('voice','style','text','pronunciation')})
                     write_json(validated,{'lines':[line]})
                     read_plan(validated)
                     if self.provider is None:
@@ -55,31 +89,11 @@ class SpeechCache:
                             self.provider=SileroSpeechProvider(self.model)
                     self.provider.preset=choice['style']
                     self.provider.torch.manual_seed(int(key[:8],16))
-                    text=request['pronunciation']
-                    words=list(WORDS.finditer(text.replace('+','')))
-                    breaks={x['after_word']:x['ms'] for x in request['pauses']}
-                    # Preserve every piece. Split only at approved explicit pauses;
-                    # insert silence and keep the provider's end consonants.
-                    plain=request['text']
-                    if breaks and any(i<1 or i>len(words) for i in breaks):
-                        raise ValueError('Approved pause refers to a missing lexical word')
-                    parts=[]
-                    start=0
-                    if breaks:
-                        for index,pause in sorted(breaks.items()):
-                            end=words[index-1].end()
-                            while end<len(plain) and plain[end] in ' .,!?…:;—–':
-                                end+=1
-                            chunk=plain[start:end].strip()
-                            if chunk:parts.append((chunk,pause))
-                            start=end
-                        if plain[start:].strip():parts.append((plain[start:].strip(),0))
-                    else:
-                        parts=[(text,0)]
                     samples=array('h')
-                    for text,pause in parts:
+                    for text,pause,spans in speech_parts(request):
                         with redirect_stdout(io.StringIO()),redirect_stderr(io.StringIO()):
-                            pcm=await self.provider.synthesize(text,language='ru',voice=voice['voice'])
+                            pcm=await self.provider.synthesize(text,language='ru',voice=voice['voice'],
+                                                               rate=rate,pitch=pitch,emphasis=spans)
                         work=temp/'part.wav'
                         work.write_bytes(pcm)
                         samples.extend(sol04.ff_samples(work))
@@ -101,7 +115,11 @@ class SpeechCache:
             raise ValueError('No audible speech in '+cue['id'])
         return {'samples':len(samples),'asset':destination.name,'key':key,'cache_hit':reused,
                 'sha256':hashlib.sha256(clip).hexdigest(),'voice':voice['voice'],
-                'style':choice['style'],'prosody':dict(zip(('rate','pitch'),PRESETS[choice['style']])),
+                'style':style,'prosody':{'rate':rate,'pitch':pitch,'pitch_emphasis_word_indices':request['emphasis'],
+                                     'lexical_stress_supplied':request['pronunciation']!=cue['text']},
+                'requested_emotion':approved.get('emotion','neutral'),'emotion':choice.get('emotion','neutral'),
+                'unsupported':(['unknown_approved_emotion'] if approved_emotion(approved.get('emotion','neutral')) is None else [])
+                              + ['native_emotion','independent_attack_and_ending','arbitrary_lexical_stress','word_alignment'],
                 'pauses':request['pauses'],'text':cue['text'],'word_timings':None,
                 'audible_start':active[0]*sol04.SPF,'audible_end':min(len(samples),(active[-1]+1)*sol04.SPF),
                 'mouths':features}

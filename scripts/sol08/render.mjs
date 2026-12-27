@@ -20,7 +20,7 @@ const ff=(tool,args)=>{
   return p.stdout;
 };
 const files=new Map([['/',new URL('./index.html',import.meta.url)]]);
-for(const [dir,names] of [['sol04',['face']],['sol08',['page','renderer','kinematics']],['sol03',['actor','geometry','motion','sets']],['sol02',['project','actions','schema']]])
+for(const [dir,names] of [['sol04',['face']],['sol08',['page','renderer','kinematics','review-camera']],['sol03',['actor','geometry','motion','sets']],['sol02',['project','actions','schema']]])
   for(const name of names)files.set('/'+dir+'/'+name+'.mjs',new URL('../'+dir+'/'+name+'.mjs',import.meta.url));
 for(const file of ['three.module.js','three.core.js'])files.set('/three/'+file,new URL('../sol01/node_modules/three/build/'+file,import.meta.url));
 const bodies=new Map(await Promise.all([...files].map(async([url,path])=>[url,await readFile(path)])));
@@ -50,10 +50,21 @@ try{
     const base=await read(name+'-base-bundle.json'),n=base.project.frames;
     const encodeVideo=!traceOnly&&name!=='door-inside-close';
     await load(base);
+    if(base.reviewCamera){
+      const review=await page.evaluate(()=>window.visibilityReview);
+      await write(name+'-visibility-review.json',review);
+      if(review.status!=='accepted')throw Error(JSON.stringify({
+        status:'staging_error',code:'camera_visibility',issues:review.issues.slice(0,30)
+      }));
+    }
     const dir=join(tmp,name);await mkdir(dir);
     const start=performance.now(),trace=[],keySamples={};
     const keys=new Set(base.fragments.flatMap(x=>[x.start,Math.floor((x.start+x.end)/2),x.end-1]));
     for(const a of base.project.staging.actions)keys.add(Math.floor((a.start+a.end)/2));
+    for(const c of base.measuredDialogue??[])if(c.actor){
+      keys.add(Math.floor((c.start+c.end)/2));
+      keys.add(c.end-1);
+    }
     for(const x of base.visual.stumbles??[])
       for(const f of [x.start,x.launch-1,x.launch,Math.floor((x.launch+x.impact)/2),x.impact,x.settle,x.settle+8])
         keys.add(f);

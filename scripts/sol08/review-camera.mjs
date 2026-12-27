@@ -1,0 +1,128 @@
+/** Shot acceptance operates on rendered geometry, including the actual moving camera. */
+export function windows(rows,key){
+  const result=[];
+  for(const row of rows){
+    const value=key(row),last=result.at(-1);
+    if(last?.key===value)last.rows.push(row);
+    else result.push({key:value,rows:[row]});
+  }
+  return result;
+}
+
+function stats(rows,test){
+  let longest=0,run=0,visible=0;
+  for(const row of rows){
+    if(test(row)){visible++;run=0;}
+    else longest=Math.max(longest,++run);
+  }
+  return {frames:rows.length,visible,longest_hidden_frames:longest};
+}
+
+const passes=(s,coverage,maxHidden)=>s.visible>=Math.ceil(s.frames*coverage)&&s.longest_hidden_frames<=maxHidden;
+const actionPass=s=>passes(s,.80,8);
+const speechPass=s=>passes(s,.90,3);
+const speechKey=r=>r.speaker.line;
+const shotKey=r=>r.action+'|'+r.shot;
+const actionVisible=r=>r.visible&&!r.collision;
+const faceVisible=r=>r.speaker.visible&&!r.collision;
+
+function defects(rows){
+  const issues=[];
+  for(const {rows:segment} of windows(rows,shotKey)){
+    const state=stats(segment,actionVisible),first=segment[0];
+    const collisions=segment.filter(x=>x.collision).map(x=>x.f);
+    if(collisions.length||!actionPass(state))issues.push({
+      code:collisions.length?'camera_collision':'action_occluded',
+      start:first.f,end:segment.at(-1).f+1,action:first.action,shot:first.shot,collisions,...state,
+    });
+  }
+  for(const {key,rows:segment} of windows(rows,speechKey)){
+    if(key===null)continue;
+    const state=stats(segment,faceVisible),first=segment[0];
+    if(!speechPass(state))issues.push({code:'speaker_occluded',actor:first.speaker.actor,line:key,
+      start:first.f,end:segment.at(-1).f+1,...state});
+  }
+  return issues;
+}
+
+function score(rows,baseline){
+  let value=0;
+  for(const [i,row] of rows.entries()){
+    if(row.collision)return -1e6;
+    const formerlyVisible=baseline[i].contacts;
+    if(formerlyVisible.some(contact=>!row.contacts.includes(contact)))value-=150;
+    value+=row.visible?14:-32;
+    if(row.speaker.line!==null)value+=row.speaker.visible?36:-90;
+    value+=Math.min(1,row.speaker.height/150)*2+Math.min(1,row.subjectHeight/400)*2+row.partnerVisible*4;
+  }
+  return value/rows.length;
+}
+
+/**
+ * Measure the complete baseline and complete chosen track. A whole replacement
+ * window uses one camera rule. Boundaries are straight editorial cuts; motion
+ * within a take is tested at every output frame.
+ */
+export function reviewCamera(frameCount,probe,choices,override){
+  const baseline=Array.from({length:frameCount},(_,f)=>probe(f));
+  const repairs=[];
+  function tryWindow(start,end,group=[]){
+    const rows=Array.from({length:end-start},(_,i)=>probe(start+i));
+    const anchors=[0,Math.floor((rows.length-1)*.25),Math.floor((rows.length-1)*.5),
+      Math.floor((rows.length-1)*.75),rows.length-1];
+    const samples=[...new Set([...anchors,...rows.flatMap((r,i)=>
+      r.speaker.line!==null&&(i===0||rows[i-1].speaker.line!==r.speaker.line)?[i]:[])])];
+    const initial=rows.map((r,i)=>baseline[start+i]);
+    const options=choices(group);
+    const shortlist=options.map((candidate,index)=>{
+      const s=score(samples.map(i=>probe(start+i,candidate)),samples.map(i=>initial[i]));
+      return {candidate,index,s};
+    }).sort((a,b)=>b.s-a.s||a.index-b.index).slice(0,6);
+    let best=null,high=score(rows,initial);
+    for(const {candidate} of shortlist){
+      const samples=rows.map(r=>probe(r.f,candidate));
+      const total=score(samples,initial);
+      if(total>high){high=total;best=candidate;}
+    }
+    if(!best)return;
+    for(let f=start;f<end;f++)override(f,best);
+    repairs.push({start,end,framing:best.framing,actors:best.actors,angle:best.angle,distance:best.distance,transition:'cut'});
+  }
+
+  for(const issue of defects(baseline).filter(x=>x.code!=='speaker_occluded')){
+    tryWindow(issue.start,issue.end);
+  }
+
+  // Group adjacent lines into one dialogue take when the same geometry can
+  // show the speaker changes. Split only if the two-person coverage failed.
+  const conversations=[];
+  for(const row of baseline.filter(r=>r.speaker.line!==null)){
+    const last=conversations.at(-1);
+    if(last&&row.f-last.end<=6){
+      last.end=row.f+1;
+      last.actors.add(row.speaker.actor);
+    }else conversations.push({start:row.f,end:row.f+1,actors:new Set([row.speaker.actor])});
+  }
+  for(const {start,end,actors} of conversations){
+    const rows=Array.from({length:end-start},(_,i)=>probe(start+i));
+    if(defects(rows).some(x=>x.code==='speaker_occluded'))tryWindow(start,end,[...actors]);
+    const revised=Array.from({length:end-start},(_,i)=>probe(start+i));
+    for(const issue of defects(revised).filter(x=>x.code==='speaker_occluded')){
+      if(actors.size>1)tryWindow(issue.start,issue.end,[issue.actor]);
+    }
+  }
+
+  const final=Array.from({length:frameCount},(_,f)=>probe(f));
+  const issues=defects(final);
+  for(const [i,row] of final.entries()){
+    const lost=baseline[i].contacts.filter(marker=>!row.contacts.includes(marker));
+    if(lost.length)issues.push({code:'protected_contact_occluded',start:row.f,end:row.f+1,
+      action:row.action,markers:lost});
+  }
+  return {status:issues.length?'staging_error':'accepted',checked_frames:frameCount,repairs,issues,
+    actions:windows(final,shotKey).map(({rows})=>({action:rows[0].action,shot:rows[0].shot,
+      start:rows[0].f,end:rows.at(-1).f+1,...stats(rows,actionVisible)})),
+    speakers:windows(final,speechKey).filter(x=>x.key!==null).map(({key,rows})=>({
+      line:key,actor:rows[0].speaker.actor,start:rows[0].f,end:rows.at(-1).f+1,...stats(rows,faceVisible)})),
+    baseline_issues:defects(baseline)};
+}

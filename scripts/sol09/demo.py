@@ -15,6 +15,7 @@ import time
 from app.content.sol07.verify import WORDS
 from app.content.sol09.contracts import AudioPlan
 from app.content.sol09.pipeline import Pipeline
+from app.content.sol09.prosody import EMOTIONS, STYLES, approved_emotion
 from scripts.sol04.voice import LICENSE_URL, MODEL_URL, MODEL_SHA256, VOICES
 from scripts.sol09.speech import SpeechCache, stage_dialogue, write_json
 from scripts.sol09.locality import exercise
@@ -46,26 +47,24 @@ class FixtureRoles:
             chosen=ctx['preference'] or ctx['available'][0]
             value=dict(voice=chosen,age='adult',character='calm' if ctx['speaker']=='narrator' else 'direct',
                        pace='normal',pronunciation='ru-standard',
-                       emotions=['neutral','surprised','afraid','disappointed','relieved','determined'])
+                       emotions=list(EMOTIONS))
         elif kind=='performance':
-            tone=ctx['cue']['emotion'].casefold()
-            text=ctx['cue']['text']
-            if ctx['cue']['speaker']=='narrator':
-                emotion,style='neutral','narrate'
-            elif 'девять' in text.lower() and 'Чёрт' in text:
-                emotion,style='afraid','alert'
-            elif 'сегодня' in text.lower():
-                emotion,style='disappointed','sigh'
-            elif text=='Успею!':
-                emotion,style='determined','alert'
-            elif 'облегч' in tone or text in ('Всё целое!','Успел!'):
-                emotion,style='relieved','sigh'
-            else:
-                emotion,style='neutral','neutral'
+            cue = ctx['cue']
+            emotion = approved_emotion(cue['emotion']) or 'neutral'
+            style, pace = STYLES[emotion]
+            if emotion == 'neutral' and cue['speaker'] == 'narrator':
+                style = 'narrate'
+            if cue['pace'] != 'normal':
+                pace = cue['pace']
             if ctx['preference']:
-                style=ctx['preference']
-            value=dict(emotion=emotion,intensity=.72,style=style,pace='fast' if style=='alert' else 'normal',
-                       emphasis=[],pause_policy='approved',attack='immediate',ending='falling',delay_frames=0)
+                style = ctx['preference']
+                pace = 'slow' if style == 'weary' else 'fast'
+            emphasized = {word.casefold() for word in cue.get('stress', [])}
+            emphasis = [i for i, word in enumerate(WORDS.findall(cue['text']), 1)
+                        if word.casefold() in emphasized]
+            value=dict(emotion=emotion,intensity=max(.15, cue.get('intensity', 70)/100),
+                       style=style,pace=pace,emphasis=emphasis,pause_policy='approved',
+                       attack='immediate',ending='falling',delay_frames=0)
         elif kind=='effect':
             value=dict(asset=ctx['catalog'][0],variant=ctx['preference'] or 0,gain=.82,character='natural',
                        condition='confirmed_event')
@@ -104,6 +103,7 @@ def approved_lines(passport):
 def cue_input(cue,approved):
     return {'id':cue['id'],'speaker':cue['speaker'].removeprefix('voice-'),'text':cue['text'],
             'emotion':approved.get('emotion','neutral'),'pauses':approved.get('pauses',[]),
+            'intensity':approved.get('intensity',70),'stress':approved.get('stress',[]),
             'pace':approved.get('pace','normal'),'addressee':approved.get('addressee'),
             'word_count':len(WORDS.findall(cue['text']))}
 
@@ -310,6 +310,10 @@ async def build(args):
         raise ValueError(json.dumps(bundle,ensure_ascii=False))
     lips,manifest=stage_dialogue(bundle,measure,speechdir)
     bundle['speechPerformance']=lips
+    bundle['reviewCamera']=True
+    bundle['measuredDialogue']=[{'line':r['lineId'],'actor':r['actor'],'start':r['audibleStartSample']//2000,
+                                 'end':(r['audibleEndSample']+1999)//2000} for r in manifest['lines']]
+    write_json(out/'final-reaction.json',bundle['timing']['final_reaction'])
     write_json(measured,bundle)
     resumed=SpeechCache(root/'pcm',args.model,'public-fixture',name)
     for cue in line_defs:

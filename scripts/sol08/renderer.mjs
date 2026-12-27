@@ -6,6 +6,7 @@ import {street,townhouse,vehicle,lighting} from '../sol03/sets.mjs';
 import {box,root,from,vec,smooth,worldPoint,orientedBounds} from '../sol03/geometry.mjs';
 import {boarding,gait,hipHeight,sides,stance,relative,progress,windowed} from '../sol03/motion.mjs';
 import {stumbleSample,doorSwing} from './kinematics.mjs';
+import {reviewCamera} from './review-camera.mjs';
 
 const colors={red:0xc44945,blue:0x396b9c,green:0x557c5c,brown:0xa98158,gold:0xe8a047,grey:0x65727e};
 const active=(a,f)=>a.start<=f&&f<a.end;
@@ -49,7 +50,18 @@ export function createStaging(bundle){
       badge:p.distinguishing_feature==='badge'}));
   }
   const camera=new T.PerspectiveCamera(54,720/1280,.035,56),ray=new T.Raycaster();
-  const acts=def.staging.actions,calibratedCameras=new Map(),doorStates=new Map();
+  const acts=def.staging.actions,calibratedCameras=new Map(),doorStates=new Map(),reviewViews=new Map();
+  const cameraReviewEnabled=bundle.reviewCamera===true;
+  const spokenAt=Array(def.frames).fill(null);
+  if(cameraReviewEnabled)for(const row of bundle.measuredDialogue??[]){
+    if(row.actor===null)continue;
+    if(!rigs.has(row.actor)||row.start<0||row.end>def.frames||row.start>=row.end)
+      throw Error('Invalid measured dialogue interval');
+    for(let f=row.start;f<row.end;f++){
+      if(spokenAt[f])throw Error('Overlapping measured actor dialogue');
+      spokenAt[f]=row;
+    }
+  }
   const bounds=new Map(acts.map(a=>[a.id,project.actionBoundary(a.id)]));
   const lead=v.lead;
   const meshes=new Map([...models,...rigs.entries()].map(([id,m])=>[id,m.root??m]));
@@ -136,7 +148,7 @@ export function createStaging(bundle){
       const facial={mouth:'closed',strength:0,lineId:null,
         emotion:intensity>.01?(face?.emotion??'neutral'):'neutral',intensity,
         blink,gaze:[0,face?.gaze==='down'?-.6:face?.gaze==='interaction'?-.3:0]};
-      if(speech&&!calibration){
+      if(speech&&(!calibration||calibration.reviewProbe)){
         const mouth=sampleFace(speech,id,f);
         Object.assign(facial,{mouth:mouth.mouth,strength:mouth.strength,lineId:mouth.lineId});
       }
@@ -464,6 +476,10 @@ export function createStaging(bundle){
       }
       return options;
     }
+    const spoken=spokenAt[f];
+    const dominant=gateAct??passAct??boardAct??engineAct??transfer??watchAct??macro[0];
+    const actionActor=dominant?.actor??dominant?.driver??v.gateActors?.[dominant?.id]??lead;
+    const reviewed=calibration?.reviewCandidate??((!calibration||calibration?.reviewProbe)&&reviewViews.get(f));
     const chosen=calibration?.candidate??(group&&calibratedCameras.get(group));
     if(chosen){
       eye.copy(chosen.eye);target.copy(chosen.target);fov=chosen.fov;
@@ -471,6 +487,18 @@ export function createStaging(bundle){
         const u=gateAct?smooth((progress(f,gateAct)-.13)/.77):1;
         eye.lerp(chosen.endEye,u);target.lerp(chosen.endTarget,u);
       }
+    }
+    if(reviewed){
+      const ids=reviewed.actors.length?reviewed.actors:[actionActor];
+      const people=ids.map(id=>marks.get(id));
+      const dialogue=reviewed.framing==='dialogue';
+      target.copy(people.reduce((sum,m)=>sum.add(dialogue?m.face:m.torso),vec()).multiplyScalar(1/people.length));
+      target.y+=dialogue?-.14:-.20;
+      const direction=reviewed.angle*Math.PI/180;
+      eye.copy(target).add(vec(Math.cos(direction)*reviewed.distance,reviewed.height,
+                            Math.sin(direction)*reviewed.distance));
+      camera.up.set(0,1,0);
+      fov=reviewed.fov;
     }
     setCamera(eye,target,fov);
     const keyEvents=markerSpecs.filter(m=>!(latch&&m.marker==='actor')).map(m=>({action_id:m.action_id,marker:m.marker,...measureMarker(m)}));
@@ -501,6 +529,37 @@ export function createStaging(bundle){
     const composition={actionVisible,body:bodyFrame,head:headFrame,subject:subjectFrame,
       actor:actorView,door:doorFrame,flightGap};
     if(calibration?.candidate)return {composition,keyEvents,cameraCollision,scale};
+    let review=null;
+    if(cameraReviewEnabled){
+      const actor=marks.get(actionActor),actorRig=rigs.get(actionActor);
+      const hasBody=[actor.head,actor.torso,poses.get(actionActor).hips]
+        .map(q=>visible(q,[actorRig.root])).filter(q=>q.clear&&q.inFrame).length>=2;
+      const faceView=(id)=>{
+        const m=marks.get(id);
+        const facing=m.face.clone().sub(m.head).normalize().dot(eye.clone().sub(m.face).normalize());
+        const face=measureMarker({points:m.faceMarkers,ignore:[]});
+        const mouth=visible(m.mouth);
+        const height=extents(m.faceMarkers).height;
+        return {visible:facing>.16&&face.clear&&mouth.clear&&mouth.inFrame&&height>=32,
+          facing,height,mouth_visible:mouth.clear&&mouth.inFrame,occluder:mouth.occluder,
+          face_points:face.visible_points};
+      };
+      const focused=keyEvents.filter(m=>m.marker!=='actor');
+      const detail=focused.some(m=>m.clear&&m.inFrame);
+      const contacts=focused.filter(m=>m.clear&&m.inFrame&&
+        (m.marker.startsWith('dial-')||m.marker.includes('-hand-')||['toe','handle','ignition','steering','parcel','obstacle','facepalm'].includes(m.marker)))
+        .map(m=>m.action_id+'|'+m.marker);
+      const speaker=spoken?{line:spoken.line,actor:spoken.actor,...faceView(spoken.actor)}:
+        {line:null,actor:null,visible:false,height:0};
+      let partnerVisible=0;
+      if(spoken&&reviewed?.actors.length>1)
+        partnerVisible=reviewed.actors.filter(id=>id!==spoken.actor&&faceView(id).visible).length;
+      review={f,action:bundle.links[dominant?.id]?.action_id??'settled',shot:shotId,
+        visible:hasBody||detail||speaker.visible,collision:cameraCollision,
+        contacts,speaker,subjectHeight:subjectFrame.height,partnerVisible};
+      if(calibration?.reviewProbe)return review;
+      composition.actionVisible=review.visible&&!cameraCollision;
+    }
     const parcelProbe=parcelInfo?{box:orientedBounds(models.get(parcelInfo.id).children[0]),
       actors:[...marks].map(([id,m])=>({id,torso:orientedBounds(m.torsoVolume),palms:m.palmVolumes.map(orientedBounds),arms:m.armVolumes.flat().map(orientedBounds),fingers:m.fingerVolumes.flat().map(orientedBounds)}))}:null;
     const vehicle=[...vehicles.values()][0],leadMarks=marks.get(lead);
@@ -511,7 +570,8 @@ export function createStaging(bundle){
     }:null;
     return {f,fragment:fid,...(bundle.captureAudio?{audioGates,mouths:Object.fromEntries([...poses].map(([id,p])=>[id,{mouth:p.facial.mouth,lineId:p.facial.lineId}]))}:{}),doors:Object.fromEntries(doorStates),physical,parcel:parcelInfo,parcelProbe,toeDistance,boardingProbe,objects:frame.objects,actions:frame.actions,keyEvents,
       watch_readout:watchAct&&p.presentWatch>.98?rig.displayTime:null,
-      camera:{position:arr(eye),target:arr(target),fov,shot_id:shotId,scale,composition,visibility:keyEvents,collision:cameraCollision}};
+      camera:{position:arr(eye),target:arr(target),fov,shot_id:shotId,scale,composition,visibility:keyEvents,collision:cameraCollision,
+        ...(review?{review}:{} )}};
   }
   function boxCorners(center,yaw,size){
     return [-1,1].flatMap(x=>[-1,1].flatMap(y=>[-1,1].map(z=>
@@ -554,5 +614,18 @@ export function createStaging(bundle){
     }
     if(best)calibratedCameras.set(w.id,best.option);
   }
-  return {scene,camera,setFrame,project};
+  const visibilityReview=cameraReviewEnabled?reviewCamera(def.frames,
+    (f,candidate)=>setFrame(f,{reviewProbe:true,reviewCandidate:candidate}),
+    actors=>{
+      const dialogue=actors.length>0,options=[];
+      for(let angle=0;angle<360;angle+=30){
+        for(const distance of (dialogue?[1.45,2.1,2.8]:[2,3.2,4.4])){
+          for(const height of (dialogue?[.18,.58]:[.4,1.05])){
+            options.push({actors,angle,distance,height,framing:dialogue?'dialogue':'action',fov:dialogue?58:65});
+          }
+        }
+      }
+      return options;
+    },(f,view)=>reviewViews.set(f,view)):null;
+  return {scene,camera,setFrame,project,visibilityReview};
 }
