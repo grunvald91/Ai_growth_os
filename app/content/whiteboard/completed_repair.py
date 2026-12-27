@@ -563,14 +563,15 @@ def _cta_index(story, request):
     return i, len(story.scenes[i].beats) - 1 if j is None else j
 
 
-async def _prime(destination, original, draft, corrected, sources, payload, candidate, result, task_id, *, reuse_audio):
+async def _prime(destination, original, draft, corrected, sources, payload, candidate, result, task_id, *, reuse_audio, manual_repair=False):
     async def story(): return draft
     await destination.json_stage("storyboard", story, MotionStoryboard)
     if destination.load("storyboard", limit=64_000) != draft.model_dump_json().encode():
         # Checkpoint serialization can vary in whitespace; require semantic identity.
         if MotionStoryboard.model_validate_json(destination.load("storyboard", limit=64_000)) != draft:
             raise ReadinessError("repair_source_invalid")
-    destination.record_import("storyboard", source_job_id=task_id, source_model_id=candidate.models.storyboard)
+    destination.record_import("storyboard", source_job_id=task_id,
+                              source_model_id="manual-repair" if manual_repair else candidate.models.storyboard)
     async def refs(): return sources
     await destination.json_stage("science-sources", refs, ScienceSources)
     if ScienceSources.model_validate_json(destination.load("science-sources", limit=64_000)) != sources:
@@ -668,7 +669,7 @@ async def prepare(session_factory, settings, *, factory=None, readiness=None, pr
         destination = CheckpointStore(repair_dir / "stages", candidate.request,
             models=candidate.models.model_dump(), visual_review=True, image_provider="claudehub")
         await _prime(destination, original, draft, corrected, sources, payload, candidate,
-                     result_data, task_id, reuse_audio=reuse_audio)
+                     result_data, task_id, reuse_audio=reuse_audio, manual_repair=revision == 4)
         if candidate.request.logo_position != "off":
             destination.brand_logo(original.brand_logo())
         job_settings = scoped_settings(settings, candidate.models, candidate.request.voice)
@@ -764,8 +765,11 @@ async def prepare(session_factory, settings, *, factory=None, readiness=None, pr
                 or manifest.get("scene_count") != output.scene_count
                 or abs(manifest.get("duration_seconds", -100) - output.duration_seconds) > 0.1):
             raise ReadinessError("repair_source_invalid")
+        result_content = _result_content(task_id, candidate, output)
+        if revision == 4:
+            result_content.update(final_storyboard_model="manual-repair", manual_storyboard_repair=True)
         snapshot = {"grant_id": str(grant_id), "grant_data": grant_data,
-                    "output_hashes": hashes, "result": _result_content(task_id, candidate, output),
+                    "output_hashes": hashes, "result": result_content,
                     "attempts": ledger.counts()}
         _write_once(prepared, snapshot)
         return snapshot
