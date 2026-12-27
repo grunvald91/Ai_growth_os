@@ -1,10 +1,13 @@
 import * as T from 'three';
+import {validatePerformance,sampleFace} from '../sol04/face.mjs';
 import {compileProject} from '../sol02/project.mjs';
 import {actor} from '../sol03/actor.mjs';
 import {street,townhouse,vehicle,lighting} from '../sol03/sets.mjs';
 import {box,root,from,vec,smooth,worldPoint,orientedBounds} from '../sol03/geometry.mjs';
 import {boarding,gait,hipHeight,sides,stance,relative,progress,windowed} from '../sol03/motion.mjs';
 import {stumbleSample,doorSwing} from './kinematics.mjs';
+import {reviewCamera} from './review-camera.mjs';
+import {boundsRadius,carryAlternatives,clearance,editCarry} from './carry-clearance.mjs';
 
 const colors={red:0xc44945,blue:0x396b9c,green:0x557c5c,brown:0xa98158,gold:0xe8a047,grey:0x65727e};
 const active=(a,f)=>a.start<=f&&f<a.end;
@@ -13,8 +16,9 @@ const pulse=(f,a)=>a?Math.sin(Math.PI*progress(f,a))**.8:0;
 const pullCut=a=>a.start+Math.round((a.end-a.start)*.39);
 
 export function createStaging(bundle){
-  const project=compileProject(bundle.project),def=project.snapshot(),v=bundle.visual;
-  const scene=new T.Scene();street(scene);lighting(scene);
+  let project=compileProject(bundle.project),def=project.snapshot(),v=bundle.visual;
+  const speech=bundle.speechPerformance?validatePerformance(bundle.speechPerformance,{fps:def.fps,frames:def.frames,actors:Object.keys(v.actors)}):null;
+  const scene=new T.Scene(),streetRoot=street(scene);lighting(scene);
   const light=Object.values(v.locations)[0].light;
   const sun=scene.children.find(o=>o.isDirectionalLight);
   sun.position.x=light.key==='left'?-5:5;
@@ -23,13 +27,16 @@ export function createStaging(bundle){
   scene.children.find(o=>o.isHemisphereLight).intensity=light.fill==='strong'?2.4:1.55;
   const registry=new Map(def.world.objects.map(o=>[o.id,o]));
   const models=new Map(),gates=new Map(),rigs=new Map(),vehicles=new Map();
+  const inanimate=new Map([[streetRoot,{id:'street',kind:'object'}]]);
   for(const [id,p] of Object.entries(v.props)){
     const o=registry.get(id);
     if(p.kind==='door'){
-      const h=townhouse(scene,o);gates.set(id,{panel:h.door,kind:'house'});continue;
+      const h=townhouse(scene,o);gates.set(id,{panel:h.door,kind:'house'});
+      inanimate.set(h.door.node.parent,{id,kind:'wall'});continue;
     }
     if(p.kind==='car'){
-      const c=vehicle(scene,o.position,{showKey:true});vehicles.set(id,c);gates.set(id+'-door',{panel:c.doors.get(-1),kind:'car',car:c});continue;
+      const c=vehicle(scene,o.position,{showKey:true});vehicles.set(id,c);gates.set(id+'-door',{panel:c.doors.get(-1),kind:'car',car:c});
+      inanimate.set(c.root,{id,kind:'vehicle'});continue;
     }
     if(p.kind==='watch')continue;
     const g=root(scene,...o.position);
@@ -39,6 +46,7 @@ export function createStaging(bundle){
       box(g,0xf6e9d8,.06,.144,-.09,.12,.007,.13);
       box(g,0xc0a37c,0,0,-.201,.055,.28,.009);
     }
+    if(p.kind!=='parcel')inanimate.set(g,{id,kind:'object'});
     models.set(id,g);
   }
   for(const [id,p] of Object.entries(v.actors)){
@@ -47,15 +55,50 @@ export function createStaging(bundle){
       badge:p.distinguishing_feature==='badge'}));
   }
   const camera=new T.PerspectiveCamera(54,720/1280,.035,56),ray=new T.Raycaster();
-  const acts=def.staging.actions,calibratedCameras=new Map(),doorStates=new Map();
-  const bounds=new Map(acts.map(a=>[a.id,project.actionBoundary(a.id)]));
+  let acts=def.staging.actions;
+  const calibratedCameras=new Map(),doorStates=new Map(),reviewViews=new Map();
+  const cameraReviewEnabled=bundle.reviewCamera===true;
+  const spokenAt=Array(def.frames).fill(null);
+  if(cameraReviewEnabled)for(const row of bundle.measuredDialogue??[]){
+    if(row.actor===null)continue;
+    if(!rigs.has(row.actor)||row.start<0||row.end>def.frames||row.start>=row.end)
+      throw Error('Invalid measured dialogue interval');
+    for(let f=row.start;f<row.end;f++){
+      if(spokenAt[f])throw Error('Overlapping measured actor dialogue');
+      spokenAt[f]=row;
+    }
+  }
+  let bounds=new Map(acts.map(a=>[a.id,project.actionBoundary(a.id)]));
+  const carried=Object.entries(v.props).find(([,p])=>p.kind==='parcel');
+  const staticSolids=[],movingSolids=[];
+  function solid(id,kind,owner,box){
+    return {id,kind,owner,box,radius:boundsRadius(box)};
+  }
+  if(carried){
+    scene.updateMatrixWorld(true);
+    const doorRoots=new Map([...gates.entries()].map(([id,g])=>[g.panel.node,id]));
+    for(const [object,{id,kind}] of inanimate) object.traverse(mesh=>{
+      if(!mesh.isMesh||!mesh.visible)return;
+      let parent=mesh.parent,door;
+      while(parent){if(doorRoots.has(parent)){door=doorRoots.get(parent);break;}parent=parent.parent;}
+      const key=id+':'+staticSolids.length+':'+movingSolids.length;
+      const shape=orientedBounds(mesh);
+      if(door)movingSolids.push({key,door,mesh});
+      else staticSolids.push(solid(key,kind,id,shape));
+    });
+  }
+  function applyBundle(next){
+    const checked=compileProject(next.project);
+    bundle=next;v=next.visual;project=checked;def=project.snapshot();acts=def.staging.actions;
+    bounds=new Map(acts.map(a=>[a.id,project.actionBoundary(a.id)]));
+  }
   const lead=v.lead;
   const meshes=new Map([...models,...rigs.entries()].map(([id,m])=>[id,m.root??m]));
   function setFrame(f,calibration=null){
     const frame=project.frameAt(f),shot=frame.shot;
     const fid=bundle.fragments.find(x=>x.start<=f&&f<x.end)?.fragment_id;
     const macro=acts.filter(a=>active(a,f));
-    const poses=new Map(),marks=new Map(),physical=[];
+    const poses=new Map(),marks=new Map(),physical=[],audioGates={};
     doorStates.clear();
     for(const [id,g] of gates){
       const a=macro.find(x=>x.type==='set-gate'&&x.gate===id);
@@ -65,12 +108,13 @@ export function createStaging(bundle){
       const driveStart=g.kind==='car'&&a?.to==='closed'?.31:.24;
       const phase=smooth((u-driveStart)/(.94-driveStart));
       if(a&&g.kind==='house'){
-        const inside=v.doorUse?.[a.id]?.side==='inside'||frame.objects[lead].position[0]<registry.get(id).position[0];
+        const inside=v.doorUse?.[a.id]?.side==='inside'||frame.objects[v.gateActors?.[a.id]??lead].position[0]<registry.get(id).position[0];
         const swing=doorSwing(u,inside,a.to==='open');
         const fraction=a.to==='open'?swing.sweep:1-swing.sweep;
         g.panel.setAngle(fraction);
         doorStates.set(id,{...swing,inside,fraction,action_id:bundle.links[a.id].action_id});
       }else g.panel.set(a?(a.to==='open'?phase:1-phase):frame.objects[id].openness==='open'?1:0);
+      if(bundle.captureAudio)audioGates[id]={angle:g.panel.node.rotation.y,kind:g.kind};
     }
     for(const [id,rig] of rigs){
       const state=frame.objects[id],anchor=from(state.position);
@@ -105,7 +149,7 @@ export function createStaging(bundle){
       }
       let doorLean=0;
       const gate=macro.find(a=>a.type==='set-gate');
-      if(gate&&id===lead){
+      if(gate&&id===(v.gateActors?.[gate.id]??lead)){
         const g=gates.get(gate.gate),weight=pulse(f,gate);
         if(g.kind==='house'){
           const state=doorStates.get(gate.gate);
@@ -133,6 +177,10 @@ export function createStaging(bundle){
       const facial={mouth:'closed',strength:0,lineId:null,
         emotion:intensity>.01?(face?.emotion??'neutral'):'neutral',intensity,
         blink,gaze:[0,face?.gaze==='down'?-.6:face?.gaze==='interaction'?-.3:0]};
+      if(speech&&(!calibration||calibration.reviewProbe)){
+        const mouth=sampleFace(speech,id,f);
+        Object.assign(facial,{mouth:mouth.mouth,strength:mouth.strength,lineId:mouth.lineId});
+      }
       const p={hips,heading,feet,wrists,touch,lean:(walk?.lean??0)*.3,
         leanAngle:-(walk?.lean??0)-stumblePose.lean-effort*.08-react*.06-doorLean,
         twist:(walk?.stride??0)*-.11,roll:(walk?.sway??0)*.035+stumble*.12,
@@ -143,7 +191,7 @@ export function createStaging(bundle){
     }
     // A single prop mesh and a single ownership track. Drive carried position
     // from the very same continuous gait sample, not the linear SOL-02 root.
-    const parcelEntry=Object.entries(v.props).find(([,p])=>p.kind==='parcel');
+    const parcelEntry=carried;
     let parcelInfo=null;
     if(parcelEntry){
       const [id]=parcelEntry,st=frame.objects[id],g=models.get(id);
@@ -151,7 +199,15 @@ export function createStaging(bundle){
         release=macro.find(a=>a.type==='parcel-release');
       const carry=who=>{
         const p=poses.get(who);
-        return relative(p.hips,p.heading,.43+p.stumblePose.extension,1.22-hipHeight+p.stumblePose.lift,0);
+        // Close overhead around a physical gate calls for a chest-high
+        // narrow carrying pose. Keep the same world parcel and re-solve both
+        // grips from its faces; the offset varies continuously with position.
+        const nearest=Math.min(Infinity,...[...gates.entries()].filter(([,g])=>g.kind==='house').map(([key])=>{
+          const [x,,z]=registry.get(key).position;
+          return Math.hypot(p.hips.x-x,p.hips.z-z);
+        }));
+        const tuck=.09*smooth((1.10-nearest)/.38);
+        return relative(p.hips,p.heading,.43-tuck+p.stumblePose.extension,1.22-hipHeight+p.stumblePose.lift,0);
       };
       let center=from(st.position),yaw=0;
       const previousTransfer=acts.findLast(a=>a.type==='parcel-transfer'&&a.prop===id&&f>=a.start);
@@ -199,6 +255,32 @@ export function createStaging(bundle){
       parcelInfo={id,holder:st.holder,grip:st.grip,grippers:st.grippers,settling:st.settling,
         center:arr(center),yaw,helpers:[...helpers],velocity:st.velocity};
     }
+    const knock=macro.find(a=>a.type==='knock');
+    if(knock){
+      const p=poses.get(knock.actor),g=gates.get(knock.gate);
+      const phase=progress(f,knock);
+      const holding=parcelInfo?.holder===knock.actor;
+      const travel=holding?.10:0;
+      const u=(phase-travel)/(1-2*travel)*3;
+      const beat=Math.max(0,Math.min(3-1e-8,u))%1;
+      const weight=smooth(beat/.32)*(1-smooth((beat-.55)/.36));
+      const point=g.panel.point(holding?[.055,1.47,.93]:[.055,1.31,.73]);
+      if(holding){
+        const grip=p.touch[0];
+        const sideways=relative(vec(),p.heading,0,0,-1);
+        const outside=grip.point.clone().addScaledVector(sideways,.13).add(vec(0,.15,0));
+        if(phase<travel||phase>1-travel){
+          const q=smooth(Math.min(phase,1-phase)/travel);
+          p.touch[0]={...grip,point:grip.point.clone().lerp(outside,q),kind:q<.0001?'parcel':'clearance'};
+        }else{
+          // Travel and impact are outside the volume instead of crossing
+          // from a relaxed hand position through its front face.
+          p.wrists[0].copy(outside.clone().addScaledVector(sideways,.035).add(vec(.015,.01,0)));
+          p.touch[0]={point,weight,kind:'knuckle',target:knock.gate};
+        }
+      }else p.touch[0]={point,weight,kind:'knuckle',target:knock.gate};
+
+    }
     for(const [id,p] of poses){
       let m=rigs.get(id).setPose(p);
       if(p.reactionWeight){
@@ -212,6 +294,30 @@ export function createStaging(bundle){
         hands:m.hands.map(x=>arr(x.tip)),wrists:m.hands.map(x=>arr(x.wrist)),
         contacts:p.touch.map((x,i)=>x?{kind:x.kind,weight:x.weight,distance:x.point.distanceTo(m.hands[i].contact)}:null),
         seat:frame.objects[id].seat,boarding:p.boarding?.seatSupport??false,lean:p.leanAngle,heading:p.heading});
+    }
+    if(calibration?.physicsOnly){
+      if(!parcelInfo)return null;
+      scene.updateMatrixWorld(true);
+      const object=orientedBounds(models.get(parcelInfo.id).children[0]);
+      const actors=[...marks].flatMap(([id,m])=>{
+        const head=m.torsoVolume.parent.children.find(node=>node.isGroup);
+        const pelvis=rigs.get(id).root.children[0].children.find(node=>node.isMesh);
+        const arrays=[['torso',[m.torsoVolume]],['head',head.children.filter(node=>node.isMesh).slice(0,3)],
+          ['pelvis',[pelvis]],['palm',m.palmVolumes],['arm',m.armVolumes.flat()],['finger',m.fingerVolumes.flat()]];
+        return arrays.flatMap(([kind,meshes])=>meshes.map((mesh,i)=>solid(id+':'+kind+':'+i,kind,id,orientedBounds(mesh))));
+      });
+      const moving=movingSolids.map(({key,door,mesh})=>solid(key,'door',door,orientedBounds(mesh)));
+      const carrier=parcelInfo.holder??parcelInfo.helpers[0]?.[0]??null;
+      const body=actors.find(x=>x.owner===carrier&&x.kind==='torso');
+      const releasing=macro.some(a=>a.type==='parcel-release');
+      const grips=parcelInfo.helpers.flatMap(([id,weight])=>{
+        if(weight<.999||releasing)return [];
+        const subject=physical.find(x=>x.id===id);
+        return subject.contacts.flatMap((contact,i)=>contact?.kind==='parcel'?[{id,hand:i,error:contact.distance}]:
+          knock?.actor===id&&i===0?[]:[{id,hand:i,error:null}]);
+      });
+      return {f,box:object,carrier,body,grips,solids:[...actors,...moving,...staticSolids],physical,
+        action_ids:frame.actions};
     }
     const plan=v.shots[shot.id]??{subject:lead,scale:'medium',angle:'side',movement:'follow'};
     const subject=plan.subject, primary=marks.get(lead),p=poses.get(lead),rig=rigs.get(lead);
@@ -449,6 +555,10 @@ export function createStaging(bundle){
       }
       return options;
     }
+    const spoken=spokenAt[f];
+    const dominant=gateAct??passAct??boardAct??engineAct??transfer??watchAct??macro[0];
+    const actionActor=dominant?.actor??dominant?.driver??v.gateActors?.[dominant?.id]??lead;
+    const reviewed=calibration?.reviewCandidate??((!calibration||calibration?.reviewProbe)&&reviewViews.get(f));
     const chosen=calibration?.candidate??(group&&calibratedCameras.get(group));
     if(chosen){
       eye.copy(chosen.eye);target.copy(chosen.target);fov=chosen.fov;
@@ -456,6 +566,28 @@ export function createStaging(bundle){
         const u=gateAct?smooth((progress(f,gateAct)-.13)/.77):1;
         eye.lerp(chosen.endEye,u);target.lerp(chosen.endTarget,u);
       }
+    }
+    if(reviewed){
+      const ids=reviewed.actors.length?reviewed.actors:[actionActor];
+      const people=ids.map(id=>marks.get(id));
+      const dialogue=reviewed.framing==='dialogue';
+      target.copy(people.reduce((sum,m)=>sum.add(dialogue?m.face:m.torso),vec()).multiplyScalar(1/people.length));
+      target.y+=dialogue?-.14:-.20;
+      if(reviewed.framing==='door'&&gateAct){
+        const {panel,kind}=gates.get(gateAct.gate);
+        const leaf=panel.node.children.find(m=>m.isMesh);
+        const center=worldPoint(leaf,0,0,0);
+        const opening=from(registry.get(gateAct.gate).position);
+        // Favor the stable opening while allowing the framing to follow
+        // the actual leaf. The same geometry drives house and car doors.
+        opening.y=kind==='car'?center.y+.32:1.04;
+        target.copy(opening).lerp(center,reviewed.follow);
+      }
+      const direction=reviewed.angle*Math.PI/180;
+      eye.copy(target).add(vec(Math.cos(direction)*reviewed.distance,reviewed.height,
+                            Math.sin(direction)*reviewed.distance));
+      camera.up.set(0,1,0);
+      fov=reviewed.fov;
     }
     setCamera(eye,target,fov);
     const keyEvents=markerSpecs.filter(m=>!(latch&&m.marker==='actor')).map(m=>({action_id:m.action_id,marker:m.marker,...measureMarker(m)}));
@@ -486,6 +618,63 @@ export function createStaging(bundle){
     const composition={actionVisible,body:bodyFrame,head:headFrame,subject:subjectFrame,
       actor:actorView,door:doorFrame,flightGap};
     if(calibration?.candidate)return {composition,keyEvents,cameraCollision,scale};
+    let review=null;
+    if(cameraReviewEnabled){
+      const actor=marks.get(actionActor),actorRig=rigs.get(actionActor);
+      const hasBody=[actor.head,actor.torso,poses.get(actionActor).hips]
+        .map(q=>visible(q,[actorRig.root])).filter(q=>q.clear&&q.inFrame).length>=2;
+      const faceView=(id)=>{
+        const m=marks.get(id);
+        const facing=m.face.clone().sub(m.head).normalize().dot(eye.clone().sub(m.face).normalize());
+        const face=measureMarker({points:m.faceMarkers,ignore:[]});
+        const mouth=visible(m.mouth);
+        const height=extents(m.faceMarkers).height;
+        return {visible:facing>.16&&face.clear&&mouth.clear&&mouth.inFrame&&height>=32,
+          facing,height,mouth_visible:mouth.clear&&mouth.inFrame,occluder:mouth.occluder,
+          face_points:face.visible_points};
+      };
+      function gateWitness(){
+        if(!gateAct)return false;
+        // Test actual surface points of the moving leaf. A car occupant or
+        // inside latch operator may deliberately be framed through the door
+        // motion; neither a wall nor another actor can count as that action.
+        const leafRoot=gates.get(gateAct.gate).panel.node;
+        const panel=leafRoot.children.find(m=>m.isMesh);
+        const sizes=panel.scale.toArray(),thin=sizes.indexOf(Math.min(...sizes));
+        const other=[0,1,2].filter(i=>i!==thin);
+        const side=Math.sign(panel.worldToLocal(eye.clone()).getComponent(thin))||1;
+        const points=[[-.34,-.32],[.34,-.32],[-.34,.32],[.34,.32],[0,0]].map(([u,w])=>{
+          const coordinates=[0,0,0];
+          coordinates[thin]=side*.505;
+          coordinates[other[0]]=u;
+          coordinates[other[1]]=w;
+          return worldPoint(panel,...coordinates);
+        });
+        const projected=extents(points);
+        return projected.height>38&&projected.width>16&&measureMarker({points,ignore:[leafRoot]}).clear;
+      }
+      const focused=keyEvents.filter(m=>m.marker!=='actor');
+      const detail=focused.some(m=>m.clear&&m.inFrame);
+      const contacts=focused.filter(m=>m.clear&&m.inFrame&&
+        (m.marker.startsWith('dial-')||m.marker.includes('-hand-')||['toe','handle','ignition','steering','parcel','obstacle','facepalm'].includes(m.marker)))
+        .map(m=>m.action_id+'|'+m.marker);
+      const speaker=spoken?{line:spoken.line,actor:spoken.actor,...faceView(spoken.actor)}:
+        {line:null,actor:null,visible:false,height:0};
+      let partnerVisible=0;
+      if(spoken&&reviewed?.actors.length>1)
+        partnerVisible=reviewed.actors.filter(id=>id!==spoken.actor&&faceView(id).visible).length;
+      const showsLeaf=gateWitness();
+      const resolved=dominant===undefined||transfer&&parcelInfo?.grip==='transferred';
+      const speakingSubject=speaker.visible&&(resolved||speaker.actor===actionActor);
+      const closingPortrait=resolved&&reviewed?.actors.some(id=>faceView(id).visible);
+      const witness=hasBody?'actor':detail?'interaction':showsLeaf?'door_leaf':
+        speakingSubject||closingPortrait?'portrait':null;
+      review={f,action:bundle.links[dominant?.id]?.action_id??'settled',shot:shotId,
+        visible:witness!==null,witness,collision:cameraCollision,kind:dominant?.type??'settled',
+        contacts,speaker,subjectHeight:subjectFrame.height,partnerVisible};
+      if(calibration?.reviewProbe)return review;
+      composition.actionVisible=review.visible&&!cameraCollision;
+    }
     const parcelProbe=parcelInfo?{box:orientedBounds(models.get(parcelInfo.id).children[0]),
       actors:[...marks].map(([id,m])=>({id,torso:orientedBounds(m.torsoVolume),palms:m.palmVolumes.map(orientedBounds),arms:m.armVolumes.flat().map(orientedBounds),fingers:m.fingerVolumes.flat().map(orientedBounds)}))}:null;
     const vehicle=[...vehicles.values()][0],leadMarks=marks.get(lead);
@@ -494,13 +683,52 @@ export function createStaging(bundle){
       legs:leadMarks.boardingVolumes.legs.map(parts=>parts.map(orientedBounds)),
       solids:vehicle.boardingSolids.map(({name,kind,mesh})=>({name,kind,...orientedBounds(mesh)}))
     }:null;
-    return {f,fragment:fid,doors:Object.fromEntries(doorStates),physical,parcel:parcelInfo,parcelProbe,toeDistance,boardingProbe,objects:frame.objects,actions:frame.actions,keyEvents,
+    return {f,fragment:fid,...(bundle.captureAudio?{audioGates,mouths:Object.fromEntries([...poses].map(([id,p])=>[id,{mouth:p.facial.mouth,lineId:p.facial.lineId}]))}:{}),doors:Object.fromEntries(doorStates),physical,parcel:parcelInfo,parcelProbe,toeDistance,boardingProbe,objects:frame.objects,actions:frame.actions,keyEvents,
       watch_readout:watchAct&&p.presentWatch>.98?rig.displayTime:null,
-      camera:{position:arr(eye),target:arr(target),fov,shot_id:shotId,scale,composition,visibility:keyEvents,collision:cameraCollision}};
+      camera:{position:arr(eye),target:arr(target),fov,shot_id:shotId,scale,composition,visibility:keyEvents,collision:cameraCollision,
+        ...(review?{review}:{} )}};
   }
   function boxCorners(center,yaw,size){
     return [-1,1].flatMap(x=>[-1,1].flatMap(y=>[-1,1].map(z=>
       relative(center,yaw,x*size[0]/2,y*size[1]/2,z*size[2]/2))));
+  }
+  let carryReview=null;
+  if(carried){
+    const tests=()=>Array.from({length:def.frames},(_,f)=>setFrame(f,{physicsOnly:true}));
+    const original=bundle;
+    const initial=clearance(tests(),{detail:false});
+    let best=initial, selected=bundle;
+    const repairs=[];
+    // The correction does not depend on camera, speech, or story identifiers.
+    // Probe the same poses later used by the renderer and event sampler.
+    if(!bundle.carryResolution){
+      for(let attempt=0;attempt<3&&best.count;attempt++){
+        const obstruction=best.collisions.find(c=>['torso','wall','door','vehicle','object'].includes(c.kind))
+          ??best.collisions[0];
+        const radius=Math.max(...registry.get(carried[0]).size)/2+.24;
+        const plans=[...carryAlternatives(selected,obstruction,f=>project.frameAt(f).objects,radius)];
+        let replacement=null;
+        for(const patch of plans){
+          const candidate=editCarry(selected,patch);
+          try{applyBundle(candidate);}catch{continue;}
+          const outcome=clearance(tests(),{detail:false});
+          if(outcome.grips.failed_count<=best.grips.failed_count&&
+            (outcome.count<best.count||outcome.count===best.count&&outcome.peak<best.peak)){
+            best=outcome;
+            replacement={candidate,patch};
+            if(!best.count)break;
+          }
+        }
+        if(!replacement){applyBundle(selected);break;}
+        selected=replacement.candidate;repairs.push(replacement.patch);
+        applyBundle(selected);
+      }
+    }
+    const source=original.carryResolution??{maxima:initial.maxima,collisions:initial.collisions.slice(0,120),
+      count:initial.count,repairs};
+    carryReview={...best,collisions:best.collisions.slice(0,120),baseline:source};
+    if(best.status!=='accepted')return {scene,camera,project,setFrame,visibilityReview:null,carryReview,physicalBundle:null};
+    if(!bundle.carryResolution)applyBundle({...selected,carryResolution:source});
   }
   const windows=acts.filter(a=>['set-gate','pass','attempt-start','parcel-transfer'].includes(a.type)||
     a.type==='pose'&&a.to==='seated-gesture').map(a=>({id:a.id,start:a.start,end:a.end,
@@ -539,5 +767,30 @@ export function createStaging(bundle){
     }
     if(best)calibratedCameras.set(w.id,best.option);
   }
-  return {scene,camera,setFrame,project};
+  const visibilityReview=cameraReviewEnabled?reviewCamera(def.frames,
+    (f,candidate)=>setFrame(f,{reviewProbe:true,reviewCandidate:candidate}),
+    (actors,subject)=>{
+      const dialogue=actors.length>0,options=[];
+      const distances=actors.length>1?[1.05,1.45,2.1,2.8]:dialogue?[1.45,2.1,2.8]:[2,3.2,4.4];
+      for(let angle=0;angle<360;angle+=30){
+        for(const distance of distances){
+          for(const height of (dialogue?[.18,.58]:[.4,1.05])){
+            options.push({actors,angle,distance,height,framing:dialogue?'dialogue':'action',
+              fov:actors.length>1?65:dialogue?58:65});
+          }
+        }
+      }
+      if(!dialogue&&subject.kind==='set-gate'){
+        for(let angle=0;angle<360;angle+=30){
+          for(const distance of [1.35,2.05,3,4]){
+            for(const height of [.25,.72,1.30]){
+              options.push({actors:[],angle,distance,height,follow:0,framing:'door',fov:67});
+              options.push({actors:[],angle,distance,height,follow:.45,framing:'door',fov:72});
+            }
+          }
+        }
+      }
+      return options;
+    },(f,view)=>reviewViews.set(f,view)):null;
+  return {scene,camera,setFrame,project,visibilityReview,carryReview,physicalBundle:bundle};
 }

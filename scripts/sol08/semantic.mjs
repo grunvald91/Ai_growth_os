@@ -3,7 +3,7 @@ export const macroFor=Object.freeze({
   open_gate:'open',close_gate:'close',cross_out:'exit',cross_in:'enter',observe_time:'watch',
   approach_vehicle:'approach_car',board_vehicle:'board',failed_ignition:'start_fail',react_failure:'react',
   run_carrying:'carry_run',trip_on:'trip',release_prop:'release',catch_prop:'catch',
-  regain_balance:'recover',approach_person:'approach_recipient',handover_prop:'transfer',approach_gate:'approach_gate',stand:'stand',
+  regain_balance:'recover',approach_person:'approach_recipient',handover_prop:'transfer',approach_gate:'approach_gate',stand:'stand',knock_gate:'knock',
 });
 const assert=(ok,msg)=>{if(!ok)throw Error(msg);};
 const fact=(entity_id,channel,value)=>({entity_id,channel,value});
@@ -89,6 +89,9 @@ export function actionRule(a,kinds){
       is('parcel');assert(kinds[R]==='actor'&&R!==A,'Invalid recipient');
       pre=[P('zone','near_recipient'),O('holder',A),O('grip','held')];
       effects=[O('holder',R),O('grip','transferred'),F(R,'activity','holding')];contacts=[C('shared_grip'),C('shared_grip',R)];break;
+    case 'knock_gate':
+      is('door');pre=[stand,P('zone','near_gate'),O('openness','closed')];
+      effects=[];contacts=[C('knuckle')];break;
     case 'approach_gate':
       is('door');pre=[stand,P('zone','outside')];effects=[P('zone','near_gate'),P('activity','idle')];break;
     default:throw Error('Unsupported atomic action '+type);

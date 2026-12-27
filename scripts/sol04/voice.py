@@ -24,7 +24,11 @@ SAFE_ID = re.compile(r'[a-z][a-z0-9_-]{0,62}\Z')
 VOICES = {'ru_zhadyra', 'ru_dmitriy', 'ru_igor', 'ru_roman', 'ru_ramilia'}
 DEFAULT_CAST = {'narrator': 'ru_zhadyra', 'hero-voice': 'ru_dmitriy'}
 PRESETS = {'narrate': ('medium', 'medium'), 'alert': ('fast', 'high'),
-           'sigh': ('medium', 'low'), 'neutral': ('medium', 'medium')}
+           'sigh': ('medium', 'low'), 'neutral': ('medium', 'medium'),
+           'bright': ('medium', 'high'), 'lift': ('medium', 'x-high'),
+           'tense': ('fast', 'medium'), 'firm': ('fast', 'low'),
+           'ease': ('slow', 'medium'), 'clipped': ('fast', 'high'),
+           'weary': ('slow', 'low'), 'quiet': ('slow', 'low')}
 STRESS = {
     'В тот день он ещё не знал, что опоздает…': 'В т+от д+ень он ещ+ё не зн+ал, что опозд+ает…',
     'Чёрт, уже девять!': 'Ч+ёрт, уж+е д+евять!',
@@ -106,11 +110,27 @@ class SileroSpeechProvider:
         self.model.to(torch.device('cpu'))
         self.preset, self.last_measurement = preset, None
 
-    async def synthesize(self, text: str, *, language: str, voice: str) -> bytes:
+    async def synthesize(self, text: str, *, language: str, voice: str,
+                         rate: str | None = None, pitch: str | None = None,
+                         emphasis: tuple[tuple[int, int], ...] = ()) -> bytes:
         require(language == 'ru' and voice in VOICES and 1 <= len(text) <= 2 * MAX_CHARS,
                 'unsupported language, voice or utterance size')
-        rate, pitch = PRESETS[self.preset]
-        markup = f'<speak><prosody rate="{rate}" pitch="{pitch}">{escape(text.replace("…", "..."))}</prosody></speak>'
+        default_rate, default_pitch = PRESETS[self.preset]
+        rate, pitch = rate or default_rate, pitch or default_pitch
+        require(rate in {'x-slow', 'slow', 'medium', 'fast', 'x-fast'} and
+                pitch in {'x-low', 'low', 'medium', 'high', 'x-high'}, 'unsupported SSML prosody')
+        pitch_values = ('x-low', 'low', 'medium', 'high', 'x-high')
+        raised = pitch_values[min(pitch_values.index(pitch) + 1, len(pitch_values) - 1)]
+        def tag(piece, tone):
+            return f'<prosody rate="{rate}" pitch="{tone}">{escape(piece.replace("…", "..."))}</prosody>' if piece else ''
+        parts, cursor = [], 0
+        for start, end in emphasis:
+            require(cursor <= start < end <= len(text), 'invalid SSML emphasis span')
+            parts.extend((tag(text[cursor:start], pitch), tag(text[start:end], raised)))
+            cursor = end
+        parts.append(tag(text[cursor:], pitch))
+        self.applied_prosody = {'rate': rate, 'pitch': pitch, 'emphasis_pitch': raised if emphasis else None}
+        markup = '<speak>' + ''.join(parts) + '</speak>'
         with self.torch.inference_mode():
             signal = self.model.apply_tts(ssml_text=markup, speaker=voice, sample_rate=SAMPLE_RATE)
         clip, self.last_measurement = encode_pcm(self.torch, signal)

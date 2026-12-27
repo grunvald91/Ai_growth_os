@@ -16,11 +16,14 @@ GROUPS={
 'car-door-close':(.32,'Car door strikes rubber seal'), 'seat-contact':(.24,'Seat fabric and cushion'),
 'key-turn':(.14,'Ignition contacts click'), 'starter':(.9,'Unlit starter continuously cranking'),
 'starter-decay':(.45,'Unsuccessful starter winds down'), 'run-breath':(.64,'Short winded breaths'),
-'run-cloth':(.53,'Clothes rustle while running'), 'board-cloth':(.42,'Sleeve and trousers brush cabin')},
+'knock':(.18,'Knuckles on wooden panel'), 'obstacle-hit':(.18,'Toe strikes curb'),
+'parcel-rustle':(.23,'Cardboard moving through clothing'), 'parcel-catch':(.21,'Hands arrest cardboard'),
+'parcel-transfer':(.24,'Cardboard changes grip'), 'run-cloth':(.53,'Clothes rustle while running'), 'board-cloth':(.42,'Sleeve and trousers brush cabin')},
 'music':{'watch-sting':(.63,'Bright clock discovery'), 'comic-sting':(.85,'Descending comic resolution'),
-         'music':(15.,'Scurrying pizzicato suspense')},
+         'music':(15.,'Scurrying pizzicato suspense'), 'music-relief':(15.,'Quiet returning-home motif')},
 'atmosphere':{'wind':(15.,'Soft irregular wind'), 'city':(15.,'Distant street traffic'),
-              'birds':(15.,'Sparse quiet birds')}}
+              'birds':(15.,'Sparse quiet birds'), 'room-air':(15.,'Unvoiced still interior air'),
+              'cabin-air':(15.,'Quiet closed-cabin diffusion without an engine')}}
 CATALOG={k:dict(id=k,role=role,seconds=duration,title=title,author='ServGo SOL-05 procedural synthesis',
                 source='scripts/sol05/synth.py',url=None,license='Original project material; no third-party media.')
          for role,data in GROUPS.items() for k,(duration,title) in data.items()}
@@ -41,6 +44,49 @@ def provenance():
     external=starter.metadata()
     assets={k:{**v,**(external if k in ('starter','starter-decay') else {})} for k,v in CATALOG.items()}
     return dict(schemaVersion=1,rate=RATE,externalMedia=True,score='Original procedural composition',assets=assets)
+
+
+def ambience_layer(asset, count, seed):
+    """Sparse stochastic beds without regularly spaced accents or engine state."""
+    r=np.random.default_rng(seed)
+    t=np.arange(count)/RATE
+    events=[]
+    if asset=='wind':
+        gust=noise(r,count,.10,.9)
+        out=(.039*noise(r,count,165,770)+.054*noise(r,count,420,2450))*(.64+.23*np.tanh(gust))
+    elif asset=='city':
+        out=.034*noise(r,count,155,470)+.025*noise(r,count,390,1250)
+        at=r.uniform(.9,3.8)
+        while at<t[-1]:
+            width=r.uniform(.65,1.9)
+            level=r.uniform(.013,.029)
+            out+=level*np.exp(-((t-at)/width)**2)*noise(r,count,230,940)
+            events.append({'at':round(at,4),'width':round(width,4),'level':round(level,5)})
+            at+=r.uniform(4.0,9.5)
+    elif asset=='birds':
+        out=np.zeros(count)
+        at=r.uniform(2.0,6.8)
+        while at<t[-1]:
+            count_calls=int(r.integers(1,4))
+            level=r.uniform(.012,.035)
+            base=r.uniform(1500,3000)
+            step=r.uniform(.10,.23)
+            for i in range(count_calls):
+                start=at+i*step
+                width=r.uniform(.055,.122)
+                glide=r.uniform(-820,750)
+                u=np.clip((t-start)/width,0,1)
+                phase=TAU*width*(base*u+glide*u*u*.5)
+                out+=level*(np.sin(phase)+.10*np.sin(phase*2.013))*np.sin(math.pi*u)**2
+            events.append({'at':round(at,4),'calls':count_calls,'level':round(level,5),'pitch':round(base,2)})
+            at+=r.uniform(6.7,14.4)
+    elif asset=='room-air':
+        out=.035*noise(r,count,180,425)+.014*noise(r,count,340,960)
+    elif asset=='cabin-air':
+        out=.048*noise(r,count,112,330)+.012*noise(r,count,280,620)
+    else:
+        raise ValueError(f'Unsupported ambience layer {asset}')
+    return out,events
 
 def pulse(t, at, attack, decay):
     d=np.maximum(t-at,0)
@@ -75,10 +121,12 @@ def synth(t,r,k):
         notes=([0,.103,.214],[81,88,86]) if k=='watch-sting' else ([0,.127,.252],[74,72,69])
         y=sum(pluck(t,a,m,.30,.15,k=='watch-sting') for a,m in zip(*notes))
         return y + (pluck(t,.252,45,.18,.18) if k=='comic-sting' else 0)
-    if k=='music':
-        h=60/132/2
-        bass=(45,45,48,47,45,50,47,43)
-        melody=(69,72,None,76,77,74,None,71,72,76,None,79,77,74,None,72)
+    if k in ('music','music-relief'):
+        quiet=k=='music-relief'
+        h=60/(104 if quiet else 132)/2
+        bass=(48,48,43,43,45,45,41,43) if quiet else (45,45,48,47,45,50,47,43)
+        melody=(72,None,67,None,69,None,65,None,67,None,64,None,62,None,67,None) if quiet else (
+            69,72,None,76,77,74,None,71,72,76,None,79,77,74,None,72)
         y=np.zeros(n)
         for i in range(math.ceil((t[-1]+1/RATE)/h)):
             offset=i*h
@@ -100,6 +148,8 @@ def synth(t,r,k):
             dt=t-center+r.uniform(-.26,.26)
             y+=np.exp(-dt*dt/.62)*(.05*np.sin(TAU*(81*t-8*np.logaddexp(0,dt*2)))+.25*body)
         return y
+    if k=='room-air':
+        return .25*noise(r,n,33,280)+.045*noise(r,n,210,760)
     if k=='birds':
         y=np.zeros(n)
         for at in np.arange(.12,max(.13,t[-1]),2.5):
@@ -118,6 +168,14 @@ def synth(t,r,k):
         for at in np.arange(0,t[-1]+.001,gap):
             mod+=pulse(t,at+(0 if at==0 else r.uniform(0,.015)),.009,tail)
         return mag*noise(r,n,lo,hi)*mod+(.13*ring(t,0,73,.045) if k=='seat-contact' else 0)
+    if k in ('knock','obstacle-hit'):
+        fundamental,upper=(139,1050) if k=='knock' else (91,1500)
+        return (.48*ring(t,0,fundamental*r.uniform(.94,1.06),.039)
+                +.16*ring(t,0,upper,.017)+.18*noise(r,n,250,2600)*pulse(t,0,.001,.025))
+    if k in ('parcel-rustle','parcel-catch','parcel-transfer'):
+        impact=.24 if k=='parcel-catch' else .08
+        return (impact*ring(t,0,121,.041)+.18*noise(r,n,170,2100)*pulse(t,0,.004,.046)
+                +.075*noise(r,n,360,3600)*pulse(t,.029,.006,.062))
     bright=noise(r,n,760,3700)
     bass=noise(r,n,38,420)
     f=r.uniform(.93,1.07)

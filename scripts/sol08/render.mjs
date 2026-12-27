@@ -10,6 +10,7 @@ import {createHash} from 'node:crypto';
 const require=createRequire(new URL('../sol01/package.json',import.meta.url));
 const {chromium}=require('playwright');
 const out=resolve(process.argv[2]),traceOnly=process.argv.includes('--trace-only');
+const single=process.argv[3]==='--project'?process.argv[4]:null;
 const read=async n=>JSON.parse(await readFile(join(out,n),'utf8'));
 const write=(n,v)=>writeFile(join(out,n),JSON.stringify(v,null,2)+'\n');
 const digest=b=>createHash('sha256').update(b).digest('hex');
@@ -19,7 +20,7 @@ const ff=(tool,args)=>{
   return p.stdout;
 };
 const files=new Map([['/',new URL('./index.html',import.meta.url)]]);
-for(const [dir,names] of [['sol08',['page','renderer','kinematics']],['sol03',['actor','geometry','motion','sets']],['sol02',['project','actions','schema']]])
+for(const [dir,names] of [['sol04',['face']],['sol08',['page','renderer','kinematics','review-camera','carry-clearance']],['sol03',['actor','geometry','motion','sets']],['sol02',['project','actions','schema']]])
   for(const name of names)files.set('/'+dir+'/'+name+'.mjs',new URL('../'+dir+'/'+name+'.mjs',import.meta.url));
 for(const file of ['three.module.js','three.core.js'])files.set('/three/'+file,new URL('../sol01/node_modules/three/build/'+file,import.meta.url));
 const bodies=new Map(await Promise.all([...files].map(async([url,path])=>[url,await readFile(path)])));
@@ -45,14 +46,34 @@ const load=async b=>{
 const tmp=await mkdtemp(join(tmpdir(),'sol08-'));
 try{
   const failures=[];
-  for(const name of ['not-today','courier','homecoming','door-inside-close']){
-    const base=await read(name+'-base-bundle.json'),n=base.project.frames;
+  for(const name of single?[single]:['not-today','courier','homecoming','door-inside-close']){
+    let base=await read(name+'-base-bundle.json');
+    const n=base.project.frames;
     const encodeVideo=!traceOnly&&name!=='door-inside-close';
     await load(base);
+    const carry=await page.evaluate(()=>window.carryReview);
+    if(carry){
+      await write(name+'-carry-clearance.json',carry);
+      if(carry.status!=='accepted')throw Error(JSON.stringify({status:'staging_error',
+        code:carry.code,collisions:carry.collisions.slice(0,12),grip:carry.grips}));
+    }
+    base=await page.evaluate(()=>window.physicalBundle);
+    await write(name+'-physical-bundle.json',base);
+    if(base.reviewCamera){
+      const review=await page.evaluate(()=>window.visibilityReview);
+      await write(name+'-visibility-review.json',review);
+      if(review.status!=='accepted')throw Error(JSON.stringify({
+        status:'staging_error',code:'camera_visibility',issues:review.issues.slice(0,30)
+      }));
+    }
     const dir=join(tmp,name);await mkdir(dir);
     const start=performance.now(),trace=[],keySamples={};
     const keys=new Set(base.fragments.flatMap(x=>[x.start,Math.floor((x.start+x.end)/2),x.end-1]));
     for(const a of base.project.staging.actions)keys.add(Math.floor((a.start+a.end)/2));
+    for(const c of base.measuredDialogue??[])if(c.actor){
+      keys.add(Math.floor((c.start+c.end)/2));
+      keys.add(c.end-1);
+    }
     for(const x of base.visual.stumbles??[])
       for(const f of [x.start,x.launch-1,x.launch,Math.floor((x.launch+x.impact)/2),x.impact,x.settle,x.settle+8])
         keys.add(f);
@@ -80,6 +101,25 @@ try{
       '-frames:v','1','-threads','1',join(out,name+'-contact-sheet.png')]);
     }
     await write(name+'-trace.json',trace);
+    if(single){
+      const recorded=trace.flatMap(t=>t.physical.flatMap(a=>a.feet));
+      let plantedDrift=0;
+      for(let f=1;f<trace.length;f++){
+        for(const [i,actor] of trace[f].physical.entries()){
+          const before=trace[f-1].physical[i];
+          for(const [j,foot] of actor.feet.entries()){
+            if(foot.plant&&foot.plant===before.feet[j].plant)
+              plantedDrift=Math.max(plantedDrift,Math.hypot(...foot.point.map((x,k)=>x-before.feet[j].point[k])));
+          }
+        }
+      }
+      const floor=Math.min(...recorded.map(x=>x.sole));
+      const support={max_planted_drift:plantedDrift,min_sole:floor,passed:plantedDrift<=.005&&floor>=-.005};
+      await write(name+'-foot-support.json',support);
+      if(!support.passed)throw Error(JSON.stringify({status:'staging_error',code:'foot_support',...support}));
+      if(pageError)throw Error(pageError);
+      continue;
+    }
     const floors=trace.flatMap(t=>t.physical.flatMap(a=>a.feet.map(x=>x.sole)));
     const knee=trace.flatMap(t=>t.physical.flatMap(a=>a.feet.map(x=>x.knee)));
     const contacts=trace.flatMap(t=>t.physical.flatMap(a=>a.contacts.filter(c=>c&&c.weight>.95).map(c=>c.distance)));
@@ -327,6 +367,7 @@ try{
     if(blocking.length)failures.push({name,blocking});
 
   }
+  if(!single){
   const previous={commit:'f7a190d595297d7df687d17d72f9d30e8b1ddeba',
     artifact:'https://github.com/grunvald91/Ai_growth_os/actions/runs/51988206950/artifacts/17928701199',
     homecoming_open_chest:{visible_fraction:29/48,occlusion_frames:19},
@@ -339,4 +380,5 @@ try{
     not_today_first_second:first.establishing}});
   await write('acceptance.json',{trace_only:traceOnly,accepted:failures.length===0,failures});
   assert.equal(failures.length,0,JSON.stringify(failures));
+  }
 }finally{await browser.close();await new Promise(ok=>server.close(ok));await rm(tmp,{recursive:true,force:true});}

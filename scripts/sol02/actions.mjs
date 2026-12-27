@@ -70,6 +70,16 @@ export const actions = Object.freeze({
       open(ctx.state, a.gate, ctx.path);
     },
   },
+  knock: {
+    fields: {actor:id,gate:id},
+    refs: {actor:'actor',gate:'gate'},
+    claims: a=>[write(a.actor,'pose'),read(a.actor,'position'),read(a.gate,'openness')],
+    check: (a,ctx)=>{
+      ground(ctx.state,a.actor,ctx.path);
+      requireThat(ctx.state.get(a.gate).openness==='closed','KNOCK_REQUIRES_CLOSED_GATE',ctx.path);
+    },
+    sample: (a,_state,p)=>[[a.actor,{pose:p===1?'stand':'gesture'}]],
+  },
   'set-gate': {
     fields: {gate: id, to: choice('open', 'closed')},
     refs: {gate: 'gate'},

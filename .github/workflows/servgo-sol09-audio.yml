@@ -1,0 +1,180 @@
+name: ServGo SOL-09 automatic audio
+on:
+  pull_request:
+    paths:
+      - "app/content/sol09/**"
+      - "scripts/sol09/**"
+      - "scripts/sol08/**"
+      - "scripts/sol05/**"
+      - "scripts/sol04/**"
+      - ".github/workflows/servgo-sol09-audio.yml"
+defaults:
+  run:
+    shell: bash
+permissions:
+  contents: read
+concurrency:
+  group: sol09-audio-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  staging:
+    name: Approved SOL-07 and compiled SOL-08 inputs
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22.16.0"
+      - run: python -m pip install -e '.[test]'
+      - name: Validate inherited scenario, audio contracts and staging
+        run: |
+          out="$RUNNER_TEMP/sol09-inputs"
+          mkdir -p "$out"
+          git rev-parse HEAD > "$out/source-sha.txt"
+          python -m pytest -q tests/test_sol08_staging.py tests/test_sol07_scenario.py tests/test_sol06_orchestrator.py tests/test_sol09_audio.py | tee "$out/python-tests.txt"
+          node --test scripts/sol02/tests.mjs scripts/sol04/face-tests.mjs scripts/sol05/cues.test.mjs scripts/sol08/review-camera.test.mjs scripts/sol08/carry-clearance.test.mjs | tee "$out/node-tests.txt"
+          python -m scripts.sol08.demo --state "$RUNNER_TEMP/sol09-approved" --out "$out"
+          python -c "import asyncio; from pathlib import Path; from scripts.sol09.fixtures import stage_inputs; asyncio.run(stage_inputs(Path('$RUNNER_TEMP/sol09-approved'),Path('$out')))"
+          node scripts/sol08/assemble.mjs "$out"
+          git show '6aa9b9296132dbe6fa5b711dda739362cc94dcc2:scripts/sol08/compile.mjs' > scripts/sol08/.sol082-baseline.mjs
+          node scripts/sol08/timing-regressions.mjs "$out"
+          rm scripts/sol08/.sol082-baseline.mjs
+          node scripts/sol09/assemble.mjs "$out"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: sol09-compiled-staging
+          path: ${{ runner.temp }}/sol09-inputs
+          if-no-files-found: warn
+  carry-geometry:
+    name: Carry clearance against rendered geometry
+    needs: staging
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22.16.0"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: sol09-compiled-staging
+          path: ${{ runner.temp }}/sol09-geometry-input
+      - name: Install existing renderer
+        working-directory: scripts/sol01
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          ./node_modules/.bin/playwright install --only-shell chromium
+      - name: Verify carry clearance on the full frame clock
+        run: |
+          out="$RUNNER_TEMP/sol09-carry-audit"
+          mkdir -p "$out"
+          cp "$RUNNER_TEMP/sol09-geometry-input/doorstep-base-bundle.json" "$out/"
+          node scripts/sol08/render.mjs "$out" --project doorstep --trace-only
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: sol09-carry-audit
+          path: ${{ runner.temp }}/sol09-carry-audit
+          if-no-files-found: warn
+  video:
+    name: Local speech and sound (${{ matrix.story }})
+    needs: staging
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        story: [not-today, courier, homecoming, doorstep, courier-cta]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22.16.0"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: sol09-compiled-staging
+          path: ${{ runner.temp }}/sol09-inputs
+      - name: Install local audio and rendering dependencies
+        run: |
+          python -m pip install -e '.[test]' 'numpy==1.26.4' 'scipy==1.13.1'
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.6.0'
+          (cd scripts/sol01 && npm ci --ignore-scripts --no-audit --no-fund && ./node_modules/.bin/playwright install --only-shell chromium)
+          if ! command -v ffmpeg || ! command -v ffprobe; then bash scripts/ci/install_media_tools.sh; fi
+      - name: Download SHA-pinned Silero and licensed SOL-05 recording
+        run: |
+          curl -4 --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 120 \
+            'https://models.silero.ai/models/tts/ru/v5_cis_base_nostress.pt' -o "$RUNNER_TEMP/silero.pt"
+          curl -4 --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 35 \
+            'https://cdn.freesound.org/previews/123/123684_230160-hq.mp3' -o "$RUNNER_TEMP/crank.mp3"
+          printf '%s  %s\n' 0405777e332906f0644e08a680f7cfdc2137ea864090079c1fdd30a43c1b8761 "$RUNNER_TEMP/silero.pt" \
+            2000117a15c4a50bf4c17fc0f20a440bcab7254aa5c78413cb96691246642fde "$RUNNER_TEMP/crank.mp3" | sha256sum --check
+          printf 'SOL05_STARTER_RECORDING=%s\nSOL05_STARTER_SOURCE_SHA256=%s\n' "$RUNNER_TEMP/crank.mp3" \
+            2000117a15c4a50bf4c17fc0f20a440bcab7254aa5c78413cb96691246642fde >> "$GITHUB_ENV"
+      - name: Measure, schedule, render and verify
+        env:
+          STORY: ${{ matrix.story }}
+        run: |
+          out="$RUNNER_TEMP/sol09-result"
+          mkdir -p "$out"
+          git rev-parse HEAD > "$out/source-sha.txt"
+          extra=()
+          if [[ "$STORY" == doorstep || "$STORY" == courier-cta ]]; then extra+=(--exercise-cache); fi
+          /usr/bin/time -v -o "$out/resources.txt" python -m scripts.sol09.demo --name "$STORY" \
+            --inputs "$RUNNER_TEMP/sol09-inputs" --out "$out" --state "$RUNNER_TEMP/sol09-private" \
+            --model "$RUNNER_TEMP/silero.pt" "${extra[@]}" 2>&1 | tee "$out/build.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: sol09-${{ matrix.story }}
+          path: ${{ runner.temp }}/sol09-result
+          if-no-files-found: warn
+  audio-review:
+    name: Acoustic controls, original WAV comparisons and ambience
+    runs-on: ubuntu-22.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Install local inference
+        run: |
+          python -m pip install -e '.[test]' 'numpy==1.26.4' 'scipy==1.13.1'
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.6.0'
+          if ! command -v ffmpeg || ! command -v ffprobe; then bash scripts/ci/install_media_tools.sh; fi
+          curl -4 --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 120 \
+            'https://models.silero.ai/models/tts/ru/v5_cis_base_nostress.pt' -o "$RUNNER_TEMP/silero.pt"
+          printf '%s  %s\n' 0405777e332906f0644e08a680f7cfdc2137ea864090079c1fdd30a43c1b8761 "$RUNNER_TEMP/silero.pt" | sha256sum --check
+      - name: Compare verified baseline with current WAV output
+        run: |
+          mkdir -p "$RUNNER_TEMP/sol09-acoustics"
+          git show '0f7c15c4b25104244ba7d77ad9f14a29391e57a7:scripts/sol09/speech.py' > scripts/sol09/_baseline_speech.py
+          python -m scripts.sol09.review_audio --model "$RUNNER_TEMP/silero.pt" --out "$RUNNER_TEMP/sol09-acoustics"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: sol09-voice-and-ambience-comparison
+          path: ${{ runner.temp }}/sol09-acoustics
+          if-no-files-found: warn
