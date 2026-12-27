@@ -130,6 +130,32 @@ async def main(model,out):
         previews[zone]={'rms':sol05.rms(tone),'fraction_below_120_hz':float(sum(spectrum[:1440])/sum(spectrum)),**info}
     write_json(out/'ambience-comparison.json',previews)
 
+    # A quiet bed and sparse high-frequency transients exercise the actual
+    # loudness search and intersample headroom under the same mixer.
+    master_dir=out/'mastering'
+    master_dir.mkdir(exist_ok=True)
+    seed=sol05.seed('mastering-regression')
+    room,_=sol05.profile_ambience(['room']*len(frames),{'room':.55},samples,clock,frames,seed)
+    track=room.copy()
+    for excerpt,at in [('promise',.8),('arrival',3.3),('thanks',9.4)]:
+        signal=np.asarray(ff_samples(out/(excerpt+'-after.wav')))/32768
+        offset=round(at*48000)
+        track[offset:offset+len(signal)]+=signal[:,None]
+    pulse=np.sin(np.arange(32)*2.12)*.72*np.hanning(32)
+    track[17333:17365]+=pulse[:,None]
+    raw_path=master_dir/'unmastered.wav'
+    sol05.wav(raw_path,track)
+    raw=sol05.metrics(raw_path)
+    gain,calibration=sol05.master_to_target(track,raw['integrated_lufs'],-15,master_dir/'scratch.wav')
+    result=track*gain[:,None]
+    path=master_dir/'mastered.wav'
+    sol05.wav(path,result)
+    measured=sol05.metrics(path)
+    measured['oversampled_peak_dbtp']=sol05.db(sol05.oversampled_peak(result))
+    write_json(master_dir/'regression.json',{'raw':raw,'mastered':measured,'calibration':calibration})
+    assert -16<=measured['integrated_lufs']<=-14 and measured['oversampled_peak_dbtp']<=-1.3
+
+
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()

@@ -330,7 +330,7 @@ async def build(args, *, change=None, revision=1, roles_root=None):
     bundle['speechPerformance']=lips
     bundle['reviewCamera']=True
     bundle['measuredDialogue']=[{'line':r['lineId'],'actor':r['actor'],'start':r['audibleStartSample']//2000,
-                                 'end':(r['audibleEndSample']+1999)//2000} for r in manifest['lines']]
+                                 'end':(r['audibleEndSample']+1999)//2000} for r in manifest['lines'] if r['actor'] is not None]
     write_json(out/'final-reaction.json',bundle['timing']['final_reaction'])
     write_json(measured,bundle)
     resumed=SpeechCache(root/'pcm',args.model,'public-fixture',name)
@@ -510,6 +510,7 @@ async def acceptance(args):
         'voice','intonation','effect','ambience','music','music-off','repeat')
     results=[]
     for case in cases:
+        print(f'Validating media rebuild: {case}',flush=True)
         with TemporaryDirectory() as work:
             folder=Path(work)
             shutil.copytree(args.state/'sol09-decisions',folder/'roles'/'sol09-decisions')

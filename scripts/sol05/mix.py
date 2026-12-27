@@ -218,6 +218,55 @@ def correlation(a, b):
     return float(np.dot(a, b) / max(np.linalg.norm(a)*np.linalg.norm(b), 1e-12))
 
 
+
+def oversampled_peak(audio):
+    return float(np.max(np.abs(resample_poly(audio,4,1,axis=0))))
+
+
+def master_to_target(premaster, initial_lufs, target_lufs, scratch):
+    """Fit integrated loudness behind a stereo true-peak guard."""
+    interpolated=resample_poly(premaster,4,1,axis=0).reshape(len(premaster),4,2)
+    envelope_peak=np.max(np.abs(interpolated),axis=(1,2))
+    max_filter=maximum_filter1d(envelope_peak,size=1921)
+    del interpolated,envelope_peak
+    ceiling=10**(-2.2/20)
+    headroom=10**(-1.85/20)
+
+    def evaluate(gain_db):
+        gain=10**(gain_db/20)
+        limit=np.minimum(1,ceiling/np.maximum(max_filter*gain,1e-12))
+        multiplier=gain*np.minimum(limit,smooth(limit,75))
+        mastered=premaster*multiplier[:,None]
+        measured_peak=oversampled_peak(mastered)
+        trim=min(1.,headroom/max(measured_peak,1e-12))
+        wav(scratch,mastered*trim)
+        loudness=metrics(scratch)['integrated_lufs']
+        scratch.unlink()
+        return loudness,multiplier*trim
+
+    gain=float(np.clip(target_lufs-initial_lufs,-24,36))
+    lower,upper=None,None
+    best=None
+    for _ in range(13):
+        actual,multiplier=evaluate(gain)
+        error=target_lufs-actual
+        if best is None or abs(error)<best[0]:
+            best=(abs(error),gain,actual,multiplier)
+        if abs(error)<=.20:
+            break
+        if error>0:
+            lower=gain
+        else:
+            upper=gain
+        next_gain=(lower+upper)/2 if lower is not None and upper is not None else (
+            gain+math.copysign(max(2,abs(error)*2.5),error))
+        next_gain=float(np.clip(next_gain,-24,36))
+        if abs(gain-next_gain)<.05:
+            break
+        gain=next_gain
+    _,gain,actual,multiplier=best
+    return multiplier,{'search_gain_db':gain,'pcm_lufs':actual}
+
 def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enabled=True):
     start_time = time.perf_counter()
     out.mkdir(parents=True, exist_ok=True)
@@ -374,34 +423,37 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
     wav(premix,premaster)
     raw = metrics(premix)
     premix.unlink()
+    without_music=premaster-tracks['music']
+    calibration={}
     if target_lufs==-18:
         gain_db=min(target_lufs-raw['integrated_lufs'],-1.7-raw['true_peak_dbtp'])
-        gain=10**(gain_db/20)
-        multiplier=np.full(count,gain)
+        multiplier=np.full(count,10**(gain_db/20))
+        alternative_gain=multiplier
     else:
-        gain_db=target_lufs-raw['integrated_lufs']
-        # One stereo lookahead gain. Leave headroom for true peaks and
-        # AAC. Re-measure after limiting, because speech has a high crest factor.
-        future_peak=maximum_filter1d(np.max(np.abs(premaster),axis=1),size=1921)
-        for i in range(5):
-            gain=10**(gain_db/20)
-            ceiling=np.minimum(1,10**(-2.2/20)/np.maximum(future_peak*gain,1e-12))
-            multiplier=gain*np.minimum(ceiling,smooth(ceiling,75))
-            wav(premix,premaster*multiplier[:,None])
-            measured_lufs=metrics(premix)['integrated_lufs']
+        multiplier,calibration['full']=master_to_target(premaster,raw['integrated_lufs'],target_lufs,premix)
+        gain_db=calibration['full']['search_gain_db']
+        alternative_gain=multiplier
+        preview=without_music*alternative_gain[:,None]
+        peak=oversampled_peak(preview)
+        wav(premix,preview)
+        compare_lufs=metrics(premix)['integrated_lufs']
+        premix.unlink()
+        if not -15.75<=compare_lufs<=-14.25 or peak>10**(-1.85/20):
+            wav(premix,without_music)
+            raw_alt=metrics(premix)['integrated_lufs']
             premix.unlink()
-            error=target_lufs-measured_lufs
-            if abs(error)<.4 or i==4:
-                break
-            gain_db+=float(np.clip(error,-10,10))
+            alternative_gain,calibration['no-music']=master_to_target(without_music,raw_alt,target_lufs,premix)
+        else:
+            calibration['no-music']={'shared_with':'full','pcm_lufs':compare_lufs}
     full=premaster*multiplier[:,None]
-    alt=(premaster-tracks['music'])*multiplier[:,None]
+    alt=without_music*alternative_gain[:,None]
     mono = np.mean(full, axis=1)
     variants = {'full':full,'no-music':alt,'mono':mono}
+    applied={'full':multiplier,'no-music':alternative_gain}
     report = {'sourceSpeechSha256':hashlib.sha256(original.read_bytes()).hexdigest(),
               'fps':plan['fps'],'frames':f_total,'sampleRate':RATE,'samples':count,
-              'masterLinearGain':gain,'masterGainDb':gain_db,'minimumAppliedGain':float(multiplier.min()),
-              'targetLufs':target_lufs,'premaster':raw,
+              'masterLinearGain':10**(gain_db/20),'masterGainDb':gain_db,'minimumAppliedGain':float(multiplier.min()),
+              'targetLufs':target_lufs,'premaster':raw,'calibration':calibration,
               'musicDuckingDb':db(.21),'atmosphereDuckingDb':db(.54),'actionDuckingDb':db(.81), 'metrics':{}}
     # Ensure layers are not near silent and compare at dialogue sample offsets.
     for key,audio in {'speech':speech,**tracks}.items():
@@ -414,7 +466,7 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
     expected = canonical_video_hash(accepted)
     report['h264ElementarySha256'] = expected
     for name,audio in variants.items():
-        if np.max(np.abs(audio)) >= 1 or np.max(np.abs(resample_poly(audio,4,1,axis=0))) > 10**(-1.3/20):
+        if np.max(np.abs(audio)) >= 1 or oversampled_peak(audio) > 10**(-1.3/20):
             raise ValueError(f'{name}: samples or oversampled peak out of bounds')
         path = out/f'mix-{name}.wav'
         wav(path,audio)
@@ -436,7 +488,7 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
             raise ValueError('AAC shorter than source')
         decoded=decoded[:count]
         quality=metrics(target)
-        oversampled=db(np.max(np.abs(resample_poly(decoded,4,1,axis=0))))
+        oversampled=db(oversampled_peak(decoded))
         if quality['true_peak_dbtp'] > -1 or oversampled > -1:
             raise ValueError(f'{name}: decoded true peak too high {quality}')
         fidelity=correlation(decoded.mean(axis=1),audio.mean(axis=1))
@@ -444,7 +496,7 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
             raise ValueError(f'{name}: decoded mix correlation {fidelity:.5f}')
         ratios=[]
         for begin,finish in bounds:
-            orig=speech[begin:finish]*multiplier[begin:finish]
+            orig=speech[begin:finish]*applied[name][begin:finish]
             observed=decoded[begin:finish].mean(axis=1)
             ratio=db(rms(orig)/max(rms(observed-orig),1e-12))
             ratios.append({'startSample':begin,'endSample':finish,'voiceOverOtherDb':ratio,
@@ -456,9 +508,11 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
             'targetRangeMet':-16<=quality['integrated_lufs']<=-14}
     if not np.isfinite(mono).all() or rms(mono) < .65 * rms(full):
         raise ValueError('mono fold-down shows substantial cancellation')
-    if target_lufs!=-18 and not report['metrics']['mp4-full']['targetRangeMet']:
+    outside={name:report['metrics'][name]['integrated_lufs'] for name in ('mp4-full','mp4-no-music')
+             if not report['metrics'][name]['targetRangeMet']}
+    if target_lufs!=-18 and outside:
         dump(out/'loudness-and-verification.json',report)
-        raise ValueError('Decoded full mix outside requested SOL-09 loudness band')
+        raise ValueError(f'Decoded audio outside requested SOL-09 loudness band: {outside}')
     report['monoFoldDownLossDb']=db(rms(mono)/rms(full))
     report['maxTransientSyncOffsetMs']=max(
         (j['onsetOffsetMs'] for j in journal if j['onsetOffsetMs'] is not None and
