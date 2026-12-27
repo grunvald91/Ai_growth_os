@@ -203,6 +203,9 @@ def _source_plain_text(text: str) -> str:
 
 
 def _source_url_allowed(url: str) -> bool:
+    # Exact university educational source, not a general domain exception.
+    if url == "https://van.physics.illinois.edu/ask/listing/28800":
+        return True
     try:
         value = urlsplit(url)
         host = (value.hostname or "").casefold()
