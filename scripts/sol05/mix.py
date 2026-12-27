@@ -17,7 +17,7 @@ from scipy.signal import butter, sosfilt, resample_poly
 from scipy.ndimage import maximum_filter1d
 
 from starter import CREDIT
-from synth import RATE, CATALOG, provenance, render, select
+from synth import RATE, CATALOG, ambience_layer, provenance, render, select
 
 POLICIES = {
     'actions': {'footstep': .15, 'house-latch': .26, 'house-door-open': .23,
@@ -147,6 +147,33 @@ def envelope(line_bounds, size):
     return np.maximum(attack, release)
 
 
+
+AMBIENCE_PROFILES = {
+    'yard': {'wind':.50,'city':.12,'birds':.41},
+    'street': {'wind':.22,'city':.61,'birds':.08},
+    'room': {'room-air':.43,'wind':.04,'city':.034},
+    'car': {'cabin-air':.39,'city':.095,'wind':.045},
+}
+
+
+def profile_ambience(row_zones, gains, count, clock, frames, ambience_seed):
+    """Crossfade causal acoustic weights while keeping an independent seeded bed."""
+    shape=(count,2)
+    result=np.zeros(shape)
+    zones=set(row_zones)
+    assets=sorted({asset for zone in zones for asset in AMBIENCE_PROFILES[zone]})
+    diagnostics={'seed':ambience_seed,'assets':{},'crossfade_ms':{'time_constant':130,'settle_95_percent':390}}
+    for asset in assets:
+        event_seed=seed(f'{ambience_seed}|{asset}')
+        wave,events=ambience_layer(asset,count,event_seed)
+        coefficients=[gains[z]*AMBIENCE_PROFILES[z].get(asset,0) for z in row_zones]
+        weight=smooth(np.interp(clock,frames,coefficients),130)
+        skew={'city':-.12,'birds':.16,'wind':.10}.get(asset,0)
+        result+=wave[:,None]*weight[:,None]*np.sqrt([(1-skew)/2,(1+skew)/2])
+        diagnostics['assets'][asset]={'seed':event_seed,'events':events}
+    diagnostics['profiles']={k:AMBIENCE_PROFILES[k] for k in sorted(zones)}
+    return result,diagnostics
+
 def spatialize(signal, pos, listener, right, inside, cue, pan_limit=.78):
     n = len(signal)
     if pos is None:
@@ -268,15 +295,21 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
         return np.asarray(render(select(cue), seed(cue), count/RATE), dtype=np.float64)[:count] * POLICIES[role][cue] * roles.get(cue,1)
 
     amb = tracks['atmosphere']
-    for name in ('wind','city','birds'):
-        a = bed(name, 'atmosphere')
-        if len(a) < count:
-            a = np.pad(a,(0,count-len(a)))
-        b = sosfilt(butter(2, 720 if name == 'city' else 1100, fs=RATE, output='sos'), a)
-        a = (1-inside)*a + (.16*inside)*b
-        # Slight stereo spread without polarity inversion or a Haas delay on speech.
-        skew = {'wind':.14,'city':-.19,'birds':.28}[name]
-        amb += a[:,None] * np.sqrt([(1-skew)/2,(1+skew)/2])
+    atmosphere_report=None
+    if 'ambienceSeed' in plan:
+        field,atmosphere_report=profile_ambience([row['zone'] for row in motion],plan['ambienceGains'],
+                                                  count,t,frames,plan['ambienceSeed'])
+        amb+=field
+    else:
+        for name in ('wind','city','birds'):
+            a = bed(name, 'atmosphere')
+            if len(a) < count:
+                a = np.pad(a,(0,count-len(a)))
+            b = sosfilt(butter(2, 720 if name == 'city' else 1100, fs=RATE, output='sos'), a)
+            a = (1-inside)*a + (.16*inside)*b
+            # Slight stereo spread without polarity inversion or a Haas delay on speech.
+            skew = {'wind':.14,'city':-.19,'birds':.28}[name]
+            amb += a[:,None] * np.sqrt([(1-skew)/2,(1+skew)/2])
     if not np.any(amb):
         raise ValueError('missing ambience')
     score = np.zeros(count)
@@ -306,7 +339,7 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
     tick=np.exp(-7*(phase % 1)) * (np.sin(2*np.pi*196*seconds)+.29*np.sin(2*np.pi*392*seconds))
     tracks['music'] += ((base*(.73 + .33*intensity)+bright*(.65*intensity)+.026*intensity*tick) * score)[:,None] * np.sqrt([.58,.42])
     tracks['music'] *= (1 - .79 * duck[:,None])
-    if 'ambienceGains' in plan:
+    if 'ambienceGains' in plan and atmosphere_report is None:
         profiles=plan['ambienceGains']
         zone_gain=np.asarray([profiles[row['zone']] for row in motion],dtype=float)
         indoor=smooth(sample_frames(np.asarray([row['zone'] in ('room','car') for row in motion],dtype=float)),120)
@@ -317,7 +350,8 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
     tracks['actions'] *= (1 - .19 * duck[:,None])
     for key in tracks:
         # Keep all buses independently usable and avoid non-zero final sample.
-        tracks[key][-int(.025*RATE):] *= np.linspace(1,0,int(.025*RATE))[:,None]
+        fade=int((.24 if atmosphere_report and key in ('atmosphere','music') else .025)*RATE)
+        tracks[key][-fade:] *= np.linspace(1,0,fade)[:,None]
         wav(out/f'{key}.wav', tracks[key])
     if np.any(ignition_review):
         motor=[x for x in journal if x['kind'] in {'key-turn','starter','starter-decay'}]
@@ -421,12 +455,16 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
         j['kind'] not in {'run-breath','run-cloth','board-cloth'}),default=0)
     if report['maxTransientSyncOffsetMs'] > 1000/plan['fps']:
         raise ValueError('audio onset exceeds one frame')
+    if atmosphere_report:
+        dump(out/'ambience-profile.json',atmosphere_report)
     report['wallSeconds']=time.perf_counter()-start_time
     dump(out/'loudness-and-verification.json',report)
     catalog=provenance()
     (out/'CREDITS.txt').write_text(CREDIT+'\n',encoding='utf-8')
+    ambience_assets=set(atmosphere_report['assets']) if atmosphere_report else {'wind','city','birds'} | (
+        {'room-air'} if 'ambienceGains' in plan else set())
     dump(out/'sound-catalog.json',{'library':catalog,'used':sorted({x['asset'] for x in journal} |
-         {select(c) for c in ('wind','city','birds')} | ({music_asset} if music_enabled else set()) | ({'room-air'} if 'ambienceGains' in plan else set()))})
+         ambience_assets | ({music_asset} if music_enabled else set()))})
     dump(out/'synchronization.json',{'sampleRate':RATE,'fps':plan['fps'],'cues':journal,
         'markers':[c for c in plan['cues'] if c['kind'] in MARKERS],'speech':manifest['lines']})
     shutil.copyfile(planfile, out/'engine-audio-plan.json')

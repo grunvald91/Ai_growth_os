@@ -1,69 +1,41 @@
-"""CI changes one concern at a time. Receipts cover only synthetic decisions."""
-from copy import deepcopy
+"""Compare actual revision outputs and cache receipts against one baseline."""
 
-from app.content.sol09.pipeline import Pipeline
+def compare_revision(case, before, after):
+    affected={line for line,h in after['lines'].items() if before['lines'][line]!=h}
+    rebuild_picture=case in ('voice','intonation','cta-duration')
+    rebuild_mix=case not in ('repeat','music-off')
+    if after['render']['executed']!=rebuild_picture or after['mix']['executed']!=rebuild_mix:
+        raise ValueError(f'Unexpected render or mix invalidation for {case}: '+str((after['render']['executed'],after['mix']['executed'])))
+    if after['preflight']['executed']:
+        raise ValueError('Audio edit rebuilt physical preflight')
+    if after['syntheses']!=len(affected) or bool(affected)!=rebuild_picture:
+        raise ValueError(f'Unexpected speech synthesis invalidation for {case}: {sorted(affected)}')
+    roles={
+        'voice':{'voice_casting_director','speech_performance_director','audiovisual_editor'},
+        'intonation':{'speech_performance_director','audiovisual_editor'},
+        'effect':{'action_sound_designer'},'ambience':{'ambience_designer'},'music':{'music_editor'},
+        'music-off':set(),'cta-duration':{'speech_performance_director','audiovisual_editor'},'repeat':set(),
+    }[case]
+    if {r['role'] for r in after['provider_calls']}-roles:
+        raise ValueError(f'Unrelated role invoked for {case}')
+    if case=='cta-duration' and (affected!={'line-cta'} or before['speech_durations']['line-cta']==after['speech_durations']['line-cta']):
+        raise ValueError('CTA edit did not isolate a measured duration change')
+    old,new=before['mix']['artifacts'],after['mix']['artifacts']
+    mix_changed=sorted(k for k in old.keys()&new.keys() if k.endswith('.wav') and old[k]!=new[k])
+    if not rebuild_picture:
+        assert after['render']['artifacts']==before['render']['artifacts']
+    if not rebuild_mix:
+        assert old==new
+    else:
+        expected={'effect':'actions.wav','ambience':'atmosphere.wav','music':'music.wav'}.get(case,'speech.wav')
+        assert expected in mix_changed
+        if not rebuild_picture:
+            assert not ({'speech.wav','actions.wav','music.wav','atmosphere.wav'}-{expected}).intersection(mix_changed)
+    if case=='music-off':
+        assert after['selected_master_sha256']==old['ServGo-SOL-05-no-music.mp4']
+        assert after['selected_master_sha256']!=before['selected_master_sha256']
+    return {'case':case,'roles':after['provider_calls'],'synthesis_count':after['syntheses'],
+        'changed_lines':sorted(affected),'unchanged_lines':sorted(before['lines'].keys()-affected),
+        'changed_mix_wavs':mix_changed,'unchanged_mix_wavs':sorted(k for k in old.keys()&new.keys() if k.endswith('.wav') and old[k]==new[k]),
+        'before':before,'after':after}
 
-
-async def exercise(root,name,factory,cast,performance,effects,ambience,music,editor):
-    source=[*cast,*performance,*effects,*ambience,*music,*editor]
-    actor=cast[0][2]
-    voice_task=cast[0][0]
-    line_task=performance[0][0]
-    effect_task=effects[0][0]
-    ambient_task=ambience[0][0]
-    music_task=music[0][0]
-    editor_task=editor[0][0]
-    expected_voice={voice_task,*[t[0] for t in performance if t[3]['cue']['speaker']==actor]}
-
-    def change(case):
-        destination=[]
-        expected=set()
-        for label,role,item,row in deepcopy(source):
-            if case=='music-off' and label==music_task:
-                continue
-            if case=='voice' and label==voice_task:
-                row['preference']='ru_roman'
-                expected=expected_voice
-            if case=='voice' and role=='speech_performance_director' and row['cue']['speaker']==actor:
-                row['voice']['voice']='ru_roman'
-            if case=='intonation' and label==line_task:
-                row['preference']='alert'
-                expected={line_task}
-            if case=='effect' and label==effect_task:
-                row['preference']=2
-                expected={effect_task}
-            if case=='ambience' and label==ambient_task:
-                row['preference']=.55
-                expected={ambient_task}
-            if case=='music' and label==music_task:
-                row['preference']='quiet'
-                expected={music_task}
-            if case=='cta-duration' and label==editor_task:
-                row['speech']=[*row['speech'],{'line_id':'line-cta','samples_48k':192000}]
-                expected={editor_task}
-            destination.append((label,role,item,row))
-        return destination,expected
-
-    cases=['voice','intonation','effect','ambience','music','music-off','cta-duration','repeat']
-    results=[]
-    for case in cases:
-        adapter=factory()
-        tasks,expected=change(case)
-        # Separate independent experiment namespaces prevent edits from
-        # making a later case depend on a prior mutation.
-        project=name+'-check-'+case
-        args=dict(tenant='public-fixture',project=project)
-        def scoped(rows):
-            return [(label,role,project if role=='music_editor' else item,row) for label,role,item,row in rows]
-        tasks=scoped(tasks)
-        original=await Pipeline(root,adapter).run(**args,revision=1,tasks=scoped(source))
-        if original['status']!='complete':
-            raise ValueError(f'Cache experiment seed failed: {case}')
-        adapter.calls.clear()
-        changed=await Pipeline(root,adapter).run(**args,revision=2,tasks=tasks)
-        addresses={(t[1],t[2]):t[0] for t in tasks}
-        actual={addresses[c['role'],c['scope']] for c in adapter.calls}
-        if changed['status']!='complete' or actual!=expected:
-            raise ValueError(f'Unbounded cache invalidation for {case}: {sorted(actual)} vs {sorted(expected)}')
-        results.append({'case':case,'provider_calls':sorted(actual),'passed':True})
-    return results

@@ -22,7 +22,8 @@ GROUPS={
 'music':{'watch-sting':(.63,'Bright clock discovery'), 'comic-sting':(.85,'Descending comic resolution'),
          'music':(15.,'Scurrying pizzicato suspense'), 'music-relief':(15.,'Quiet returning-home motif')},
 'atmosphere':{'wind':(15.,'Soft irregular wind'), 'city':(15.,'Distant street traffic'),
-              'birds':(15.,'Sparse quiet birds'), 'room-air':(15.,'Unvoiced still interior air')}}
+              'birds':(15.,'Sparse quiet birds'), 'room-air':(15.,'Unvoiced still interior air'),
+              'cabin-air':(15.,'Quiet closed-cabin diffusion without an engine')}}
 CATALOG={k:dict(id=k,role=role,seconds=duration,title=title,author='ServGo SOL-05 procedural synthesis',
                 source='scripts/sol05/synth.py',url=None,license='Original project material; no third-party media.')
          for role,data in GROUPS.items() for k,(duration,title) in data.items()}
@@ -43,6 +44,49 @@ def provenance():
     external=starter.metadata()
     assets={k:{**v,**(external if k in ('starter','starter-decay') else {})} for k,v in CATALOG.items()}
     return dict(schemaVersion=1,rate=RATE,externalMedia=True,score='Original procedural composition',assets=assets)
+
+
+def ambience_layer(asset, count, seed):
+    """Sparse stochastic beds without regularly spaced accents or engine state."""
+    r=np.random.default_rng(seed)
+    t=np.arange(count)/RATE
+    events=[]
+    if asset=='wind':
+        gust=noise(r,count,.10,.9)
+        out=(.039*noise(r,count,165,770)+.054*noise(r,count,420,2450))*(.64+.23*np.tanh(gust))
+    elif asset=='city':
+        out=.034*noise(r,count,155,470)+.025*noise(r,count,390,1250)
+        at=r.uniform(.9,3.8)
+        while at<t[-1]:
+            width=r.uniform(.65,1.9)
+            level=r.uniform(.013,.029)
+            out+=level*np.exp(-((t-at)/width)**2)*noise(r,count,230,940)
+            events.append({'at':round(at,4),'width':round(width,4),'level':round(level,5)})
+            at+=r.uniform(4.0,9.5)
+    elif asset=='birds':
+        out=np.zeros(count)
+        at=r.uniform(2.0,6.8)
+        while at<t[-1]:
+            count_calls=int(r.integers(1,4))
+            level=r.uniform(.012,.035)
+            base=r.uniform(1500,3000)
+            step=r.uniform(.10,.23)
+            for i in range(count_calls):
+                start=at+i*step
+                width=r.uniform(.055,.122)
+                glide=r.uniform(-820,750)
+                u=np.clip((t-start)/width,0,1)
+                phase=TAU*width*(base*u+glide*u*u*.5)
+                out+=level*(np.sin(phase)+.10*np.sin(phase*2.013))*np.sin(math.pi*u)**2
+            events.append({'at':round(at,4),'calls':count_calls,'level':round(level,5),'pitch':round(base,2)})
+            at+=r.uniform(6.7,14.4)
+    elif asset=='room-air':
+        out=.035*noise(r,count,180,425)+.014*noise(r,count,340,960)
+    elif asset=='cabin-air':
+        out=.048*noise(r,count,112,330)+.012*noise(r,count,280,620)
+    else:
+        raise ValueError(f'Unsupported ambience layer {asset}')
+    return out,events
 
 def pulse(t, at, attack, decay):
     d=np.maximum(t-at,0)

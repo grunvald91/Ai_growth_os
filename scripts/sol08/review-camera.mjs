@@ -103,12 +103,16 @@ export function reviewCamera(frameCount,probe,choices,override){
       last.actors.add(row.speaker.actor);
     }else conversations.push({start:row.f,end:row.f+1,actors:new Set([row.speaker.actor])});
   }
-  for(const {start,end,actors} of conversations){
+  for(const conversation of conversations){
+    const {start,actors}=conversation;
+    let end=conversation.end;
+    while(end<Math.min(frameCount,conversation.end+12)&&baseline[end].action==='settled')end++;
     const rows=Array.from({length:end-start},(_,i)=>probe(start+i));
     if(defects(rows).some(x=>x.code==='speaker_occluded'))tryWindow(start,end,[...actors]);
     const revised=Array.from({length:end-start},(_,i)=>probe(start+i));
     for(const issue of defects(revised).filter(x=>x.code==='speaker_occluded')){
-      if(actors.size>1)tryWindow(issue.start,issue.end,[issue.actor]);
+      const nextLine=baseline.slice(issue.end,end).find(row=>row.speaker.line!==null);
+      if(actors.size>1)tryWindow(issue.start,nextLine?.f??end,[issue.actor]);
     }
   }
 
@@ -121,7 +125,9 @@ export function reviewCamera(frameCount,probe,choices,override){
   }
   return {status:issues.length?'staging_error':'accepted',checked_frames:frameCount,repairs,issues,
     actions:windows(final,shotKey).map(({rows})=>({action:rows[0].action,shot:rows[0].shot,
-      start:rows[0].f,end:rows.at(-1).f+1,...stats(rows,actionVisible)})),
+      start:rows[0].f,end:rows.at(-1).f+1,...stats(rows,actionVisible),
+      witnesses:Object.fromEntries([...new Set(rows.map(r=>r.witness).filter(Boolean))]
+        .map(w=>[w,rows.filter(r=>r.witness===w).length]))})),
     speakers:windows(final,speechKey).filter(x=>x.key!==null).map(({key,rows})=>({
       line:key,actor:rows[0].speaker.actor,start:rows[0].f,end:rows.at(-1).f+1,...stats(rows,faceVisible)})),
     baseline_issues:defects(baseline)};

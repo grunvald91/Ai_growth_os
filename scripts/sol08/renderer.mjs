@@ -544,6 +544,25 @@ export function createStaging(bundle){
           facing,height,mouth_visible:mouth.clear&&mouth.inFrame,occluder:mouth.occluder,
           face_points:face.visible_points};
       };
+      function gateWitness(){
+        if(!gateAct)return false;
+        // Test actual surface points of the moving leaf. A car occupant or
+        // inside latch operator may deliberately be framed through the door
+        // motion; neither a wall nor another actor can count as that action.
+        const panel=gates.get(gateAct.gate).panel.node.children.find(m=>m.isMesh);
+        const sizes=panel.scale.toArray(),thin=sizes.indexOf(Math.min(...sizes));
+        const other=[0,1,2].filter(i=>i!==thin);
+        const side=Math.sign(panel.worldToLocal(eye.clone()).getComponent(thin))||1;
+        const points=[[-.34,-.32],[.34,-.32],[-.34,.32],[.34,.32],[0,0]].map(([u,w])=>{
+          const coordinates=[0,0,0];
+          coordinates[thin]=side*.505;
+          coordinates[other[0]]=u;
+          coordinates[other[1]]=w;
+          return worldPoint(panel,...coordinates);
+        });
+        const projected=extents(points);
+        return projected.height>38&&projected.width>16&&measureMarker({points,ignore:[panel]}).clear;
+      }
       const focused=keyEvents.filter(m=>m.marker!=='actor');
       const detail=focused.some(m=>m.clear&&m.inFrame);
       const contacts=focused.filter(m=>m.clear&&m.inFrame&&
@@ -554,8 +573,14 @@ export function createStaging(bundle){
       let partnerVisible=0;
       if(spoken&&reviewed?.actors.length>1)
         partnerVisible=reviewed.actors.filter(id=>id!==spoken.actor&&faceView(id).visible).length;
+      const showsLeaf=gateWitness();
+      const resolved=dominant===undefined||transfer&&parcelInfo?.grip==='transferred';
+      const speakingSubject=speaker.visible&&(resolved||speaker.actor===actionActor);
+      const closingPortrait=resolved&&reviewed?.actors.some(id=>faceView(id).visible);
+      const witness=hasBody?'actor':detail?'interaction':showsLeaf?'door_leaf':
+        speakingSubject||closingPortrait?'portrait':null;
       review={f,action:bundle.links[dominant?.id]?.action_id??'settled',shot:shotId,
-        visible:hasBody||detail||speaker.visible,collision:cameraCollision,
+        visible:witness!==null,witness,collision:cameraCollision,
         contacts,speaker,subjectHeight:subjectFrame.height,partnerVisible};
       if(calibration?.reviewProbe)return review;
       composition.actionVisible=review.visible&&!cameraCollision;
