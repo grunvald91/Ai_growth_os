@@ -1,0 +1,87 @@
+name: Inspect exact Studio output read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/whiteboard-legacy-failure-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.run_attempt == 1 && github.actor == github.repository_owner && github.repository == 'grunvald91/Ai_growth_os'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 12
+    concurrency:
+      group: growth-production
+      cancel-in-progress: false
+    env:
+      SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+      HOST: 155.212.162.47
+      HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+    steps:
+      - name: Read only matching reviewed output and seal for private review
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$SSHPASS"
+          if ! command -v sshpass >/dev/null; then sudo apt-get -y -qq install sshpass >/dev/null; fi
+          cd "$RUNNER_TEMP"
+          ssh-keyscan -T 15 -t ed25519 "$HOST" 2>/dev/null > hostkey
+          test "$(ssh-keygen -lf hostkey | awk '{print $2}')" = "SHA256:$HOST_FP"
+          cat > review.crt <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEETCCAnmgAwIBAgIUaKOu0QKBHNC3UsbdcHcVJcMsyN8wDQYJKoZIhvcNAQEL
+          BQAwGDEWMBQGA1UEAwwNc3R1ZGlvLXJldmlldzAeFw0yNjEyMjcwNjE0NTJaFw0y
+          NjEyMjgwNjE0NTJaMBgxFjAUBgNVBAMMDXN0dWRpby1yZXZpZXcwggGiMA0GCSqG
+          SIb3DQEBAQUAA4IBjwAwggGKAoIBgQDH+pOlegaz3RbfQU3z3qkUr5iQ3E+pRlC6
+          XEpzo0lsmvFonezKEk6MAqs7EMHmj73DUMLK5L7fRXi8yCXyJWs9pgqWHlUY0twd
+          nIs8Hqw2GqfuwVwKv8a4psjsXIY6lYOtKKquS0T2pK9NYy90zvOHejwZCW1r2pZX
+          tA/3yXAkzfo4wn8o1YJNBMXn9RbYkbm93Kxwo3Zu7VzhHU86aPRmGWqyXP4ffV41
+          YiCbl35TDSeA9Vt7lDVulfdPWNc8n8NjLbuh/velSrKlucMFE0qUn1Q4TmWKS+NX
+          SWf1JsmgFW3ghql8dLTmv/AzayTG7B1iZjUvQNf3AZUzs7Ibaz5DrEmah83AapCo
+          97fXRhyXWLLJ65sAsudlDh847oYms579hZW/t5hJLApZVmcr+B5f3Hr+yIiSWbRM
+          pitqt4wNkSpzG+aVD49p0aNgtNAag0EmyRVMs+7DuXRPjUVLYZU18gZC/tWrPc9r
+          ItX6qnkuIVmXlDbewwz+RKa4peYvja8CAwEAAaNTMFEwHQYDVR0OBBYEFKQiMsXj
+          BirbKKdHShRqkckaFFcrMB8GA1UdIwQYMBaAFKQiMsXjBirbKKdHShRqkckaFFcr
+          MA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggGBAAyNLjtDyoc+c4qU
+          er+f2KuyQjAuH/xIhWKM2tNCpSsVpocJGeJT1yajArRmPeTEnSZvtIZqRZj4+uZB
+          SjGUfTtZDp+cPybjNHhZkGN3pmiBitDV5llBuZGkv59sRY5BNNEzO9U70B19IG9j
+          XM7pBQCr4mWb7UnLiarxVsC/w3azIbFZCMD11PJi44gI2csQ/RZHw8KVNR1m2top
+          ffayWWj9Xx3U6dQ+XLHPXh0fcL6pHnxN5t5z67/lL9RvH7KpuEPYSXytudyiLjkS
+          1WLdrZWHIxseXXojeP43lR+57UM7BDHlwsB4PYsQtkjJQLmK9Vg//FM6MYozlLDS
+          L+Xdmdxxum73Ml8OqxPSkXYfQ/ecsUnTJC6Lk9EY3hM/oChP2G4X61vlbE91I7uq
+          61Ba3BBeO7Wv7Errj0qPvpqasXvFG0xdCDdhfMd9w3a/WHZVy2e5+2FsaFYtspro
+          ARgE2TxB5qxNb8crgarr5i7wX6OrJMJ8mJhTxzCin0qmmOGJ2w==
+          -----END CERTIFICATE-----
+          CERT
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/hostkey" -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -B -' 2>private.err <<'PY' | openssl cms -encrypt -binary -aes256 -stream -outform DER -out review.der review.crt
+          import sys,hashlib,io,zipfile
+          from app.core.config import get_settings
+          from app.db.session import SessionLocal
+          from app.content.whiteboard import completed_repair as op
+          from app.content.whiteboard.jobs import job_directory
+          with SessionLocal() as db:
+              pid,tid=op._selected(db)
+          root=job_directory(get_settings().products_root,pid,tid)
+          path=root/'output'
+          expected=op._read_prepared(root/op.DIR_NAME_V4)['output_hashes']
+          if expected['video.mp4']!='4db9ffdec60f0684e9e7b99e2259af5dd527ea949f3b0951e25b1f0ad7faa2cf': sys.exit(21)
+          buf=io.BytesIO()
+          with zipfile.ZipFile(buf,'w') as z:
+              for name in ('video.srt','video.mp4'):
+                  f=path/name
+                  if f.resolve()!=root.resolve()/'output'/name: sys.exit(22)
+                  data=f.read_bytes()
+                  if hashlib.sha256(data).hexdigest()!=expected[name]: sys.exit(23)
+                  if name=='video.srt':
+                      t=data.decode().lower().replace('ё','е')
+                      if 'сол' not in t or not any(x in t for x in ('лед','льд')): sys.exit(24)
+                  z.writestr(name,data)
+          sys.stdout.buffer.write(buf.getvalue())
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sealed-review
+          path: ${{ runner.temp }}/review.der
+          retention-days: 1
+          if-no-files-found: error
