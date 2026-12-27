@@ -350,8 +350,8 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
                 # its Foley do not invalidate the independent ambience stem.
                 template=np.asarray(render(asset,seed(fid),duration),dtype=np.float64)[:count-offset]
                 guide_sl=slice(offset,offset+len(template))
-                source=pos if np.ndim(pos)<=1 else pos[:len(template)]
-                guide,_,_=spatialize(template*level,source,listener[guide_sl],right[guide_sl],inside[guide_sl],kind,.52)
+                template_position=pos if np.ndim(pos)<=1 else pos[:len(template)]
+                guide,_,_=spatialize(template*level,template_position,listener[guide_sl],right[guide_sl],inside[guide_sl],kind,.52)
                 if kind=='footstep' and cue.get('surface')=='car-floor':
                     guide*=.78
                 envelope_guide[guide_sl]+=guide*presentation_gain

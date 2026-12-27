@@ -76,7 +76,7 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           ./node_modules/.bin/playwright install --only-shell chromium
-      - name: Verify the full physical track without cameras or media encoding
+      - name: Verify carry clearance on the full frame clock
         run: |
           out="$RUNNER_TEMP/sol09-carry-audit"
           mkdir -p "$out"

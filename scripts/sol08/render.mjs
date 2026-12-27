@@ -55,7 +55,7 @@ try{
     if(carry){
       await write(name+'-carry-clearance.json',carry);
       if(carry.status!=='accepted')throw Error(JSON.stringify({status:'staging_error',
-        code:carry.code,collisions:carry.collisions.slice(0,12)}));
+        code:carry.code,collisions:carry.collisions.slice(0,12),grip:carry.grips}));
     }
     base=await page.evaluate(()=>window.physicalBundle);
     await write(name+'-physical-bundle.json',base);
@@ -101,7 +101,25 @@ try{
       '-frames:v','1','-threads','1',join(out,name+'-contact-sheet.png')]);
     }
     await write(name+'-trace.json',trace);
-    if(single){if(pageError)throw Error(pageError);continue;}
+    if(single){
+      const recorded=trace.flatMap(t=>t.physical.flatMap(a=>a.feet));
+      let plantedDrift=0;
+      for(let f=1;f<trace.length;f++){
+        for(const [i,actor] of trace[f].physical.entries()){
+          const before=trace[f-1].physical[i];
+          for(const [j,foot] of actor.feet.entries()){
+            if(foot.plant&&foot.plant===before.feet[j].plant)
+              plantedDrift=Math.max(plantedDrift,Math.hypot(...foot.point.map((x,k)=>x-before.feet[j].point[k])));
+          }
+        }
+      }
+      const floor=Math.min(...recorded.map(x=>x.sole));
+      const support={max_planted_drift:plantedDrift,min_sole:floor,passed:plantedDrift<=.005&&floor>=-.005};
+      await write(name+'-foot-support.json',support);
+      if(!support.passed)throw Error(JSON.stringify({status:'staging_error',code:'foot_support',...support}));
+      if(pageError)throw Error(pageError);
+      continue;
+    }
     const floors=trace.flatMap(t=>t.physical.flatMap(a=>a.feet.map(x=>x.sole)));
     const knee=trace.flatMap(t=>t.physical.flatMap(a=>a.feet.map(x=>x.knee)));
     const contacts=trace.flatMap(t=>t.physical.flatMap(a=>a.contacts.filter(c=>c&&c.weight>.95).map(c=>c.distance)));

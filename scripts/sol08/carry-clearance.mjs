@@ -31,42 +31,55 @@ function travel(a,b){
 export function clearance(samples, {detail=true}={}){
   const maxima=Object.fromEntries(kinds.map(kind=>[kind,{max_depth:0,sample:null,object:null}]));
   const collisions=[];
-  let interpolated=0;
-  function check(frame,parcel,solid,box,carrier){
+  let interpolated=0,maxGrip=0;
+  const badGrips=[];
+  function check(frame,parcel,solid,box,carrier,subject){
     const signed=separation(parcel,box),depth=Math.max(0,-signed);
-    if(depth>maxima[solid.kind].max_depth)maxima[solid.kind]={max_depth:depth,sample:frame,object:solid.owner};
-    if(depth<=penetrationTolerance||solid.allowed)return;
+    if(depth>maxima[solid.kind].max_depth)maxima[solid.kind]={max_depth:depth,sample:frame,object:solid.owner,subject};
+    if(depth<=penetrationTolerance)return;
     collisions.push({frame,kind:solid.kind,object:solid.owner,solid:solid.id,carrier,depth,
-      point:box.center});
+      point:box.center,subject});
   }
   for(const [i,row] of samples.entries()){
     if(!row)continue;
+    for(const g of row.grips??[]){
+      maxGrip=Math.max(maxGrip,g.error??0);
+      if(g.error===null||g.error>.03)badGrips.push({frame:row.f,...g});
+    }
     const next=samples[i+1];
-    const radius=boundsRadius(row.box);
     const nearby=new Map((next?.solids??[]).map(s=>[s.id,s]));
-    const objectTravel=next?travel(row.box,next.box):0;
-    for(const solid of row.solids){
-      const other=nearby.get(solid.id);
-      if(!other){
-        if(norm(delta(row.box.center,solid.box.center))<=radius+solid.radius)
-          check(row.f,row.box,solid,solid.box,row.carrier);
-        continue;
-      }
-      const speed=objectTravel+(other.box===solid.box?0:travel(solid.box,other.box));
-      if(norm(delta(row.box.center,solid.box.center))>radius+solid.radius+speed)continue;
-      check(row.f,row.box,solid,solid.box,row.carrier);
-      const parts=Math.min(12,Math.max(1,Math.ceil(speed/.025)));
-      for(let j=1;j<parts;j++){
-        const u=j/parts;
-        interpolated++;
-        check(row.f+u,interpolate(row.box,next.box,u),{...solid,allowed:solid.allowed&&other.allowed},
-          other.box===solid.box?solid.box:interpolate(solid.box,other.box,u),row.carrier??next.carrier);
+    for(const subject of ['parcel','body']){
+      const shape=subject==='parcel'?row.box:row.body?.box;
+      const nextShape=subject==='parcel'?next?.box:next?.body?.id===row.body?.id?next?.body?.box:null;
+      if(!shape)continue;
+      const radius=boundsRadius(shape);
+      const objectTravel=nextShape?travel(shape,nextShape):0;
+      for(const solid of row.solids){
+        if(subject==='body'&&(solid.owner===row.carrier||['head','arm','palm','finger','pelvis'].includes(solid.kind)))continue;
+        const other=nextShape?nearby.get(solid.id):null;
+        if(!other){
+          if(norm(delta(shape.center,solid.box.center))<=radius+solid.radius)
+            check(row.f,shape,solid,solid.box,row.carrier,subject);
+          continue;
+        }
+        const speed=objectTravel+(other.box===solid.box?0:travel(solid.box,other.box));
+        if(norm(delta(shape.center,solid.box.center))>radius+solid.radius+speed)continue;
+        check(row.f,shape,solid,solid.box,row.carrier,subject);
+        const parts=Math.min(12,Math.max(1,Math.ceil(speed/.025)));
+        for(let j=1;j<parts;j++){
+          const u=j/parts;
+          interpolated++;
+          check(row.f+u,interpolate(shape,nextShape,u),solid,
+            other.box===solid.box?solid.box:interpolate(solid.box,other.box,u),row.carrier??next.carrier,subject);
+        }
       }
     }
   }
   const count=collisions.length, peak=Math.max(0,...collisions.map(s=>s.depth));
-  return {status:count?'staging_error':'accepted',code:count?'carry_clearance':null,
+  return {status:count||badGrips.length?'staging_error':'accepted',
+    code:count?'carry_clearance':badGrips.length?'carry_grip':null,
     tolerance:penetrationTolerance,frames:samples.filter(Boolean).length,interpolated,maxima,count,peak,
+    grips:{maximum_contact_error:maxGrip,failed:badGrips.slice(0,40),failed_count:badGrips.length},
     collisions:detail?collisions.slice(0,120):collisions};
 }
 
@@ -79,16 +92,54 @@ const heading=v=>Math.atan2(-v[2],v[0]);
  * the speech/scene clock. Recompile every edit and test its actual animated
  * poses, so a clear endpoint alone can never admit an obstructed rotation.
  */
+function* gateClearance(bundle,carrier,hit,stateAt,radius,baseHeading){
+  const actions=bundle.project.staging.actions;
+  const knock=actions.find(q=>q.type==='knock'&&q.actor===carrier&&Math.abs(q.end-hit.frame)<144);
+  if(!knock)return;
+  const crossing=actions.find(q=>q.type==='pass'&&q.actor!==carrier&&q.gate===knock.gate&&q.start>=knock.end);
+  if(!crossing||crossing.start-knock.end<22)return;
+  const handoff=actions.find(q=>q.type==='parcel-transfer'&&q.actor===carrier&&q.receiver===crossing.actor&&q.start>=crossing.end);
+  const approach=handoff&&actions.findLast(q=>isMove(q)&&q.actor===carrier&&q.start>=crossing.end&&q.end<=handoff.start);
+  const receiverFixed=handoff&&!actions.some(q=>isMove(q)&&q.actor===crossing.actor&&q.start>=crossing.end&&q.end<=handoff.start);
+  const hinge=stateAt(knock.end)[knock.gate].position,rest=stateAt(knock.end)[carrier].position;
+  const outward=unit([rest[0]-hinge[0],0,rest[2]-hinge[2]]);
+  const departure=stateAt(crossing.start)[crossing.actor].position;
+  const exitDirection=unit(delta(crossing.to,departure));
+  const id=crossing.id+'-clear-'+carrier;
+  if(actions.some(a=>a.id===id))return;
+  const frame=bundle.fragments.find(q=>q.start<=knock.end&&knock.end<q.end);
+  const link=bundle.links[crossing.id];
+  for(const distancePastGate of (receiverFixed&&approach?[1.8*radius,2.4*radius,1.25*radius,0]:[0])){
+    // Both endpoints of the meeting are translated together. Their relative
+    // distance and the original contact/ownership choreography stay intact.
+    const offset=scale(exitDirection,distancePastGate);
+    const replace=distancePastGate?{
+      [crossing.id]:[{...crossing,to:sum(crossing.to,offset)}],
+      [approach.id]:[{...approach,to:sum(approach.to,offset)}],
+    }:{};
+    for(const angle of [.85,.50,1.14,0,-.55,-.9]){
+      const theta=heading(outward)+angle;
+      for(const distance of [2.4*radius,1.8*radius,1.4*radius,3*radius]){
+        const pocket=sum(rest,scale([Math.cos(theta),0,-Math.sin(theta)],distance));
+        const retreat={id,type:'move',actor:carrier,start:knock.end,end:crossing.start,to:pocket,gait:'walk'};
+        const steps={[id]:{startHeading:baseHeading,endHeading:baseHeading,facing:baseHeading}};
+        if(approach)steps[approach.id]={...bundle.visual.doorSteps?.[approach.id],facing:baseHeading};
+        yield {replace,append:[retreat],steps,links:{[id]:{...link,fragment_id:frame?.fragment_id??link.fragment_id,macro:'carry_clearance'}}};
+      }
+    }
+  }
+}
+
 export function* carryAlternatives(bundle, hit, stateAt, carryRadius){
   const actions=bundle.project.staging.actions,carrier=hit.carrier,f=Math.floor(hit.frame);
   if(!carrier)return;
-  const state=stateAt(f),here=state[carrier].position;
   const walking=motionAt(actions,carrier,f);
   const a=actions.find(q=>q.start<=f&&f<q.end&&(q.actor===hit.object||q.gate===hit.object||
     bundle.visual.gateActors?.[q.id]===hit.object));
   const followingPass=a?.type==='set-gate'?actions.find(q=>q.type==='pass'&&q.gate===a.gate&&q.start>=a.end):null;
   const actorHeading=bundle.visual.actors[carrier].facing<0?Math.PI:0;
   const local=bundle.visual.doorSteps??{};
+  yield* gateClearance(bundle,carrier,hit,stateAt,carryRadius,actorHeading);
   if(walking){
     const stance=local[walking.id]?.endHeading??actorHeading;
     yield {steps:{[walking.id]:{...local[walking.id],facing:stance}}};

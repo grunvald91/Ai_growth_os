@@ -155,6 +155,28 @@ async def main(model,out):
     write_json(master_dir/'regression.json',{'raw':raw,'mastered':measured,'calibration':calibration})
     assert -16<=measured['integrated_lufs']<=-14 and measured['oversampled_peak_dbtp']<=-1.3
 
+    from foley_balance import balance, foreground_gain
+    # Controlled synthetic impact underneath an actual profile. This checks
+    # broadband and dominant-band recovery as well as distance perspective.
+    start=48000
+    rise=np.arange(7200)/48000
+    impulse=.020*np.sin(2*np.pi*840*rise)*np.exp(-rise/.045)
+    reference=np.zeros((samples,2))
+    reference[start:start+len(impulse)]=impulse[:,None]
+    kind='footstep'
+    near=foreground_gain(kind,2.,'walk')
+    far=foreground_gain(kind,7.,'walk')
+    action=reference*near
+    _,balance_report=balance(room*2,reference,action,action,
+      [{'id':'sampled-step','kind':kind,'frame':24,'plannedSample':start,'onsetSample':start,'sourceDistance':2.}],48000)
+    row=balance_report['events'][0]
+    assert 1<far<near<foreground_gain(kind,2.,'run')
+    assert row['after']['broadband_margin_db']>row['before']['actions_dbfs']-row['before']['atmosphere_dbfs']
+    assert row['after']['band_margin_db']>row['before']['band_margin_db']
+    assert balance_report['masked_count']==0
+    write_json(out/'foley-regression.json',balance_report)
+
+
 
 
 if __name__=='__main__':

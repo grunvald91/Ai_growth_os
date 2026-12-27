@@ -318,7 +318,7 @@ async def build(args, *, change=None, revision=1, roles_root=None):
                   'events':checksum(REPO/'scripts/sol09/events.mjs')}
     physical_name=name+'-physical-bundle.json'
     clearance_name=name+'-carry-clearance.json'
-    required_probe={trace_name,'events.json',physical_name}
+    required_probe={trace_name,'events.json',physical_name,name+'-foot-support.json'}
     if any(p['kind']=='parcel' for p in bundle['visual']['props'].values()):
         required_probe.add(clearance_name)
     def probe_stage():
@@ -349,7 +349,8 @@ async def build(args, *, change=None, revision=1, roles_root=None):
     if resumed.synth_calls:
         raise ValueError('Unchanged restart synthesized speech again')
 
-    picture_files={name+'.mp4',trace_name,name+'-contact-sheet.png',name+'-visibility-review.json',physical_name}
+    picture_files={name+'.mp4',trace_name,name+'-contact-sheet.png',name+'-visibility-review.json',
+                   physical_name,name+'-foot-support.json'}
     if clearance_name in required_probe:
         picture_files.add(clearance_name)
     render_inputs={'world':bundle['project']['world'],'staging':bundle['project']['staging'],

@@ -69,3 +69,29 @@ a verified checkpoint, and contains per-line WAV, stem, picture and master
 SHA-256 values before and after. Disabling music selects the cached
 music-free master, with no change to staging, dialogue or camera. The CI
 profiles are local Silero inference and synthetic role responses.
+
+## SOL-09.2 physical and audio acceptance
+
+The shared staging renderer checks exact oriented meshes for the carried load,
+the carrier's occupied body, and surrounding solids before camera review. It
+measures penetration with a separating axis on all output frames and probes
+intermediate rotations and positions on a distance-bounded grid. A measured
+obstruction can trigger an adjusted walking direction, an offset waypoint, or
+an earlier clearance move. A meeting may be moved beyond the swept doorway
+with the distance between participants and the approved contact/ownership
+sequence preserved. A two-handed grip is checked in steady carrying poses and
+a single free hand can reach the door during a knock. The restaged project
+feeds both the dialogue retiming and physical audio event extraction.
+Each carried scene includes a per-class maximum, rejected penetrations, grip
+measurements and the chosen edits in its clearance report. Unresolved geometry
+fails before the camera can affect the decision. Geometry verification uses
+sampled cuboid bounds rather than a continuous rigid-body engine.
+
+The independent ambience stem uses a reduced broadband bed and a short,
+frequency-selective envelope around significant physical sounds. Effective
+levels depend on source distance, gait and the type of impact. The original
+sound is retained as a pre-balance measurement and compared over 150 ms with
+the new output in `foley-masking.json`. The timing envelope uses the physical
+event and a stable reference waveform, so changing a Foley variant leaves the
+ambience checkpoint stable. Final decoded loudness, true peak, dialogue
+masking, AAC sample rate and cue alignment remain separate acceptance checks.

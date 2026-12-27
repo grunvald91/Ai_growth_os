@@ -12,9 +12,10 @@ const shoulders=(x,z)=>box(x,1.28,z,[.14,.20,.21]);
 
 test('matches independent SAT and detects the swept midpoint of turns near a person',()=>{
   const target=shoulders(.38,0);
-  const a=load(0,0,-Math.PI/3),b=load(0,0,Math.PI/3);
+  const a=load(0,0,0),b=load(0,0,Math.PI/2);
   assert.equal(separation(a,target),boxSeparation(a,target));
-  const person=solid('body','torso',shoulders(.32,0));
+  const person=solid('body','torso',shoulders(.37,0));
+  assert.ok(separation(a,person.box)>0&&separation(b,person.box)>0);
   const samples=[sample(0,a,[person]),sample(1,b,[person])];
   const r=clearance(samples);
   assert.equal(r.status,'staging_error');

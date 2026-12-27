@@ -199,7 +199,15 @@ export function createStaging(bundle){
         release=macro.find(a=>a.type==='parcel-release');
       const carry=who=>{
         const p=poses.get(who);
-        return relative(p.hips,p.heading,.43+p.stumblePose.extension,1.22-hipHeight+p.stumblePose.lift,0);
+        // Close overhead around a physical gate calls for a chest-high
+        // narrow carrying pose. Keep the same world parcel and re-solve both
+        // grips from its faces; the offset varies continuously with position.
+        const nearest=Math.min(Infinity,...[...gates.entries()].filter(([,g])=>g.kind==='house').map(([key])=>{
+          const [x,,z]=registry.get(key).position;
+          return Math.hypot(p.hips.x-x,p.hips.z-z);
+        }));
+        const tuck=.09*smooth((1.10-nearest)/.38);
+        return relative(p.hips,p.heading,.43-tuck+p.stumblePose.extension,1.22-hipHeight+p.stumblePose.lift,0);
       };
       let center=from(st.position),yaw=0;
       const previousTransfer=acts.findLast(a=>a.type==='parcel-transfer'&&a.prop===id&&f>=a.start);
@@ -250,19 +258,28 @@ export function createStaging(bundle){
     const knock=macro.find(a=>a.type==='knock');
     if(knock){
       const p=poses.get(knock.actor),g=gates.get(knock.gate);
-      const u=progress(f,knock)*3;
-      const weight=smooth((u%1)/.32)*(1-smooth(((u%1)-.55)/.36));
-      // A loaded hand leaves the side of the parcel before reaching the
-      // outer edge of the panel. Keep its path alongside the load.
+      const phase=progress(f,knock);
       const holding=parcelInfo?.holder===knock.actor;
-      const point=g.panel.point(holding?[.055,1.43,.93]:[.055,1.31,.73]);
+      const travel=holding?.10:0;
+      const u=(phase-travel)/(1-2*travel)*3;
+      const beat=Math.max(0,Math.min(3-1e-8,u))%1;
+      const weight=smooth(beat/.32)*(1-smooth((beat-.55)/.36));
+      const point=g.panel.point(holding?[.055,1.47,.93]:[.055,1.31,.73]);
       if(holding){
-        const edge=p.touch[0].point;
-        const clearance=relative(vec(),p.heading,0,0,-.091);
-        const retreat=smooth(progress(f,knock)/.095)*smooth((1-progress(f,knock))/.095);
-        p.wrists[0].lerp(edge.clone().add(clearance).add(vec(0,.045,0)),retreat);
-      }
-      p.touch[0]={point,weight,kind:'knuckle',target:knock.gate};
+        const grip=p.touch[0];
+        const sideways=relative(vec(),p.heading,0,0,-1);
+        const outside=grip.point.clone().addScaledVector(sideways,.13).add(vec(0,.15,0));
+        if(phase<travel||phase>1-travel){
+          const q=smooth(Math.min(phase,1-phase)/travel);
+          p.touch[0]={...grip,point:grip.point.clone().lerp(outside,q),kind:q<.0001?'parcel':'clearance'};
+        }else{
+          // Travel and impact are outside the volume instead of crossing
+          // from a relaxed hand position through its front face.
+          p.wrists[0].copy(outside.clone().addScaledVector(sideways,.035).add(vec(.015,.01,0)));
+          p.touch[0]={point,weight,kind:'knuckle',target:knock.gate};
+        }
+      }else p.touch[0]={point,weight,kind:'knuckle',target:knock.gate};
+
     }
     for(const [id,p] of poses){
       let m=rigs.get(id).setPose(p);
@@ -283,13 +300,23 @@ export function createStaging(bundle){
       scene.updateMatrixWorld(true);
       const object=orientedBounds(models.get(parcelInfo.id).children[0]);
       const actors=[...marks].flatMap(([id,m])=>{
-        const arrays=[['torso',[m.torsoVolume]],['palm',m.palmVolumes],
-          ['arm',m.armVolumes.flat()],['finger',m.fingerVolumes.flat()]];
+        const head=m.torsoVolume.parent.children.find(node=>node.isGroup);
+        const pelvis=rigs.get(id).root.children[0].children.find(node=>node.isMesh);
+        const arrays=[['torso',[m.torsoVolume]],['head',head.children.filter(node=>node.isMesh).slice(0,3)],
+          ['pelvis',[pelvis]],['palm',m.palmVolumes],['arm',m.armVolumes.flat()],['finger',m.fingerVolumes.flat()]];
         return arrays.flatMap(([kind,meshes])=>meshes.map((mesh,i)=>solid(id+':'+kind+':'+i,kind,id,orientedBounds(mesh))));
       });
       const moving=movingSolids.map(({key,door,mesh})=>solid(key,'door',door,orientedBounds(mesh)));
-      return {f,box:object,carrier:parcelInfo.holder??parcelInfo.helpers[0]?.[0]??null,
-        solids:[...actors,...moving,...staticSolids],physical,
+      const carrier=parcelInfo.holder??parcelInfo.helpers[0]?.[0]??null;
+      const body=actors.find(x=>x.owner===carrier&&x.kind==='torso');
+      const releasing=macro.some(a=>a.type==='parcel-release');
+      const grips=parcelInfo.helpers.flatMap(([id,weight])=>{
+        if(weight<.999||releasing)return [];
+        const subject=physical.find(x=>x.id===id);
+        return subject.contacts.flatMap((contact,i)=>contact?.kind==='parcel'?[{id,hand:i,error:contact.distance}]:
+          knock?.actor===id&&i===0?[]:[{id,hand:i,error:null}]);
+      });
+      return {f,box:object,carrier,body,grips,solids:[...actors,...moving,...staticSolids],physical,
         action_ids:frame.actions};
     }
     const plan=v.shots[shot.id]??{subject:lead,scale:'medium',angle:'side',movement:'follow'};
@@ -669,7 +696,7 @@ export function createStaging(bundle){
   if(carried){
     const tests=()=>Array.from({length:def.frames},(_,f)=>setFrame(f,{physicsOnly:true}));
     const original=bundle;
-    const initial=clearance(tests());
+    const initial=clearance(tests(),{detail:false});
     let best=initial, selected=bundle;
     const repairs=[];
     // The correction does not depend on camera, speech, or story identifiers.
@@ -684,8 +711,9 @@ export function createStaging(bundle){
         for(const patch of plans){
           const candidate=editCarry(selected,patch);
           try{applyBundle(candidate);}catch{continue;}
-          const outcome=clearance(tests());
-          if(outcome.count<best.count||outcome.count===best.count&&outcome.peak<best.peak){
+          const outcome=clearance(tests(),{detail:false});
+          if(outcome.grips.failed_count<=best.grips.failed_count&&
+            (outcome.count<best.count||outcome.count===best.count&&outcome.peak<best.peak)){
             best=outcome;
             replacement={candidate,patch};
             if(!best.count)break;
@@ -696,10 +724,10 @@ export function createStaging(bundle){
         applyBundle(selected);
       }
     }
-    const source=original.carryResolution??{maxima:initial.maxima,collisions:initial.collisions,
+    const source=original.carryResolution??{maxima:initial.maxima,collisions:initial.collisions.slice(0,120),
       count:initial.count,repairs};
-    carryReview={...best,baseline:source};
-    if(best.count)return {scene,camera,project,setFrame,visibilityReview:null,carryReview,physicalBundle:null};
+    carryReview={...best,collisions:best.collisions.slice(0,120),baseline:source};
+    if(best.status!=='accepted')return {scene,camera,project,setFrame,visibilityReview:null,carryReview,physicalBundle:null};
     if(!bundle.carryResolution)applyBundle({...selected,carryResolution:source});
   }
   const windows=acts.filter(a=>['set-gate','pass','attempt-start','parcel-transfer'].includes(a.type)||
