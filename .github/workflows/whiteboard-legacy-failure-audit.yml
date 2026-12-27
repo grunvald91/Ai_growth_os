@@ -1,4 +1,4 @@
-name: Publish exact independently reviewed v4 candidate
+name: Destroy exact completed repair ephemeral recipient key
 on:
   push:
     branches: [main]
@@ -37,80 +37,43 @@ jobs:
             printf '%s' "$NEW_PROVIDER_KEY" | sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" "docker exec -i ai-growth-os-$unit-1 python -c 'import os,sys,hmac; from app.content.whiteboard.completed_repair import MARKER_V4; ok=MARKER_V4==\"owner-chat-completed-content-repair-20261227-v4\" and os.environ.get(\"RELEASE_SHA\")==sys.argv[1] and hmac.compare_digest(os.environ.get(\"XAI_API_KEY\",\"\").encode(),sys.stdin.buffer.read()) and all(os.environ.get(k,\"\").lower()==\"false\" for k in (\"SEO_AUTORUN_ENABLED\",\"SEO_SERVGO_AUTORUN_ENABLED\")); sys.exit(0 if ok else 1)' $sha"
           done
           echo 'exact_release_key_seo_verified'
-      - name: Publish only exact candidate after independent frame and audio review
+      - name: Remove only exact published candidate private recipient files
         run: |
           set -euo pipefail
           sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-worker-1 python -' <<'PY'
-          import json,sys
+          import stat,sys
           from app.core.config import get_settings
           from app.db.session import SessionLocal
           from app.content.whiteboard import completed_repair as op
-          from app.content.whiteboard.jobs import job_directory
-          EXPECTED="4db9ffdec60f0684e9e7b99e2259af5dd527ea949f3b0951e25b1f0ad7faa2cf"
-          def require(value):
-              if not value: raise RuntimeError("publish_scope")
-          try:
-              settings=get_settings()
-              before=op.inspect_prepared(SessionLocal,settings,revision=4)
-              require(before["sha256"]==EXPECTED and before["scene_count"]==5 and before["duration_seconds"]==56.25)
-              with SessionLocal() as db:
-                  pid,tid=op._selected(db)
-              root=job_directory(settings.products_root,pid,tid)
-              snapshot=op._read_prepared(root/op.DIR_NAME_V4)
-              review=snapshot["result"]["science_review"]
-              require(review.get("model_status")=="blocked" and review.get("manual_finding_index")==7
-                  and review.get("manual_evidence_approval_id") and len(review.get("findings",[]))==10
-                  and all(f.get("verdict")=="supported" for f in review["findings"])
-                  and snapshot["result"].get("final_storyboard_model")=="manual-repair")
-              require(sum(before["attempts"].values())==26)
-              op.publish(SessionLocal,settings,expected_sha256=EXPECTED,revision=4)
-              after=op.inspect_prepared(SessionLocal,settings,revision=4)
-              require(after["published"] and after["sha256"]==EXPECTED
-                  and op.output_hashes(root/"output")==snapshot["output_hashes"]
-                  and op.output_hashes(root/op.DIR_NAME_V4/"output")==snapshot["grant_data"]["prior_outputs"])
-              print("PUBLISHED_EXACT_CANDIDATE "+json.dumps(after,sort_keys=True),flush=True)
-              print("ORIGINAL_BACKUP_VERIFIED",flush=True)
-          except Exception as exc:
-              print("PUBLISH_ERROR_TYPE="+type(exc).__name__,flush=True)
-              raise SystemExit(1) from None
-          PY
-      - name: Verify actual authenticated Studio files using canonical route
-        run: |
-          set -euo pipefail
-          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' <<'PY'
-          import json,sys,hashlib
-          from app.core.config import get_settings
-          from app.db.session import SessionLocal
-          from app.content.whiteboard import completed_repair as op
+          from app.content.whiteboard.completed_repair_v4 import INPUT_DIR_V4
+          from app.content.whiteboard.checkpoints import _Lock
           from app.content.whiteboard.jobs import job_directory
           EXPECTED="4db9ffdec60f0684e9e7b99e2259af5dd527ea949f3b0951e25b1f0ad7faa2cf"
           try:
               s=get_settings()
-              summary=op.inspect_prepared(SessionLocal,s,revision=4)
-              if not summary["published"] or summary["sha256"]!=EXPECTED: raise RuntimeError("published_scope")
-              with SessionLocal() as db: pid,tid=op._selected(db)
+              with SessionLocal() as db:pid,tid=op._selected(db)
               root=job_directory(s.products_root,pid,tid)
-              snapshot=op._read_prepared(root/op.DIR_NAME_V4)
-              from app.main import app
-              from fastapi.testclient import TestClient
-              if not s.studio_admin_username or not s.studio_admin_password:
-                  print("ROUTE_READBACK auth_not_configured",flush=True)
-                  raise SystemExit(0)
-              origin=s.studio_public_origin or "https://servgo.ru"
-              client=TestClient(app,base_url=origin,headers={"Origin":origin},raise_server_exceptions=False,follow_redirects=False)
-              client.auth=(s.studio_admin_username,s.studio_admin_password)
-              results={}
-              # Use the actual authenticated application route, never alter production auth.
-              for name in ("video.mp4","video.srt","video.json"):
-                  response=client.get(f"/studio/products/{pid}/whiteboard/{tid}/files/{name}?download=true")
-                  results[name]={"http_status":response.status_code,"sha256_match":hashlib.sha256(response.content).hexdigest()==snapshot["output_hashes"][name]}
-              client.close()
-              print("ROUTE_READBACK "+json.dumps(results,sort_keys=True),flush=True)
-              require=all(x["http_status"]==200 and x["sha256_match"] for x in results.values())
-              if not require: raise RuntimeError("route_auth_or_readback")
+              with _Lock(root/"job.lock"):
+                  summary=op.inspect_prepared(SessionLocal,s,revision=4)
+                  if not summary["published"] or summary["sha256"]!=EXPECTED:
+                      raise RuntimeError("not_published")
+                  snapshot=op._read_prepared(root/op.DIR_NAME_V4)
+                  if op.output_hashes(root/op.DIR_NAME_V4/"output")!=snapshot["grant_data"]["prior_outputs"]:
+                      raise RuntimeError("backup")
+                  path=root/INPUT_DIR_V4
+                  if path.is_symlink(): raise RuntimeError("path")
+                  if path.exists():
+                      if not path.is_dir() or stat.S_IMODE(path.stat().st_mode)!=0o700:
+                          raise RuntimeError("path")
+                      files=list(path.iterdir())
+                      if any(x.name not in {"key.pem","cert.pem"} or x.is_symlink() or not x.is_file() for x in files):
+                          raise RuntimeError("path")
+                      for name in ("key.pem","cert.pem"):
+                          (path/name).unlink(missing_ok=True)
+                      path.rmdir()
+                  if path.exists(): raise RuntimeError("cleanup")
+              print("EXACT_EPHEMERAL_RECIPIENT_REMOVED",flush=True)
           except Exception as exc:
-              print("ROUTE_ERROR_TYPE="+type(exc).__name__,flush=True)
-              # Publication result remains verified separately; do not roll back on a
-              # TestClient/credential limitation, and do not report route as verified.
+              print("KEY_CLEANUP_ERROR_TYPE="+type(exc).__name__,flush=True)
               raise SystemExit(1) from None
           PY
