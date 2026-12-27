@@ -7,7 +7,7 @@ from pathlib import Path
 from copy import deepcopy
 from app.content.sol07.pipeline import ScenarioPipeline
 from app.content.sol08.pipeline import Pipeline
-from scripts.sol07.fixtures import FixtureAdapter, not_today, courier
+from scripts.sol07.fixtures import FixtureAdapter, not_today, courier, line
 from scripts.sol08.semantic_fixtures import (semantic_reply, audit_reply, MOTIONS, homecoming, homecoming_inside_close, courier_cta, PARAPHRASES, COMPOUND, phrased)
 
 
@@ -76,6 +76,47 @@ async def source(root,maker):
     return c['name'],out['passport']
 
 
+LONG_CTA = ('Если тебе нравятся такие короткие истории, подпишись на канал, поставь лайк '
+            'и напиши в комментариях, что бы ты сделал на месте нашего героя в такой ситуации.')
+
+
+def timing_fixture(name, words, *, duration='auto', sequential=False):
+    def make():
+        c=courier(duration)
+        c['name']=name
+        # The 26-word case is the exact user-provided reproduction. Shorter
+        # prefixes are synthetic boundary samples of the same word estimator.
+        cta=LONG_CTA if words==26 else ' '.join(LONG_CTA.split()[:words]).rstrip(',')+'.'
+        c['brief'].update(cta_position='middle',cta=cta)
+        if sequential:
+            row=c['local']['s5']
+            first=row['dialogue']['lines'][0]
+            first.update(pace='slow',pauses=[{'after_word':1,'ms':750}])
+            second=line('s5',2,'Спасибо за доставку!',speaker='customer')
+            row['dialogue']['lines'].append(second)
+            row['scene']['speech_ids'].append(second['id'])
+        return c
+    return make
+
+
+async def timing_regressions(state,out):
+    presets=[(f'cta-{words}',words,{}) for words in (10,20,23,24,26)]
+    presets.extend([('fixed-fit',23,{'duration':30}),
+                    ('fixed-conflict',26,{'duration':30}),
+                    ('sequence-pauses',26,{'sequential':True})])
+    plans={}
+    for name,words,options in presets:
+        _,passport=await source(state/'source',timing_fixture(name,words,**options))
+        adapter=SyntheticRoles()
+        plan=await Pipeline(state/'staging',adapter).run(tenant_id='public-fixture',project_id='courier',
+            revision=5+len(plans),passport=passport)
+        assert plan['status']=='planned',plan.get('unsupported')
+        if not options.get('sequential'):
+            assert not adapter.calls,(name,adapter.calls)
+        plans[name]={k:v for k,v in plan.items() if k!='run'}
+    write(out/'timing-regression-inputs.json',plans)
+
+
 async def main(state,out):
     out.mkdir(parents=True,exist_ok=True)
     for maker in (not_today,courier,homecoming):
@@ -108,6 +149,7 @@ async def main(state,out):
     assert plan['status']=='planned' and not adapter.calls,(plan.get('unsupported'),adapter.calls)
     write(out/'courier-cta-plan.json',{k:v for k,v in plan.items() if k!='run'})
     write(out/'courier-cta-cache.json',{'additional_role_calls':len(adapter.calls)})
+    await timing_regressions(state,out)
     for i,phrase in enumerate(PARAPHRASES):
         name,p=await source(state/'source',phrased(phrase,'paraphrase-'+str(i+1)))
         result=await Pipeline(state/'staging',SyntheticRoles()).run(tenant_id='public-fixture',project_id=name,revision=1,passport=p)

@@ -66,3 +66,37 @@ regression has its own generated SOL-07 passport and is trace-only.
 The source of the before measurements is the SOL-08.1 artifact linked in
 `staging-comparison.json`. All role outputs in these demonstrations come
 from synthetic fixtures.
+
+## SOL-08.3 speech timing handoff
+
+The Python staging entry point exports versioned per-line minima using the
+SOL-07 speech estimator, with the original pace and pauses. The compiler
+requires this export. To assemble a previously saved plan, re-export the
+approved passport through staging so the cached roles can be reused.
+
+Speech is placed after the calibrated physical timeline is built. Cues keep
+their text, order, and scene association. Consecutive lines share the scene
+window after their individual minima have been reserved. The final visual
+reserve can be used after a settled ending; auto mode can also extend that
+ending within the 60-second SOL-02 ceiling. Fixed mode uses the already
+planned visual window and must stay within its approved limit. Gesture-bound
+and reveal-bound lines must fit their physical scene. A visual reveal after
+an overlay CTA must also start at or after the CTA's compiled end. Conflicts
+carry a scene, cue, owner, required and available frames and
+`ready_for_voiceover: false`.
+
+The `timing` sidecar is the preliminary contract for SOL-09. It records
+the estimate source, FPS, duration mode and limits, baseline visual length,
+protected physical intervals, visual reveal starts and each cue's half-open
+range, minimum frames, scene link and scheduling bounds. A later speech pass
+can replace the minima with measured durations, then run scheduling and
+validate the published bounds and reveal constraints again. It must not
+use the estimated ranges as measured audio durations. SOL-08 neither
+synthesizes nor measures audio.
+
+CI writes `speech-timing-comparison.md`, `speech-timing-comparison.json`,
+`timing-conflicts-and-reveal.json`, `error-addressing.json`, and
+`sol082-visual-invariance.json`. The latter compares executable staging,
+camera and world data, visual sidecars, and all sampled world/camera states
+to SOL-08.2. The renderer and motion assets are checked against the
+accepted commit as well.

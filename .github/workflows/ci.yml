@@ -169,6 +169,11 @@ jobs:
           python -m scripts.sol08.demo --state "$RUNNER_TEMP/sol08-private" --out "$OUT"
           node --test scripts/sol02/tests.mjs | tee "$OUT/sol02-tests.txt"
           node scripts/sol08/assemble.mjs "$OUT"
+          accepted=6aa9b9296132dbe6fa5b711dda739362cc94dcc2
+          git show "$accepted:scripts/sol08/compile.mjs" > scripts/sol08/.sol082-baseline.mjs
+          git diff --exit-code "$accepted" HEAD -- scripts/sol02/ scripts/sol03/ scripts/sol08/renderer.mjs scripts/sol08/kinematics.mjs
+          node scripts/sol08/timing-regressions.mjs "$OUT"
+          rm scripts/sol08/.sol082-baseline.mjs
       - name: Install pinned Three.js and Chromium software renderer
         if: steps.sol08_scope.outputs.changed == 'true'
         working-directory: scripts/sol01

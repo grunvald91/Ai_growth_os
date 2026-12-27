@@ -96,7 +96,55 @@ export function actionRule(a,kinds){
   assert(['approach_person','handover_prop'].includes(type)||R===null,'Unexpected receiver');
   return {preconditions:pre,expected_effects:effects,contacts};
 }
+function motionProblems(planned){
+  const issues=[];
+  for(const f of planned.passport.outline.fragments){
+    const atoms=planned.roles['semantic.'+f.id]?.actions;
+    if(!Array.isArray(atoms)||!atoms.every(a=>a.required===true&&typeof a.action_id==='string'))continue;
+    const required=new Map(atoms.map(a=>[a.action_id,a]));
+    if(required.size!==atoms.length)continue;
+    const steps=planned.roles['action.'+f.id]?.steps;
+    const byId=new Map();
+    const add=(code,action_id,repair_type,message,details={})=>issues.push({
+      fragment_id:f.id,action_id,role:'action_animator',code,repair_type,message,...details
+    });
+    for(const [index,step] of (Array.isArray(steps)?steps:[]).entries()){
+      const id=typeof step?.action_id==='string'?step.action_id:null;
+      if(!byId.has(id))byId.set(id,[]);
+      byId.get(id).push({index,step});
+    }
+    for(const [id,entries] of byId){
+      if(!required.has(id))add('extra_action',id,'remove_motion_selection','No semantic action for this primitive.',
+        {actual_indices:entries.map(x=>x.index)});
+      if(entries.length>1)add('duplicate_action',id,'deduplicate_motion_selection','Action has more than one primitive.',
+        {actual_indices:entries.map(x=>x.index)});
+    }
+    for(const [id,atom] of required){
+      const selected=byId.get(id);
+      if(!selected){
+        add('missing_action',id,'add_motion_selection','Required action has no primitive.');
+        continue;
+      }
+      const wrong=selected.filter(({step:c})=>c.motion!==macroFor[atom.action_type]||
+        c.actor!==atom.actor_id||c.target!==atom.target_id||c.receiver!==atom.receiver_id);
+      if(wrong.length)add('primitive_mismatch',id,'replace_motion_selection','Primitive does not match the typed action.',
+        {expected_motion:macroFor[atom.action_type],actual_indices:wrong.map(x=>x.index)});
+    }
+    // Compare the surviving known IDs in relative order. A hole or an extra
+    // step must not turn every subsequent selection into an order error.
+    const expected=[...required.keys()].filter(id=>byId.get(id)?.length===1);
+    const actual=[...byId.keys()].filter(id=>required.has(id)&&byId.get(id).length===1);
+    for(const [i,id] of expected.entries()){
+      if(id!==actual[i])add('wrong_order',id,'reorder_motion_selection','Primitive is out of semantic order.',
+        {expected_relative_index:i,actual_relative_index:actual.indexOf(id)});
+    }
+  }
+  return issues;
+}
+
 export function validateSemantic(planned){
+  const issues=motionProblems(planned);
+  if(issues.length)throw Object.assign(Error('Invalid motion selections'),{issues});
   const kinds={...planned.props,...Object.fromEntries(planned.passport.outline.entities.filter(x=>x.kind==='actor').map(x=>[x.id,'actor']))};
   const known=new Set(),state=new Map(),initial=new Map(),atoms={},snapshots={};
   let first=true;

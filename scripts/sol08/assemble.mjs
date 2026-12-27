@@ -82,21 +82,45 @@ for(const fragment of ['s1','s2','s3','s5']){
   for(const field of ['steps','primitive']){
     const plan=await read('courier-base-plan.json');
     const role=plan.roles['action.'+fragment];
-    const expected=role.steps[0].action_id,single=role.steps.length===1;
+    const expected=role.steps.map(s=>s.action_id);
     if(field==='steps')delete role.steps;
     else role.steps[0].motion='stand';
     const result=assemble(plan);
     assert.equal(result.status,'unsupported');
-    const problem=result.unsupported[0];
-    assert.equal(problem.scene,fragment);
-    assert.equal(problem.fragment_id,fragment);
-    assert.equal(problem.role,'action_animator');
-    assert.equal(problem.repair_type,'replace_motion_selection');
-    assert.equal(problem.action_id,field==='primitive'||single?expected:null);
-    addressed.push(problem);
+    const repairs=field==='steps'?expected:[expected[0]];
+    assert.deepEqual(result.unsupported.map(x=>x.action_id),repairs);
+    for(const problem of result.unsupported){
+      assert.equal(problem.scene,fragment);
+      assert.equal(problem.fragment_id,fragment);
+      assert.equal(problem.role,'action_animator');
+      assert.equal(problem.repair_type,field==='primitive'?'replace_motion_selection':'add_motion_selection');
+    }
+    addressed.push(...result.unsupported);
   }
 }
-await write('error-addressing.json',addressed);
+const compoundAddressing=[];
+for(const [name,fragment,edit,wanted] of [
+  ['missing-second-s4','s4',xs=>xs.pop(),[['s4-atom-2','missing_action']]],
+  ['missing-second-s5','s5',xs=>xs.pop(),[['s5-atom-2','missing_action']]],
+  ['missing-first-s4','s4',xs=>xs.shift(),[['s4-atom-1','missing_action']]],
+  ['swapped','s4',xs=>xs.reverse(),[['s4-atom-1','wrong_order'],['s4-atom-2','wrong_order']]],
+  ['duplicated','s5',xs=>xs.push({...xs[1]}),[['s5-atom-2','duplicate_action']]],
+  ['extra','s4',xs=>xs.push({...xs[0],action_id:'unknown-atom'}),[['unknown-atom','extra_action']]],
+  ['combined','s5',xs=>{xs.shift();xs[0].motion='stand';xs.push({...xs[0]});},[
+    ['s5-atom-2','duplicate_action'],['s5-atom-1','missing_action'],['s5-atom-2','primitive_mismatch']]],
+]){
+  const plan=await read('courier-base-plan.json');
+  edit(plan.roles['action.'+fragment].steps);
+  const rolesBefore=structuredClone(plan.roles);
+  const result=assemble(plan);
+  assert.equal(result.status,'unsupported');
+  assert.deepEqual(result.unsupported.map(x=>[x.action_id,x.code]),wanted);
+  assert.ok(result.unsupported.every(x=>x.fragment_id===fragment&&x.role==='action_animator'&&x.repair_type));
+  assert.deepEqual(plan.roles,rolesBefore);
+  compoundAddressing.push({name,issues:result.unsupported});
+}
+await write('error-addressing.json',{previous_regressions:addressed,multi_action_regressions:compoundAddressing});
+
 
 const doorProfiles=[];
 for(const inside of [false,true])for(const opening of [false,true]){

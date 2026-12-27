@@ -7,6 +7,7 @@ from app.content.sol06.contracts import ContractViolation
 from app.content.sol06.store import encode, digest
 from app.content.sol07.contracts import Outline, Dramaturgy, Event, Scene, Dialogue
 from app.content.sol07.domain import state_map, transitions
+from app.content.sol07.verify import speech_seconds
 from .contracts import ROLES, Motion
 
 ID = re.compile(r'[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*\Z')
@@ -87,6 +88,19 @@ def validate_handoff(p):
     require('\n'.join(spoken)==p['voiceover_text'],'voiceover mismatch')
     require(cursor<=60,'SOL-02 duration ceiling')
     return deepcopy(p)
+
+
+def preliminary_timing(passport):
+    """Export the exact line estimates SOL-07 uses, without rounding per line."""
+    estimates={}
+    ctas=[]
+    for row in passport['timeline']:
+        if row['kind']=='cta':
+            ctas.append(speech_seconds({'text':row['text'],'pace':'normal','pauses':[]}))
+        else:
+            for line in passport['fragments'][row['fragment_id']]['dialogue']['lines']:
+                estimates[line['id']]=speech_seconds(line)
+    return {'version':1,'estimate_source':'sol07.speech_seconds','lines':estimates,'ctas':ctas}
 
 
 def capability(e):
@@ -241,4 +255,5 @@ class Pipeline:
             if results['action.'+fid]['unsupported'] and not any(x['scene']==fid for x in missing):
                 missing.append({'scene':fid,**results['action.'+fid]['unsupported']})
         return {'status':'unsupported' if missing else 'planned','unsupported':missing,
-                'passport':p,'roles':results,'props':props,'run':run,'source_digest':digest(p)}
+                'passport':p,'roles':results,'props':props,'run':run,'source_digest':digest(p),
+                'preliminary_timing':preliminary_timing(p)}
