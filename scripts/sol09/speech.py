@@ -13,7 +13,7 @@ import numpy as np
 from app.content.sol06.store import digest
 from app.content.sol07.verify import WORDS
 from scripts.sol04 import performance as sol04
-from scripts.sol04.voice import MODEL_SHA256, PRESETS, STRESS, SileroSpeechProvider, read_plan, SAFE_ID
+from scripts.sol04.voice import MODEL_SHA256, PRESETS, STRESS, SileroSpeechProvider, read_plan
 
 RATE=sol04.SR
 
@@ -54,6 +54,7 @@ class SpeechCache:
                         with redirect_stdout(io.StringIO()),redirect_stderr(io.StringIO()):
                             self.provider=SileroSpeechProvider(self.model)
                     self.provider.preset=choice['style']
+                    self.provider.torch.manual_seed(int(key[:8],16))
                     text=request['pronunciation']
                     words=list(WORDS.finditer(text.replace('+','')))
                     breaks={x['after_word']:x['ms'] for x in request['pauses']}

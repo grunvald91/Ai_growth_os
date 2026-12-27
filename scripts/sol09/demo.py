@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import csv
 from collections import defaultdict
-from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
@@ -17,6 +17,7 @@ from app.content.sol09.contracts import AudioPlan
 from app.content.sol09.pipeline import Pipeline
 from scripts.sol04.voice import LICENSE_URL, MODEL_URL, MODEL_SHA256, VOICES
 from scripts.sol09.speech import SpeechCache, stage_dialogue, write_json
+from scripts.sol09.locality import exercise
 
 REPO=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(REPO/'scripts/sol05'))
@@ -71,7 +72,8 @@ class FixtureRoles:
         elif kind=='atmosphere':
             value=dict(profile=ctx['profile'],gain=ctx['preference'] or .85)
         elif kind=='music':
-            value=dict(theme='music',mood=ctx['preference'] or 'urgency',gain=.75,start='opening',
+            theme='music-relief' if ctx['preference']=='quiet' else ctx['catalog'][0]
+            value=dict(theme=theme,mood=ctx['preference'] or 'urgency',gain=.75,start='opening',
                        accent='physical_payoff',silence='during_ignition',ending='fade')
         else:
             value=dict(policy='settled_tail' if ctx['boundaries']['settled_terminal'] else 'preserve',pause='natural')
@@ -155,6 +157,13 @@ def catalog(out,tags,speech):
     return assets
 
 
+def table(path,rows,fields):
+    with path.open('w',encoding='utf-8',newline='') as stream:
+        writer=csv.DictWriter(stream,fieldnames=fields,extrasaction='ignore')
+        writer.writeheader()
+        writer.writerows(rows)
+
+
 def validate_sync(out,events,trace,bundle,manifest):
     sync=read(out/'synchronization.json')
     expected={e['id']:e for e in events}
@@ -182,6 +191,50 @@ def validate_sync(out,events,trace,bundle,manifest):
         raise ValueError('Missing audible actor mouth track')
     return {'matched_events':len(matched),'mouth_samples_by_line':dict(counts),
             'maximum_offset_ms':max((abs(x['onsetOffsetMs']) for x in sync['cues'] if x['id'] in matched),default=0)}
+
+
+async def edit_timing(root,name,out,bundle,measure,performance,observations):
+    cues=bundle['timing']['cues']
+    by_id={s['id']:s for s in bundle['project']['dialogue']['speech']}
+    tasks=[]
+    anchors={}
+    final=bundle['project']['staging']['actions'][-1]
+    settled=final['type'] in ('parcel-transfer','set-gate') or (
+        final['type']=='pose' and final.get('to') in ('stand','seated-gesture'))
+    for i,scene in enumerate(bundle['fragments']):
+        fid=scene['fragment_id']
+        contact=[e for e in observations['events'] if e['fragment_id']==fid]
+        local=[]
+        for c in cues:
+            ident=c['line_id']
+            if c['fragment_id']!=fid and c.get('after_fragment_id')!=fid:
+                continue
+            cue=by_id[ident]
+            samples=measure[ident]['samples']
+            local.append({'line_id':ident,'samples_48k':samples})
+            if c['kind']!='line':
+                continue
+            roles=performance['line-'+ident]
+            if cue['speaker']=='voice-narrator':
+                continue
+            anchor=scene['start']
+            watch=observations['anchors']['watch']
+            transfer=observations['anchors']['transferred']
+            if watch and watch['fragment_id']==fid and len([x for x in cues if x['fragment_id']==fid])==1:
+                anchor=max(anchor,watch['frame'])
+            if transfer and transfer['fragment_id']==fid:
+                anchor=max(anchor,transfer['frame'])
+            anchors[ident]=anchor+roles['delay_frames']
+        tasks.append(('edit-'+fid,'audiovisual_editor',fid,{'scene':fid,
+            'boundaries':{'start':scene['start'],'end':scene['end'],
+                          'settled_terminal':settled and i==len(bundle['fragments'])-1,
+                          'camera':[s for s in bundle['project']['camera']['shots'] if s['id']=='shot-'+fid]},
+            'speech':local,'protected':contact+bundle['timing']['protected_intervals']}))
+    decisions,journal=await decide(root,name,'edit',tasks)
+    final_key='edit-'+bundle['fragments'][-1]['fragment_id']
+    path=out/'edit-timing.json'
+    write_json(path,{'anchors':anchors,'terminalPolicy':decisions[final_key]['policy'],'decisions':decisions})
+    return path,journal,tasks
 
 
 async def build(args):
@@ -222,15 +275,36 @@ async def build(args):
         perf_tasks.append(('line-'+ident,'speech_performance_director',ident,context))
     performance,perf_log=await decide(root,name,'speech',perf_tasks)
     cache=SpeechCache(root/'pcm',args.model,'public-fixture',name)
-    measure={}
-    for cue in line_defs:
+    async def get_line(cue,checkpoint):
         ident=cue['id']
-        measure[ident]=await cache.line(cue,cast[cue['speaker']],performance['line-'+ident],approved.get(ident,{}),
-                                       speechdir/('line-'+ident+'.wav'))
+        return await checkpoint.line(cue,cast[cue['speaker']],performance['line-'+ident],approved.get(ident,{}),
+                                     speechdir/('line-'+ident+'.wav'))
+    seeded=0
+    if name=='courier-cta':
+        # The two original lines are the prior revision. The CTA revision
+        # must retain their exact cached PCM and synthesize only its new cue.
+        old=read(inbox/'courier-base-bundle.json')['project']['dialogue']['speech']
+        old_text={c['id']:c['text'] for c in old}
+        for cue in line_defs:
+            if cue['id'] in old_text:
+                assert old_text[cue['id']]==cue['text']
+                await get_line(cue,cache)
+        seeded=cache.synth_calls
+    measure={cue['id']:await get_line(cue,cache) for cue in line_defs}
+    if name=='courier-cta' and (cache.synth_calls-seeded!=1 or cache.hits!=len(line_defs)-1):
+        raise ValueError('CTA revision invalidated an existing speech WAV')
     write_json(out/'voice-measurements.json',measure)
     measurements=out/'voice-measurements.json'
     measured=out/(name+'-base-bundle.json')
-    run('node','scripts/sol09/retime.mjs',source,planfile,measurements,measured)
+    probe_dir=out/'preflight'
+    probe_dir.mkdir(exist_ok=True)
+    probe_bundle=probe_dir/(name+'-base-bundle.json')
+    write_json(probe_bundle,{**bundle,'captureAudio':True})
+    run('node','scripts/sol08/render.mjs',probe_dir,'--project',name,'--trace-only')
+    probe_events=probe_dir/'events.json'
+    run('node','scripts/sol09/events.mjs',probe_bundle,probe_dir/(name+'-trace.json'),probe_events)
+    edit_file,edit_log,editor_tasks=await edit_timing(root,name,out,bundle,measure,performance,read(probe_events))
+    run('node','scripts/sol09/retime.mjs',source,planfile,measurements,measured,edit_file)
     bundle=read(measured)
     if bundle.get('status')=='timing_conflict':
         raise ValueError(json.dumps(bundle,ensure_ascii=False))
@@ -262,22 +336,19 @@ async def build(args):
         zones.append('car')
     ambience=[('ambience-'+zone,'ambience_designer',zone,{'location':zone,'profile':zone,'preference':None})
               for zone in zones]
-    music=[('score','music_editor',name+'-mix',{'beats':passport['dramaturgy']['beats'],'catalog':['music'],'preference':None})]
-    editors=[]
-    for index,f in enumerate(bundle['fragments']):
-        fid=f['fragment_id']
-        editors.append(('edit-'+fid,'audiovisual_editor',fid,{'scene':fid,
-            'boundaries':{'start':f['start'],'end':f['end'],'settled_terminal':index==len(bundle['fragments'])-1,
-                          'camera':[s for s in bundle['project']['camera']['shots'] if s['id']=='shot-'+fid]},
-            'speech':[r for r in manifest['lines'] if scene_by_line[r['lineId']]['fragment_id']==fid],
-            'protected':[e for e in phys['events'] if e['fragment_id']==fid]}))
-    decisions,mix_log=await decide(root,name,'mix',actions+ambience+music+editors)
+    music=[('score','music_editor',name+'-mix',{'beats':passport['dramaturgy']['beats'],'catalog':['music-relief','music'] if name=='homecoming' else ['music','music-relief'],'preference':None})]
+    decisions,mix_log=await decide(root,name,'mix',actions+ambience+music)
+    if name=='doorstep':
+        locality=await exercise(root,name,FixtureRoles,cast_tasks,perf_tasks,actions,ambience,music,editor_tasks)
+        write_json(out/'revision-locality.json',locality)
     # A standard no-music alternative and identical replay read the already
     # materialized PCM/events. They are data projections, not new tasks.
     mixout=out/'final'
     mixout.mkdir(exist_ok=True)
     picture=out/(name+'.mp4')
-    (out/'ServGo-SOL-04.mp4').hardlink_to(picture) if not (out/'ServGo-SOL-04.mp4').exists() else None
+    previous_picture=out/'ServGo-SOL-04.mp4'
+    previous_picture.unlink(missing_ok=True)
+    previous_picture.hardlink_to(picture)
     cues=[]
     for e in phys['events']:
         choice=decisions[labels[e['id']]]
@@ -292,23 +363,33 @@ async def build(args):
     if start<phys['frames']:score_anchors.append((start,phys['frames']))
     for i,(begin,end) in enumerate(score_anchors):
         cues.append(dict(id=f'score-{i}',kind='score-bed',frame=begin,endFrame=end,gain=score['gain']))
+    accents=[]
     for e in phys['events']:
         if score['accent']=='physical_payoff' and e['kind'] in ('parcel-catch','starter-decay'):
-            cues.append(dict(id='accent-'+e['id'],kind='comic-sting',frame=e['frame'],gain=.55))
-    mixer=dict(version=1,fps=phys['fps'],frames=phys['frames'],listenerFrames=phys['listenerFrames'],cues=cues)
-    settings={'atmosphere':{k:decisions['ambience-'+ambient]['gain'] for k in ('wind','city','birds')},
-              'music':{'music':score['gain']}}
+            cue=dict(id='accent-'+e['id'],kind='comic-sting',frame=e['frame'],gain=.55)
+            cues.append(cue)
+            accents.append(dict(id=cue['id'],asset=cue['kind'],gain=cue['gain'],link=link(e),
+                                end_frame=min(phys['frames'],e['frame']+21)))
+    mixer=dict(version=1,fps=phys['fps'],frames=phys['frames'],listenerFrames=phys['listenerFrames'],cues=cues,
+               ambienceGains={z:decisions['ambience-'+z]['gain'] for z in zones},musicAsset=score['theme'])
+    settings={'music':{'music':{'urgency':1.,'light':.87,'relief':.74,'quiet':.60}[score['mood']]}}
     write_json(out/'mix-input.json',mixer)
     write_json(out/'mix-settings.json',settings)
     sol05.work(out,out/'mix-input.json',mixout,out/'mix-settings.json',target_lufs=-15)
     check=validate_sync(mixout,phys['events'],trace,bundle,manifest)
+    table(out/'speech-times.csv',manifest['lines'],('lineId','text','speaker','voice','startSample','endSample',
+        'audibleStartSample','audibleEndSample','durationSeconds','cacheKey'))
+    table(out/'physical-and-audio-events.csv',read(mixout/'synchronization.json')['cues'],
+        ('id','kind','fragment_id','action_id','actor_id','object_id','contact_id','frame','plannedSample',
+         'onsetSample','onsetOffsetMs','asset','sourceWaveformSha256'))
+    check['decoded_loudness']=read(mixout/'loudness-and-verification.json')['metrics']['mp4-full']
     if name=='doorstep':
         assert sum(e['kind']=='knock' for e in phys['events'])==3
         assert trace[-1]['parcel']['holder']=='customer'
         assert len({r['voice'] for r in manifest['lines']})==2
     if name.startswith('courier') and any(e['kind']=='parcel-drop' for e in phys['events']):
         raise ValueError('A captured parcel does not hit the ground')
-    id_tags={x['asset'] for x in cues if 'asset' in x}|{'wind','city','birds','music'}|{x['kind'] for x in cues if x['kind']=='comic-sting'}
+    id_tags={x['asset'] for x in cues if 'asset' in x}|{'wind','city','birds','room-air',score['theme']}|{x['kind'] for x in cues if x['kind']=='comic-sting'}
     speech_cues=[]
     for r in manifest['lines']:
         cue=scene_by_line[r['lineId']]
@@ -320,21 +401,37 @@ async def build(args):
     def fragment_at(f):
         return next(x['fragment_id'] for x in bundle['fragments'] if x['start']<=f<x['end'])
     weather=[dict(id='ambience-'+k,asset=k,end_frame=phys['frames'],gain=decisions['ambience-'+ambient]['gain'],
-                  link=dict(fragment_id=bundle['fragments'][0]['fragment_id'],frame=0)) for k in ('wind','city','birds')]
-    music_cues=[dict(id=f'score-{i}',asset='music',end_frame=end,gain=score['gain'],
+                  link=dict(fragment_id=bundle['fragments'][0]['fragment_id'],frame=0)) for k in ('wind','city','birds','room-air')]
+    music_cues=[dict(id=f'score-{i}',asset=score['theme'],end_frame=end,gain=score['gain'],
                      link=dict(fragment_id=fragment_at(begin),frame=begin)) for i,(begin,end) in enumerate(score_anchors)]
+    transitions=[]
+    for f,row in enumerate(phys['listenerFrames'][1:],1):
+        previous=phys['listenerFrames'][f-1]['zone']
+        if previous==row['zone']:
+            continue
+        atom=next((e for e in reversed(phys['events']) if e['frame']<=f and e['fragment_id']==fragment_at(f)),None)
+        transitions.append({'source_zone':previous,'target_zone':row['zone'],
+            'link':{'fragment_id':fragment_at(f),'frame':f,'actor_id':bundle['visual']['lead'],
+                    'action_id':atom['action_id'] if atom else None}})
     audio=AudioPlan(project_id=name,revision=1,fps=phys['fps'],duration_frames=phys['frames'],
         voice_profiles=cast,speech_cues=speech_cues,action_sound_cues=effects,atmosphere_cues=weather,
-        music_cues=music_cues,mix_settings={'music_enabled':True},
-        synchronization_links=[x['link'] for x in [*speech_cues,*effects,*weather,*music_cues]],
+        music_cues=music_cues+accents,acoustic_transitions=transitions,mix_settings={'music_enabled':True},
+        synchronization_links=[x['link'] for x in [*speech_cues,*effects,*weather,*music_cues,*accents]],
         asset_references=catalog(mixout,id_tags,manifest['lines']),
         diagnostics=['Local Silero preset prosody; semantic emotion labels are direction, not acoustic validation.',
                      'Acoustic SOL-04 mouth shapes and approximate phrase activity; word alignment unavailable.',
                      'Protected action timelines preserved; only settled terminal extension permitted.'])
     write_json(out/'audio-plan.json',audio.model_dump())
-    write_json(out/'role-journal.json',{'logs':[cast_log,perf_log,mix_log],'decisions':{**cast,**performance,**decisions}})
+    no_music=audio.model_dump()
+    no_music['mix_settings']['music_enabled']=False
+    no_music['music_cues']=[]
+    no_music['synchronization_links']=[x['link'] for x in [*speech_cues,*effects,*weather]]
+    no_music['asset_references']=[x for x in no_music['asset_references'] if x['id'] not in {'music','music-relief','comic-sting'}]
+    write_json(out/'audio-plan-no-music.json',AudioPlan.model_validate(no_music).model_dump())
+    write_json(out/'role-journal.json',{'logs':[cast_log,perf_log,edit_log,mix_log],'decisions':{**cast,**performance,**read(edit_file)['decisions'],**decisions}})
     write_json(out/'cache-and-sync.json',{**check,'initial_syntheses':cache.synth_calls,
-        'initial_wav_hits':cache.hits,'restart_syntheses':resumed.synth_calls,'restart_wav_hits':resumed.hits,
+        'initial_wav_hits':cache.hits,'cta_reused_original_lines':seeded,
+        'syntheses_after_cta_edit':cache.synth_calls-seeded if seeded else None,'restart_syntheses':resumed.synth_calls,'restart_wav_hits':resumed.hits,
         'music_off_synthesis':0,'music_off_roles':0,'seconds':time.perf_counter()-started,'manual_edits':[]})
     (mixout/'ServGo-SOL-05.mp4').replace(mixout/(name+'.mp4'))
     (mixout/'ServGo-SOL-05-no-music.mp4').replace(mixout/(name+'-no-music.mp4'))

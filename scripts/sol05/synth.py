@@ -20,9 +20,9 @@ GROUPS={
 'parcel-rustle':(.23,'Cardboard moving through clothing'), 'parcel-catch':(.21,'Hands arrest cardboard'),
 'parcel-transfer':(.24,'Cardboard changes grip'), 'run-cloth':(.53,'Clothes rustle while running'), 'board-cloth':(.42,'Sleeve and trousers brush cabin')},
 'music':{'watch-sting':(.63,'Bright clock discovery'), 'comic-sting':(.85,'Descending comic resolution'),
-         'music':(15.,'Scurrying pizzicato suspense')},
+         'music':(15.,'Scurrying pizzicato suspense'), 'music-relief':(15.,'Quiet returning-home motif')},
 'atmosphere':{'wind':(15.,'Soft irregular wind'), 'city':(15.,'Distant street traffic'),
-              'birds':(15.,'Sparse quiet birds')}}
+              'birds':(15.,'Sparse quiet birds'), 'room-air':(15.,'Unvoiced still interior air')}}
 CATALOG={k:dict(id=k,role=role,seconds=duration,title=title,author='ServGo SOL-05 procedural synthesis',
                 source='scripts/sol05/synth.py',url=None,license='Original project material; no third-party media.')
          for role,data in GROUPS.items() for k,(duration,title) in data.items()}
@@ -77,10 +77,12 @@ def synth(t,r,k):
         notes=([0,.103,.214],[81,88,86]) if k=='watch-sting' else ([0,.127,.252],[74,72,69])
         y=sum(pluck(t,a,m,.30,.15,k=='watch-sting') for a,m in zip(*notes))
         return y + (pluck(t,.252,45,.18,.18) if k=='comic-sting' else 0)
-    if k=='music':
-        h=60/132/2
-        bass=(45,45,48,47,45,50,47,43)
-        melody=(69,72,None,76,77,74,None,71,72,76,None,79,77,74,None,72)
+    if k in ('music','music-relief'):
+        quiet=k=='music-relief'
+        h=60/(104 if quiet else 132)/2
+        bass=(48,48,43,43,45,45,41,43) if quiet else (45,45,48,47,45,50,47,43)
+        melody=(72,None,67,None,69,None,65,None,67,None,64,None,62,None,67,None) if quiet else (
+            69,72,None,76,77,74,None,71,72,76,None,79,77,74,None,72)
         y=np.zeros(n)
         for i in range(math.ceil((t[-1]+1/RATE)/h)):
             offset=i*h
@@ -102,6 +104,8 @@ def synth(t,r,k):
             dt=t-center+r.uniform(-.26,.26)
             y+=np.exp(-dt*dt/.62)*(.05*np.sin(TAU*(81*t-8*np.logaddexp(0,dt*2)))+.25*body)
         return y
+    if k=='room-air':
+        return .25*noise(r,n,33,280)+.045*noise(r,n,210,760)
     if k=='birds':
         y=np.zeros(n)
         for at in np.arange(.12,max(.13,t[-1]),2.5):

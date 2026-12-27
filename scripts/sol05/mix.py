@@ -14,6 +14,7 @@ import wave
 
 import numpy as np
 from scipy.signal import butter, sosfilt, resample_poly
+from scipy.ndimage import maximum_filter1d
 
 from starter import CREDIT
 from synth import RATE, CATALOG, provenance, render, select
@@ -25,7 +26,7 @@ POLICIES = {
                 'car-door-close': .36, 'key-turn': .24, 'starter': .32,
                 'starter-decay': .33, 'knock': .28, 'obstacle-hit': .24,
                 'parcel-rustle': .14,'parcel-catch': .26,'parcel-transfer': .18, 'run-cloth': .12, 'run-breath': .15},
-    'atmosphere': {'wind': .12, 'city': .11, 'birds': .045},
+    'atmosphere': {'wind': .12, 'city': .11, 'birds': .045, 'room-air': .11},
     'music': {'music': .19, 'watch-sting': .24, 'comic-sting': .24},
 }
 MARKERS = {'street-ambience', 'cabin-ambience', 'score-bed', 'final-pause', 'dialogue'}
@@ -146,13 +147,13 @@ def envelope(line_bounds, size):
     return np.maximum(attack, release)
 
 
-def spatialize(signal, pos, listener, right, inside, cue):
+def spatialize(signal, pos, listener, right, inside, cue, pan_limit=.78):
     n = len(signal)
     if pos is None:
         return np.tile(signal[:, None], (1, 2)) / np.sqrt(2), np.ones(n), np.zeros(n)
     vector = np.asarray(pos) - listener
     distance = np.linalg.norm(vector, axis=1)
-    pan = np.clip(np.sum(vector * right, axis=1) / np.maximum(distance, .6), -.78, .78)
+    pan = np.clip(np.sum(vector * right, axis=1) / np.maximum(distance, .6), -pan_limit, pan_limit)
     atten = np.clip(1 / (1 + (distance / 4.5) ** 1.2), .18, 1)
     pan, atten = smooth(pan, 32), smooth(atten, 38)
     # Interior source transients are damped gently rather than silenced.
@@ -233,7 +234,9 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
         offset = cue['frame'] * hop
         duration = ((cue['endFrame'] - cue['frame']) * hop / RATE
                     if kind in SUSTAIN and cue.get('endFrame') else None)
-        sig = np.asarray(render(asset, seed(fid+str(cue['variant']) if 'variant' in cue else fid), duration), dtype=np.float64)[: count-offset]
+        variant_seed=seed(fid+str(cue['variant']) if 'variant' in cue else fid)
+        sig = np.asarray(render(asset, variant_seed, duration), dtype=np.float64)[: count-offset]
+        waveform_sha=hashlib.sha256(sig.astype('<f4').tobytes()).hexdigest()
         if not len(sig) or not np.isfinite(sig).all():
             raise ValueError(f'empty or invalid synth output {asset}')
         end = offset + len(sig)
@@ -245,7 +248,7 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
             paths=np.asarray([r['position'] for r in cue['trajectory']])
             pos=np.column_stack([np.interp(np.arange(len(sig))/hop,np.arange(len(paths)),ax) for ax in paths.T])
         sig *= level
-        audio, atten, pan = spatialize(sig, pos, listener[sl], right[sl], inside[sl], kind)
+        audio, atten, pan = spatialize(sig, pos, listener[sl], right[sl], inside[sl], kind,.52 if target_lufs!=-18 else .78)
         if kind == 'footstep' and cue.get('surface') == 'car-floor':
             audio *= .78
         tracks[role][sl] += audio
@@ -256,7 +259,7 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
         delay = (onset-offset) if onset is not None else None
         if level > 0 and kind not in {'run-breath', 'run-cloth', 'board-cloth'} and (onset is None or delay > hop):
             raise ValueError(f'{fid}: onset out of tolerance ({delay} samples)')
-        journal.append({**cue, 'role':role, 'asset':asset, 'seed':seed(fid), 'plannedSample':offset,
+        journal.append({**cue, 'role':role, 'asset':asset, 'seed':variant_seed, 'sourceWaveformSha256':waveform_sha, 'plannedSample':offset,
                         'onsetSample':onset, 'onsetOffsetMs':round(1000*delay/RATE,4) if delay is not None else None,
                         'endSampleExclusive':end, 'initialPan':float(pan[0]), 'initialRangeGain':float(atten[0]),
                         'peakDbfs':db(np.max(np.abs(audio)))})
@@ -282,7 +285,7 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
         raise ValueError('missing score span')
     for c in music_spans:
         begin, end = c['frame'] * hop, c.get('endFrame', f_total) * hop
-        score[begin:end] = 1.
+        score[begin:end] = c.get('gain',1.)
     score = smooth(score, 30, 0)
     run = np.zeros(count)
     for c in plan['cues']:
@@ -290,7 +293,11 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
             a,b = c['frame']*hop,c['endFrame']*hop
             run[a:b] = np.linspace(.22, 1, b-a)
     intensity = smooth(run, 110)
-    base = bed('music','music') if music_enabled else np.zeros(count)
+    music_asset=plan.get('musicAsset','music')
+    if music_asset not in ('music','music-relief'):
+        raise ValueError('unsupported score selection')
+    base=(np.asarray(render(music_asset,seed(music_asset),count/RATE),dtype=np.float64)[:count] *
+          POLICIES['music']['music'] * roles.get('music',1)) if music_enabled else np.zeros(count)
     if len(base) < count:
         base=np.pad(base,(0,count-len(base)))
     bright = sosfilt(butter(2, 1100, btype='highpass', fs=RATE, output='sos'), base)
@@ -299,6 +306,13 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
     tick=np.exp(-7*(phase % 1)) * (np.sin(2*np.pi*196*seconds)+.29*np.sin(2*np.pi*392*seconds))
     tracks['music'] += ((base*(.73 + .33*intensity)+bright*(.65*intensity)+.026*intensity*tick) * score)[:,None] * np.sqrt([.58,.42])
     tracks['music'] *= (1 - .79 * duck[:,None])
+    if 'ambienceGains' in plan:
+        profiles=plan['ambienceGains']
+        zone_gain=np.asarray([profiles[row['zone']] for row in motion],dtype=float)
+        indoor=smooth(sample_frames(np.asarray([row['zone'] in ('room','car') for row in motion],dtype=float)),120)
+        room=bed('room-air','atmosphere')[:count]
+        amb+=room[:,None]*indoor[:,None]*np.sqrt(.5)
+        amb *= smooth(sample_frames(zone_gain),100)[:,None]
     amb *= (1 - .46 * duck[:,None])
     tracks['actions'] *= (1 - .19 * duck[:,None])
     for key in tracks:
@@ -316,15 +330,34 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
     wav(premix,premaster)
     raw = metrics(premix)
     premix.unlink()
-    gain_db = min(target_lufs - raw['integrated_lufs'], -1.7 - raw['true_peak_dbtp'])
-    gain = 10 ** (gain_db/20)
-    full = premaster * gain
-    alt = (premaster - tracks['music']) * gain
+    if target_lufs==-18:
+        gain_db=min(target_lufs-raw['integrated_lufs'],-1.7-raw['true_peak_dbtp'])
+        gain=10**(gain_db/20)
+        multiplier=np.full(count,gain)
+    else:
+        gain_db=target_lufs-raw['integrated_lufs']
+        # One stereo lookahead gain. Leave headroom for true peaks and
+        # AAC. Re-measure after limiting, because speech has a high crest factor.
+        future_peak=maximum_filter1d(np.max(np.abs(premaster),axis=1),size=1921)
+        for i in range(5):
+            gain=10**(gain_db/20)
+            ceiling=np.minimum(1,10**(-2.2/20)/np.maximum(future_peak*gain,1e-12))
+            multiplier=gain*np.minimum(ceiling,smooth(ceiling,75))
+            wav(premix,premaster*multiplier[:,None])
+            measured_lufs=metrics(premix)['integrated_lufs']
+            premix.unlink()
+            error=target_lufs-measured_lufs
+            if abs(error)<.4 or i==4:
+                break
+            gain_db+=float(np.clip(error,-10,10))
+    full=premaster*multiplier[:,None]
+    alt=(premaster-tracks['music'])*multiplier[:,None]
     mono = np.mean(full, axis=1)
     variants = {'full':full,'no-music':alt,'mono':mono}
     report = {'sourceSpeechSha256':hashlib.sha256(original.read_bytes()).hexdigest(),
               'fps':plan['fps'],'frames':f_total,'sampleRate':RATE,'samples':count,
-              'masterLinearGain':gain,'masterGainDb':gain_db,'premaster':raw,
+              'masterLinearGain':gain,'masterGainDb':gain_db,'minimumAppliedGain':float(multiplier.min()),
+              'targetLufs':target_lufs,'premaster':raw,
               'musicDuckingDb':db(.21),'atmosphereDuckingDb':db(.54),'actionDuckingDb':db(.81), 'metrics':{}}
     # Ensure layers are not near silent and compare at dialogue sample offsets.
     for key,audio in {'speech':speech,**tracks}.items():
@@ -367,7 +400,7 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
             raise ValueError(f'{name}: decoded mix correlation {fidelity:.5f}')
         ratios=[]
         for begin,finish in bounds:
-            orig=speech[begin:finish]*gain
+            orig=speech[begin:finish]*multiplier[begin:finish]
             observed=decoded[begin:finish].mean(axis=1)
             ratio=db(rms(orig)/max(rms(observed-orig),1e-12))
             ratios.append({'startSample':begin,'endSample':finish,'voiceOverOtherDb':ratio,
@@ -375,9 +408,13 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
             if ratio < 9 or ratios[-1]['correlation'] < .93:
                 raise ValueError(f'{name}: speech mask or shortfall {ratios[-1]}')
         report['metrics'][f'mp4-{name}']={**quality,'oversampledPeakDbtp':oversampled,
-            'decodedSamples':len(decoded),'correlation':fidelity,'dialogue':ratios}
+            'decodedSamples':len(decoded),'correlation':fidelity,'dialogue':ratios,
+            'targetRangeMet':-16<=quality['integrated_lufs']<=-14}
     if not np.isfinite(mono).all() or rms(mono) < .65 * rms(full):
         raise ValueError('mono fold-down shows substantial cancellation')
+    if target_lufs!=-18 and not report['metrics']['mp4-full']['targetRangeMet']:
+        dump(out/'loudness-and-verification.json',report)
+        raise ValueError('Decoded full mix outside requested SOL-09 loudness band')
     report['monoFoldDownLossDb']=db(rms(mono)/rms(full))
     report['maxTransientSyncOffsetMs']=max(
         (j['onsetOffsetMs'] for j in journal if j['onsetOffsetMs'] is not None and
@@ -389,7 +426,7 @@ def work(source, planfile, out, rolesfile=None, *, target_lufs=-18, music_enable
     catalog=provenance()
     (out/'CREDITS.txt').write_text(CREDIT+'\n',encoding='utf-8')
     dump(out/'sound-catalog.json',{'library':catalog,'used':sorted({x['asset'] for x in journal} |
-         {select(c) for c in ('wind','city','birds','music')})})
+         {select(c) for c in ('wind','city','birds')} | ({music_asset} if music_enabled else set()) | ({'room-air'} if 'ambienceGains' in plan else set()))})
     dump(out/'synchronization.json',{'sampleRate':RATE,'fps':plan['fps'],'cues':journal,
         'markers':[c for c in plan['cues'] if c['kind'] in MARKERS],'speech':manifest['lines']})
     shutil.copyfile(planfile, out/'engine-audio-plan.json')

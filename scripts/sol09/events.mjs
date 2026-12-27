@@ -91,9 +91,16 @@ export function observe(bundle,trace){
       door&&leadState.position[0]<door.position[0]?Math.abs(t.audioGates[door.id].angle)<.05?.83:.38:0;
     const position=t.camera.position;
     const dx=t.camera.target[0]-position[0],dz=t.camera.target[2]-position[2],d=Math.hypot(dx,dz);
-    return {position,right:d?[-dz/d,0,dx/d]:[1,0,0],inside};
+    const zone=leadState.seat&&car?'car':door&&leadState.position[0]<door.position[0]?'room':
+      Object.values(bundle.visual.locations)[0].kind;
+    return {position,right:d?[-dz/d,0,dx/d]:[1,0,0],inside,zone};
   });
-  return {fps,frames,events:events.sort((a,b)=>a.frame-b.frame),listenerFrames};
+  const watch=trace.find(t=>t.watch_readout!==null);
+  const handed=trace.find(t=>t.parcel?.grip==='transferred');
+  return {fps,frames,anchors:{
+    watch:watch?{frame:watch.f,fragment_id:watch.fragment}:null,
+    transferred:handed?{frame:handed.f,fragment_id:handed.fragment}:null
+  },events:events.sort((a,b)=>a.frame-b.frame),listenerFrames};
 }
 
 if(process.argv[2]){

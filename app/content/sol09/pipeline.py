@@ -23,7 +23,8 @@ class Domain:
         result=role.result_model.model_validate(value[field]).model_dump()
         if field=='voice' and result['voice'] not in context['available']:
             raise ContractViolation('scope_mismatch')
-        if field=='effect' and result['asset'] not in context['catalog']:
+        if (field=='effect' and result['asset'] not in context['catalog'] or
+                field=='music' and result['theme'] not in context['catalog']):
             raise ContractViolation('scope_mismatch')
         if field=='atmosphere' and result['profile']!=context['profile']:
             raise ContractViolation('scope_mismatch')

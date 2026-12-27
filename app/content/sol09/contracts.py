@@ -47,7 +47,7 @@ class Atmosphere(Closed):
 
 
 class Music(Closed):
-    theme: Literal['music']
+    theme: Literal['music','music-relief']
     mood: Literal['urgency', 'light', 'relief', 'quiet']
     gain: Gain
     start: Literal['opening']
@@ -99,6 +99,12 @@ class BedCue(Closed):
     gain: Gain
 
 
+class AcousticTransition(Closed):
+    source_zone: Literal['yard','street','room','car']
+    target_zone: Literal['yard','street','room','car']
+    link: Link
+
+
 class MixSettings(Closed):
     sample_rate: Literal[48000] = 48000
     codec: Literal['aac'] = 'aac'
@@ -130,6 +136,7 @@ class AudioPlan(Closed):
     action_sound_cues: list[SoundCue]
     atmosphere_cues: list[BedCue]
     music_cues: list[BedCue]
+    acoustic_transitions: list[AcousticTransition]
     mix_settings: MixSettings
     synchronization_links: list[Link]
     asset_references: list[Asset]

@@ -18,7 +18,7 @@ function revealFragments(p){
   return reveal;
 }
 
-export function scheduleSpeech({passport:p,estimates,fragments,actions,protectedIntervals,visualFrames,fps,measured=false}){
+export function scheduleSpeech({passport:p,estimates,fragments,actions,protectedIntervals,visualFrames,fps,measured=false,anchors={},allowExtension=true}){
   const fail=fields=>conflict({fps,...fields});
   const mode=p.duration_mode;
   const limit=toFrames(mode==='auto'?60:mode,fps);
@@ -53,8 +53,8 @@ export function scheduleSpeech({passport:p,estimates,fragments,actions,protected
   const lastAction=actions.at(-1);
   // Only a supported, visibly settled ending can continue behind delayed
   // speech. Keep all physical intervals intact, including the final action.
-  const settled=lastAction.type==='parcel-transfer'||lastAction.type==='set-gate'||
-    lastAction.type==='pose'&&['stand','seated-gesture'].includes(lastAction.to);
+  const settled=allowExtension&&(lastAction.type==='parcel-transfer'||lastAction.type==='set-gate'||
+    lastAction.type==='pose'&&['stand','seated-gesture'].includes(lastAction.to));
   for(const row of p.timeline){
     if(row.kind==='cta'){
       const id=ctaIndex===0?'line-cta':'line-cta-'+(ctaIndex+1);
@@ -103,6 +103,7 @@ export function scheduleSpeech({passport:p,estimates,fragments,actions,protected
     let boundTotal=0;
     for(let i=0;i<=actionBound;i++)boundTotal+=durations[i];
     for(const [i,l] of lines.entries()){
+      if(measured)start=Math.max(start,anchors[l.id]??scene.start);
       const naturalEnd=scene.start+Math.floor((scene.end-scene.start)*(i+1)/lines.length);
       const min=durations[i];
       if(start+remaining>latest||i<=actionBound&&start+boundTotal>scene.end){
