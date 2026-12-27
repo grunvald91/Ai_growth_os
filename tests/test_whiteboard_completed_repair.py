@@ -179,7 +179,8 @@ def test_visual_repair_fails_closed_for_replaced_legacy_stages(environment, monk
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("same_speech_model", [True, False])
-async def test_prime_only_imports_exact_matching_cta_audio(tmp_path, same_speech_model):
+@pytest.mark.parametrize("manual_repair", [True, False])
+async def test_prime_only_imports_exact_matching_cta_audio(tmp_path, same_speech_model, manual_repair):
     from app.content.whiteboard.checkpoints import CheckpointStore
     from app.content.whiteboard.contracts import WhiteboardRequest
     from app.content.whiteboard.jobs import JobRequest
@@ -207,8 +208,9 @@ async def test_prime_only_imports_exact_matching_cta_audio(tmp_path, same_speech
     await old.bytes_stage("scene-01-beat-00-speech",fact_audio)
     dest=CheckpointStore(tmp_path/"new",candidate.request,models=models.model_dump(),visual_review=True,image_provider="claudehub")
     await repair._prime(dest,old,draft,corrected,sources,original,candidate,
-        {"final_speech_model":models.speech if same_speech_model else "other/model"},uuid4(),reuse_audio=True)
+        {"final_speech_model":models.speech if same_speech_model else "other/model"},uuid4(),reuse_audio=True,manual_repair=manual_repair)
     assert MotionStoryboard.model_validate_json(dest.load("storyboard"))==draft
+    assert dest._read_manifest()["stages"]["storyboard"]["imported_from"]["source_model_id"]==("manual-repair" if manual_repair else models.storyboard)
     names=set(dest._read_manifest()["stages"])
     assert names==({"storyboard","science-sources","scene-04-beat-02-speech"} if same_speech_model
                    else {"storyboard","science-sources"})
