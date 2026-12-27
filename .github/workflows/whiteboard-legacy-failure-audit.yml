@@ -61,7 +61,7 @@ jobs:
           from app.content.whiteboard.worker import build_pipeline
           from app.content.whiteboard.runtime import ReadinessError
           from app.content.whiteboard.jobs import digest, job_directory, JobRequest
-          
+
           MARKER="owner-chat-completed-repair-v4-manual-source-completion-20261227"
           RAW_REVIEW_SHA="9b83eb3e47df6731810786ec4d0183a28e8d1c36440dfcf9de55939f0b57f71c"
           RAW_SOURCES_SHA="2f841bdff7c8ab18fe992a9f8814fdb8ab1b75a776c641a4805ca9924ebfe9d3"
@@ -71,10 +71,10 @@ jobs:
           FHWA_QUOTE="salt’s action is too slow at these lower temperatures."
           SOURCE_STAGE="science-sources-manual-v4"
           REVIEW_STAGE="science-review-manual-v4"
-          
+
           def require(ok):
               if not ok: raise ReadinessError("repair_source_invalid")
-          
+
           def source_completion(story,request,original_sources,raw_review):
               # Review only exact single audited evidence gap; never alter the model's raw review.
               beats=factual_beats(story,request)
@@ -106,7 +106,7 @@ jobs:
               # Re-run the ordinary exact evidence and source provenance checks.
               require(science_fallback(approved,request,story,supported_sources) is not None)
               return supported_sources,approved
-          
+
           def report(update):
               guard=update.get("content_guard_result")
               if isinstance(guard,dict) and guard.get("status")=="blocked":
@@ -115,7 +115,7 @@ jobs:
               stage=update.get("stage")
               if stage in {"storyboard","science_review","image","visual_review","visual_decision","image_revision","regions","speech","rendering"}:
                   print("COMPLETED_REPAIR_PROGRESS "+json.dumps({"stage":stage,**{k:update[k] for k in ("progress_done","progress_total","scene_index","beat_index") if type(update.get(k)) is int}}),flush=True)
-          
+
           def load_scope(db,pid,tid,root):
               task,source,state,payload,value=op._scope(db,pid,tid,lock=True)
               grant=op._grant_row(db,source,op.MARKER_V4)
@@ -157,7 +157,7 @@ jobs:
                   "owner_authorization":"2026-12-27T00:29+03:00","prior_attempts":5,"max_remaining_attempts":31,
                   "original_outputs":data["prior_outputs"]}
               return source,store,provenance,additions,assessment
-          
+
           class EvidenceCheckpoint:
               """Exact private continuation proxy; preserve original completed rejected stage."""
               def __init__(self,store,task_id,sources,review):
@@ -173,7 +173,7 @@ jobs:
                   require(actual.model_dump_json()==value.model_dump_json())
                   self.store.record_import(stage,source_job_id=self.task_id,source_model_id="independent-manual-source-review")
                   return actual
-          
+
           def main():
               require(len(sys.argv)==5)
               settings=get_settings()
@@ -195,7 +195,7 @@ jobs:
                       manual_id=grant.id
                       db.commit()
               print("MANUAL_EVIDENCE_PASS "+json.dumps({"prior_attempts":5,"remaining":31,"supported":10,"new_science_calls":0,"story_sha256":provenance["story_sha256"]}),flush=True)
-          
+
               def factory(job_settings,payload,destination,**kw):
                   # prepare holds the exact task's lock here. Re-check approval, exact
                   # scope and bytes, so no different job can borrow this revision.
@@ -231,11 +231,11 @@ jobs:
                       return out
                   pipeline.produce=audited_produce
                   return pipeline
-          
+
               asyncio.run(op.prepare(SessionLocal,settings,factory=factory,progress=report,revision=4,
                   ciphertext=sys.argv[1],cipher_sha=sys.argv[2],patch_sha=sys.argv[3],cert_sha=sys.argv[4]))
               print("COMPLETED_REPAIR "+json.dumps(op.inspect_prepared(SessionLocal,settings,revision=4),sort_keys=True),flush=True)
-          
+
           try:
               main()
           except Exception as exc:
