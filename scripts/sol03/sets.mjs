@@ -116,11 +116,12 @@ export function townhouse(parent,doorSpec) {
   box(door.node,0xf1ba65,-.10,1.018,.827,.083,.045,.112);
   box(door.node,0xf1ba65,.110,1.018,.827,.093,.045,.112);
   door.inside=[-.134,1.018,.825];
+  door.outer=[.154,1.018,.825];
   return {door};
 }
 
 /** Block-built vehicle. Local +X is forward; door pivots and four rolling axles are independent. */
-export function vehicle(scene,position) {
+export function vehicle(scene,position,{showKey=false}={}) {
   const g=root(scene,...position), paint=0xe8a047, golden=0xfac066, edge=0xb96c37;
   const graphite=0x283744, interior=0x674c4c, cushion=0xa46e59;
   const boardingSolids=[];
@@ -187,6 +188,12 @@ export function vehicle(scene,position) {
   }
   const ignition=[.563,.975,-.22];
   box(g,0x222832,...ignition,.048,.059,.055);
+  const key=showKey?root(g,ignition[0]-.025,ignition[1],ignition[2]):null;
+  if(key){
+    box(key,0xb7b7aa,-.024,0,0,.048,.016,.018);
+    box(key,0x313b45,-.055,0,0,.030,.056,.046);
+    box(key,0x999d92,-.071,.012,0,.009,.017,.025);
+  }
   const doors=new Map();
   for(const side of [-1,1]) {
     const door=hinge(g,[.79,.35,side*.879],side*.99);
@@ -218,8 +225,9 @@ export function vehicle(scene,position) {
       b.rotation.z=-t;
     }
   }
-  return {id:g.uuid,root:g,doors,wheels,boardingSolids,ignition:()=>worldPoint(g,...ignition),
-    steeringPoint:()=>worldPoint(steering,0,.095,-.014),
+  return {id:g.uuid,root:g,doors,wheels,boardingSolids,ignition:()=>key?worldPoint(key,-.071,0,0):worldPoint(g,...ignition),
+    setIgnition(turn){if(key)key.rotation.x=turn*.65;},
+    steeringPoint:()=>worldPoint(steering,0,showKey?.176:.095,-.014),
     setTravel(distance){for(const axle of wheels)axle.rotation.z=distance===0?0:-distance/.314;},
   };
 }

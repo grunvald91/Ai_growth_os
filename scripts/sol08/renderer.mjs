@@ -1,0 +1,543 @@
+import * as T from 'three';
+import {compileProject} from '../sol02/project.mjs';
+import {actor} from '../sol03/actor.mjs';
+import {street,townhouse,vehicle,lighting} from '../sol03/sets.mjs';
+import {box,root,from,vec,smooth,worldPoint,orientedBounds} from '../sol03/geometry.mjs';
+import {boarding,gait,hipHeight,sides,stance,relative,progress,windowed} from '../sol03/motion.mjs';
+import {stumbleSample,doorSwing} from './kinematics.mjs';
+
+const colors={red:0xc44945,blue:0x396b9c,green:0x557c5c,brown:0xa98158,gold:0xe8a047,grey:0x65727e};
+const active=(a,f)=>a.start<=f&&f<a.end;
+const arr=v=>v.toArray().map(x=>+x.toFixed(5));
+const pulse=(f,a)=>a?Math.sin(Math.PI*progress(f,a))**.8:0;
+const pullCut=a=>a.start+Math.round((a.end-a.start)*.39);
+
+export function createStaging(bundle){
+  const project=compileProject(bundle.project),def=project.snapshot(),v=bundle.visual;
+  const scene=new T.Scene();street(scene);lighting(scene);
+  const light=Object.values(v.locations)[0].light;
+  const sun=scene.children.find(o=>o.isDirectionalLight);
+  sun.position.x=light.key==='left'?-5:5;
+  sun.intensity=light.time==='evening'?2:3.1;
+  sun.color.setHex(light.mood==='cool'?0xd7e9ff:0xffc588);
+  scene.children.find(o=>o.isHemisphereLight).intensity=light.fill==='strong'?2.4:1.55;
+  const registry=new Map(def.world.objects.map(o=>[o.id,o]));
+  const models=new Map(),gates=new Map(),rigs=new Map(),vehicles=new Map();
+  for(const [id,p] of Object.entries(v.props)){
+    const o=registry.get(id);
+    if(p.kind==='door'){
+      const h=townhouse(scene,o);gates.set(id,{panel:h.door,kind:'house'});continue;
+    }
+    if(p.kind==='car'){
+      const c=vehicle(scene,o.position,{showKey:true});vehicles.set(id,c);gates.set(id+'-door',{panel:c.doors.get(-1),kind:'car',car:c});continue;
+    }
+    if(p.kind==='watch')continue;
+    const g=root(scene,...o.position);
+    box(g,colors[p.color],0,0,0,...o.size);
+    if(p.kind==='parcel'){
+      box(g,0xe6cc9e,0,.142,0,.06,.008,.40);
+      box(g,0xf6e9d8,.06,.144,-.09,.12,.007,.13);
+      box(g,0xc0a37c,0,0,-.201,.055,.28,.009);
+    }
+    models.set(id,g);
+  }
+  for(const [id,p] of Object.entries(v.actors)){
+    rigs.set(id,actor(scene,id,{displayTime:p.watch,showWatch:Boolean(p.watch),
+      wardrobe:{jacket:colors[p.jacket],trousers:colors[p.trousers],hair:p.hair==='brown'?0x584038:0x332b37},
+      badge:p.distinguishing_feature==='badge'}));
+  }
+  const camera=new T.PerspectiveCamera(54,720/1280,.035,56),ray=new T.Raycaster();
+  const acts=def.staging.actions,calibratedCameras=new Map(),doorStates=new Map();
+  const bounds=new Map(acts.map(a=>[a.id,project.actionBoundary(a.id)]));
+  const lead=v.lead;
+  const meshes=new Map([...models,...rigs.entries()].map(([id,m])=>[id,m.root??m]));
+  function setFrame(f,calibration=null){
+    const frame=project.frameAt(f),shot=frame.shot;
+    const fid=bundle.fragments.find(x=>x.start<=f&&f<x.end)?.fragment_id;
+    const macro=acts.filter(a=>active(a,f));
+    const poses=new Map(),marks=new Map(),physical=[];
+    doorStates.clear();
+    for(const [id,g] of gates){
+      const a=macro.find(x=>x.type==='set-gate'&&x.gate===id);
+      const u=a?progress(f,a):0;
+      // The seated driver first secures the handle, then pulls. The later
+      // start only changes the door swing, not the boarding or seat track.
+      const driveStart=g.kind==='car'&&a?.to==='closed'?.31:.24;
+      const phase=smooth((u-driveStart)/(.94-driveStart));
+      if(a&&g.kind==='house'){
+        const inside=v.doorUse?.[a.id]?.side==='inside'||frame.objects[lead].position[0]<registry.get(id).position[0];
+        const swing=doorSwing(u,inside,a.to==='open');
+        const fraction=a.to==='open'?swing.sweep:1-swing.sweep;
+        g.panel.setAngle(fraction);
+        doorStates.set(id,{...swing,inside,fraction,action_id:bundle.links[a.id].action_id});
+      }else g.panel.set(a?(a.to==='open'?phase:1-phase):frame.objects[id].openness==='open'?1:0);
+    }
+    for(const [id,rig] of rigs){
+      const state=frame.objects[id],anchor=from(state.position);
+      const lastDoorStep=acts.findLast(a=>a.actor===id&&a.end<=f&&v.doorSteps?.[a.id]);
+      const heading0=v.doorSteps?.[lastDoorStep?.id]?.endHeading??(v.actors[id].facing===-1?Math.PI:0);
+      const moving=macro.find(a=>a.actor===id&&['move','pass'].includes(a.type));
+      const b=acts.find(a=>a.actor===id&&a.type==='board'&&f>=a.start);
+      const walk=moving?gait(from(bounds.get(moving.id).initial[id].position),from(bounds.get(moving.id).target[id].position),
+        moving,f,{startHeading:heading0,endHeading:heading0,continuousHeight:true,...v.doorSteps?.[moving.id]}):null;
+      const board=b?boarding(from(bounds.get(b.id).initial[id].position),from(bounds.get(b.id).target[id].position),progress(f,b)):null;
+      const hips=board?.hips??walk?.hips??anchor.clone().setY(hipHeight);
+      const profile=(v.stumbles??[]).find(x=>x.actor===id&&x.start<=f&&f<x.end);
+      const stumblePose=stumbleSample(f,profile);
+      if(profile)hips.copy(relative(hips,heading0,stumblePose.shift,stumblePose.drop,0));
+      let heading=board?.heading??walk?.heading??heading0;
+      const feet=board?.feet??walk?.feet??sides.map(s=>({at:stance(anchor,heading,s),plant:'idle:'+s,yaw:heading}));
+      const poseAction=macro.find(a=>a.actor===id&&a.type==='pose');
+      const watch=poseAction?.to==='look-at-wrist'?windowed(f,poseAction.start,poseAction.start+12,poseAction.end-12,poseAction.end):0;
+      const stumble=stumblePose.lean/.44;
+      const reach=profile&&f>=profile.launch&&f<=profile.settle?1:0;
+      const react=poseAction?.to==='seated-gesture'?pulse(f,poseAction):0;
+      const engine=macro.find(a=>a.driver===id&&a.type==='attempt-start');
+      const effort=pulse(f,engine);
+      const wrists=sides.map(side=>relative(hips,heading,.075+side*(walk?.stride??0)*.20+(board?.seatSupport ? .25 : 0)+react*.22,
+        -.23+(board?.seatSupport ? .39 : 0)+react*.4,side*.249));
+      wrists[0].lerp(relative(hips,heading,.408,.407,-.10),watch);
+      const touch=[null,null];
+      const car=[...vehicles.values()][0];
+      if(car&&id===lead)car.setIgnition(effort);
+      if(engine&&car){
+        touch[0]={point:car.steeringPoint(),weight:effort,kind:'steering'};touch[1]={point:car.ignition(),weight:effort,kind:'ignition'};
+      }
+      let doorLean=0;
+      const gate=macro.find(a=>a.type==='set-gate');
+      if(gate&&id===lead){
+        const g=gates.get(gate.gate),weight=pulse(f,gate);
+        if(g.kind==='house'){
+          const state=doorStates.get(gate.gate);
+          const point=g.panel.point(state.inside?g.panel.inside:g.panel.outer);
+          const turn=state.inside?0:Math.PI;
+          const weight=state.grip;
+          heading+=Math.atan2(Math.sin(turn-heading),Math.cos(turn-heading))*weight;
+          const hand=state.inside?1:0;
+          const shoulder=relative(hips,heading,.016,.392,sides[hand]*.228);
+          const toward=point.clone().sub(shoulder);toward.y=0;
+          const shift=Math.min(.22,Math.max(0,toward.length()-.46))*weight;
+          if(shift>0)hips.addScaledVector(toward.normalize(),shift);
+          touch[hand]={point,weight,kind:'handle'};
+          doorLean=.16*weight;
+        }else{
+          const marker=gate.to==='open'?g.panel.outer:g.panel.inner;
+          const u=progress(f,gate),grip=gate.to==='open'?smooth(u/.22)*(1-smooth((u-.43)/.32)):smooth(u/.17)*(1-smooth((u-.76)/.24));
+          touch[gate.to==='open'?1:0]={point:g.panel.point(marker),weight:grip,kind:'handle'};
+        }
+      }
+      const face=v.faces[fid]?.actors.find(a=>a.actor===id);
+      const intensity=face?.onset==='after_cause'?Math.max(stumble,react,reach,watch*.6):.4;
+      const blink=face?.blink==='rare'?0:Math.max(0,1-Math.abs(f%67-31)/2);
+      const relief=profile?windowed(f,profile.settle,profile.settle+9,profile.end-12,profile.end-1):0;
+      const facial={mouth:'closed',strength:0,lineId:null,
+        emotion:intensity>.01?(face?.emotion??'neutral'):'neutral',intensity,
+        blink,gaze:[0,face?.gaze==='down'?-.6:face?.gaze==='interaction'?-.3:0]};
+      const p={hips,heading,feet,wrists,touch,lean:(walk?.lean??0)*.3,
+        leanAngle:-(walk?.lean??0)-stumblePose.lean-effort*.08-react*.06-doorLean,
+        twist:(walk?.stride??0)*-.11,roll:(walk?.sway??0)*.035+stumble*.12,
+        torsoDrop:react*.035+relief*.023,reactionWeight:react,headYaw:0,headTilt:-watch*.38-stumble*.16+react*.22+relief*.23,blink,look:watch,
+        emotion:intensity,facial,grip:[.20,.20],presentWatch:watch,
+        stumblePose,boarding:board,seatedKnees:board?{weight:board.kneeSeated,z:[null,1.1],trailUp:board.trailKneeUp,trailPole:.45,trailPoleZ:-.40}:null};
+      poses.set(id,p);
+    }
+    // A single prop mesh and a single ownership track. Drive carried position
+    // from the very same continuous gait sample, not the linear SOL-02 root.
+    const parcelEntry=Object.entries(v.props).find(([,p])=>p.kind==='parcel');
+    let parcelInfo=null;
+    if(parcelEntry){
+      const [id]=parcelEntry,st=frame.objects[id],g=models.get(id);
+      const transfer=macro.find(a=>a.type==='parcel-transfer'),catching=macro.find(a=>a.type==='parcel-catch'),
+        release=macro.find(a=>a.type==='parcel-release');
+      const carry=who=>{
+        const p=poses.get(who);
+        return relative(p.hips,p.heading,.43+p.stumblePose.extension,1.22-hipHeight+p.stumblePose.lift,0);
+      };
+      let center=from(st.position),yaw=0;
+      const previousTransfer=acts.findLast(a=>a.type==='parcel-transfer'&&a.prop===id&&f>=a.start);
+      const carrier=st.holder&&poses.get(st.holder);
+      if(carrier){
+        yaw=carrier.heading;
+        // Transfer preserves the object's world orientation; a subsequent
+        // change in the receiver's heading rotates it relative to that grip.
+        if(previousTransfer&&st.holder===previousTransfer.receiver)yaw+=Math.PI;
+        if(!st.settling)center=carry(st.holder);
+      }
+      if(transfer){
+        const u=progress(f,transfer),a=poses.get(transfer.actor);
+        center=carry(transfer.actor).lerp(carry(transfer.receiver),smooth((u-.30)/.39));yaw=a.heading;
+      }
+      if(release||catching){yaw=(v.stumbles??[]).find(x=>x.prop===id&&x.launch<=f&&f<x.end)?.heading??yaw;}
+      g.position.copy(center);g.rotation.y=yaw;
+      const helpers=new Map();
+      if(st.holder)helpers.set(st.holder,1);
+      if(transfer){
+        const u=progress(f,transfer);
+        helpers.set(transfer.actor,1-smooth((u-.69)/.21));
+        helpers.set(transfer.receiver,smooth(u/.30));
+      }
+      // A ballistic release has no supporting hand. Aim toward the free
+      // object during reach; on the actual impact frame acquire both grips.
+      if(release)helpers.set(release.actor, 1-.2*Math.sin(Math.PI*progress(f,release)));
+      if(catching)helpers.set(catching.actor,1);
+      for(const [who,weight] of helpers){
+        const p=poses.get(who),direction=Math.cos(p.heading-yaw)>=0?1:-1;
+        // Grasp the near corners in the parcel's local frame. Opposing
+        // participants use different corners, not the same palm coordinates.
+        for(const [i,s] of sides.entries()){
+          // Keep the palm parallel to the surface until it has moved clear;
+          // only then blend back to the free-arm pose. Approaching grips use
+          // the same path in reverse. No solid is crossed on release.
+          const air=release?Math.sin(Math.PI*progress(f,release)):0;
+          const out=release ? .185*air : .22*(1-weight),back=release ? .235*air : .08*(1-weight);
+          p.touch[i]={point:relative(center,yaw,-direction*(.11+back),.045,direction*s*(.20+out)),
+            normal:relative(vec(),yaw,0,0,-direction*s),tangent:relative(vec(),yaw,direction,0,0),
+            weight,poseWeight:release?1:smooth(weight/.30),kind:release||weight<.999?'reach':'parcel',target:id};
+        }
+        p.grip=[.6*weight,.6*weight];
+      }
+      parcelInfo={id,holder:st.holder,grip:st.grip,grippers:st.grippers,settling:st.settling,
+        center:arr(center),yaw,helpers:[...helpers],velocity:st.velocity};
+    }
+    for(const [id,p] of poses){
+      let m=rigs.get(id).setPose(p);
+      if(p.reactionWeight){
+        const point=m.face.clone().add(relative(vec(),p.heading,.015,.085,-.055));
+        p.touch[0]={point,weight:p.reactionWeight,kind:'face'};p.wrists[1]=relative(p.hips,p.heading,.12,.1,.23);
+        m=rigs.get(id).setPose(p);
+      }
+      marks.set(id,m);
+      physical.push({id,hips:arr(p.hips),feet:m.feet.map((x,i)=>({point:arr(x.at),plant:x.plant,
+        sole:+(x.at.y-.107).toFixed(5),knee:m.legJoints[i].kneeDeg,joint:arr(m.legJoints[i].knee),error:m.legJoints[i].error})),
+        hands:m.hands.map(x=>arr(x.tip)),wrists:m.hands.map(x=>arr(x.wrist)),
+        contacts:p.touch.map((x,i)=>x?{kind:x.kind,weight:x.weight,distance:x.point.distanceTo(m.hands[i].contact)}:null),
+        seat:frame.objects[id].seat,boarding:p.boarding?.seatSupport??false,lean:p.leanAngle,heading:p.heading});
+    }
+    const plan=v.shots[shot.id]??{subject:lead,scale:'medium',angle:'side',movement:'follow'};
+    const subject=plan.subject, primary=marks.get(lead),p=poses.get(lead),rig=rigs.get(lead);
+    const watchId=Object.entries(v.props).find(([,x])=>x.kind==='watch')?.[0];
+    const carId=Object.keys(v.props).find(x=>v.props[x].kind==='car');
+    const doorId=Object.keys(v.props).find(x=>v.props[x].kind==='door');
+    const curbId=Object.keys(v.props).find(x=>v.props[x].kind==='curb');
+    const target=primary.torso.clone(), eye=from(shot.cameraPosition);
+    const watchAct=macro.find(a=>a.type==='pose'&&a.to==='look-at-wrist');
+    const gateAct=macro.find(a=>a.type==='set-gate'),passAct=macro.find(a=>a.type==='pass');
+    const boardAct=macro.find(a=>a.type==='board'),engineAct=macro.find(a=>a.type==='attempt-start');
+    const transfer=macro.find(a=>a.type==='parcel-transfer');
+    const shoulder=plan.scale==='wide'?1.13:1;
+    let fov=plan.scale==='wide'?67:plan.scale==='close'?38:55;
+    camera.up.set(0,1,0);
+    if(watchAct&&p.presentWatch>0){
+      const point=worldPoint(rig.watchCase,0,.043,0);
+      const normal=worldPoint(rig.watchCase,0,1.043,0).sub(point).normalize();
+      const blend=smooth((p.presentWatch-.60)/.38);
+      const screenUp=worldPoint(rig.watchCase,0,.043,-1).sub(point).normalize();
+      camera.up.lerp(screenUp,blend).normalize();
+      target.lerp(point,blend);
+      eye.lerp(point.clone().addScaledVector(normal,.65*shoulder).addScaledVector(screenUp,.025),blend);
+      fov+=(31-fov)*blend;
+    }else if(carId&&p.boarding&&frame.objects[lead].seat&&!gateAct){
+      const cp=from(frame.objects[carId].position);
+      target.copy(primary.face).add(vec(.19,-.27,.06));
+      eye.copy(cp).add(engineAct?vec(.43,1.59,.58):vec(.56,1.43,.34));fov=78;
+    }else if(carId&&(boardAct||gateAct?.gate===carId+'-door')){
+      const cp=from(frame.objects[carId].position);
+      target.copy(cp).add(vec(.10,.91,-.76));eye.copy(cp).add(gateAct?.to==='closed'?vec(-.28,1.52,-.96):vec(-1.68,2.1,-3.3));fov=gateAct?.to==='closed'?84:60;
+    }else if(doorId&&(gateAct?.gate===doorId||passAct?.gate===doorId||p.hips.x<registry.get(doorId).position[0])){
+      const dp=from(registry.get(doorId).position);
+      const inside=p.hips.x<dp.x;
+      target.copy(primary.torso).lerp(dp,.30);
+      if(inside)eye.copy(dp).add(vec(-1.22, .89, 1.38*shoulder));
+      else eye.copy(dp).add(vec(2.1*shoulder,1.12,1.34));
+      fov=inside?82:65;
+    }else if(transfer&&parcelInfo){
+      target.copy(from(parcelInfo.center)).add(vec(0,.15,0));
+      eye.copy(target).add(vec(.20,2.0,2.8*shoulder));fov=59;
+    }else if(parcelInfo){
+      target.copy(primary.torso).lerp(from(parcelInfo.center),.32);
+      if(macro.some(a=>bundle.links[a.id]?.macro==='trip')){
+        target.lerp(from(registry.get(curbId).position).add(vec(0,.65,0)),.45);
+      }
+      const tripping=macro.some(a=>bundle.links[a.id]?.macro==='trip');
+      const approaching=macro.some(a=>bundle.links[a.id]?.macro==='approach_recipient');
+      eye.copy(target).add(tripping?vec(-1.15*shoulder,1.2,3.0):
+        approaching?vec(-1.4*shoulder,1.5,3.4):vec(1.7*shoulder,1.5,3.4));fov=60;
+    }
+    const catchSequence=(v.stumbles??[]).find(x=>x.shotStart<=f&&f<x.end);
+    if(catchSequence){
+      target.copy(from(catchSequence.anchor)).add(vec(.27,.96,0));
+      eye.copy(target).add(vec(1.0*shoulder,.86,3.0*shoulder));
+      fov=55;
+    }
+    scene.updateMatrixWorld(true);
+    function setCamera(e,t,field){camera.position.copy(e);camera.fov=field;camera.updateProjectionMatrix();camera.lookAt(t);camera.updateMatrixWorld(true);}
+    setCamera(eye,target,fov);
+    function belongs(node,root){while(node){if(node===root)return true;node=node.parent;}return false;}
+    function visible(point,ignore=[]){
+      const ndc=point.clone().project(camera),line=point.clone().sub(camera.position);
+      ray.set(camera.position,line.clone().normalize());ray.far=Math.max(0,line.length()-.018);
+      const blocked=ray.intersectObjects(scene.children,true).find(hit=>{
+        let n=hit.object;while(n){if(!n.visible)return false;n=n.parent;}
+        return hit.object.isMesh&&!hit.object.material.transparent&&!ignore.some(x=>x&&belongs(hit.object,x));
+      });
+      const owner=blocked&&(
+        [...rigs.entries()].find(([,r])=>belongs(blocked.object,r.root))?.[0]??
+        [...gates.entries()].find(([,g])=>belongs(blocked.object,g.panel.node))?.[0]??
+        [...vehicles.entries()].find(([,r])=>belongs(blocked.object,r.root))?.[0]??
+        [...models.entries()].find(([,m])=>belongs(blocked.object,m))?.[0]??'environment');
+      return {ndc:arr(ndc),inFrame:Math.abs(ndc.x)<1&&Math.abs(ndc.y)<1&&ndc.z<1&&ndc.z>-1,
+        clear:!blocked,occluder:owner??null};
+    }
+    const markerSpecs=[];
+    const emit=(a,name,point,ignore=[])=>markerSpecs.push({action_id:bundle.links[a.id].action_id,marker:name,points:Array.isArray(point)?point:[point],ignore});
+    const handPoints=(r,i)=>[
+      ...[[0,-.045,0],[.046,-.025,.036],[.046,-.078,-.036],[-.046,-.025,-.036],[-.046,-.078,.036],
+        [0,-.096,.045],[0,-.096,-.045]].map(q=>worldPoint(r.handRoots[i],...q)),
+      ...r.fingerVolumes[i].map(mesh=>worldPoint(mesh,0,0,0)),
+    ];
+    function measureMarker(m){
+      const samples=m.points.map(point=>visible(point,m.ignore)),good=samples.filter(x=>x.clear&&x.inFrame);
+      const picked=good[0]??samples[0],need=m.points.length===1?1:2;
+      const clearPoints=m.points.filter((q,i)=>samples[i].clear&&samples[i].inFrame);
+      const span=Math.max(0,...clearPoints.flatMap((q,i)=>clearPoints.slice(i+1).map(r=>q.distanceTo(r))));
+      return {...picked,inFrame:samples.some(x=>x.inFrame),clear:good.length>=need&&(need===1||span>=.025),
+        visible_points:good.length,total_points:samples.length,visible_span:span,occluders:samples.map(x=>x.occluder)};
+    }
+    function cameraInside(point){
+      let inside=false;
+      scene.traverse(mesh=>{
+        if(inside||!mesh.isMesh||mesh.material.transparent)return;
+        let node=mesh;while(node){if(!node.visible)return;node=node.parent;}
+        const geo=mesh.geometry;if(!geo.boundingBox)geo.computeBoundingBox();
+        const local=mesh.worldToLocal(point.clone());
+        if(geo.boundingBox.containsPoint(local))inside=true;
+      });
+      return inside;
+    }
+    const actorMarker=a=>emit(a,'actor',[primary.torso,primary.head,p.hips,
+      ...primary.feet.map(foot=>foot.at)],[rig.root]);
+    const anatomy=[
+      {marker:'head',points:[primary.head,primary.head.clone().add(vec(0,.27,0))],ignore:[rig.root]},
+      {marker:'face',points:primary.faceMarkers,ignore:[]},
+      {marker:'chest',points:[primary.torso],ignore:[rig.root]},
+      {marker:'pelvis',points:[p.hips],ignore:[rig.root]},
+      ...primary.feet.map((foot,i)=>({marker:'foot-'+i,points:[foot.at],ignore:[rig.root]})),
+      ...primary.hands.map((hand,i)=>({marker:'hand-'+i,points:handPoints(primary,i),ignore:[primary.handRoots[i]]})),
+    ];
+    const toe=relative(primary.feet[1].at,primary.feet[1].yaw??p.heading,.1935,-.05,0);
+    let toeDistance=null;
+    for(const a of macro){
+      const m=bundle.links[a.id]?.macro;
+      if(!m)continue;
+      if(m==='watch'){
+        if(p.presentWatch>.98){
+          for(const [i,mark] of rig.watchMarks.filter(x=>x.on).entries())
+            emit(a,'dial-'+i,worldPoint(rig.watchCase,...mark.point),[rig.watchCase]);
+        }
+      }else if(m==='open'||m==='close'){
+        actorMarker(a);
+        for(const [i,t] of p.touch.entries())if(t?.kind==='handle'&&t.weight>.95)
+          emit(a,'handle',handPoints(primary,i),[primary.handRoots[i]]);
+      }else if(['exit','enter','approach_gate','approach_car','approach_recipient','stand','recover','carry_run','react','board'].includes(m)){
+        actorMarker(a);
+        if(m==='recover'&&catchSequence)emit(a,'recovery-face',primary.faceMarkers);
+        if(m==='react'){
+          emit(a,'face',primary.faceMarkers);
+          for(const [i,t] of p.touch.entries())if(t?.kind==='face'&&t.weight>.95)emit(a,'facepalm',handPoints(primary,i),[primary.handRoots[i]]);
+        }
+      }else if(m==='start_fail'){
+        actorMarker(a);
+        for(const [i,t] of p.touch.entries())if(t&&t.weight>.8)
+          emit(a,t.kind,handPoints(primary,i),[primary.handRoots[i]]);
+      }else if(m==='trip'){
+        actorMarker(a);
+        if(macro.some(q=>q.type==='pose'&&q.to==='stumble')){
+          const o=registry.get(curbId);
+          const edge=o.position[0]-o.size[0]/2;
+          toeDistance=Math.hypot(Math.max(0,edge-toe.x,toe.x-(o.position[0]+o.size[0]/2)),
+            Math.max(0,toe.y-(o.position[1]+o.size[1]/2),-toe.y),Math.max(0,Math.abs(toe.z-o.position[2])-o.size[2]/2));
+          const foot=primary.feet[1],yaw=foot.yaw??p.heading;
+          // Sample the visible upper edge of the toe block. The independent
+          // distance probe above still uses the actual impact point.
+          const toeSurface=[[-.055,.019],[.055,.019],[0,.029]].map(([side,height])=>
+            relative(foot.at,yaw,.157,height,side));
+          emit(a,'toe',toeSurface,[primary.shoeRoots[1]]);
+          emit(a,'obstacle',from(o.position),[models.get(curbId)]);
+        }
+      }else if(['release','catch','transfer'].includes(m)&&parcelInfo){
+        emit(a,'parcel',from(parcelInfo.center),[models.get(parcelInfo.id)]);
+        if(m==='catch'||m==='transfer'&&parcelInfo.grip==='shared_grip'){
+          for(const [who,weight] of parcelInfo.helpers)if(weight>.95){
+            const r=marks.get(who);
+            for(const [i,h] of r.hands.entries())emit(a,who+'-hand-'+i,handPoints(r,i),[r.handRoots[i]]);
+          }
+        }
+      }
+    }
+    const tail=acts.at(-1);
+    const holdingShot=macro.length===0&&f>=tail.end?acts.findLast(a=>a.end===tail.end&&
+      (a.type==='parcel-transfer'||a.type==='set-gate'||a.type==='pose'&&a.to==='seated-gesture')):null;
+    const critical=gateAct??passAct??engineAct??transfer??macro.find(a=>a.type==='pose'&&a.to==='seated-gesture')??holdingShot;
+    const innerPull=v.doorUse?.[critical?.id]?.step_back;
+    const reachDetail=innerPull&&f<pullCut(critical);
+    const group=catchSequence?'catch-'+catchSequence.launch:reachDetail?critical.id+'-reach':critical?.id;
+    const insert=watchAct&&p.presentWatch>.98;
+    const shotId=group??(watchAct?.id??boardAct?.id??shot.id);
+    const house=doorId&&(gateAct?.gate===doorId||passAct?.gate===doorId);
+    const latch=carId&&gateAct?.gate===carId+'-door'&&gateAct.to==='closed';
+    const scale=insert||critical&&(engineAct||latch||innerPull||critical.to==='seated-gesture'||critical.type==='parcel-transfer')?'close':plan.scale;
+    if(calibration?.collect){
+      const options=[{eye:eye.clone(),target:target.clone(),fov}];
+      const aim=target.clone();
+      const push=(c,t,field)=>options.push({eye:c,target:t.clone(),fov:field});
+      if(house&&reachDetail){
+        const dp=from(registry.get(doorId).position);
+        const t=vec(dp.x+.49,1.15,dp.z-.04);
+        for(const x of [.48,.75,1.12,1.55,1.92])for(const y of [1.30,1.64,1.93,2.22,2.53])
+          for(const z of [.32,.58,.86,1.20,1.56]){
+            const c=vec(dp.x+x,y,dp.z+z);
+            push(c,t,Math.min(89,Math.max(61,2*Math.atan(1.02/c.distanceTo(t))*180/Math.PI)));
+          }
+      }else if(house){
+        const dp=from(registry.get(doorId).position),sign=p.hips.x<dp.x?-1:1;
+        const retreat=innerPull;
+        const xValues=retreat?[-1.58,-1.35,-1.1,-.82,-.60]:
+          sign<0?[-.44,-.70,-.9,-1.30,-1.6]:[.65,.85,1.27,1.66,2.1,2.55];
+        for(const x of xValues)for(const y of [1.32,1.76,2.07])for(const z of (retreat?[-.88,-.54,-.27,.20,.45,.75,.98]:[-1.40,-1.05,.72,1.05,1.42])){
+          const c=vec(dp.x+x,y,dp.z+z);
+          const t=vec(dp.x+(retreat?-.18:gateAct?.to==='closed'?.40:sign*.24),1.08,dp.z);
+          const lens=Math.min(96,Math.max(61,2*Math.atan(1.18/c.distanceTo(t))*180/Math.PI));
+          push(c,t,lens+(plan.scale==='wide'?5:0));
+        }
+        if(retreat){
+          // An inward-side pull is framed over the near shoulder. The
+          // camera may recede with the actor while facing the latch.
+          for(const y of [1.50,1.78,1.98,2.22,2.48,2.68])for(const x of [-.24,-.44,-.68,-1.02])
+            for(const z of [-.49,-.27,.23,.40,.65,.90]){
+              const c=vec(dp.x+x,y,dp.z+z);
+              const t=vec(dp.x+.24,1.13,dp.z-.09),endTarget=vec(dp.x-.29,1.20,dp.z+.18);
+              push(c,t,76);
+              if(Math.abs(z)<.5&&y<2.1){
+                const start=c.clone().add(vec(.31,0,0)),end=c.clone().add(vec(-.60,.07,0));
+                options.push({eye:start,target:t,fov:78,endEye:end,endTarget});
+              }
+            }
+        }
+
+      }else if(carId&&(gateAct||engineAct||critical?.to==='seated-gesture')){
+        const cp=from(frame.objects[carId].position);
+        const points=markerSpecs.flatMap(x=>x.points.slice(0,1));
+        if(points.length)aim.copy(points.reduce((sum,q)=>sum.add(q),vec()).multiplyScalar(1/points.length));
+        for(const x of (latch?[.68,.78,.85,.92,.99,1.06,1.16]:[-.45,.05,.42,.68,.92,1.16]))
+          for(const y of (latch?[1.49,1.57,1.62,1.70]:[1.24,1.44,1.62]))
+          for(const z of (latch?[-1.28,-1.16,-1.10,-1.03,-.94,-.79,-.56,-.35]:[-1.48,-1.10,-.72,-.35,.05,.35,.72])){
+          const c=cp.clone().add(vec(x,y,z)),d=c.distanceTo(aim);
+          if(d>.34)push(c,aim,Math.min(96,Math.max(69,78/d*.95))+(plan.scale==='wide'?3:0));
+        }
+        if(latch)for(const x of [-.42,-.10,.18,.43,.69,.89])for(const y of [1.12,1.27,1.42,1.57])
+          for(const z of [-.62,-.43,-.24,.03,.20])push(cp.clone().add(vec(x,y,z)),aim,80);
+      }else if(parcelInfo){
+        for(const y of [.65,1.15,2.2,2.9])for(const x of [-1.65,-.45,.25,1.65])for(const z of [-3.1,-1.7,.1,1.7,3.1]){
+          const c=target.clone().add(vec(x,y,z));
+          push(c,aim,(catchSequence?57:62)+(plan.scale==='wide'?4:0));
+        }
+        if(catchSequence){
+          const focus=aim.clone().add(vec(.20,.04,0));
+          for(const x of [1.90,2.25,2.55,2.9])for(const y of [.88,1.23,1.67])for(const z of [-.9,-.5,.1,.5,.9])
+            push(focus.clone().add(vec(x,y,z)),focus,66+(plan.scale==='wide'?4:0));
+        }
+      }
+      return options;
+    }
+    const chosen=calibration?.candidate??(group&&calibratedCameras.get(group));
+    if(chosen){
+      eye.copy(chosen.eye);target.copy(chosen.target);fov=chosen.fov;
+      if(chosen.endEye){
+        const u=gateAct?smooth((progress(f,gateAct)-.13)/.77):1;
+        eye.lerp(chosen.endEye,u);target.lerp(chosen.endTarget,u);
+      }
+    }
+    setCamera(eye,target,fov);
+    const keyEvents=markerSpecs.filter(m=>!(latch&&m.marker==='actor')).map(m=>({action_id:m.action_id,marker:m.marker,...measureMarker(m)}));
+    const cameraCollision=cameraInside(eye);
+    const actorView=anatomy.map(m=>({marker:m.marker,...measureMarker(m)}));
+    const body=anatomy.flatMap(m=>['head','chest','pelvis','foot-0','foot-1'].includes(m.marker)?m.points:[]);
+    const extents=points=>{
+      const ndc=points.map(q=>q.clone().project(camera));
+      const [x0,x1,y0,y1]=[Math.min(...ndc.map(q=>q.x)),Math.max(...ndc.map(q=>q.x)),
+        Math.min(...ndc.map(q=>q.y)),Math.max(...ndc.map(q=>q.y))];
+      return {bounds:[x0,y0,x1,y1],width:(x1-x0)*360,height:(y1-y0)*640,
+        margin:Math.min(1+x0,1+y0,1-x1,1-y1),inFront:ndc.every(q=>q.z>-1&&q.z<1)};
+    };
+    const bodyFrame=extents(body),headFrame=extents(anatomy[0].points);
+    const subjectFrame=insert?extents(rig.watchMarks.filter(x=>x.on).map(x=>worldPoint(rig.watchCase,...x.point))):
+      parcelInfo&&(catchSequence||transfer)?extents(boxCorners(from(parcelInfo.center),parcelInfo.yaw,registry.get(parcelInfo.id).size)):bodyFrame;
+    const head=actorView[0],chest=actorView[2],pelvis=actorView[3];
+    const actionVisible=scale==='close'?keyEvents.some(x=>x.clear&&x.inFrame&&x.marker!=='actor')||head.clear&&chest.clear:
+      head.clear&&chest.clear&&(pelvis.clear||actorView[4].clear||actorView[5].clear)&&
+        headFrame.margin>.025&&bodyFrame.margin>-.035;
+    const flightGap=catchSequence&&parcelInfo?.grip==='in_flight'?Math.min(...primary.hands.map(h=>{
+      const q=h.contact.clone().project(camera);
+      const [x0,y0,x1,y1]=subjectFrame.bounds;
+      return Math.hypot(Math.max(0,x0-q.x,q.x-x1)*360,Math.max(0,y0-q.y,q.y-y1)*640);
+    })):null;
+    const panel=house?gates.get(doorId).panel:null;
+    const doorFrame=panel?extents([[0,.32,.18],[0,1.79,.72],panel.outer].map(q=>panel.point(q))):null;
+    const composition={actionVisible,body:bodyFrame,head:headFrame,subject:subjectFrame,
+      actor:actorView,door:doorFrame,flightGap};
+    if(calibration?.candidate)return {composition,keyEvents,cameraCollision,scale};
+    const parcelProbe=parcelInfo?{box:orientedBounds(models.get(parcelInfo.id).children[0]),
+      actors:[...marks].map(([id,m])=>({id,torso:orientedBounds(m.torsoVolume),palms:m.palmVolumes.map(orientedBounds),arms:m.armVolumes.flat().map(orientedBounds),fingers:m.fingerVolumes.flat().map(orientedBounds)}))}:null;
+    const vehicle=[...vehicles.values()][0],leadMarks=marks.get(lead);
+    const boardingProbe=leadMarks.boardingVolumes?{
+      pelvis:orientedBounds(leadMarks.boardingVolumes.pelvis),
+      legs:leadMarks.boardingVolumes.legs.map(parts=>parts.map(orientedBounds)),
+      solids:vehicle.boardingSolids.map(({name,kind,mesh})=>({name,kind,...orientedBounds(mesh)}))
+    }:null;
+    return {f,fragment:fid,doors:Object.fromEntries(doorStates),physical,parcel:parcelInfo,parcelProbe,toeDistance,boardingProbe,objects:frame.objects,actions:frame.actions,keyEvents,
+      watch_readout:watchAct&&p.presentWatch>.98?rig.displayTime:null,
+      camera:{position:arr(eye),target:arr(target),fov,shot_id:shotId,scale,composition,visibility:keyEvents,collision:cameraCollision}};
+  }
+  function boxCorners(center,yaw,size){
+    return [-1,1].flatMap(x=>[-1,1].flatMap(y=>[-1,1].map(z=>
+      relative(center,yaw,x*size[0]/2,y*size[1]/2,z*size[2]/2))));
+  }
+  const windows=acts.filter(a=>['set-gate','pass','attempt-start','parcel-transfer'].includes(a.type)||
+    a.type==='pose'&&a.to==='seated-gesture').map(a=>({id:a.id,start:a.start,end:a.end,
+      detail:Boolean(v.doorUse?.[a.id]?.step_back)})).flatMap(w=>{
+    if(!w.detail)return [w];
+    const split=pullCut(w);
+    return [{...w,id:w.id+'-reach',end:split},{...w,start:split}];
+  });
+  for(const x of v.stumbles??[])windows.push({id:'catch-'+x.launch,start:x.shotStart,end:x.end,launch:x.launch,impact:x.impact,contact:x.start});
+  for(const w of windows){
+    const sample=u=>w.start+Math.floor((w.end-w.start-1)*u);
+    const frames=[...new Set([sample(0),sample(.23),sample(.49),sample(.68),sample(.84),sample(1),
+      ...[w.contact,w.launch,w.launch==null?null:w.launch+3,w.impact,w.impact==null?null:w.impact+2].filter(Number.isInteger)])];
+    const options=setFrame(sample(.37),{collect:true});
+    const score=(option,f)=>{
+      const {composition:c,keyEvents,cameraCollision,scale}=setFrame(f,{candidate:option});
+      if(cameraCollision)return -2000;
+      const specific=keyEvents.filter(m=>m.marker!=='actor');
+      const coverage=specific.length?specific.filter(m=>m.inFrame&&m.clear).length/specific.length:.75;
+      const margin=Math.min(.3,c.subject.margin);
+      const size=Math.min(1,c.subject.height/(scale==='close'?90:470));
+      const contactMissing=specific.some(m=>m.marker.includes('-hand-')||m.marker==='handle'||m.marker==='toe')&&coverage<1;
+      return coverage*100+(c.actionVisible?70:0)+margin*15+size*10+
+        (contactMissing?-80:0)+(c.door?Math.min(.2,c.door.margin)*35:0)+
+        Math.min(c.flightGap??0,20)*2-(scale!=='close'?Math.max(0,-c.head.margin)*100:0);
+    };
+    // Rank at two anchors, then score the shortlisted views at every phase.
+    const anchors=w.detail?[sample(.19),sample(.31),sample(.43),sample(.64),sample(.78)]:w.launch==null?[sample(.28),sample(.54),sample(.78)]:[w.contact,w.launch+3,w.impact,w.impact+2,w.end-8];
+    const short=options.map((option,i)=>({option,i,score:anchors.reduce((total,f)=>total+score(option,f),0)}))
+      .sort((a,b)=>b.score-a.score).slice(0,18);
+    let best=null;
+    for(const {option,i} of short){
+      const scores=frames.map(f=>score(option,f));
+      const total=scores.reduce((a,b)=>a+b,0)/scores.length+.40*Math.min(...scores)-i*.0001;
+      if(!best||total>best.total)best={option,total};
+    }
+    if(best)calibratedCameras.set(w.id,best.option);
+  }
+  return {scene,camera,setFrame,project};
+}

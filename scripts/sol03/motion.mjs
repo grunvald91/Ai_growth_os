@@ -38,10 +38,11 @@ export function pelvisWithinReach(hips,heading,feet,minimumFlex=3) {
   },hips.y);
 }
 
+const continuousEnvelopes=new WeakMap();
 /** Contacts are fixed in world coordinates. Running swing intervals overlap to create
  * real flight; walking has double support. Height derives from reach and the stride phase. */
-export function gait(fromPos,toPos,action,frame,{startHeading=0,endHeading=0,fps=24}={}) {
-  const distance=toPos.distanceTo(fromPos), heading=Math.atan2(fromPos.z-toPos.z,toPos.x-fromPos.x);
+export function gait(fromPos,toPos,action,frame,{startHeading=0,endHeading=0,fps=24,continuousHeight=false,facing}={}) {
+  const distance=toPos.distanceTo(fromPos), heading=facing??Math.atan2(fromPos.z-toPos.z,toPos.x-fromPos.x);
   const running=action.gait==='run';
   const steps=Math.max(2,Math.ceil(distance/(running?.76:.43)));
   const headingDelta=(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
@@ -78,14 +79,27 @@ export function gait(fromPos,toPos,action,frame,{startHeading=0,endHeading=0,fps
     const sway=Math.sin(Math.PI*(u-(running?.27:0)))*blend;
     const hips=relative(lerpV(fromPos,toPos,travel),heading,0,hipHeight,sway*(running?.024:.036));
     hips.y+=blend*(running?.029-.068*load:.015-.030*load);
-    hips.y=blend===0?hipHeight:pelvisWithinReach(hips,bodyHeading,feet.map(p=>p.plant?p:{at:p.at.clone().setY(p.at.y+.43)}),3+blend*(running?8:5));
+    hips.y=blend===0?hipHeight:pelvisWithinReach(hips,bodyHeading,feet.map(p=>p.plant?p:{at:p.at.clone().setY(p.at.y+.43)}),3+blend*(continuousHeight?(running?12:9):(running?8:5)));
     return {hips,feet,u,rate,acc,bodyHeading,sway,blend,flight};
   }
   const {hips,feet,u,rate,acc,bodyHeading,sway,blend,flight}=sampleBody(frame);
   // A bounded vertical speed is planned from nearby support poses. This is a
   // symmetric look-ahead, not accumulated state: random seeks give the same pose.
   // Lowering (never raising) the envelope preserves the reach of planted feet.
-  if(blend>0){
+  if(continuousHeight){
+    // Full symmetric Lipschitz envelope rather than a sliding six-frame
+    // window (a low sample falling out of the window can jump the pelvis).
+    const key=[...fromPos.toArray(),...toPos.toArray(),startHeading,endHeading,heading,fps,action.start,action.end,action.gait].join(',');
+    let cached=continuousEnvelopes.get(action);
+    if(!cached||cached.key!==key){
+      const samples=Array.from({length:action.end-action.start+1},(_,i)=>sampleBody(action.start+i).hips.y);
+      const rise=(running?.62:.53)/fps;
+      for(let i=1;i<samples.length;i++)samples[i]=Math.min(samples[i],samples[i-1]+rise);
+      for(let i=samples.length-2;i>=0;i--)samples[i]=Math.min(samples[i],samples[i+1]+rise);
+      cached={key,samples};continuousEnvelopes.set(action,cached);
+    }
+    hips.y=Math.min(hips.y,cached.samples[Math.max(0,Math.min(cached.samples.length-1,frame-action.start))]);
+  }else if(blend>0){
     const maxRisePerFrame=(running?.62:.53)/fps;
     for(let d=-5;d<=5;d++){
       if(d!==0) hips.y=Math.min(hips.y,sampleBody(frame+d).hips.y+maxRisePerFrame*Math.abs(d));
@@ -101,8 +115,10 @@ export function gait(fromPos,toPos,action,frame,{startHeading=0,endHeading=0,fps
     const want=hips.y-Math.sqrt(Math.max(0,reachAt(flex)-horizontal2));
     // Retain a little flexion in the airborne knee before the next contact.
     // Avoid snapping the swinging leg to near full extension one frame early.
-    const required=hips.y-Math.sqrt(Math.max(0,reachAt(running?9:4)-horizontal2));
-    const inAir=smooth(q/.075)*smooth((1-q)/.075);
+    const swingFlex=continuousHeight?(running?12:9)+(running?12:10)*smooth(q/.15)*smooth((1-q)/.15):(running?9:4);
+    const required=hips.y-Math.sqrt(Math.max(0,reachAt(swingFlex)-horizontal2));
+    const edge=continuousHeight?.16:.075;
+    const inAir=smooth(q/edge)*smooth((1-q)/edge);
     const clearance=groundAnkle+(running?.032:.019)*curve**1.5;
     p.at.y=Math.max(required,clearance,want*inAir+groundAnkle*(1-inAir));
   }
