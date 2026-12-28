@@ -65,3 +65,64 @@ jobs:
           else
             git diff --check
           fi
+
+  sol01-render:
+    name: ServGo SOL-01 software render
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 17
+    defaults:
+      run:
+        shell: bash
+        working-directory: scripts/sol01
+    env:
+      SOL01_OUTPUT: ${{ github.workspace }}/scripts/sol01/artifacts
+      SOL01_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Scope SOL-01 check
+        id: sol01_scope
+        working-directory: .
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          files=$(git diff --name-only "$BASE_SHA...HEAD" -- scripts/sol01/)
+          if [[ -n "$files" ]]; then echo 'changed=true' >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.sol01_scope.outputs.changed == 'true'
+        with:
+          node-version: '22.16.0'
+      - name: Install pinned dependencies and record runner
+        if: steps.sol01_scope.outputs.changed == 'true'
+        run: |
+          mkdir -p "$SOL01_OUTPUT"
+          {
+            git rev-parse HEAD
+            printf 'Runner: %s %s; %s %s\n' "$RUNNER_OS" "$RUNNER_ARCH" "$ImageOS" "$ImageVersion"
+            lscpu | grep -E '^CPU\(s\):|^Model name:'
+            node --version
+            npm ci --ignore-scripts --no-audit --no-fund
+            ./node_modules/.bin/playwright install --only-shell chromium
+            if ! command -v ffmpeg || ! command -v ffprobe; then
+              bash ../ci/install_media_tools.sh
+            fi
+            ffmpeg -version | sed -n '1p'
+            ffprobe -version | sed -n '1p'
+          } 2>&1 | tee "$SOL01_OUTPUT/bootstrap.log"
+      - name: Render and verify exact clip
+        if: steps.sol01_scope.outputs.changed == 'true'
+        env:
+          DEBUG: pw:browser
+        run: npm run render 2>&1 | tee "$SOL01_OUTPUT/runner.log"
+      - name: Save clip, frames, measurements and diagnostics
+        if: always() && steps.sol01_scope.outputs.changed == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sol01-evidence-${{ env.SOL01_SOURCE_SHA }}
+          path: ${{ env.SOL01_OUTPUT }}
+          if-no-files-found: warn
+          retention-days: 30
