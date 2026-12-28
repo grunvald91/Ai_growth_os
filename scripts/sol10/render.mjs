@@ -22,6 +22,25 @@ try {
     return file?route.fulfill({path:resolve(file),contentType:'text/javascript'}):route.abort();
   });
   page.on('pageerror',err=>console.error(err.message));
+  if(inputs==='--request'){
+    const request=await read(resolve(out,'request.json'));
+    bundle=await read(request.bundle);
+    bundle.detailInserts=request.detailInserts??[];
+    await page.goto(origin+'/');
+    await page.waitForFunction(()=>typeof window.renderFrame==='function',null,{timeout:120000});
+    const rows=[];
+    for(const [lo,hi] of request.spans){
+      assert.ok(Number.isInteger(lo)&&Number.isInteger(hi)&&0<=lo&&lo<hi&&hi<=bundle.project.frames);
+      for(let f=lo;f<hi;f++){
+        const {trace,png}=await page.evaluate(n=>window.renderFrame(n),f);
+        assert.equal(trace.f,f);
+        assert.ok(!trace.camera.collision);
+        await writeFile(resolve(out,f+'.png'),Buffer.from(png,'base64'));
+        rows.push(trace);
+      }
+    }
+    await writeFile(resolve(out,'trace.json'),JSON.stringify(rows));
+  }else{
   for(const [id,project,field,actor] of [[1,'not-today','watch','hero-voice'],[12,'doorstep','jacket','courier']]){
     const folder=resolve(out,String(id));
     const review=await read(folder+'/before-review.json');
@@ -33,6 +52,7 @@ try {
       bundle=await read(resolve(inputs,project,project+'-base-bundle.json'));
       const value=field==='watch'?patch.find(r=>r.f===f).watch_readout:patch[actor+'.jacket'];
       bundle.visual.actors[actor][field]=value;
+      if(field==='watch')bundle.detailInserts=bundle.project.staging.actions.filter(a=>a.to==='look-at-wrist').map(a=>a.id);
       await page.goto(origin+'/');
       await page.waitForFunction(()=>typeof window.renderFrame==='function',null,{timeout:120000});
       const {trace,png}=await page.evaluate(n=>window.renderFrame(n),f);
@@ -41,31 +61,9 @@ try {
       await writeFile(folder+'/'+phase+'.png',Buffer.from(png,'base64'));
       rendered.push(png);
     }
-    // If dialogue framing inverts a readable prop, request the rig's own
-    // detail view for this hold only. The original film stays immutable.
-    if(field==='watch' && Object.values(review.issues).some(x=>x.category==='dial_pixels')){
-      const trace=await read(resolve(inputs,project,project+'-trace.json'));
-      const samples=trace.filter(x=>x.watch_readout && x.fragment===finding.scene_id);
-      const dir=resolve(folder,'insert');
-      await mkdir(dir,{recursive:true});
-      bundle.reviewCamera=false;
-      await page.goto(origin+'/');
-      await page.waitForFunction(()=>typeof window.renderFrame==='function',null,{timeout:120000});
-      const probes=[];
-      for(const row of samples){
-        const {trace:t,png}=await page.evaluate(n=>window.renderFrame(n),row.f);
-        assert.equal(t.watch_readout,bundle.visual.actors[actor].watch);
-        assert.ok(!t.camera.collision);
-        const rounded=x=>JSON.stringify(x,(_,v)=>typeof v==='number'?Math.round(v*1e7):v);
-        assert.equal(rounded(t.physical),rounded(row.physical));
-        assert.deepEqual(t.mouths,row.mouths);
-        probes.push({f:t.f,watch_readout:t.watch_readout,keyEvents:t.keyEvents});
-        await writeFile(resolve(dir,t.f+'.png'),Buffer.from(png,'base64'));
-      }
-      await writeFile(resolve(dir,'probes.json'),JSON.stringify(probes));
-    }
     assert.notEqual(rendered[0]===rendered[1],true,'No rendered pixel change');
     console.log(project,field,f,'changed');
+  }
   }
 } finally {
   await browser.close();

@@ -155,14 +155,26 @@ export function createStaging(bundle){
           const state=doorStates.get(gate.gate);
           const point=g.panel.point(state.inside?g.panel.inside:g.panel.outer);
           const turn=state.inside?0:Math.PI;
-          const weight=state.grip;
+          // Physical contact ends when the door starts coasting. The wrist
+          // returns from the release point, never chasing a departing handle.
+          // Keep the contact weight (used by SOL-09) independent of the IK blend.
+          let weight=state.grip;
+          const actualPoint=point.clone();
+          if(state.inside&&gate.to==='open'&&state.coasting){
+            const u=progress(f,gate),duration=gate.end-gate.start;
+            const elapsed=(u-.49)*duration;
+            weight=1-smooth(elapsed/Math.min(10,.40*duration));
+            g.panel.setAngle(doorSwing(.49,true,true).sweep);
+            point.copy(g.panel.point(g.panel.inside));
+            g.panel.setAngle(state.fraction);
+          }
           heading+=Math.atan2(Math.sin(turn-heading),Math.cos(turn-heading))*weight;
           const hand=state.inside?1:0;
           const shoulder=relative(hips,heading,.016,.392,sides[hand]*.228);
           const toward=point.clone().sub(shoulder);toward.y=0;
           const shift=Math.min(.22,Math.max(0,toward.length()-.46))*weight;
           if(shift>0)hips.addScaledVector(toward.normalize(),shift);
-          touch[hand]={point,weight,kind:'handle'};
+          touch[hand]={point,actualPoint,weight:state.grip,poseWeight:weight,kind:'handle'};
           doorLean=.16*weight;
         }else{
           const marker=gate.to==='open'?g.panel.outer:g.panel.inner;
@@ -292,7 +304,7 @@ export function createStaging(bundle){
       physical.push({id,hips:arr(p.hips),feet:m.feet.map((x,i)=>({point:arr(x.at),plant:x.plant,
         sole:+(x.at.y-.107).toFixed(5),knee:m.legJoints[i].kneeDeg,joint:arr(m.legJoints[i].knee),error:m.legJoints[i].error})),
         hands:m.hands.map(x=>arr(x.tip)),wrists:m.hands.map(x=>arr(x.wrist)),
-        contacts:p.touch.map((x,i)=>x?{kind:x.kind,weight:x.weight,distance:x.point.distanceTo(m.hands[i].contact)}:null),
+        contacts:p.touch.map((x,i)=>x?{kind:x.kind,weight:x.weight,distance:(x.actualPoint??x.point).distanceTo(m.hands[i].contact)}:null),
         seat:frame.objects[id].seat,boarding:p.boarding?.seatSupport??false,lean:p.leanAngle,heading:p.heading});
     }
     if(calibration?.physicsOnly){
@@ -558,7 +570,10 @@ export function createStaging(bundle){
     const spoken=spokenAt[f];
     const dominant=gateAct??passAct??boardAct??engineAct??transfer??watchAct??macro[0];
     const actionActor=dominant?.actor??dominant?.driver??v.gateActors?.[dominant?.id]??lead;
-    const reviewed=calibration?.reviewCandidate??((!calibration||calibration?.reviewProbe)&&reviewViews.get(f));
+    // A verified insert owns only the readable part of the watch pose.
+    // Keep dialogue framing on either side, with the original sound and rig.
+    const detailCut=insert&&bundle.detailInserts?.includes(watchAct.id);
+    const reviewed=detailCut?null:calibration?.reviewCandidate??((!calibration||calibration?.reviewProbe)&&reviewViews.get(f));
     const chosen=calibration?.candidate??(group&&calibratedCameras.get(group));
     if(chosen){
       eye.copy(chosen.eye);target.copy(chosen.target);fov=chosen.fov;
@@ -669,7 +684,7 @@ export function createStaging(bundle){
       const closingPortrait=resolved&&reviewed?.actors.some(id=>faceView(id).visible);
       const witness=hasBody?'actor':detail?'interaction':showsLeaf?'door_leaf':
         speakingSubject||closingPortrait?'portrait':null;
-      review={f,action:bundle.links[dominant?.id]?.action_id??'settled',shot:shotId,
+      review={f,...(detailCut?{purpose:'prop_insert'}:{}),action:bundle.links[dominant?.id]?.action_id??'settled',shot:shotId,
         visible:witness!==null,witness,collision:cameraCollision,kind:dominant?.type??'settled',
         contacts,speaker,subjectHeight:subjectFrame.height,partnerVisible};
       if(calibration?.reviewProbe)return review;

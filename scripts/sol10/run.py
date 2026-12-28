@@ -1,6 +1,9 @@
 import asyncio
 import json
 import sys
+import os
+from .rebuild import Rebuild
+from .verify import verify
 from pathlib import Path
 from app.content.sol10.pipeline import Film,read
 
@@ -26,7 +29,18 @@ async def main(root,state,out):
         assert set(result['replay'].values())=={'cached'}
         result['asr'] = film.asr
         films[name] = result
-        results.extend(await controls(film,result,out))
+        film.builder = Rebuild(film,root/name,os.getenv('SOL10_SILERO'))
+        try:
+            baseline = result
+            if result['issues']:
+                transaction,baseline = await film.repair(film.assets,{},2)
+                if transaction['history']:
+                    result['repair'],film.assets = verify(film,root/name,out,transaction,baseline)
+                assert not baseline['issues'], baseline['issues']
+            results.extend(await controls(film,baseline,out))
+            result['rebuild_operations'] = film.builder.log
+        finally:
+            film.builder.close()
         calls = []
         async def simulate(cfg,data):
             # Exercise each specialized evidence path without scoring artistic quality.

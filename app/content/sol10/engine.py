@@ -40,7 +40,7 @@ class Unit:
 
 
 class Domain:
-    version = 'sol10.1'
+    version = 'sol10.2'
 
     async def prepare(self, doc, steps, roles):
         self.rows = doc
@@ -162,6 +162,9 @@ class Review:
     def dependencies(self, current, patch, reference):
         return patch
 
+    def can_rebuild(self,issue):
+        return False
+
     async def repair(self, assets, reference, revision, *, budget=12, workers=None):
         """One persistent session per immutable input revision. No edits to approved inputs."""
         with DirectoryLock(self.root/'repair.lock'):
@@ -191,7 +194,8 @@ class Review:
         while len(state['history'])<budget:
             pending = sorted((i for i in report['issues'].values() if i['severity'] in ('P0','P1','P2')
                               and (any(k in reference and reference[k]!=current[k] for k in i['evidence']['hashes'])
-                                   or self.derive(i) or i['responsible_role'] in (workers or {}))
+                                   or self.derive(i) or self.can_rebuild(i) or i['responsible_role'] in (workers or {}))
+                              and i['issue_id'] not in state.get('exhausted',[])
                               and len(state['tried'].get(i['issue_id'],[]))<3),
                              key=lambda i:(i['severity'],i['frame_start'],i['issue_id']))
             if not pending:
@@ -204,18 +208,33 @@ class Review:
             worker = (workers or {}).get(owner)
             derived = self.derive(issue) if not tried and not worker else {}
             patch = worker(deepcopy(issue),dict(local),len(tried)+1) if worker else (derived or local)
+            rebuild = not patch and not worker and self.can_rebuild(issue)
+            method = None
+            if rebuild:
+                method = self.builder.recipe(issue)
+                # Compare the plan before executing a costly, deterministic worker.
+                plan_key = digest([owner,method,issue['evidence']['hashes']])
+                if plan_key not in tried:
+                    try:
+                        patch = await self.builder.build(issue,current)
+                    except (OSError,ValueError,RuntimeError,TimeoutError) as exc:
+                        state.setdefault('errors',[]).append(dict(issue=iid,error=type(exc).__name__))
+                        patch = {}
             writable = {k for k in issue['evidence']['hashes'] if not k.startswith('approved/')}
-            if not set(patch)<=writable:
+            if rebuild:
+                writable |= self.builder.outputs(issue,current)
+            if any(k.startswith('approved/') or k not in current for k in patch) or not set(patch)<=writable:
                 raise ValueError('outside repair scope')
-            signature = digest(patch)
+            signature = plan_key if rebuild else digest(patch)
             duplicate = signature in tried
             tried.append(signature)
-            row = dict(issue=iid,owner=owner,method='worker' if worker else
+            row = dict(issue=iid,owner=owner,method=method if rebuild else 'worker' if worker else
                        'derive_from_approval' if derived else 'restore_verified_component',before=state['head'],attempt=len(tried),operations=[],
                        result='duplicate' if duplicate else 'unavailable')
             state['history'].append(row)
             if patch and not duplicate:
-                patch = self.dependencies(current,patch,reference)
+                if not rebuild:
+                    patch = self.dependencies(current,patch,reference)
                 candidate = {**current,**patch}
                 state['revision'] += 1
                 state['inflight'] = True
@@ -238,5 +257,8 @@ class Review:
                     current = candidate
                     state['revision'] += 1
                     report = await self.inspect(current,state['revision'])
+            if rebuild and not patch:
+                # The same immutable inputs cannot produce a different repair.
+                state.setdefault('exhausted',[]).append(iid)
             commit()
         return state,report

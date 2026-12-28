@@ -18,7 +18,7 @@ defaults:
 jobs:
   quality:
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -56,14 +56,21 @@ jobs:
         run: |
           python -m pytest -v tests/test_sol10_quality.py tests/test_sol06_orchestrator.py tests/test_sol09_audio.py | tee evidence/profile.txt
           node --test scripts/sol08/carry-clearance.test.mjs scripts/sol08/review-camera.test.mjs | tee evidence/geometry.txt
+      - name: Install existing SOL-08 renderer and offline SOL-09 speech provider
+        run: |
+          (cd scripts/sol01 && npm ci --ignore-scripts --no-audit --no-fund && ./node_modules/.bin/playwright install --only-shell chromium)
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.6.0'
+          curl -4 --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 120 'https://models.silero.ai/models/tts/ru/v5_cis_base_nostress.pt' -o "$RUNNER_TEMP/silero.pt"
+          curl -4 --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 35 'https://cdn.freesound.org/previews/123/123684_230160-hq.mp3' -o "$RUNNER_TEMP/crank.mp3"
+          echo "0405777e332906f0644e08a680f7cfdc2137ea864090079c1fdd30a43c1b8761  $RUNNER_TEMP/silero.pt" | sha256sum --check
+          echo "2000117a15c4a50bf4c17fc0f20a440bcab7254aa5c78413cb96691246642fde  $RUNNER_TEMP/crank.mp3" | sha256sum --check
+          echo "SOL10_SILERO=$RUNNER_TEMP/silero.pt" >> "$GITHUB_ENV"
+          echo "SOL05_STARTER_RECORDING=$RUNNER_TEMP/crank.mp3" >> "$GITHUB_ENV"
+          echo "SOL05_STARTER_SOURCE_SHA256=2000117a15c4a50bf4c17fc0f20a440bcab7254aa5c78413cb96691246642fde" >> "$GITHUB_ENV"
       - name: Five original masters and 24 independent copies
         run: python -m scripts.sol10.run inputs "$RUNNER_TEMP/sol10-private" evidence | tee evidence/controls.log
       - name: Re-render affected frames with SOL-08
-        run: |
-          (cd scripts/sol01 && npm ci --ignore-scripts --no-audit --no-fund && ./node_modules/.bin/playwright install --only-shell chromium)
-          node scripts/sol10/render.mjs inputs evidence | tee evidence/local-render.txt
-          python -m scripts.sol10.insert inputs evidence
-          cp inputs/not-today/final/CREDITS.txt evidence/1/
+        run: node scripts/sol10/render.mjs inputs evidence | tee evidence/local-render.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

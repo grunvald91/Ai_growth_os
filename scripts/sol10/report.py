@@ -18,15 +18,15 @@ async def controls(film,baseline,out):
         before = await film.inspect(assets,rev)
         findings = [x for i,x in before['issues'].items() if i not in baseline['issues']]
         match = next((x for x in findings if x['category']==category),None)
-        reference = film.assets
-        if match and category in ('clock','continuity','mouth','subtitle'):
-            # No clean version of the defective field is provided to the worker.
-            reference = {key:v for key,v in reference.items() if key!=k}
-        state,after = await film.repair(assets,reference,rev)
+        # Critic and executor do not receive the mutation id, category or a
+        # clean component manifest. Compare only after the transaction ends.
+        state,after = await film.repair(assets,{},rev)
         fixed = json.loads(film.read(state['head']))
-        ok = bool(match and fixed==film.assets and after['issues']==baseline['issues']
+        ok = bool(match and fixed!=assets and after['issues']==baseline['issues']
+                  and state['history'] and state['history'][-1]['result']=='accepted'
+                  and all(r['method']!='restore_verified_component' for r in state['history'])
                   and after['missing']==baseline['missing'])
-        print(n,category,ok,[x['category'] for x in findings][:6],before['missing'],flush=True)
+        print(n,category,ok,[x['category'] for x in findings][:6],before['missing'],state.get('errors'),flush=True)
         if k=='container':
             master = film.read(json.loads(film.read(fixed[k]))['sha256'])
             (folder/'after.mp4').write_bytes(master)
@@ -67,6 +67,7 @@ def summarize(out,films,results):
             'A courier knocking while holding a parcel needs one supporting hand.',
             'Unnormalized correlation could align a quiet event with a later louder one.'],
         unresolved='See clean-findings.json. No independent human labels supplied.'))
+    write(out/'repair-history.json',{k:r.get('repair') for k,r in films.items() if 'repair' in r})
     write(out/'routing.json',[x['history'] for x in results])
     write(out/'rechecks.json',results)
     write(out/'cache.json',{k:r['replay'] for k,r in films.items()})
@@ -80,8 +81,7 @@ def summarize(out,films,results):
     <style>body{font:16px system-ui;margin:3rem;color:#203047}table{border-collapse:collapse}
     td,th{padding:.5rem;border-bottom:1px solid #ccc;text-align:left}th{background:#edf4ff}</style>
     <h1>SOL-10 · Контроль качества</h1><p>Требуется ревью. Семантические модели и распознавание не запущены.
-    Эмоция проверяется только по динамике сигнала. Локальная правка по утверждённым данным или восстановление из проверенных компонентов SOL-09.
-    Для журналов рендера проверены данные, повторная постановка не выполнялась.</p>
+    Эмоция проверяется только по динамике сигнала. Восстановление по исходной постановке без эталонной копии результата. Для дефектов журналов повторно вычисляются данные сцены.</p>
     <p><a href="quality.json">JSON</a> · <a href="controls.csv">CSV</a> ·
     <a href="clean-findings.json">Замечания на исходных фильмах</a></p><table>"""
     page += '<tr>'+''.join('<th>'+k+'</th>' for k in fields)+'</tr>'
@@ -94,7 +94,7 @@ def summarize(out,films,results):
             page += '<p>'+html.escape(str((x['category'],x['frame_start'],x['observed'])))+'</p>'
         if not r['issues']:
             page += '<p>Нет замечаний детерминированных проверок.</p>'
-    page += '<p><a href="1/candidate.mp4">Вариант с исправленным ракурсом часов</a> · <a href="1/candidate.json">Проверка сегментов MP4</a></p>'
+    page += '<p><a href="repairs/not-today/candidate.mp4">Исправленные движение руки и ракурс часов</a> · <a href="repairs/not-today/candidate.json">Проверка сегментов MP4</a></p>'
     page += '<h2>Материалы проверки</h2>'
     for x in results:
         folder = out/str(x['id'])

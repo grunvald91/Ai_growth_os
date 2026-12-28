@@ -29,6 +29,11 @@ def edges(frame,visual):
 
 
 class Film(Review):
+    builder = None
+
+    def can_rebuild(self,issue):
+        return self.builder is not None and bool(self.builder.recipe(issue))
+
     def derive(self,issue):
         # Reconstruct unambiguous fields using only this unit's evidence.
         # Unknown changes, ambiguous ownership and physical motion need a trusted source.
@@ -51,6 +56,14 @@ class Film(Review):
                 if field in before:
                     after[field] = before[field]
                     return {'right/'+scene:self.put(after)}
+        if cat=='cta':
+            windows = value('edit')
+            authorized = value('approved/intent')['cta_slots']
+            if authorized and any(x['cta'] for x in windows):
+                restored = [x for x in windows if not x['cta']]
+                restored.extend(x for x in authorized if x['start']<value('approved/intent')['end']
+                                and x['end']>value('approved/intent')['start'])
+                return {'edit/'+scene:self.put(sorted(restored,key=lambda x:x['start']))}
         if cat=='subtitle':
             subs = value('subtitles')
             subs[issue['action_id']] = issue['expected']
@@ -80,16 +93,17 @@ class Film(Review):
             patch.update({k:v for k,v in delivery.items() if v!=current[k]})
         return patch
 
-    def master(self,raw,assets):
+    def master(self,raw,assets,*,probes=None):
+        probes = self.dial_probes if probes is None else probes
         h = self.put(raw)
         from app.content.sol06.store import digest
-        cache = self.root/('decoded-'+digest([h,self.fragments,self.dial_probes])+'.json')
+        cache = self.root/('decoded-'+digest([h,self.fragments,probes])+'.json')
         if cache.exists():
             assets.update(read(cache))
             return
         meta,frames,samples = media.decode(raw)
         from .dial import inspect_dials
-        readings = inspect_dials(self.root/h,self.dial_probes) if 'error' not in meta else []
+        readings = inspect_dials(self.root/h,probes) if 'error' not in meta else []
         changes = {'container':self.put(dict(meta,sha256=h))}
         for fragment in self.fragments:
             scene,start,end = (fragment[k] for k in ('fragment_id','start','end'))
@@ -214,7 +228,8 @@ class Film(Review):
                  add('subtitles',sub),add('timings',timings),views,pix,stems[-1],decoded),checks.av,
                  lambda m,l,t,b,v,x,w,y:dict(lines=l,subtitles=t,frames=stills(x),delivery=y))
             protected = [[a['start'],a['end']] for a in actions if a['type'] in ('parcel-transfer','attempt-start')]
-            intent = dict(start=start,genre=approved['genre'],beat=source['beat']['role'],
+            intent = dict(start=start,end=end,cta_slots=[dict(id=x['id'],start=x['start'],end=x['end'],cta=True)
+                          for x in schedule if cta and x['text']==cta],genre=approved['genre'],beat=source['beat']['role'],
                           reaction=read(out/'final-reaction.json')['duration_seconds'] if end==len(trace) else None,
                           protected=protected,hold=bool(source['scene'].get('reaction')))
             windows = [dict(id=a['id'],start=a['start'],end=a['end'],cta=a['text']==cta)
