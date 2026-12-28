@@ -139,7 +139,15 @@ class Film(Review):
         if recognize is None:
             recognize = media.offline_recognizer()
         self.asr = 'unavailable' if not recognize else 'local'
+        from .pcm_compare import line_window,compare_pcm
         def check_line(plan,line,raw):
+            from hashlib import sha256
+            equivalent = False
+            if sha256(raw).hexdigest()!=plan['sha256']:
+                window = line_window(out/'dialogue/dialogue-mix.wav',line['startSample'],line['endSample'])
+                if sha256(window).hexdigest()==plan['window_hash']:
+                    measurement = compare_pcm(raw,window,plan['sha256'])
+                    equivalent = bool(measurement and measurement['equivalent'])
             if recognize:
                 from hashlib import sha256
                 from app.content.checkpoint_io import atomic_write
@@ -155,7 +163,7 @@ class Film(Review):
                 except Exception as exc:
                     yield checks.issue('asr_error',line['startSample']//2000,'transcription',
                                        type(exc).__name__,'reviewer','P2',line['lineId'])
-            yield from media.speech(plan,line,raw)
+            yield from media.speech(plan,line,raw,equivalent=equivalent)
         for line in timeline:
             k = line['lineId']
             scene = trace[line['startSample']//2000]['fragment']
@@ -163,6 +171,8 @@ class Film(Review):
                         other_voices=[],asr=self.asr)
             raw = (out/'dialogue'/Path(line['wav']).name).read_bytes()
             from hashlib import sha256
+            plan['window_hash'] = sha256(line_window(out/'dialogue/dialogue-mix.wav',
+                line['startSample'],line['endSample'])).hexdigest()
             fingerprint = sha256(raw).hexdigest()
             if any(x['sha256']==fingerprint and x['voice']!=line['voice'] for x in timeline):
                 plan['other_voices'] = [fingerprint]

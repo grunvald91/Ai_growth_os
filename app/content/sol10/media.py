@@ -80,7 +80,7 @@ def rms(x):
     return float(np.mean(x*x)**.5) if len(x) else 0.
 
 
-def speech(plan,line,raw):
+def speech(plan,line,raw,*,equivalent=False):
     f = line['startSample']//2000
     def report(cat,x,y,level='P1'):
         return issue(cat,f,x,y,'speech_director',level,line['lineId'])
@@ -92,7 +92,7 @@ def speech(plan,line,raw):
         yield report('script_text',plan['text'],line['text'])
     if len(x)<line['audibleEndSample']-line['startSample'] or rms(x)<.0001:
         yield report('clipped',line['audibleEndSample']-line['startSample'],len(x))
-    if sha!=plan['sha256']:
+    if sha!=plan['sha256'] and not equivalent:
         yield report('wav_changed',plan['sha256'],sha)
     envelope = np.array([rms(x[i:i+960]) for i in range(0,len(x)-959,960)])
     active = envelope[envelope>.001]

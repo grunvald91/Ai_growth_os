@@ -148,3 +148,24 @@ class Quality(IsolatedAsyncioTestCase):
         self.assertFalse(state['history'])
         self.assertEqual(result['status'],'review_required')
         self.assertEqual(next(iter(result['issues'].values()))['allowed_repair'],'none')
+
+    def test_numeric_rounding_requires_independent_verified_window(self):
+        from app.content.sol10.pcm_compare import compare_pcm, line_window
+        from hashlib import sha256
+        from pathlib import Path
+        import struct
+        import wave
+        source = Path(self.directory)/'source.wav'
+        with wave.open(str(source),'wb') as w:
+            w.setparams((1,2,48000,0,'NONE','not compressed'))
+            w.writeframes(struct.pack('<1002h',0,*([3000]*1000),0))
+        original = line_window(source,1,1001)
+        approved = sha256(original).hexdigest()
+        def verify(blob):
+            return compare_pcm(blob,original,approved)
+        rounded = original[:-2]+struct.pack('<h',3003)
+        self.assertTrue(verify(rounded)['equivalent'])
+        self.assertFalse(verify(original[:-2]+struct.pack('<h',3050))['equivalent'])
+        self.assertFalse(verify(original[:44]+struct.pack('<1000h',*([3005]*1000)))['equivalent'])
+        self.assertIsNone(verify(original[:-2]))
+        self.assertIsNone(compare_pcm(rounded,rounded,approved))

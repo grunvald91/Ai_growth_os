@@ -40,7 +40,7 @@ class Unit:
 
 
 class Domain:
-    version = 'sol10.3'
+    version = 'sol10.4'
 
     async def prepare(self, doc, steps, roles):
         self.rows = doc
@@ -221,6 +221,8 @@ class Review:
                     except (OSError,ValueError,RuntimeError,TimeoutError) as exc:
                         state.setdefault('errors',[]).append(dict(issue=iid,error=type(exc).__name__))
                         patch = {}
+            if rebuild:
+                patch = {k:v for k,v in patch.items() if k not in current or current[k]!=v}
             writable = {k for k in issue['evidence']['hashes'] if not k.startswith('approved/')}
             if rebuild:
                 writable |= self.builder.outputs(issue,current)

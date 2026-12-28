@@ -124,8 +124,11 @@ class Rebuild:
         if result['samples']!=meta['endSample']-meta['startSample']:
             raise ValueError('line requires retiming')
         meta['voice'] = result['voice']
+        from app.content.sol10.pcm_compare import line_window,compare_pcm
+        window = line_window(self.source/'dialogue/dialogue-mix.wav',meta['startSample'],meta['endSample'])
+        measured = compare_pcm(path.read_bytes(),window,approved['sha256'])
         self.log.append(dict(method='synthesize_line',line=line,cache_hit=result['cache_hit'],
-                             sha256=result['sha256'],samples=result['samples']))
+                             sha256=result['sha256'],samples=result['samples'],pcm_comparison=measured))
         return {k:self.film.put(meta),'media/'+k:self.film.put(path.read_bytes())}
 
     def render(self,issue,current,patch):
