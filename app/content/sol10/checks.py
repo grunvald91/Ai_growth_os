@@ -151,6 +151,15 @@ def story(plan,rows,pixels):
         if a['type']=='parcel-transfer' and (rows[-1]['parcel'] or {}).get('holder')!=a['receiver']:
             yield issue('handoff',rows[-1]['f'],a['receiver'],rows[-1]['parcel'],action=a['id'])
     times = [s['value'] for s in event['after'] if re.fullmatch(r'\d\d:\d\d',s['value'])]
+    for pixel in pixels:
+        if not times or 'dial' not in pixel:
+            continue
+        d = pixel['dial']
+        value = d['rendered']
+        if not value or '?' in value['reading']:
+            yield issue('unreadable_dial',d['f'],times,value,'camera_director','P2')
+        elif value['reading'] not in times or value['inverted']:
+            yield issue('dial_pixels',d['f'],times,value,'camera_director')
     if any(a.get('to')=='look-at-wrist' for a in plan['actions']) and not any(r['watch_readout'] for r in rows):
         yield issue('unreadable_time',rows[0]['f'],times,'no readout','camera_director')
     for r in rows:

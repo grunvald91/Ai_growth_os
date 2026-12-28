@@ -190,7 +190,8 @@ class Review:
         report = await self.inspect(current,state['revision'])
         while len(state['history'])<budget:
             pending = sorted((i for i in report['issues'].values() if i['severity'] in ('P0','P1','P2')
-                              and any(reference.get(k)!=current[k] for k in i['evidence']['hashes'])
+                              and (any(k in reference and reference[k]!=current[k] for k in i['evidence']['hashes'])
+                                   or self.derive(i) or i['responsible_role'] in (workers or {}))
                               and len(state['tried'].get(i['issue_id'],[]))<3),
                              key=lambda i:(i['severity'],i['frame_start'],i['issue_id']))
             if not pending:

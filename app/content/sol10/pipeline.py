@@ -83,15 +83,21 @@ class Film(Review):
     def master(self,raw,assets):
         h = self.put(raw)
         from app.content.sol06.store import digest
-        cache = self.root/('decoded-'+digest([h,self.fragments])+'.json')
+        cache = self.root/('decoded-'+digest([h,self.fragments,self.dial_probes])+'.json')
         if cache.exists():
             assets.update(read(cache))
             return
         meta,frames,samples = media.decode(raw)
+        from .dial import inspect_dials
+        readings = inspect_dials(self.root/h,self.dial_probes) if 'error' not in meta else []
         changes = {'container':self.put(dict(meta,sha256=h))}
         for fragment in self.fragments:
             scene,start,end = (fragment[k] for k in ('fragment_id','start','end'))
-            changes['pixels/'+scene] = self.put(media.frame_rows(frames[start:end]))
+            pixels = media.frame_rows(frames[start:end])
+            for measurement in readings:
+                if start<=measurement['f']<start+len(pixels):
+                    pixels[measurement['f']-start]['dial'] = measurement
+            changes['pixels/'+scene] = self.put(pixels)
             changes['media/decoded/'+scene] = self.put(media.wav(samples[start*2000:end*2000]))
         from app.content.checkpoint_io import atomic_write
         from app.content.sol06.store import encode
@@ -104,6 +110,7 @@ class Film(Review):
         trace = read(out/(name+'-trace.json'))
         project = bundle['project']
         self.fragments = bundle['fragments']
+        self.dial_probes = [select(r,'f watch_readout keyEvents') for r in trace if r['watch_readout']]
         final = out/'final'
         self.master((final/(name+'.mp4')).read_bytes(),self.assets)
         self.units['container'] = Unit('av','delivery',(self.add('approved/frames',project['frames']),'container'),

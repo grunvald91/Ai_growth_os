@@ -15,3 +15,7 @@ To restore a damaged export, pass the current component manifest and a previousl
 - ASR uses a local Whisper installation and cached multilingual weights or an injected recognizer. Transcript disagreement requires human review. Acoustic dynamics do not prove emotion. A known swapped waveform or a conflicting casting record is distinct from identifying an unseen voice.
 - The optional semantic adapter receives scoped media only. Its text is unconfirmed and cannot authorize repairs. The CI simulator exercises transport and caching only. No paid inference or publishing is configured.
 - The reports separate pre-existing observations from regressions. A verified control means the introduced finding disappeared and the immutable components returned to the original baseline. The overall status can still require review.
+
+## Physical clock versus viewer reading
+
+The dial checker projects all 28 segment centers into the decoded frame using SOL-03 marker coordinates. Green pixels determine lit segments. It accounts for an upside-down dial and reports unreadable digits separately. For a reversed insert on the original not-today master the acceptance job also invokes the original SOL-08 wrist camera on the held frames. The separate candidate MP4 retains the original AAC, re-encodes the video and gets a second pixel reading. This only repairs the insert. It does not resolve other findings or authorize publication.

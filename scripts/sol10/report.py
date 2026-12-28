@@ -94,6 +94,7 @@ def summarize(out,films,results):
             page += '<p>'+html.escape(str((x['category'],x['frame_start'],x['observed'])))+'</p>'
         if not r['issues']:
             page += '<p>Нет замечаний детерминированных проверок.</p>'
+    page += '<p><a href="1/candidate.mp4">Вариант с исправленным ракурсом часов</a> · <a href="1/candidate.json">Проверка сегментов MP4</a></p>'
     page += '<h2>Материалы проверки</h2>'
     for x in results:
         folder = out/str(x['id'])

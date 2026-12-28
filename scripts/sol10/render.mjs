@@ -1,6 +1,6 @@
 /** Re-evaluate only amended frames with the existing SOL-08 page and rig. */
 import {createRequire} from 'node:module';
-import {readFile, writeFile} from 'node:fs/promises';
+import {readFile, writeFile, mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import assert from 'node:assert/strict';
 const {chromium}=createRequire(new URL('../sol01/package.json',import.meta.url))('playwright');
@@ -40,6 +40,29 @@ try {
       if(field==='watch')assert.equal(trace.watch_readout,value);
       await writeFile(folder+'/'+phase+'.png',Buffer.from(png,'base64'));
       rendered.push(png);
+    }
+    // If dialogue framing inverts a readable prop, request the rig's own
+    // detail view for this hold only. The original film stays immutable.
+    if(field==='watch' && Object.values(review.issues).some(x=>x.category==='dial_pixels')){
+      const trace=await read(resolve(inputs,project,project+'-trace.json'));
+      const samples=trace.filter(x=>x.watch_readout && x.fragment===finding.scene_id);
+      const dir=resolve(folder,'insert');
+      await mkdir(dir,{recursive:true});
+      bundle.reviewCamera=false;
+      await page.goto(origin+'/');
+      await page.waitForFunction(()=>typeof window.renderFrame==='function',null,{timeout:120000});
+      const probes=[];
+      for(const row of samples){
+        const {trace:t,png}=await page.evaluate(n=>window.renderFrame(n),row.f);
+        assert.equal(t.watch_readout,bundle.visual.actors[actor].watch);
+        assert.ok(!t.camera.collision);
+        const rounded=x=>JSON.stringify(x,(_,v)=>typeof v==='number'?Math.round(v*1e7):v);
+        assert.equal(rounded(t.physical),rounded(row.physical));
+        assert.deepEqual(t.mouths,row.mouths);
+        probes.push({f:t.f,watch_readout:t.watch_readout,keyEvents:t.keyEvents});
+        await writeFile(resolve(dir,t.f+'.png'),Buffer.from(png,'base64'));
+      }
+      await writeFile(resolve(dir,'probes.json'),JSON.stringify(probes));
     }
     assert.notEqual(rendered[0]===rendered[1],true,'No rendered pixel change');
     console.log(project,field,f,'changed');
