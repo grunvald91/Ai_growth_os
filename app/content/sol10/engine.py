@@ -156,6 +156,9 @@ class Review:
         return dict(status='review_required' if blocked else 'accepted',publish_allowed=not bool(blocked),
                     issues=issues,missing=missing,operations=log)
 
+    def derive(self, issue):
+        return {}
+
     def dependencies(self, current, patch, reference):
         return patch
 
@@ -166,6 +169,9 @@ class Review:
 
     async def _repair(self,assets,reference,revision,budget,workers):
         path = self.root/('repair-'+str(revision)+'.json')
+        if any(k.startswith('approved/') and k in reference and reference[k]!=v
+               for k,v in assets.items()):
+            raise ValueError('cannot restore across approval revisions')
         initial = self.put(assets)
         state = json.loads(path.read_bytes()) if path.exists() else dict(
             initial=initial,head=initial,history=[],tried={},revision=revision,reference=digest(reference))
@@ -195,13 +201,16 @@ class Review:
             local = {k:reference[k] for k in issue['evidence']['hashes']
                      if not k.startswith('approved/') and k in reference and reference[k]!=current[k]}
             worker = (workers or {}).get(owner)
-            patch = worker(deepcopy(issue),dict(local),len(tried)+1) if worker else local
-            if not set(patch)<=local.keys():
+            derived = self.derive(issue) if not tried and not worker else {}
+            patch = worker(deepcopy(issue),dict(local),len(tried)+1) if worker else (derived or local)
+            writable = {k for k in issue['evidence']['hashes'] if not k.startswith('approved/')}
+            if not set(patch)<=writable:
                 raise ValueError('outside repair scope')
             signature = digest(patch)
             duplicate = signature in tried
             tried.append(signature)
-            row = dict(issue=iid,owner=owner,before=state['head'],attempt=len(tried),operations=[],
+            row = dict(issue=iid,owner=owner,method='worker' if worker else
+                       'derive_from_approval' if derived else 'restore_verified_component',before=state['head'],attempt=len(tried),operations=[],
                        result='duplicate' if duplicate else 'unavailable')
             state['history'].append(row)
             if patch and not duplicate:

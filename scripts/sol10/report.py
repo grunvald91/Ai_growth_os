@@ -18,7 +18,11 @@ async def controls(film,baseline,out):
         before = await film.inspect(assets,rev)
         findings = [x for i,x in before['issues'].items() if i not in baseline['issues']]
         match = next((x for x in findings if x['category']==category),None)
-        state,after = await film.repair(assets,film.assets,rev)
+        reference = film.assets
+        if match and category in ('clock','continuity','mouth','subtitle'):
+            # No clean version of the defective field is provided to the worker.
+            reference = {key:v for key,v in reference.items() if key!=k}
+        state,after = await film.repair(assets,reference,rev)
         fixed = json.loads(film.read(state['head']))
         ok = bool(match and fixed==film.assets and after['issues']==baseline['issues']
                   and after['missing']==baseline['missing'])
@@ -43,7 +47,7 @@ async def controls(film,baseline,out):
         write(folder/'after-review.json',after)
         results.append(dict(id=n,project=film.project,defect=category,component=k,detected=bool(match),
                             critic=match and match['critic_role'],owner=match and match['responsible_role'],
-                            observed=match and match['observed'],iterations=len(state['history']),
+                            observed=match and match['observed'],method=state['history'][0]['method'] if state['history'] else None,iterations=len(state['history']),
                             verified=ok,history=state['history'],status=after['status']))
     return results
 
@@ -55,6 +59,7 @@ def summarize(out,films,results):
     write(out/'simulator.json',{k:r['simulator'] for k,r in films.items()})
     write(out/'false-positives.json',dict(
         resolved_during_calibration=[
+            'Homecoming frames 8 and 53 are the planned watch insert with a visible dial and FOV change.',
             'Starter cranking with power=starting and no motion is not a successful start.',
             'Boarding is not walking. Knee extension applies only to the moving actor.',
             'Release and catch can change the holder at a fragment boundary.',
@@ -66,7 +71,7 @@ def summarize(out,films,results):
     write(out/'rechecks.json',results)
     write(out/'cache.json',{k:r['replay'] for k,r in films.items()})
     write(out/'clean-findings.json',{k:r['issues'] for k,r in films.items()})
-    fields = ['id','project','defect','component','detected','critic','owner','observed','iterations','verified','status']
+    fields = ['id','project','defect','component','detected','critic','owner','observed','method','iterations','verified','status']
     with (out/'controls.csv').open('w',newline='') as stream:
         writer = csv.DictWriter(stream,fieldnames=fields,extrasaction='ignore')
         writer.writeheader()
@@ -75,7 +80,7 @@ def summarize(out,films,results):
     <style>body{font:16px system-ui;margin:3rem;color:#203047}table{border-collapse:collapse}
     td,th{padding:.5rem;border-bottom:1px solid #ccc;text-align:left}th{background:#edf4ff}</style>
     <h1>SOL-10 · Контроль качества</h1><p>Требуется ревью. Семантические модели и распознавание не запущены.
-    Эмоция проверяется только по динамике сигнала. Восстановление из проверенных компонентов SOL-09.
+    Эмоция проверяется только по динамике сигнала. Локальная правка по утверждённым данным или восстановление из проверенных компонентов SOL-09.
     Для журналов рендера проверены данные, повторная постановка не выполнялась.</p>
     <p><a href="quality.json">JSON</a> · <a href="controls.csv">CSV</a> ·
     <a href="clean-findings.json">Замечания на исходных фильмах</a></p><table>"""

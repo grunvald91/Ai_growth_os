@@ -98,3 +98,24 @@ class Quality(IsolatedAsyncioTestCase):
         def box(x):
             return dict(center=[x,0,0],half=[.05]*3,axes=[[1,0,0],[0,1,0],[0,0,1]])
         self.assertGreater(sweep(box(1),box(0),box(-1),box(0)),.05)
+
+    async def test_unavailable_never_passes(self):
+        async def offline(cfg,data):
+            raise RuntimeError('unavailable')
+        self.film.semantic = ('stub','simulation',offline)
+        result = await self.film.inspect(self.good,1)
+        self.assertIn('opinion-a',result['missing'])
+        self.assertEqual(result['status'],'review_required')
+        self.assertFalse(result['publish_allowed'])
+
+    async def test_approval_is_immutable(self):
+        current = dict(self.bad,**{'approved/script':self.film.put('approved')})
+        previous = dict(self.good,**{'approved/script':self.film.put('different')})
+        with self.assertRaises(ValueError):
+            await self.film.repair(current,previous,1)
+
+    async def test_recheck_does_not_depend_on_cache_miss(self):
+        await self.film.inspect(self.good,1)
+        state,report = await self.film.repair(self.bad,self.good,2)
+        self.assertEqual(state['history'][0]['operations'],['a'])
+        self.assertFalse(report['issues'])

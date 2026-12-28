@@ -187,7 +187,9 @@ def camera(rows,pixels):
                         contrast=pixels[i]['contrast'] if i<len(pixels) else None),'camera_director')
         if not shots or shots[-1][0]!=view['shot']:
             shots.append((view['shot'],f))
-        elif dist(rows[i-1]['position'],r['position'])>1.5:
+        elif dist(rows[i-1]['position'],r['position'])>1.5 and not (
+                r.get('insert') and any(p.get('readout') for p in rows[max(0,i-6):i+7])
+                and abs(rows[i-1]['fov']-r['fov'])>4):
             yield issue('camera_jump',f,'continuous shot',r['position'],'camera_director')
         speaker = view['speaker']
         if speaker['actor'] and view['kind']=='settled':

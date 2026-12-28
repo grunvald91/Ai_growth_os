@@ -29,6 +29,49 @@ def edges(frame,visual):
 
 
 class Film(Review):
+    def derive(self,issue):
+        # Reconstruct unambiguous fields using only this unit's evidence.
+        # Unknown changes, ambiguous ownership and physical motion need a trusted source.
+        local = issue['evidence']['hashes']
+        scene = issue['scene_id']
+        def value(k):
+            return json.loads(self.read(local[k+'/'+scene]))
+        cat = issue['category']
+        if cat=='clock' and len(issue['expected'])==1:
+            events = value('events')
+            for event in events:
+                if event['watch_readout']:
+                    event['watch_readout'] = issue['expected'][0]
+            return {'events/'+scene:self.put(events)}
+        if cat=='continuity':
+            field = issue['action_id']
+            if field not in value('approved/change')['approved'] and field.endswith(('.jacket','.openness')):
+                after = value('right')
+                before = value('left')
+                if field in before:
+                    after[field] = before[field]
+                    return {'right/'+scene:self.put(after)}
+        if cat=='subtitle':
+            subs = value('subtitles')
+            subs[issue['action_id']] = issue['expected']
+            return {'subtitles/'+scene:self.put(subs)}
+        if cat in ('mouth','silent_mouth'):
+            mouths = value('mouths')
+            lines = {x['lineId']:x for x in value('lines')}
+            for f,actors in mouths:
+                for who,m in list(actors.items()):
+                    if m['mouth']=='closed':
+                        continue
+                    line = lines.get(m['lineId'])
+                    speaker = line and line['actor']
+                    if speaker!=who:
+                        if speaker in actors and actors[speaker]['mouth']=='closed' and (
+                                line['startSample']//2000<=f<(line['endSample']+1999)//2000):
+                            actors[speaker] = m
+                        actors[who] = {'lineId':None,'mouth':'closed'}
+            return {'mouths/'+scene:self.put(mouths)}
+        return {}
+
     def dependencies(self,current,patch,reference):
         if any(k=='container' or k.startswith(('pixels/','media/decoded/')) for k in patch):
             raw = self.read(json.loads(self.read(reference['container']))['sha256'])
@@ -131,7 +174,9 @@ class Film(Review):
             unit('story',(add('approved/story',plan),add('events',[select(r,'f actions watch_readout objects parcel')
                  for r in rows]),pix),checks.story,lambda p,r,x:dict(scene=p,frames=stills(x),
                  actual=[r[0],r[len(r)//2],r[-1]]))
-            views = add('view',[dict(f=r['f'],**select(r['camera'],'review position collision')) for r in rows])
+            views = add('view',[dict(f=r['f'],insert=any(a.get('to')=='look-at-wrist'
+                and a['id'] in r['actions'] for a in actions),readout=r['watch_readout'],
+                **select(r['camera'],'review position collision fov')) for r in rows])
             unit('camera',(views,pix),checks.camera,lambda v,x:dict(purpose=v[len(v)//2]['review'],frames=stills(x)))
             if previous:
                 before = edges(trace[start-1],bundle['visual'])
