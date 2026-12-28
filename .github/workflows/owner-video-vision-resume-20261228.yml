@@ -1,0 +1,90 @@
+name: Exact owner CloudHub vision continuation 28 December
+on:
+  push:
+    branches: [ops/video-vision-resume-20261228]
+    paths:
+      - '.github/workflows/owner-video-vision-resume-20261228.yml'
+      - 'scripts/diagnostics/owner_video_vision_resume_20261228.py'
+      - 'scripts/diagnostics/owner_video_contact_20261228.py'
+permissions:
+  contents: read
+concurrency:
+  group: exact-owner-video-vision-resume-20261228
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: github.repository == 'grunvald91/Ai_growth_os' && github.ref == 'refs/heads/ops/video-vision-resume-20261228' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: production
+    env:
+      SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+      HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+      HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate pinned production host
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m py_compile scripts/diagnostics/owner_video_vision_resume_20261228.py
+          test -n "${SSHPASS:-}" || { echo 'Missing production credentials'; exit 1; }
+          if ! command -v sshpass >/dev/null; then
+            sudo timeout 60 apt-get -qq update >/dev/null
+            sudo timeout 60 apt-get -y -qq install sshpass >/dev/null
+          fi
+          install -m 700 -d ~/.ssh
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkeys" || true
+          : > ~/.ssh/known_hosts
+          while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            printf '%s\n' "$line" > "$RUNNER_TEMP/onekey"
+            if ssh-keygen -lf "$RUNNER_TEMP/onekey" 2>/dev/null | grep -Fq "SHA256:$HOST_FP "; then
+              printf '%s\n' "$line" >> ~/.ssh/known_hosts
+            fi
+          done < "$RUNNER_TEMP/hostkeys"
+          test -s ~/.ssh/known_hosts
+      - name: Resume the existing grant and verify exact video result once
+        id: result
+        shell: bash
+        run: |
+          set -euo pipefail
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' < scripts/diagnostics/owner_video_vision_resume_20261228.py 2>/dev/null | tee "$RUNNER_TEMP/exact-status"
+          if grep -Fq '"status": "completed"' "$RUNNER_TEMP/exact-status"; then echo 'complete=true' >> "$GITHUB_OUTPUT"; fi
+      - name: Generate encrypted frame contact sheet for owner review
+        if: steps.result.outputs.complete == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/review.crt" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEITCCAomgAwIBAgIUcJGabgcuhEkAzPT7oTeZMpBGvcEwDQYJKoZIhvcNAQEL
+          BQAwIDEeMBwGA1UEAwwVU2VydkdvIGV4YWN0IHZpZGVvIFFBMB4XDTI2MTIyODA2
+          NTMyMVoXDTI2MTIyOTA2NTMyMVowIDEeMBwGA1UEAwwVU2VydkdvIGV4YWN0IHZp
+          ZGVvIFFBMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA04rAzFYUUwMQ
+          RP3q/I/epR4zXfJlciW81+xQAUlKE6e+FQIvwgf+Ny04eHD/QredVATX/3ophqqa
+          NJtTHn7h9oHCXKmgZqWROGwhXoOhpsqXjIQc7tN3XAgSMl8AS9CvH9JDKEe9aIlh
+          Q4m4hGcJUEsil5Mrb//nfrmsGpUKWcYNrHC+BrR4EBoXTSXp4bopqplCKXRZmNa3
+          qPZOkPVK5m3GheK734ztQWCwYUkxbIZytzqlgQ3e3gvLBY8Y6y50zqgRiehNfo20
+          eJYacWtsH/3m+0oCexl8VeVzj+JNBPW8Wb7baTUqernAhDD2r1A1js1EKScqh1cU
+          SStKaH3zhQYF5dOCdbQT5YtkH/uyvgJ2vtGD0E05NLKMlqHeKo0jKtBPhAXbTpyR
+          WOnXDQr9TPXMQhCUFblVw61LV7ihBmuAvviEs6LUzeBZJVu1qBrPsKWzWqjYRJKi
+          XFnqpCtrlFnl3+PY6SRs3V543uYr8Sv2jeEBzxbExYpWPelyloBpAgMBAAGjUzBR
+          MB0GA1UdDgQWBBTSghH+Wos9seDjuqvhNm1JhlMSjzAfBgNVHSMEGDAWgBTSghH+
+          Wos9seDjuqvhNm1JhlMSjzAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUA
+          A4IBgQCWxpMpdEW2EzaFOcSf2v0FVz/p5kSEq8SMMqKJYmoKxYyEs0k16Q6t0aua
+          JXmShcN7f3xXHelTNKzuur61AE5yVfcJGRdBb8yYgYzHkaug3mkhX27zCeV1dCqp
+          GAvCfckpY4ZsR0GIv67lhd5QXoBR809dfaYTnr+ummFeMNo5GOIfRtKgjwEnmULK
+          FGQ8amuwfjahViCVfnp0jiDpUR6wJ4COlYWjXasDiFfexibirplhrshubPO5W1p8
+          h8//OtQXWy3DJG03mdja/zPYN03uIutKzJCgY+zal4NghQROtsqGtCUUqp+KeVhC
+          EwMEK6iIJbHX1cGLuU0uDqQPPOB5mhL1UpjhnyvMe6O8a4JE7AfA3jGCl57WdkCc
+          IqBkpj7XoF0hOgcmMpxkDjMcpPxCGSNsbZzvMQx/ihOrWcDn5bPccA0tjYhpLhLR
+          lxZri/Fqz6RUWIUc6mEWXmpLgG/liZpEMaiu3BU+NY49f1bvGzU37IrXjbMg1DYj
+          /TIuOdk=
+          -----END CERTIFICATE-----
+          CERT
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' < scripts/diagnostics/owner_video_contact_20261228.py 2>/dev/null \
+            | openssl cms -encrypt -binary -aes-256-gcm -outform DER "$RUNNER_TEMP/review.crt" > "$RUNNER_TEMP/contact.cms"
+          base64 -w 76 "$RUNNER_TEMP/contact.cms" | sed 's/^/CONTACT_CMS:/'
