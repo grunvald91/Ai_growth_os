@@ -62,3 +62,4 @@ def inspect_dials(path,trace):
         for i,r in enumerate(samples):
             results.append(dict(f=r['f'],rendered=project(frames[i],r) if i<len(frames) else None))
     return results
+

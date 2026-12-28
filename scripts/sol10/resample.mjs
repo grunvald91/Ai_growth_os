@@ -14,3 +14,4 @@ for await(const line of createInterface({input:process.stdin})){
   await writeFile(output,JSON.stringify(rows));
   console.log('sampled');
 }
+

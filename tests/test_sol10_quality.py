@@ -169,3 +169,48 @@ class Quality(IsolatedAsyncioTestCase):
         self.assertFalse(verify(original[:44]+struct.pack('<1000h',*([3005]*1000)))['equivalent'])
         self.assertIsNone(verify(original[:-2]))
         self.assertIsNone(compare_pcm(rounded,rounded,approved))
+
+
+    def test_speaker_visibility_during_action(self):
+        from app.content.sol10.checks import camera
+        rows=[dict(f=i,collision=False,position=[0,0,0],fov=50,review=dict(shot='s',kind='parcel-transfer',
+            visible=True,speaker=dict(actor='actor',line='line',visible=i==3,mouth_visible=i==3))) for i in range(16)]
+        auth=dict(lines=[dict(actor='actor',line='line',start=0,end=16)],offscreen=[])
+        self.assertIn('hidden',[x[0] for x in camera(rows,[],auth)])
+        self.assertNotIn('hidden',[x[0] for x in camera(rows,[],dict(auth,offscreen=list(range(16))))])
+
+    def test_delivery_audio_gated_by_signal_not_background(self):
+        try:
+            from app.content.sol10.delivery import speech_delivery
+            from app.content.sol10.media import wav
+            import numpy as np
+        except ImportError:
+            self.skipTest('media dependencies used by SOL-10 workflow')
+        rng=np.random.default_rng(42)
+        for seconds in (.4,2):
+            speech=rng.normal(0,.1,int(seconds*48000))
+            bed=rng.normal(0,.03,len(speech))
+            mix=speech+bed
+            l=dict(lineId='l',audibleStartSample=0,audibleEndSample=len(mix))
+            def check(x):return list(speech_delivery([l],0,wav(speech),wav(mix),wav(x)))
+            self.assertFalse(check(mix+rng.normal(0,.002,len(mix))))
+            for bad in (bed,bed+.1*speech,np.roll(mix,6000),np.r_[mix[:len(mix)//2],bed[len(mix)//2:]],
+                        np.r_[bed[:len(mix)//2],mix[len(mix)//2:]]):
+                self.assertIn('speech_delivery',[x[0] for x in check(bad)])
+
+    def test_articulation_short_and_long(self):
+        try:
+            from app.content.sol10.checks import av
+            from app.content.sol10.media import wav
+            import numpy as np
+        except ImportError:
+            self.skipTest('media dependencies used by SOL-10 workflow')
+        for n in (10,48):
+            line=dict(lineId='l',actor='a',startSample=0,endSample=n*2000,audibleStartSample=0,audibleEndSample=n*2000,text='word')
+            audio=wav(.1*np.sin(np.arange(n*2000)*.05))
+            def check(shapes):
+                mouths=[(i,{'a':dict(mouth=m,lineId='l')}) for i,m in enumerate(shapes)]
+                return [x[0] for x in av(mouths,[line],{'l':'word'},{},[],[],audio,audio)]
+            self.assertIn('silent_mouth',check(['closed']*3+['open']+['closed']*(n-4)))
+            self.assertIn('static_mouth',check(['open']*n))
+            self.assertNotIn('silent_mouth',check(['closed' if i%5==0 else 'open' if i%2 else 'round' for i in range(n)]))

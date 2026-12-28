@@ -10,8 +10,10 @@ def write(path,value):
 
 
 async def controls(film,baseline,out):
+    from itertools import chain
+    from .endtoend import cases as endtoend_cases
     results = []
-    for n,category,assets,k in cases(film,out):
+    for n,category,assets,k in chain(cases(film,out),endtoend_cases(film,out)):
         rev = n*100
         folder = out/str(n)
         folder.mkdir(exist_ok=True)
@@ -43,18 +45,31 @@ async def controls(film,baseline,out):
         else:
             for tag,doc in [('before',assets),('after',fixed)]:
                 (folder/(tag+'.json')).write_bytes(film.read(doc[k]))
+        from hashlib import sha256
+        original=film.assets
+        changed=sorted(k for k in fixed if fixed[k]!=assets[k])
+        unaffected=sorted(k for k in fixed if fixed[k]==assets[k])
+        original_picture=json.loads(film.read(original['container']))['sha256']
+        final_picture=json.loads(film.read(fixed['container']))['sha256']
+        write(folder/'revisions.json',dict(initial=state['initial'],head=state['head'],changed=changed,
+                 unchanged=unaffected,before=assets,after=fixed,accepted_before=original,
+                 original_mp4=original_picture,final_mp4=final_picture))
+        if k!='container':
+            # These mutations changed a component only. The accepted encoded
+            # master must remain exactly the independent picture/audio delivery.
+            ok=ok and final_picture==original_picture
         write(folder/'before-review.json',before)
         write(folder/'after-review.json',after)
         results.append(dict(id=n,project=film.project,defect=category,component=k,detected=bool(match),
                             critic=match and match['critic_role'],owner=match and match['responsible_role'],
-                            observed=match and match['observed'],method=state['history'][0]['method'] if state['history'] else None,iterations=len(state['history']),
+                            observed=match and match['observed'],kind='mp4' if k=='container' else 'component',method=state['history'][0]['method'] if state['history'] else None,iterations=len(state['history']),
                             verified=ok,history=state['history'],status=after['status']))
     return results
 
 
-def summarize(out,films,results):
+def summarize(out,films,results,combined):
     results.sort(key=lambda x:x['id'])
-    write(out/'quality.json',dict(films=films,controls=results,real_models='not_run',real_semantic_critics='not_run',speech_synthesis='local SOL-09 Silero',
+    write(out/'quality.json',dict(films=films,controls=results,combined=combined,real_models='not_run',real_semantic_critics='not_run',speech_synthesis='local SOL-09 Silero',
           simulator='see simulator.json; transport and evidence only',status='review_required'))
     write(out/'simulator.json',{k:r['simulator'] for k,r in films.items()})
     write(out/'false-positives.json',dict(
@@ -68,11 +83,19 @@ def summarize(out,films,results):
             'Unnormalized correlation could align a quiet event with a later louder one.'],
         unresolved='See clean-findings.json. No independent human labels supplied.'))
     write(out/'repair-history.json',{k:r.get('repair') for k,r in films.items() if 'repair' in r})
-    write(out/'routing.json',[x['history'] for x in results])
+    write(out/'routing.json',[x['history'] for x in results]+[x['history'] for x in combined])
+    write(out/'combined.json',combined)
+    graph={'motion':['render','events'],'events':['sound_plan'],'sound_plan':['mix'],
+           'speech':['measured_duration','articulation','mix'],'articulation':['render'],
+           'camera':['render'],'render':['picture_revision','decode'],'picture_revision':['mux'],
+           'effect':['mix'],'mix':['mux'],'mux':['decode'],'decode':['critics'],'critics':['accept_or_rollback']}
+    write(out/'dependencies.json',graph)
+    write(out/'revision-checksums.json',{str(x['id']):json.loads((out/str(x['id'])/'revisions.json').read_text())
+          for x in results})
     write(out/'rechecks.json',results)
     write(out/'cache.json',{k:r['replay'] for k,r in films.items()})
     write(out/'clean-findings.json',{k:r['issues'] for k,r in films.items()})
-    fields = ['id','project','defect','component','detected','critic','owner','observed','method','iterations','verified','status']
+    fields = ['id','project','defect','component','kind','detected','critic','owner','observed','method','iterations','verified','status']
     with (out/'controls.csv').open('w',newline='') as stream:
         writer = csv.DictWriter(stream,fieldnames=fields,extrasaction='ignore')
         writer.writeheader()
@@ -83,11 +106,16 @@ def summarize(out,films,results):
     <h1>SOL-10 · Контроль качества</h1><p>Требуется ревью. Статус семантических моделей и локального распознавания указан в quality.json.
     Эмоция проверяется только по динамике сигнала. Восстановление по исходной постановке без эталонной копии результата. Для дефектов журналов повторно вычисляются данные сцены.</p>
     <p><a href="quality.json">JSON</a> · <a href="controls.csv">CSV</a> ·
-    <a href="clean-findings.json">Замечания на исходных фильмах</a></p><table>"""
+    <a href="clean-findings.json">Замечания на исходных фильмах</a> · <a href="dependencies.json">Граф зависимостей</a> · <a href="revision-checksums.json">Контрольные суммы</a></p><table>"""
     page += '<tr>'+''.join('<th>'+k+'</th>' for k in fields)+'</tr>'
     for x in results:
         page += '<tr>'+''.join('<td>'+html.escape(str(x[k]))+'</td>' for k in fields)+'</tr>'
-    page += '</table><h2>Исходные фильмы</h2>'
+    page += '</table><h2>Комбинированные испытания</h2>'
+    for x in combined:
+        d='combined-'+x['id']
+        page += '<p>'+html.escape(str((x['id'],x['verified'],x['resumed'])))+' · '+ ' · '.join(
+            '<a href="'+d+'/'+name+'">'+name+'</a>' for name in ('result.json','before.mp4','after.mp4','before.wav','after.wav'))+'</p>'
+    page += '<h2>Исходные фильмы</h2>'
     for name,r in films.items():
         page += '<h3>'+html.escape(name)+'</h3>'
         for x in r['issues'].values():
@@ -101,4 +129,5 @@ def summarize(out,films,results):
         page += '<p>'+str(x['id'])+' · '+ ' · '.join(
             '<a href="'+str(x['id'])+'/'+p.name+'">'+p.name+'</a>' for p in sorted(folder.iterdir()))+'</p>'
     (out/'index.html').write_text(page)
-    assert [r['id'] for r in results]==list(range(1,25)) and all(x['verified'] for x in results)
+    assert [r['id'] for r in results]==list(range(1,39)) and all(x['verified'] for x in results) and len(combined)==3 and all(x['verified'] for x in combined)
+

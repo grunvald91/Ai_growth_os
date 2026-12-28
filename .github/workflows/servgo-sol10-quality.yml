@@ -18,7 +18,7 @@ defaults:
 jobs:
   quality:
     runs-on: ubuntu-22.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -67,7 +67,7 @@ jobs:
           echo "SOL10_SILERO=$RUNNER_TEMP/silero.pt" >> "$GITHUB_ENV"
           echo "SOL05_STARTER_RECORDING=$RUNNER_TEMP/crank.mp3" >> "$GITHUB_ENV"
           echo "SOL05_STARTER_SOURCE_SHA256=2000117a15c4a50bf4c17fc0f20a440bcab7254aa5c78413cb96691246642fde" >> "$GITHUB_ENV"
-      - name: Five original masters and 24 independent copies
+      - name: Five masters, 38 controls and three interrupted combined scenarios
         run: python -m scripts.sol10.run inputs "$RUNNER_TEMP/sol10-private" evidence | tee evidence/controls.log
       - name: Re-render affected frames with SOL-08
         run: node scripts/sol10/render.mjs inputs evidence | tee evidence/local-render.txt
@@ -101,3 +101,4 @@ jobs:
         with:
           name: sol10-general-${{ github.event.pull_request.head.sha }}
           path: evidence
+

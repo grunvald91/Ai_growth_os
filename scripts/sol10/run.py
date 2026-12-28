@@ -19,7 +19,8 @@ def load(root,state,name):
 async def main(root,state,out):
     out.mkdir(exist_ok=True,parents=True)
     from .report import controls,summarize
-    films,results = {},[]
+    from .endtoend import combined as combined_cases
+    films,results,combined = {},[],[]
     for name in NAMES:
         film = load(root,state,name)
         result = await film.inspect(film.assets,1)
@@ -29,6 +30,7 @@ async def main(root,state,out):
         assert set(result['replay'].values())=={'cached'}
         result['asr'] = film.asr
         films[name] = result
+        original=dict(film.assets)
         film.builder = Rebuild(film,root/name,os.getenv('SOL10_SILERO'))
         try:
             baseline = result
@@ -38,7 +40,8 @@ async def main(root,state,out):
                     result['repair'],film.assets = verify(film,root/name,out,transaction,baseline)
                 assert not baseline['issues'], baseline['issues']
             results.extend(await controls(film,baseline,out))
-            result['rebuild_operations'] = film.builder.log
+            result['rebuild_operations'] = film.builder.log.copy()
+            combined.extend(await combined_cases(film,original,out))
         finally:
             film.builder.close()
         calls = []
@@ -48,13 +51,14 @@ async def main(root,state,out):
             calls.append(dict(role=cfg.role,fields=sorted(data) if isinstance(data,dict) else ['motion_excerpt']))
             return dict(provider=cfg.provider,model=cfg.model,output='{"findings":[]}')
         film.semantic = ('stub','scope-test',simulate)
-        simulation = await film.inspect(film.assets,5000)
+        simulation = await film.inspect(film.assets,20000)
         assert not simulation['publish_allowed'] and simulation['missing']==result['missing'] and 'real_semantic_critics' in result['missing']
-        assert len(calls)==len(film.units)-1
+        assert len(calls)==sum(bool(u.excerpt) for u in film.units.values())
         result['simulator'] = dict(calls=calls,verdict='transport_only')
         (out/(name+'.json')).write_text(json.dumps(result,ensure_ascii=False,indent=2))
 
-    summarize(out,films,results)
+    summarize(out,films,results,combined)
 
 if __name__=='__main__':
     asyncio.run(main(*map(Path,sys.argv[1:])))
+

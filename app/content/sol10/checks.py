@@ -183,7 +183,7 @@ def continuity(left,right,changes):
             yield issue('continuity',changes['frame'],a,b,'continuity_editor',action=k)
 
 
-def camera(rows,pixels):
+def camera(rows,pixels,authorization=None):
     empty = 0
     portraits,shots = {},[]
     for i,r in enumerate(rows):
@@ -201,11 +201,25 @@ def camera(rows,pixels):
                 and abs(rows[i-1]['fov']-r['fov'])>4):
             yield issue('camera_jump',f,'continuous shot',r['position'],'camera_director')
         speaker = view['speaker']
-        if speaker['actor'] and view['kind']=='settled':
-            portraits.setdefault(speaker['line'],[]).append((f,speaker['visible']))
+        allowed = (authorization or {}).get('offscreen', [])
+        required = next((x for x in (authorization or {}).get('lines',[]) if
+                          x['actor'] and x['start']<=f<x['end']),None)
+        if f not in allowed and (required or authorization is None and speaker['actor']):
+            valid=not required or (speaker['actor'],speaker['line'])==(required['actor'],required['line'])
+            face=valid and bool(speaker['visible'])
+            mouth=valid and bool(speaker.get('mouth_visible',face))
+            portraits.setdefault(required['line'] if required else speaker['line'],[]).append((f,face,mouth))
     for line,samples in portraits.items():
-        if len(samples)>=6 and not any(x[1] for x in samples):
-            yield issue('hidden',samples[0][0],'speaker visible during portrait',len(samples),'camera_director',action=line)
+        from .delivery import longest
+        n=len(samples)
+        face=sum(x[1] for x in samples)/n
+        mouth=sum(x[2] for x in samples)/n
+        occlusion=longest(not (x[1] and x[2]) for x in samples)
+        if face<.65 or mouth<.55 or occlusion>=min(8,max(3,n//2)):
+            for f in (samples[0][0],samples[-1][0]):
+                yield issue('hidden',f,'visible face and mouth during speech',
+                    dict(frames=n,face_fraction=face,mouth_fraction=mouth,occluded_frames=occlusion),
+                    'camera_director',action=line)
     if any(b[1]-a[1]<12 for a,b in zip(shots,shots[3:])):
         yield issue('rapid_cuts',shots[0][1],'readable shots',shots,'editor','P2')
 
@@ -218,21 +232,42 @@ def av(mouths,lines,subtitles,timings,views,pixels,speech,decoded):
         hi = min(len(src),line['audibleEndSample']-mouths[0][0]*2000)
         if hi-lo>2000 and (rms(src[lo:hi])<1e-5 or rms(mix[lo:hi])<1e-5):
             yield issue('inaudible',mouths[0][0]+lo//2000,'speech in stem and delivery','silent','mixer',action=line['lineId'])
-    opened = set()
+    from .delivery import active_frames,longest
+    by_frame = dict(mouths)
     for f,actors in mouths:
         for actor,m in actors.items():
             if m['mouth']=='closed':
                 continue
-            active = next((x for x in lines if x['startSample']//2000<=f<(x['endSample']+1999)//2000
+            line = next((x for x in lines if x['startSample']//2000<=f<(x['endSample']+1999)//2000
                            and x['lineId']==m['lineId']),None)
-            if active is None or active['actor']!=actor:
-                yield issue('mouth',f,active and active['actor'],actor,'facial_artist',action=m['lineId'])
-            else:
-                opened.add(active['lineId'])
+            if line is None or line['actor']!=actor:
+                yield issue('mouth',f,line and line['actor'],actor,'facial_artist',action=m['lineId'])
     for i,x in enumerate(lines):
         k,f = x['lineId'],x['startSample']//2000
-        if x['actor'] and k not in opened and mouths[0][0]<=f and x['endSample']<=(mouths[-1][0]+1)*2000:
-            yield issue('silent_mouth',f,k,'closed','facial_artist',action=k)
+        if x['actor']:
+            start=max(mouths[0][0],x['audibleStartSample']//2000)
+            end=min(mouths[-1][0]+1,(x['audibleEndSample']+1999)//2000)
+            segment=range(start,end)
+            offset=(start-mouths[0][0])*2000
+            active=active_frames(src[offset:offset+(end-start)*2000])
+            act=[n for n in segment if n-start<len(active) and active[n-start]]
+            def state(n):
+                mouth=by_frame[n].get(x['actor'],{})
+                return mouth.get('mouth','closed') if mouth.get('lineId')==k else 'closed'
+            if act:
+                opened=[state(n)!='closed' for n in act]
+                fraction=sum(opened)/len(opened)
+                closed_run=longest(not v for v in opened)
+                shapes={state(n) for n in act}
+                if fraction<.60 or closed_run>=min(7,max(3,len(act)//2)):
+                    for n in (act[0],act[-1]):
+                        yield issue('silent_mouth',n,'articulation over active speech',
+                        dict(active=len(act),open_fraction=fraction,closed_active_run=closed_run),'facial_artist',action=k)
+                elif len(act)>=10 and len(shapes)==1 and 'closed' not in shapes:
+                    yield issue('static_mouth',act[0],'varying articulation',sorted(shapes),'facial_artist',action=k)
+                quiet=[n for n in segment if n not in act and state(n)!='closed']
+                if longest(n in quiet for n in segment)>=7:
+                    yield issue('mouth_pause',quiet[0],'closed during sustained pause',len(quiet),'facial_artist',action=k)
         if i and lines[i-1]['endSample']>x['startSample']:
             yield issue('overlap',f,lines[i-1]['endSample'],x['startSample'],'editor',action=k)
         times = re.findall(r'(\d+):(\d+):(\d+),(\d+)',timings.get(k,''))
@@ -256,3 +291,4 @@ def pacing(intent,windows,pixels):
             still = still+1 if p['delta']<.1 else 0
             if still==48:
                 yield issue('static',intent['start']+i,'visible progress',still,'editor','P3')
+

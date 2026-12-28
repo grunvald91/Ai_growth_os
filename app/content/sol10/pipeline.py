@@ -68,7 +68,7 @@ class Film(Review):
             subs = value('subtitles')
             subs[issue['action_id']] = issue['expected']
             return {'subtitles/'+scene:self.put(subs)}
-        if cat in ('mouth','silent_mouth'):
+        if cat=='mouth':
             mouths = value('mouths')
             lines = {x['lineId']:x for x in value('lines')}
             for f,actors in mouths:
@@ -94,10 +94,15 @@ class Film(Review):
         return patch
 
     def master(self,raw,assets,*,probes=None):
-        probes = self.dial_probes if probes is None else probes
+        from .delivery import pack
+        if probes is None:
+            probes = [p for k,v in assets.items() if k.startswith('dial_probes/') for p in json.loads(self.read(v))]
+            if not probes and not any(k.startswith('dial_probes/') for k in assets):
+                probes = self.dial_probes
+        probes = sorted(probes,key=lambda x:x['f'])
         h = self.put(raw)
         from app.content.sol06.store import digest
-        cache = self.root/('decoded-'+digest([h,self.fragments,probes])+'.json')
+        cache = self.root/('decoded-'+digest(['sol10.1',h,self.fragments,probes])+'.json')
         if cache.exists():
             assets.update(read(cache))
             return
@@ -112,6 +117,7 @@ class Film(Review):
                 if start<=measurement['f']<start+len(pixels):
                     pixels[measurement['f']-start]['dial'] = measurement
             changes['pixels/'+scene] = self.put(pixels)
+            changes['media/video/'+scene] = self.put(pack(frames[start:end]))
             changes['media/decoded/'+scene] = self.put(media.wav(samples[start*2000:end*2000]))
         from app.content.checkpoint_io import atomic_write
         from app.content.sol06.store import encode
@@ -126,6 +132,18 @@ class Film(Review):
         self.fragments = bundle['fragments']
         self.dial_probes = [select(r,'f watch_readout keyEvents') for r in trace if r['watch_readout']]
         final = out/'final'
+        from . import delivery
+        staged = delivery.video_frames(out/'ServGo-SOL-04.mp4')
+        if len(staged)!=project['frames']:
+            raise ValueError('incomplete staged picture')
+        for frag in self.fragments:
+            scene,start,end = (frag[k] for k in ('fragment_id','start','end'))
+            self.add('media/staged_visual/'+scene,delivery.pack(staged[start:end]))
+            self.add('dial_probes/'+scene,[r for r in self.dial_probes if start<=r['f']<end])
+            self.add('render_plan/'+scene,[])
+            self.add('trace/'+scene,trace[start:end])
+        self.add('audio_plan',read(out/'mix-input.json'))
+        self.add('picture_source',self.put((out/'ServGo-SOL-04.mp4').read_bytes()))
         self.master((final/(name+'.mp4')).read_bytes(),self.assets)
         self.units['container'] = Unit('av','delivery',(self.add('approved/frames',project['frames']),'container'),
                                        media.container)
@@ -216,7 +234,16 @@ class Film(Review):
             views = add('view',[dict(f=r['f'],insert=any(a.get('to')=='look-at-wrist'
                 and a['id'] in r['actions'] for a in actions),readout=r['watch_readout'],
                 **select(r['camera'],'review position collision fov')) for r in rows])
-            unit('camera',(views,pix),checks.camera,lambda v,x:dict(purpose=v[len(v)//2]['review'],frames=stills(x)))
+            # Approved watch poses request a prop insert; actor-less narration has
+            # no visual speaker. An actual review record cannot grant exemptions.
+            intent = dict(lines=[dict(line=l['lineId'],actor=l['actor'],start=l['audibleStartSample']//2000,
+                         end=(l['audibleEndSample']+1999)//2000) for l in lines],
+                         offscreen=[f for a in actions if a.get('to')=='look-at-wrist'
+                                    for f in range(a['start'],a['end'])])
+            unit('camera',(views,pix,add('approved/visibility',intent)),checks.camera,
+                 lambda v,x,p:dict(purpose=v[len(v)//2]['review'],frames=stills(x),approved=p))
+            self.units['picture-'+s] = Unit('camera',s,(add('approved/frame_start',dict(start=start)),
+                'media/staged_visual/'+s,'media/video/'+s),delivery.picture_check)
             if previous:
                 before = edges(trace[start-1],bundle['visual'])
                 after = edges(rows[0],bundle['visual'])
@@ -239,6 +266,10 @@ class Film(Review):
             stems = [add('media/'+k,media.wav(x[start*2000:end*2000])) for k,x in tracks.items()]
             unit('sound',(add('contacts',dict(start=start,events=events,zones=zones)),add('cues',cues),add('zones',rendered_zones),*stems[:4],decoded),
                  media.sound,lambda p,c,z,a,b,m,x,y:dict(events=p,actions=a,ambience=b,delivery=y))
+            self.units['audio-delivery-'+s] = Unit('sound',s,('approved/frame_start/'+s,stems[3],decoded),delivery.audio_delivery)
+            self.units['speech-delivery-'+s] = Unit('speech',s,(add('delivery_lines',lines),'approved/frame_start/'+s,
+                    stems[-1],stems[3],decoded),
+                    lambda l,p,w,m,d: delivery.speech_delivery(l,p['start'],w,m,d))
             sub = {l['lineId']:subtitles[i] for i,l in enumerate(timeline) if l in lines and i<len(subtitles)}
             timings = {l['lineId']:blocks[i].split('\n')[1] for i,l in enumerate(timeline)
                        if l in lines and i<len(blocks) and '\n' in blocks[i]}
@@ -255,3 +286,4 @@ class Film(Review):
             unit('pacing',(add('approved/intent',intent),add('edit',windows),pix),checks.pacing,
                  lambda p,w,x:dict(intent=p,edits=w,frames=stills(x)))
         return self
+

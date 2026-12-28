@@ -40,7 +40,7 @@ class Unit:
 
 
 class Domain:
-    version = 'sol10.4'
+    version = 'sol10.1.1'
 
     async def prepare(self, doc, steps, roles):
         self.rows = doc
@@ -129,7 +129,7 @@ class Review:
         if not self.semantic or self.semantic[0]=='stub':
             missing.append('real_semantic_critics')
         if self.semantic:
-            missing.extend('semantic_'+k for k,u in self.units.items() if not u.excerpt and k!='container')
+            missing.extend('semantic_'+k for k,u in self.units.items() if not u.excerpt and k!='container' and not k.startswith(('picture-','speech-delivery-','audio-delivery-')))
         missing.extend(sorted(set(BRIEFS)-{u.role for u in self.units.values()}))
         for offset in range(0,len(jobs),48):
             keys = sorted(jobs)[offset:offset+48]
@@ -197,7 +197,9 @@ class Review:
                                    or self.derive(i) or self.can_rebuild(i) or i['responsible_role'] in (workers or {}))
                               and i['issue_id'] not in state.get('exhausted',[])
                               and len(state['tried'].get(i['issue_id'],[]))<3),
-                             key=lambda i:(i['severity'],i['frame_start'],i['issue_id']))
+                             key=lambda i:(i['severity'], 0 if i['category'] in ('voice','wav_changed','clipped','flat_delivery') else
+                                            2 if i['category'] in ('speech_delivery','audio_delivery','mix_shift','missing_effect','extra','masking','delivery_difference','inaudible') else 1,
+                                            i['frame_start'],i['issue_id']))
             if not pending:
                 break
             issue = pending[0]
@@ -213,13 +215,14 @@ class Review:
             if rebuild:
                 method = self.builder.recipe(issue)
                 # Compare the plan before executing a costly, deterministic worker.
-                plan_key = digest([owner,method,issue['evidence']['hashes']])
+                scope = set(issue['evidence']['hashes']) | self.builder.outputs(issue,current)
+                plan_key = digest([owner,method,{k:current[k] for k in scope}])
                 if plan_key not in tried:
                     try:
                         scope = set(issue['evidence']['hashes']) | self.builder.outputs(issue,current)
                         patch = await self.builder.build(deepcopy(issue),{k:current[k] for k in scope})
                     except (OSError,ValueError,RuntimeError,TimeoutError) as exc:
-                        state.setdefault('errors',[]).append(dict(issue=iid,error=type(exc).__name__))
+                        state.setdefault('errors',[]).append(dict(issue=iid,error=type(exc).__name__,detail=str(exc)[:300]))
                         patch = {}
             if rebuild:
                 patch = {k:v for k,v in patch.items() if k not in current or current[k]!=v}
@@ -267,3 +270,4 @@ class Review:
         if any(x['severity'] in ('P0','P1','P2') for x in report['issues'].values()):
             report.update(status='review_required',publish_allowed=False)
         return state,report
+

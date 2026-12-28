@@ -170,3 +170,4 @@ def offline_recognizer():
         audio = resample_poly(pcm(raw),1,3).astype('float32')
         return model.transcribe(audio,language='ru',fp16=False)['text'].strip()
     return transcribe
+
