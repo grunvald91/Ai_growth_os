@@ -174,6 +174,11 @@ def next_vision(payload,value,role):
             if guess:
                 failed.append(guess[0])
         value[current_key] = failed
+        # Visual critic stages allow at most eight actual begun calls. A ninth
+        # catalogue reserve can be selected earlier if unavailable ones were
+        # skipped for free, but never schedule a paid attempt past the cap.
+        if role in {'initial', 'final'} and len(failed) >= MAX_VISION_RECOVERIES:
+            return None
         pool = vision_candidates(payload, value, role)
         if not pool:
             return None
