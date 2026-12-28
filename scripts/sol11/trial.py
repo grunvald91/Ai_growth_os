@@ -78,8 +78,9 @@ os.kill(os.getpid(),signal.SIGKILL)
                     assert all(j['media']['lines'][k]==journal['media']['lines'][k] for k in keys)
                     stats=read(out/'speech-revision/media'/('sol11-'+project+'-frame-cache.json'))
                     record['speech_revision_picture_scope']=dict(rendered=len(stats['rendered']),reused=len(stats['reused']),
-                                                                verified=stats['validated_reuse'])
-                    assert stats['reused'] and stats['validated_reuse']
+                                                                verified=stats['validated_reuse'],from_prior=len(stats['from_prior']),
+                                                                verified_prior=stats['validated_prior'])
+                    assert stats['from_prior'] and stats['validated_prior']
             if name=='last-second':
                 # Change one approved action detail (watch readout), leaving
                 # all other clauses intact. Record actual invalidations.
@@ -92,7 +93,8 @@ os.kill(os.getpid(),signal.SIGKILL)
                     j=read(out/'action-revision/cache.json')
                     stats=read(out/'action-revision/media'/('sol11-'+project+'-frame-cache.json'))
                     record['action_revision_picture_scope']=dict(rendered=len(stats['rendered']),reused=len(stats['reused']),
-                                                                 verified=stats['validated_reuse'])
+                                                                 verified=stats['validated_reuse'],from_prior=len(stats['from_prior']),
+                                                                verified_prior=stats['validated_prior'])
 
         results.append(record)
         write(args.out/'trials.json',results)

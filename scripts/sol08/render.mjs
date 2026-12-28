@@ -71,10 +71,11 @@ try{
     // The full geometry and camera visibility are still measured every time.
     const reuse=encodeVideo&&single&&process.argv.includes('--frame-cache');
     const frameCache=reuse?resolve(process.argv[process.argv.indexOf('--frame-cache')+1]):null;
-    const frameStats={rendered:[],reused:[],validated_reuse:[],sha256:{}};
+    const frameStats={rendered:[],reused:[],from_prior:[],validated_reuse:[],validated_prior:[],sha256:{}};
     const implementationKey=reuse?digest(Buffer.concat([...bodies.values(),Buffer.from(browser.version()),
       Buffer.from(await page.evaluate(()=>window.glInfo))])):null;
     if(reuse)await mkdir(frameCache,{recursive:true});
+    const priorKeys=reuse?new Set(await readdir(frameCache)):null;
 
     const start=performance.now(),trace=[],keySamples={};
     const keys=new Set(base.fragments.flatMap(x=>[x.start,Math.floor((x.start+x.end)/2),x.end-1]));
@@ -101,13 +102,16 @@ try{
             if(digest(candidate)===await readFile(receipt,'utf8')){
               // Independently rerender one reused frame per picture revision.
               // A mismatch fails closed instead of silently reusing stale pixels.
-              if(frameStats.validated_reuse.length===0){
+              const fromPrior=priorKeys.has(key+'.png');
+              if(frameStats.validated_reuse.length===0||fromPrior&&frameStats.validated_prior.length===0){
                 const fresh=await page.evaluate(f=>window.renderFrame(f),f);
                 if(!candidate.equals(Buffer.from(fresh.png,'base64')))
                   throw new Error('Frame cache verification mismatch');
                 frameStats.validated_reuse.push(f);
+                if(fromPrior)frameStats.validated_prior.push(f);
               }
               png=candidate;sample=finger;frameStats.reused.push(f);
+              if(fromPrior)frameStats.from_prior.push(f);
               await utimes(path,new Date(),new Date());
             }
           }catch(e){if(e.code!=='ENOENT')throw e;}
