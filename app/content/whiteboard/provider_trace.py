@@ -52,6 +52,12 @@ def _response_evidence(response):
                 usage = response.json().get('usage',{})
                 if isinstance(usage,dict):
                     nums = [usage.get('prompt_tokens'),usage.get('completion_tokens')]
+                    # Retain only numeric provider totals by direction, so a
+                    # completed vision review can be priced from the actual
+                    # model's catalogue tariffs without guessing token mix.
+                    for field, number in zip(('prompt_tokens', 'completion_tokens'), nums):
+                        if type(number) is int and number >= 0:
+                            evidence[field] = number
                     total = usage.get('total_tokens')
                     if type(total) is not int and all(type(n) is int and n >= 0 for n in nums):
                         total = sum(nums)
