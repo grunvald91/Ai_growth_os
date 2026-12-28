@@ -39,4 +39,3 @@ def splice(src,folder,spans,dest,*,silent=False):
     after,_,pcm = decode(Path(dest).read_bytes())
     if after!=meta or audio.tobytes()!=pcm.tobytes():
         raise ValueError('splice changed the clock or decoded audio')
-

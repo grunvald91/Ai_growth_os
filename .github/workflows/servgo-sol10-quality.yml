@@ -10,7 +10,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: sol10-delivery-${{ github.event.pull_request.number }}
+  group: sol10-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 defaults:
   run:
@@ -101,4 +101,3 @@ jobs:
         with:
           name: sol10-general-${{ github.event.pull_request.head.sha }}
           path: evidence
-

@@ -37,4 +37,3 @@ def compare_pcm(raw, window, approved_sha):
     # Both bounds must hold, even for one transient or a very quiet reference.
     return dict(samples=len(b), peak_lsb=max(errors), different=sum(e!=0 for e in errors),
                 equivalent=bool(power and max(errors)<=16 and noise*1_000_000<=power))
-

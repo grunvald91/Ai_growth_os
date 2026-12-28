@@ -280,4 +280,3 @@ class Review:
         if any(x['severity'] in ('P0','P1','P2') for x in report['issues'].values()):
             report.update(status='review_required',publish_allowed=False)
         return state,report
-

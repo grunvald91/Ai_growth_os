@@ -175,4 +175,3 @@ def summarize(out,films,results,combined):
             '<a href="'+str(x['id'])+'/'+p.name+'">'+p.name+'</a>' for p in sorted(folder.iterdir()))+'</p>'
     (out/'index.html').write_text(page)
     assert [r['id'] for r in results]==list(range(1,41)) and all(x['verified'] for x in results) and len(combined)==3 and all(x['verified'] for x in combined) and len(codec)==5 and all(x['verified'] for x in codec)
-

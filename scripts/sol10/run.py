@@ -62,4 +62,3 @@ async def main(root,state,out):
 
 if __name__=='__main__':
     asyncio.run(main(*map(Path,sys.argv[1:])))
-

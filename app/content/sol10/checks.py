@@ -304,4 +304,3 @@ def pacing(intent,windows,pixels):
             still = still+1 if p['delta']<.1 else 0
             if still==48:
                 yield issue('static',intent['start']+i,'visible progress',still,'editor','P3')
-

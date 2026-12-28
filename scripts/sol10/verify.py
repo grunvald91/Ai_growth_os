@@ -97,4 +97,3 @@ def verify(film,source,out,state,after):
     (folder/'candidate.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
     (folder/'CREDITS.txt').write_bytes((source/'final/CREDITS.txt').read_bytes())
     return result,fixed
-
