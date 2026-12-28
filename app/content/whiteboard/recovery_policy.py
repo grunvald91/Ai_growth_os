@@ -15,6 +15,45 @@ MAX_VISION_RECOVERIES = 8
 # capability flags decide current eligibility; every real POST is ledgered.
 VISION_MODELS=(CLAUDEHUB_VISION_MODEL,CLAUDEHUB_VISION_RESERVE,
     'claude-haiku-4.5','gemini-3.7-flash','qwen3-8-flash','grok-4.7','gemini-4-neon')
+# Version 2 is immutable once approved. Do not edit the historical V1 pool.
+# Ranked after 2026-12-28 catalogue/pricing review and tiny synthetic image
+# probes: Sol, Argon and Astra succeeded; Neon had a transient 502. Other
+# candidates are catalogue/benchmark-backed reserves, not proven live calls.
+# CloudHub catalog flags/availability are checked for every actual selection.
+VISION_V2_INITIAL = ('gpt-6.2-sol', 'gemini-4-argon', 'gpt-6.2-astra', 'gemini-4-neon',
+    'gpt-6.3-astra', 'gemini-4-carbon', 'grok-4.7', 'claude-haiku-5-5', 'claude-haiku-4.5')
+VISION_V2_FINAL = ('gemini-4-argon', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gemini-4-neon',
+    'gemini-4-carbon', 'gpt-6.3-astra', 'grok-4.7', 'claude-haiku-5-5', 'claude-haiku-4.5')
+
+
+def vision_v2(payload):
+    return getattr(payload, 'vision_policy_version', 0) == 2
+
+
+def vision_models(payload):
+    return VISION_V2_INITIAL if vision_v2(payload) else VISION_MODELS
+
+
+def vision_role_chain(payload, role):
+    if role not in {'initial', 'final', 'regions'}:
+        raise ValueError('Unknown vision role')
+    if vision_v2(payload):
+        return VISION_V2_FINAL if role == 'final' else VISION_V2_INITIAL
+    return VISION_MODELS
+
+
+def distinct_vision_order(chain, initial):
+    """Never recheck with the identical model; alternate family first."""
+    if not initial:
+        return list(chain)
+    candidates = [m for m in chain if m != initial]
+    return sorted(candidates, key=lambda model: family(model) == family(initial))
+
+
+def vision_disclosure(payload):
+    if not vision_v2(payload):
+        return {}
+    return {role: list(vision_role_chain(payload, role)) for role in ('initial', 'final', 'regions')}
 MAX_VIDEO_TOKENS = 500_000
 TEXT_STAGES = {'storyboard', 'storyboard_quality', 'science_review', 'science_correction',
                'science_correction_reserve', 'science_corrected_review', 'visual_decision'}
@@ -48,7 +87,9 @@ def family(model):
 
 
 def reviewer_chain(payload, author):
-    return list(dict.fromkeys(m for m in (payload.models.regions, CLAUDEHUB_VISION_MODEL,
+    # A vision-only policy change must not silently upgrade paid text reviewers.
+    preferred = CLAUDEHUB_VISION_MODEL if vision_v2(payload) else payload.models.regions
+    return list(dict.fromkeys(m for m in (preferred, CLAUDEHUB_VISION_MODEL,
                  CLAUDEHUB_VISION_RESERVE, *payload.storyboard_reserves) if family(m) != family(author)))
 
 
@@ -94,9 +135,17 @@ def key_for(value):
     return f'{stage}:{scene if type(scene) is int else "-"}:{beat if type(beat) is int else "-"}'
 
 
-def vision_candidates(payload,value,role,*,initial=None):
+def vision_candidates(payload,value,role,*,initial=None,defer_initial=False):
     """Only same-provider known vision IDs, ordered and excluding actual failures."""
     key={'initial':'recovery_vision_model','final':'recovery_visual_critic_model','regions':'recovery_regions_model'}[role]
+    if vision_v2(payload):
+        chain = vision_role_chain(payload, role)
+        failed = set(value.get('recovery_vision_failed_'+role, [])) & set(chain)
+        preferred = value.get(key) or value.get({'initial': 'critic_model', 'regions': 'regions_model', 'final': key}[role])
+        pool = list(dict.fromkeys([preferred, *chain])) if preferred in chain else list(chain)
+        if role == 'final' and not defer_initial:
+            pool = distinct_vision_order(pool, initial or value.get('critic_model'))
+        return [model for model in pool if model not in failed]
     failed=set(value.get('recovery_vision_failed_'+role,[])) & set(VISION_MODELS)
     if role=='final' and value.get('recovery_recheck_switched') and not value.get('recovery_vision_failed_final'):
         failed|={CLAUDEHUB_VISION_MODEL,CLAUDEHUB_VISION_RESERVE}
@@ -115,6 +164,26 @@ def next_vision(payload,value,role):
     key={'initial':'recovery_vision_model','final':'recovery_visual_critic_model','regions':'recovery_regions_model'}[role]
     actual=(value.get('critic_model') if role=='initial' else value.get('regions_model') if role=='regions' else value.get(key))
     current_key='recovery_vision_failed_'+role
+    if vision_v2(payload):
+        chain = vision_role_chain(payload, role)
+        failed = list(dict.fromkeys(x for x in value.get(current_key, []) if x in chain))
+        if actual in chain and actual not in failed:
+            failed.append(actual)
+        elif actual is None:
+            guess = vision_candidates(payload, value, role)
+            if guess:
+                failed.append(guess[0])
+        value[current_key] = failed
+        # Visual critic stages allow at most eight actual begun calls. A ninth
+        # catalogue reserve can be selected earlier if unavailable ones were
+        # skipped for free, but never schedule a paid attempt past the cap.
+        if role in {'initial', 'final'} and len(failed) >= MAX_VISION_RECOVERIES:
+            return None
+        pool = vision_candidates(payload, value, role)
+        if not pool:
+            return None
+        value[key] = pool[0]
+        return pool[0]
     failed=list(dict.fromkeys(x for x in value.get(current_key,[]) if x in VISION_MODELS))
     if role=='final' and value.get('recovery_recheck_switched') and not failed:
         failed.extend([CLAUDEHUB_VISION_MODEL,CLAUDEHUB_VISION_RESERVE])

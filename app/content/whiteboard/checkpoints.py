@@ -271,6 +271,39 @@ class CheckpointStore:
             except (ValueError,TypeError,KeyError,CheckpointError):
                 return {'storyboard':True,'image':True,'vision':True,'speech':True}
 
+    def vision_readiness_remaining(self, *, initial_advisory_only=False, visual_advisory_only=False):
+        """Use after recover_integrity/reset_recovery under the job lock.
+
+        Recheck each referenced file before treating a role as cached, so a
+        corrupted complete manifest entry cannot suppress the required probe.
+        """
+        with self._lock():
+            stages = self._read_manifest()['stages']
+            def done(name):
+                stage = stages.get(name, {})
+                if stage.get('status') != 'complete':
+                    return False
+                try:
+                    self._cached(name, stage, limit=64_000)
+                except CheckpointError:
+                    return False
+                return True
+            review_enabled = bool(self.identity.get('visual_review'))
+            storyboard_ready = done('storyboard')
+            initial = review_enabled and not initial_advisory_only and (not storyboard_ready or not done('visual-review'))
+            final = review_enabled and not visual_advisory_only and (not storyboard_ready or not done('visual-recheck'))
+            regions = not visual_advisory_only
+            if regions and storyboard_ready:
+                try:
+                    name = 'science-corrected-storyboard' if done('science-corrected-storyboard') else 'storyboard'
+                    scenes = json.loads(self._cached(name, stages[name], limit=64_000))['scenes']
+                    if not 1 <= len(scenes) <= 6:
+                        raise ValueError('invalid scene count')
+                    regions = any(not done(f'scene-{i:02}-regions') for i in range(len(scenes)))
+                except (ValueError, TypeError, KeyError, CheckpointError):
+                    pass
+            return {'initial': initial, 'final': final, 'regions': regions}
+
     def reset_empty_science_sources(self, *, keep_completed_empty=False) -> None:
         """Recover only the free source lookup; preserve nonempty evidence and all paid stages."""
         name = 'science-sources'

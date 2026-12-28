@@ -262,7 +262,8 @@ async def preflight(settings, models: WhiteboardModels, voice: str, *, client=No
                     skip_speech=False, fish_client=None, speechify_client=None,
                     vision_fallback=False, prefer_vision_reserve=False, storyboard_candidates=(), image_candidates=(),
                     skip_images=False, skip_vision=False, prefer_regions_reserve=False,
-                    vision_candidates=(), recheck_candidates=(), region_candidates=()):
+                    vision_candidates=(), recheck_candidates=(), region_candidates=(),
+                    distinct_vision_recheck=False, initial_vision_model=None):
     """Only GETs. Fail before any paid call, using the actual adapter's HTTP client."""
     fish_required = not skip_speech and speech_on_fish(models)
     speechify_required = not skip_speech and speech_on_speechify(models)
@@ -356,6 +357,10 @@ async def preflight(settings, models: WhiteboardModels, voice: str, *, client=No
                         and any(item.get(k) is True for k in ('vision','supports_vision','supports_images'))}
             for key,chain in (('critic_model',vision_candidates),('recheck_model',recheck_candidates),('regions_model',region_candidates)):
                 if chain:
+                    if key == 'recheck_model' and distinct_vision_recheck:
+                        # Read-only selection after actual primary availability, not nominal preference.
+                        from .recovery_policy import distinct_vision_order
+                        chain = distinct_vision_order(chain, selected.get('critic_model') or initial_vision_model)
                     selected_model=next((m for m in chain if m in vision_ids),None)
                     if selected_model is None:
                         raise ReadinessError('claudehub_vision_reserve_unavailable')

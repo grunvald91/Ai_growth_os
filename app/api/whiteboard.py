@@ -84,6 +84,7 @@ def job_state(db, product_id, task_id):
             'image_recovery': payload.image_recovery,
             'image_recovery_reserve': IMAGE_RECOVERY_RESERVE if payload.image_recovery and not recovery.active(payload) else 0,
             'recovery_policy_version':payload.recovery_policy_version, 'speech_reserves':[r.model_dump() for r in payload.speech_reserves],
+            **({'vision_policy_version':payload.vision_policy_version, 'vision_models':recovery.vision_disclosure(payload)} if recovery.vision_v2(payload) else {}),
             'visual_repair_from': str(payload.visual_repair_from) if payload.visual_repair_from else None,
             'inherited_calls': payload.inherited_calls,
             'repair_regenerate_images': payload.repair_regenerate_images,
@@ -139,6 +140,9 @@ def _queue(db, product, body, settings):
         if choice is None:
             raise HTTPException(503,MESSAGES['configuration_missing']) from None
         models,voice=choice
+    vision_policy = 2 if policy else 0
+    if vision_policy:
+        models = models.model_copy(update={'regions': recovery.VISION_V2_INITIAL[0]})
     logo = {}
     if body.logo_position != 'off':
         from app.brand_kit.service import read_state, verified_asset
@@ -175,7 +179,8 @@ def _queue(db, product, body, settings):
         return queue_job(db, request, models, max_api_calls=limit,
                          visual_review=body.visual_review, image_provider='claudehub',
                          storyboard_reserves=reserves, science_repair=science_repair, recovery_policy_version=policy,
-                         speech_reserves=recovery.speech_options(settings,models.speech)[:2] if policy else ())
+                         speech_reserves=recovery.speech_options(settings,models.speech)[:2] if policy else (),
+                         vision_policy_version=vision_policy)
     except ValueError:
         raise HTTPException(422, 'Проверьте тему, призыв и лимит вызовов. Ключи и персональные данные нельзя включать в видео.') from None
 
@@ -298,6 +303,11 @@ def approval_card(state, product_id, error=None):
     if state.get('science_repair_enabled'):
         source_description += '<p>При противоречиях: одна точечная правка и одна независимая перепроверка в пределах указанного лимита.</p>'
     review = (('<p>Критик проверяет рисунки, автор исправляет подтверждённые дефекты, затем независимая перепроверка.</p>' if state.get('recovery_policy_version') else '<p>Один проход визуального критика. Автор выбирает существенные исправления; каждая выбранная сцена перерисовывается максимум один раз.</p>') if state.get('visual_review_enabled') else '')
+    if state.get('vision_policy_version') == 2:
+        vision = state['vision_models']
+        review += (f'<p>Разметка и визуальный критик: {esc(vision["initial"][0])}; резерв: {esc(", ".join(vision["initial"][1:]))}. '
+                   f'Повторная проверка: {esc(vision["final"][0])}; резерв: {esc(", ".join(vision["final"][1:]))}. '
+                   'При наличии независимой модели выбирается другое семейство. Все попытки ограничены утверждённым лимитом.</p>')
     quality_version = inputs.get('quality_policy_version', 0)
     quality = ('<p>Без отдельного платного прохода редактора сценария.</p>')
     if quality_version:
@@ -930,6 +940,9 @@ async def studio_topic_quote(product_id: UUID, request: Request, db: Session = D
     return {'required_calls': needed, 'limit': limit, 'allowed': limit >= needed,
             'image_recovery_reserve': 0 if product.slug == OUTAGE_PILOT_SLUG and limit>=50 else IMAGE_RECOVERY_RESERVE,
             'recovery_policy_version':int(product.slug == OUTAGE_PILOT_SLUG and limit>=50),
+            **({'vision_policy_version':2, 'vision_models':{'initial':list(recovery.VISION_V2_INITIAL),
+                 'final':list(recovery.VISION_V2_FINAL), 'regions':list(recovery.VISION_V2_INITIAL)}}
+               if product.slug == OUTAGE_PILOT_SLUG and limit>=50 else {}),
             'science_review': requires_science_review(draft),
             'science_repair': science_repair,
             'content_guard_version': draft.content_guard_version,

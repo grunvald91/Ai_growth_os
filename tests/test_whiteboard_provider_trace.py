@@ -60,3 +60,45 @@ async def test_actual_client_timeouts_are_distinct_and_separate_between_tasks():
     assert connect[0]['attempt'] == read[0]['attempt'] == 1
     assert 'http_status' not in read[0]
     assert 'would expose' not in json.dumps(read)
+
+@pytest.mark.asyncio
+async def test_numeric_prompt_and_completion_usage_are_retained_without_payload_or_billing_guess():
+    responses = iter([
+        httpx.Response(200, json={'usage': {'prompt_tokens':176, 'completion_tokens':53,
+            'total_tokens':229, 'provider_private': 'SECRET', 'cost': 'SECRET'}}),
+        httpx.Response(200, json={'usage': {'prompt_tokens':6370, 'completion_tokens':357}}),
+        httpx.Response(200, json={'usage': {'prompt_tokens':True, 'completion_tokens':-1, 'total_tokens':42}}),
+    ])
+    trace=[]
+    token=attempts.set(trace)
+    try:
+        async with httpx.AsyncClient(base_url='https://gateway.test',
+                transport=httpx.MockTransport(lambda req:next(responses))) as client:
+            for model in ('gpt-6.2-sol','gemini-4-argon','invalid'):
+                await traced_post(client,'/chat/completions',json={'model':model,'prompt':'SECRET'})
+    finally:
+        attempts.reset(token)
+    assert (trace[0]['prompt_tokens'],trace[0]['completion_tokens'],trace[0]['total_tokens'])==(176,53,229)
+    assert (trace[1]['prompt_tokens'],trace[1]['completion_tokens'],trace[1]['total_tokens'])==(6370,357,6727)
+    assert trace[2]['total_tokens']==42 and 'prompt_tokens' not in trace[2] and 'completion_tokens' not in trace[2]
+    assert all('cost' not in row for row in trace)
+    assert 'SECRET' not in json.dumps(trace)
+
+@pytest.mark.asyncio
+async def test_speechify_billed_characters_only_from_documented_response_and_small_json():
+    rows=iter([42,True,-1,2001,43])
+    trace=[]
+    token=attempts.set(trace)
+    try:
+        transport=httpx.MockTransport(lambda req:httpx.Response(200,json={
+            'audio_data':'SECRET_AUDIO','billable_characters_count':next(rows)}))
+        async with httpx.AsyncClient(base_url='https://api.speechify.ai/v1/',transport=transport) as client:
+            for _ in range(4):
+                await traced_post(client,'audio/speech',json={'model':'simba-3.5'})
+        async with httpx.AsyncClient(base_url='https://gateway.test/',transport=transport) as client:
+            await traced_post(client,'audio/speech',json={'model':'other'})
+    finally:
+        attempts.reset(token)
+    assert trace[0]['billable_characters_count']==42
+    assert all('billable_characters_count' not in row for row in trace[1:])
+    assert 'SECRET' not in json.dumps(trace)
