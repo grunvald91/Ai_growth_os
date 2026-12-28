@@ -120,10 +120,25 @@ def _automatic_video_limit(needed, product, reserves, *, recovery_budget=False):
 def _queue(db, product, body, settings):
     if body.video_format == 'motion_lite' and not getattr(settings, 'motion_lite_enabled', False):
         raise HTTPException(503, 'Анимационное видео пока недоступно: идёт проверка ресурсов сервера.')
+    policy = int(product.slug == OUTAGE_PILOT_SLUG and (body.max_api_calls is None or body.max_api_calls>=50))
     try:
         models, voice = generation_profile(settings, body.profile, body.image_model)
     except ValueError:
-        raise HTTPException(503, MESSAGES['configuration_missing']) from None
+        if not policy:
+            raise HTTPException(503, MESSAGES['configuration_missing']) from None
+        # When the selected voice is misconfigured, prepare another configured
+        # provider before presenting the new immutable approval. Never disclose keys.
+        choice=None
+        for profile,key in (('fish','fish_api_key'),('speechify','speechify_api_key'),('grok','openrouter_api_key')):
+            if not getattr(settings,key,None):
+                continue
+            try:
+                choice=generation_profile(settings,profile,body.image_model);break
+            except ValueError:
+                continue
+        if choice is None:
+            raise HTTPException(503,MESSAGES['configuration_missing']) from None
+        models,voice=choice
     logo = {}
     if body.logo_position != 'off':
         from app.brand_kit.service import read_state, verified_asset
@@ -155,7 +170,6 @@ def _queue(db, product, body, settings):
     if body.max_api_calls is not None and body.max_api_calls < needed:
         raise HTTPException(422, f'Для этого видео нужно не меньше {needed} вызовов. Выберите лимит {needed} или больше, либо минимальный автоматический лимит.')
     reserves = SingleCallStoryboardLLM(settings).fallback_models(models.storyboard)[:3]
-    policy = int(product.slug == OUTAGE_PILOT_SLUG and (body.max_api_calls is None or body.max_api_calls>=50))
     limit = body.max_api_calls or _automatic_video_limit(needed, product, reserves, recovery_budget=body.recovery_budget)
     try:
         return queue_job(db, request, models, max_api_calls=limit,
@@ -330,6 +344,10 @@ def job_html(state, product_id, *, error=None):
               'retry_wait': 'Пауза перед автоматическим продолжением'}
     code = state.get('error')
     warning = error or MESSAGES.get(code)
+    if state.get('recovery_policy_version') and code=='call_limit':
+        warning='Защитный общий предел начатых вызовов достигнут. Готовые этапы сохранены, новые списания остановлены.'
+    if state.get('recovery_block_reason')=='paths_exhausted' and state.get('status')=='failed':
+        warning=(warning or '')+' Доступные автоматические пути восстановления исчерпаны. Готовые этапы сохранены.'
     completed = state['status'] == 'completed'
     repair_label = 'Перерисовка изображений' if state.get('visual_repair_from') else ('Анимационное видео' if state['request'].get('visual_style') == 'motion_lite' else 'Простое видео')
     body = (f'<section class="sg-surface wb-job{" wb-result" if completed else ""}">'

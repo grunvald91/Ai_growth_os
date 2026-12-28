@@ -692,10 +692,13 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
     """
     if recovery.active(payload):
         if value.get('failed_stage')!='rendering' and (started_attempts(value)>=call_limit(value,payload) or int(value.get('provider_tokens',0))>=recovery.MAX_VIDEO_TOKENS):
+            value['recovery_block_reason']='global_limit'
             return False
         decision = recovery.decide(payload,value,code,now=now)
         if decision is None:
+            value['recovery_block_reason']='paths_exhausted'
             return False
+        value.pop('recovery_block_reason',None)
         at, strategy = decision
         now = now or datetime.now(timezone.utc)
         db.add(Approval(product_id=task.product_id, artifact_id=source.id, action_type=AUTO_RESUME_ACTION,
@@ -850,6 +853,7 @@ def resume_job(db, product_id, task_id, *, confirmed, decided_by, extra_calls=0)
                     decided_at=datetime.now(timezone.utc),
                     reason=f'resume after {value["error"]} at {value.get("failed_stage")}; '
                            f'calls {value["calls"]}/{payload.max_api_calls}' + (f'; +{extra} calls' if extra else '')))
+    proposed.pop('recovery_block_reason',None)
     proposed.update(stage='queued', error=None, failed_stage=None, diagnostic=None, retry_at=None,
                     resume_requested=True, resumes=value.get('resumes', 0) + 1,
                     # A fresh owner decision gives a fresh series of automatic attempts.
