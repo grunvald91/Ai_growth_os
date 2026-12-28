@@ -21,7 +21,7 @@ from .science import requires_science_review
 from .runtime import TRANSIENT_STATUSES, ReadinessError, WhiteboardModels, regions_on_claudehub, CLAUDEHUB_IMAGE_MODELS, FISH_SPEECH_MODEL, speech_on_fish
 from .runtime import CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE, ProviderRequestNotSent, storyboard_quality_model, science_recheck_model, science_correction_reserve_model
 from .image_recovery import IMAGE_RECOVERY_RESERVE, MAX_UNSENT_IMAGE_STREAK, image_recovery_enabled, schedule_image_recovery, effective_image_model
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 from . import recovery_policy as recovery
 
 AGENT = 'whiteboard_renderer'
@@ -103,10 +103,22 @@ class JobRequest(Contract):
     storyboard_reserves: list[str] = Field(default_factory=list, max_length=3)
     science_repair: bool = False
     recovery_policy_version: Literal[0, 1] = 0
+    # 0 preserves all historical approved model selections; 2 is vision-only.
+    vision_policy_version: Literal[0, 2] = 0
     speech_reserves: list[SpeechReserve] = Field(default_factory=list, max_length=2)
+
+    @model_serializer(mode='wrap')
+    def _legacy_vision_policy(self, handler):
+        data = handler(self)
+        if not self.vision_policy_version:
+            data.pop('vision_policy_version', None)
+        return data
 
     @model_validator(mode='after')
     def review_budget(self):
+        if self.vision_policy_version and (not self.recovery_policy_version or self.models.regions != recovery.VISION_V2_INITIAL[0]
+                or self.visual_repair_from is not None or self.image_provider != 'claudehub'):
+            raise ValueError('Vision policy requires a newly approved protected ClaudeHub generation')
         if self.recovery_policy_version and (self.visual_repair_from is not None or self.image_provider != 'claudehub'
                 or not self.request.content_guard_version or self.max_api_calls < 50):
             raise ValueError('Recovery policy requires a new protected generation with 50+ calls')
@@ -169,6 +181,10 @@ def records(db, task, *, lock=False):
     payload = JobRequest.model_validate_json(source.content)
     if payload.schema_version != 1 or payload.request.product_id != task.product_id or source.version != 1:
         raise ReadinessError('approval_invalid')
+    if payload.vision_policy_version:
+        product = db.get(Product, task.product_id)
+        if product is None or product.slug != OUTAGE_PILOT_SLUG:
+            raise ReadinessError('approval_invalid')
     if not secrets.compare_digest(approval.reason or '', 'sha256:' + digest(source.content)):
         raise ReadinessError('approval_invalid')
     if not payload.storyboard_reserves:
@@ -340,7 +356,7 @@ def upgrade_recovery_job(db,product_id,task_id,settings,*,decided_by,confirmed,r
     return task
 
 
-def queue_job(db, request: WhiteboardRequest, models: WhiteboardModels, *, max_api_calls=25, visual_review=False, image_provider='openrouter', storyboard_reserves=(), science_repair=False, recovery_policy_version=0, speech_reserves=()):
+def queue_job(db, request: WhiteboardRequest, models: WhiteboardModels, *, max_api_calls=25, visual_review=False, image_provider='openrouter', storyboard_reserves=(), science_repair=False, recovery_policy_version=0, speech_reserves=(), vision_policy_version=0):
     # New approvals are v1. Do not alter already persisted legacy requests:
     # only requests entering the queue path are upgraded.
     if request.science_policy_version == 0:
@@ -358,10 +374,13 @@ def queue_job(db, request: WhiteboardRequest, models: WhiteboardModels, *, max_a
         raise LookupError('Product not found')
     if science_repair and product.slug != OUTAGE_PILOT_SLUG:
         raise ValueError('Science correction policy is not enabled for this workspace')
+    if vision_policy_version and product.slug != OUTAGE_PILOT_SLUG:
+        raise ValueError('Vision recovery policy is not enabled for this workspace')
     payload = JobRequest(request=request.model_copy(update={'request_generation': True}),
                          models=models, max_api_calls=max_api_calls, visual_review=visual_review, image_provider=image_provider,
                           image_recovery=image_provider == 'claudehub', storyboard_reserves=list(storyboard_reserves), science_repair=science_repair,
-                          recovery_policy_version=recovery_policy_version, speech_reserves=list(speech_reserves))
+                          recovery_policy_version=recovery_policy_version, speech_reserves=list(speech_reserves),
+                          vision_policy_version=vision_policy_version)
     return _persist_job(db, product, payload, commit=True)
 
 
@@ -609,7 +628,9 @@ def vision_fallback_allowed(value, payload):
 
 def actual_vision_model(value, payload, stage):
     key = 'critic_model' if stage == 'visual_review' else 'regions_model'
-    if recovery.active(payload) and value.get(key) in recovery.VISION_MODELS:
+    if recovery.vision_v2(payload) and value.get(key) is not None and value[key] not in recovery.vision_models(payload):
+        raise ReadinessError('approval_invalid')
+    if recovery.active(payload) and value.get(key) in recovery.vision_models(payload):
         return value[key]
     if vision_fallback_allowed(value, payload) and value.get(key) == CLAUDEHUB_VISION_RESERVE:
         return CLAUDEHUB_VISION_RESERVE
@@ -1041,7 +1062,10 @@ class CallLedger:
                         AgentRun.agent_name == 'whiteboard_' + stage)) >= ((recovery.MAX_VISION_RECOVERIES if stage=='visual_review' else 3) if recovery.active(payload) else 1):
                     raise ReadinessError('visual_advisory_used')
             if stage == 'visual_recheck':
-                if value.get('recovery_visual_critic_model') is not None and value['recovery_visual_critic_model'] not in recovery.VISION_MODELS:
+                if value.get('recovery_visual_critic_model') is not None and value['recovery_visual_critic_model'] not in recovery.vision_models(payload):
+                    raise ReadinessError('approval_invalid')
+                if recovery.vision_v2(payload) and (value.get('recovery_visual_critic_model') is None
+                        or value.get('recovery_visual_critic_model') == value.get('critic_model')):
                     raise ReadinessError('approval_invalid')
                 if not recovery.active(payload) or not payload.visual_review or payload.visual_repair_from is not None:
                     raise ReadinessError('approval_invalid')
