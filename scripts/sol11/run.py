@@ -21,9 +21,11 @@ def main():
     p.add_argument('--project',required=True)
     p.add_argument('--revision',type=int,default=1)
     p.add_argument('--model',type=Path)
+    p.add_argument('--replace-line',nargs=2,metavar=('BEFORE','AFTER'))
     p.add_argument('--plan-only',action='store_true')
     args=p.parse_args()
     req={k:getattr(args,k) for k in ('description','language','seconds','aspect','music','cta','style')}
+    if args.replace_line:req['line_edit']={'before':args.replace_line[0],'after':args.replace_line[1]}
     result=asyncio.run(generate(req,state=args.state,out=args.out,project=args.project,
                                revision=args.revision,model=args.model,plan_only=args.plan_only))
     print(json.dumps({k:v for k,v in result.items() if k not in ('compiler','limitations')},ensure_ascii=False))

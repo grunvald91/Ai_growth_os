@@ -187,6 +187,18 @@ class ScenarioProjection:
                 sequence=[{'id':x['id'],'phase':x['phase'],'event':x['event']} for x in self.doc['outline']['fragments']],
                 approved_lines=[x.model_dump() for x in brief.approved_lines if x.id in f['approved_line_ids']],
                 feedback=self.doc.get('feedback',{}).get(step.item_id,{}).get(step.role,[]))
+        if 'capability_catalog' in cfg.context_fields and self.doc.get('capability_catalog') is not None:
+            catalog=self.doc['capability_catalog']
+            if self.doc['phase']=='fragments':
+                # Project only relevant categories; unknown prop identity is
+                # conservative (the full typed prop list, not a guessed mapping).
+                entities=common['entities']
+                has_prop=any(e['kind']=='prop' for e in entities)
+                actors=sum(e['kind']=='actor' for e in entities)
+                catalog={**catalog,'actions':{name:a for name,a in catalog['actions'].items()
+                    if (has_prop or all(p.strip() in ('none','actor') for p in a['objects'].split(',')))
+                    and (actors>1 or 'actor' not in a['objects'])}}
+            common['capability_catalog']=catalog
         return {k:v for k,v in common.items() if k in cfg.context_fields}
 
 

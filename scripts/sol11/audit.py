@@ -11,7 +11,7 @@ from app.content.sol07.contracts import PLAN_ROLES, LOCAL_ROLES, FACT_ROLES, AUD
 from app.content.sol08.contracts import ROLES as R8, Motion, Capability, Color
 from app.content.sol09.contracts import ROLES as R9
 from app.content.sol10.engine import BRIEFS
-from app.content.sol11.offline import MIN, DISPLAY
+from app.content.sol11.catalog import catalog as engine_catalog
 from scripts.sol04.voice import VOICES
 from app.content.sol09.prosody import EMOTIONS
 
@@ -50,32 +50,7 @@ LIMITATIONS=[
     'SOL-09 checkpoints are phase-level for picture; speech/action edits may rerender the whole picture. SOL-10 repairs have scoped executors; not all issues repairable.',
     'No real image/audio/multimodal model transport wired to SOL-10 in this trial; review_required remains mandatory.',
 ]
-ACTIONS={
- 'open_gate':('door/car','closed; reachable handle','open','handle, latch'),
- 'close_gate':('door/car','open; calibrated stance','closed','handle, latch'),
- 'cross_out':('door','inside; open passage','outside','steps'),
- 'cross_in':('door','near gate; open','inside','steps'),
- 'observe_time':('watch','watch worn by actor','time seen','none'),
- 'approach_vehicle':('car','standing; calibrated path','near vehicle','steps'),
- 'board_vehicle':('car','near car; open door','seated','seat, cloth'),
- 'failed_ignition':('car','seated; power off','power off','key, starter'),
- 'react_failure':('car','failed ignition; seated','disappointed','none'),
- 'run_carrying':('parcel','held','running','steps, cloth'),
- 'trip_on':('curb','running; fixed curb','unstable','obstacle hit'),
- 'release_prop':('parcel','held; unstable','in flight','rustle'),
- 'catch_prop':('parcel','in flight','held','catch'),
- 'regain_balance':('none','unstable','stable','steps if measured'),
- 'approach_person':('actor','standing','near recipient','steps'),
- 'handover_prop':('parcel, actor','near recipient; held','recipient holds','transfer'),
- 'approach_gate':('door','outside; standing','near gate','steps'),
- 'stand':('none','standing','idle / speech','speech if approved'),
- 'knock_gate':('door','near closed gate','knock','three knuckle impacts'),
- 'run_toward_vehicle':('car','standing','running toward vehicle','steps, cloth'),
- 'observe_prop':('parcel','held by actor','attention to parcel','none'),
- 'withdraw_gate':('door','near gate; standing','outside sweep zone','steps'),
- 'clear_threshold':('door','outside open doorway','clear departure path','steps'),
- 'approach_holder':('actor, parcel','recipient standing; holder has parcel','near holder','steps'),
-}
+
 
 
 def roles():
@@ -112,13 +87,7 @@ def audit(out):
                     inventories.append(dict(path=rel,line=n,source=line[:350],classification=
                         'fixture_or_legacy_demo' if rel in FIXTURE_PATHS or '.test.' in rel or 'test_' in rel else
                         'review_required_runtime_or_mixed'))
-    catalog=dict(actors=['sol03_voxel'],wardrobe=list(Color.__args__),locations=['yard','street'],
-                 props=list(Capability.__args__),motions=list(Motion.__args__),voices=sorted(VOICES),
-                 speech_emotions=list(EMOTIONS),facial_emotions=['neutral','surprised','afraid','disappointed','joyful','embarrassed'],
-                 camera=dict(scale=['wide','medium','close'],angles=['front','side','three_quarter'],movement=['fixed','follow']),
-                 actions={name:dict(objects=row[0],preconditions=row[1],result=row[2],sounds=row[3],
-                     spatial_scope='calibrated SOL-08 constructor/path; exact bounds and collisions via compiler and renderer',
-                     limits='single set, typed states, fixed motion minima; no arbitrary trajectory inference') for name,row in ACTIONS.items()})
+    catalog=dict(engine_catalog(),voices=sorted(VOICES))
     matrix=dict(base=BASE,stages=[dict(zip(('stage','purpose','source','fixture_dependency','contract','implementation'),row)) for row in STAGES],
                 roles=roles(),catalog=catalog,hardcode_inventory=inventories,limitations=LIMITATIONS,
                 inventory_note='Static lexical inventory is a review aid, not a proof of absence of hidden coupling.',

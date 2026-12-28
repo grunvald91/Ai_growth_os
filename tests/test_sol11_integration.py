@@ -51,3 +51,18 @@ def test_revision_music_only_preserves_assembly(tmp_path):
 def test_unsupported_format(tmp_path):
     r=asyncio.run(generate(dict(request('wrong-door'),aspect='16:9'),state=tmp_path/'s',out=tmp_path/'o',project='p',plan_only=True))
     assert r['status']=='unsupported_capability' and r['limitations'][0]['missing']=='aspect'
+
+
+def test_local_approved_line_edit_preserves_other_scope(tmp_path):
+    req=request('wrong-door')
+    args=dict(state=tmp_path/'state',project='opaque',plan_only=True)
+    first=asyncio.run(generate(req,out=tmp_path/'first',**args))
+    second=asyncio.run(generate(dict(req,line_edit={'before':'Ой, точно','after':'Понятно.'}),
+                                out=tmp_path/'second',revision=2,**args))
+    assert first['status']==second['status']=='planned'
+    a=json.loads((tmp_path/'first/composed-plan.json').read_text())
+    b=json.loads((tmp_path/'second/composed-plan.json').read_text())
+    assert a['lines'][0]==b['lines'][0]
+    assert b['lines'][-1]['text']=='Понятно.'
+    assert 0<second['role_calls']<first['role_calls']
+    assert a['typed']==b['typed']

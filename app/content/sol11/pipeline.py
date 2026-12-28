@@ -14,8 +14,15 @@ from app.content.sol07.pipeline import ScenarioPipeline
 from app.content.sol08.pipeline import Pipeline as StagingPipeline
 from .offline import make_plan, Unsupported, REPO
 from .roles import ScenarioChoices, StagingChoices
+from .catalog import planning_catalog
 
 MODE='bounded_offline_grammar_and_simulated_roles'
+
+
+class LineEdit(BaseModel):
+    model_config=ConfigDict(extra='forbid',strict=True)
+    before: Annotated[str,Field(min_length=1,max_length=320)]
+    after: Annotated[str,Field(min_length=1,max_length=320)]
 
 
 class Request(BaseModel):
@@ -27,6 +34,7 @@ class Request(BaseModel):
     music: bool=False
     cta: Annotated[str,Field(max_length=180)]=''
     style: Annotated[str,Field(min_length=1,max_length=64)]='voxel'
+    line_edit: LineEdit | None=None
 
 
 def write(path,value):
@@ -80,13 +88,21 @@ async def _generate(req,state,out,name,revision,model,plan_only,repair_budget):
         composed=make_plan(req.description,req.seconds)
     except Unsupported as exc:
         return dict(base,status='unsupported_capability',limitations=exc.details)
+    if req.line_edit:
+        matches=[l for l in composed['lines'] if l['text']==req.line_edit.before]
+        if len(matches)!=1:
+            return dict(base,status='review_required',limitations=[dict(missing='unique approved line for revision')])
+        line=matches[0]
+        line['text']=req.line_edit.after
+        fragment=next(f for f in composed['outline']['fragments'] if line['id'] in f['approved_line_ids'])
+        fragment['action_seconds']=max(fragment['action_seconds'],len(line['text'].split())/2+.7)
     write(out/'composed-plan.json',composed)
     adapter=ScenarioChoices(composed)
     brief={'topic':req.description,'genre':'fiction','duration':'auto',
            'approved_lines':composed['lines'],'cta_position':'end' if req.cta else 'off'}
     if req.cta:
         brief['cta']=req.cta
-    scenario=await ScenarioPipeline(state/'scenario',adapter).run(tenant_id='local-operator',project_id=name,
+    scenario=await ScenarioPipeline(state/'scenario',adapter,capability_catalog=planning_catalog()).run(tenant_id='local-operator',project_id=name,
                                            revision=revision,brief=brief,evidence=[])
     write(out/'scenario.json',scenario)
     if scenario['status']!='complete' or not scenario.get('passport',{}).get('handoff_ready'):

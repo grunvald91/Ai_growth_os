@@ -66,6 +66,29 @@ os.kill(os.getpid(),signal.SIGKILL)
                     assert j['media']['syntheses']==0 and not j['media']['render']['executed'] and not j['media']['preflight']['executed']
                     assert j['media']['mix']['executed'] and j['media']['lines']==journal['media']['lines']
                     assert j['media']['render']['artifacts']==journal['media']['render']['artifacts']
+                spoken=read(out/'composed-plan.json')['lines']
+                edit=dict(before=spoken[-1]['text'],after='Теперь ясно.')
+                line_rev=await generate(dict(req,music=True,line_edit=edit),state=args.state,out=out/'speech-revision',
+                                       project=project,model=args.model,revision=3)
+                record['speech_revision']=line_rev
+                if line_rev.get('mp4'):
+                    j=read(out/'speech-revision/cache.json')
+                    assert j['media']['syntheses']==1
+                    keys=[l['id'] for l in spoken[:-1]]
+                    assert all(j['media']['lines'][k]==journal['media']['lines'][k] for k in keys)
+                    record['speech_revision_picture_scope']='phase-level picture rebuild (not fragment-local)'
+            if name=='last-second':
+                # Change one approved action detail (watch readout), leaving
+                # all other clauses intact. Record actual invalidations.
+                edited=req['description'].replace('проверяет часы','проверяет часы 08:15')
+                action_rev=await generate(dict(req,description=edited),state=args.state,out=out/'action-revision',
+                                          project=project,model=args.model,revision=2)
+                record['action_revision']=action_rev
+                if action_rev.get('mp4'):
+                    assert read(out/'action-revision/composed-plan.json')['clock']=='08:15'
+                    j=read(out/'action-revision/cache.json')
+                    record['action_revision_picture_scope']='phase-level picture rebuild (not fragment-local)'
+
         results.append(record)
         write(args.out/'trials.json',results)
     if args.plan_only:
@@ -75,7 +98,8 @@ os.kill(os.getpid(),signal.SIGKILL)
         assert all(r.get('mp4') and (args.out/r['case']/r['mp4']).is_file() for r in results),results
         # A master with unresolved deterministic blocking issues is not a pass.
         assert all(r.get('blocking')==0 for r in results),results
-        assert all(r.get('music_revision',{'blocking':0}).get('blocking')==0 for r in results),results
+        assert all(r.get(k,{'blocking':0}).get('blocking')==0 for r in results
+                   for k in ('music_revision','speech_revision','action_revision')),results
 
 
 if __name__=='__main__':

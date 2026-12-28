@@ -17,6 +17,7 @@ from app.content.sol07.pipeline import ALL_ROLES, CHECKERS, ScenarioPipeline
 from app.content.sol08.contracts import ROLES
 from app.content.sol08.pipeline import Pipeline
 from app.content.sol11.pipeline import write, read
+from app.content.sol11.catalog import planning_catalog
 from app.content.checkpoint_io import DirectoryLock
 from app.content.sol06.store import digest
 
@@ -60,7 +61,7 @@ async def main(args):
                                   allowed_models=[author,reviewer],max_output_tokens=2048)
         adapter=Bounded(transport,args.state/'requests.json',args.max_calls,
                         digest([brief,assignment,stage_assignment,args.max_calls]))
-        scenario=await ScenarioPipeline(args.state/'scenario',adapter,assignments=assignment,max_parallel=2).run(
+        scenario=await ScenarioPipeline(args.state/'scenario',adapter,assignments=assignment,max_parallel=2,capability_catalog=planning_catalog()).run(
             tenant_id='public-fixture',project_id='sol11-live',revision=1,brief=brief,evidence=[])
         passport=scenario.get('passport')
         result=dict(mode='real_text_models',stage='scenario',status=scenario['status'],
