@@ -19,6 +19,8 @@ from app.content.whiteboard.science import requires_science_review
 from app.content.whiteboard.topics import suggest_company_video_topics, suggest_company_create_topics
 from app.content.whiteboard.selector_ui import topic_picker_html
 from app.content.whiteboard.image_recovery import IMAGE_RECOVERY_RESERVE
+from app.content.whiteboard import recovery_policy as recovery
+from app.content.whiteboard.jobs import started_attempts, can_upgrade_recovery, upgrade_recovery_job
 from app.content.whiteboard.jobs import (AGENT, OUTAGE_PILOT_SLUG, MAX_API_CALLS, TOP_UP_STEP, TOP_UP_TOTAL, approve_job, call_limit, can_resume, can_top_up, cancel_job,
                                          digest, job_directory, owner_task, queue_job, records, required_calls, owner_science_repair_fits, with_storyboard_quality, resume_job, can_switch_to_fish, resume_with_fish, started_attempts, budgeted_attempts, not_sent_attempts, outage_attempts)
 from app.content.whiteboard.runtime import (MESSAGES, ReadinessError, generation_profile, preflight, scoped_settings, storyboard_quality_model, WhiteboardModels, storyboard_model,
@@ -80,13 +82,15 @@ def job_state(db, product_id, task_id):
             'visual_review_enabled': payload.visual_review,
             'image_provider': payload.image_provider,
             'image_recovery': payload.image_recovery,
-            'image_recovery_reserve': IMAGE_RECOVERY_RESERVE if payload.image_recovery else 0,
+            'image_recovery_reserve': IMAGE_RECOVERY_RESERVE if payload.image_recovery and not recovery.active(payload) else 0,
+            'recovery_policy_version':payload.recovery_policy_version, 'speech_reserves':[r.model_dump() for r in payload.speech_reserves],
             'visual_repair_from': str(payload.visual_repair_from) if payload.visual_repair_from else None,
             'inherited_calls': payload.inherited_calls,
             'repair_regenerate_images': payload.repair_regenerate_images,
             'vision_fallback': payload.vision_fallback,
             'request_digest': digest(source.content), 'approval_status': approval.status,
             'resumable': can_resume(task.status, json.loads(state.content), payload),
+            'recovery_upgrade_available':can_upgrade_recovery(db,task,payload,json.loads(state.content)),
             'fish_resume_available': can_switch_to_fish(task.status, json.loads(state.content), payload),
             'top_up': can_top_up(task.status, json.loads(state.content), payload),
             'call_limit_total': call_limit(json.loads(state.content), payload),
@@ -104,6 +108,8 @@ def _load(db, product_id, task_id):
 
 
 def _automatic_video_limit(needed, product, reserves, *, recovery_budget=False):
+    if product.slug == OUTAGE_PILOT_SLUG:
+        return 70 if needed > 22 or recovery_budget else 50
     # The successful storyboard call is already included in needed. Reserve
     # at most two attempts per approved model, including the primary, minus
     # that successful call (never more than seven). Other tenants unchanged.
@@ -149,11 +155,13 @@ def _queue(db, product, body, settings):
     if body.max_api_calls is not None and body.max_api_calls < needed:
         raise HTTPException(422, f'Для этого видео нужно не меньше {needed} вызовов. Выберите лимит {needed} или больше, либо минимальный автоматический лимит.')
     reserves = SingleCallStoryboardLLM(settings).fallback_models(models.storyboard)[:3]
+    policy = int(product.slug == OUTAGE_PILOT_SLUG and (body.max_api_calls is None or body.max_api_calls>=50))
     limit = body.max_api_calls or _automatic_video_limit(needed, product, reserves, recovery_budget=body.recovery_budget)
     try:
         return queue_job(db, request, models, max_api_calls=limit,
                          visual_review=body.visual_review, image_provider='claudehub',
-                         storyboard_reserves=reserves, science_repair=science_repair)
+                         storyboard_reserves=reserves, science_repair=science_repair, recovery_policy_version=policy,
+                         speech_reserves=recovery.speech_options(settings,models.speech)[:2] if policy else ())
     except ValueError:
         raise HTTPException(422, 'Проверьте тему, призыв и лимит вызовов. Ключи и персональные данные нельзя включать в видео.') from None
 
@@ -170,6 +178,13 @@ async def _approve(db, product_id, task_id, body, actor, settings):
         raise HTTPException(409, MESSAGES['approval_invalid'])
     task = owner_task(db, product_id, task_id)
     _, saved, _, payload = records(db, task)
+    if recovery.active(payload):
+        # The worker selects the approved available components. Approval must
+        # not require a second user click after a temporary readiness failure.
+        try:
+            return approve_job(db,product_id,task_id,request_digest=body.request_digest,confirmed=body.confirmed,decided_by=actor or 'local-owner')
+        except ReadinessError:
+            raise HTTPException(409,MESSAGES['approval_invalid']) from None
     try:
         await preflight(scoped_settings(settings, payload.models, payload.request.voice),
                         payload.models, payload.request.voice,
@@ -250,6 +265,8 @@ def approval_card(state, product_id, error=None):
     duration = 'По содержанию' if adaptive else ('Около минуты' if scenes == 6 else 'Около 30 секунд')
     scene_label = '1–6 сцен' if adaptive else f'{scenes} сцен'
     models = ''.join(f'<li>{esc(value)}</li>' for value in state['models'].values())
+    if state.get('speech_reserves'):
+        models += '<li>Резерв озвучки: '+', '.join(esc(m['model']) for m in state['speech_reserves'])+'</li>'
     if state.get('storyboard_reserves'):
         models += '<li>Резерв сценариста (после отказов, в пределах лимита): ' + ', '.join(esc(m) for m in state['storyboard_reserves']) + '</li>'
     warning = f'<p class="sg-warning" role="alert">{esc(error)}</p>' if error else ''
@@ -266,18 +283,17 @@ def approval_card(state, product_id, error=None):
     )
     if state.get('science_repair_enabled'):
         source_description += '<p>При противоречиях: одна точечная правка и одна независимая перепроверка в пределах указанного лимита.</p>'
-    review = ('<p>Один проход визуального критика. Автор выбирает существенные исправления; '
-              'каждая выбранная сцена перерисовывается максимум один раз.</p>' if state.get('visual_review_enabled') else '')
+    review = (('<p>Критик проверяет рисунки, автор исправляет подтверждённые дефекты, затем независимая перепроверка.</p>' if state.get('recovery_policy_version') else '<p>Один проход визуального критика. Автор выбирает существенные исправления; каждая выбранная сцена перерисовывается максимум один раз.</p>') if state.get('visual_review_enabled') else '')
     quality_version = inputs.get('quality_policy_version', 0)
     quality = ('<p>Без отдельного платного прохода редактора сценария.</p>')
     if quality_version:
         model = storyboard_quality_model(WhiteboardModels.model_validate(state['models']), quality_version)
         independence = 'Независимая проверка' if quality_version == 2 else 'Проверка'
         quality = f'<p>{independence} логики сценария: {esc(model)}; один проход. При сбое сохраняется исходный сценарий.</p>'
-    recovery = (' До 105 дополнительных потенциально платных попыток при сбоях изображений; '
-                'резервная модель только после 24 часов непрерывной недоступности основной.' if state.get('image_recovery') else '')
+    recovery_note = (' Все начатые запросы, включая неудачные, входят в общий предел; резервные модели включаются автоматически.' if state.get('recovery_policy_version') else (' До 105 дополнительных потенциально платных попыток при сбоях изображений; '
+                'резервная модель только после 24 часов непрерывной недоступности основной.' if state.get('image_recovery') else ''))
     provider = (f'<p>Новые рисунки и перерисовки: {esc(state["models"]["image"])} через API ClaudeHub. '
-                f'{recovery}</p>' if state.get('image_provider') == 'claudehub' else '')
+                f'{recovery_note}</p>' if state.get('image_provider') == 'claudehub' else '')
     # Repair requests have additional cost and audio-reuse disclosures in the
     # regular renderer; retain that path rather than omit those conditions.
     return (f'<section class="sg-surface wb-job wb-approval"><header class="wb-heading">'
@@ -295,7 +311,7 @@ def approval_card(state, product_id, error=None):
             f'<footer class="wb-actions"><form method="post" action="{base}/approve" class="sg-form">'
             f'<input type="hidden" name="request_digest" value="{esc(state["request_digest"])}">'
             '<label class="wb-consent"><input type="checkbox" name="confirmed" value="yes" required>'
-            f'<span>Разрешаю платную генерацию этого видео: до {state["max_api_calls"]} API-вызовов.{recovery}</span></label>'
+            f'<span>Разрешаю платную генерацию этого видео: до {state["max_api_calls"]} API-вызовов.{recovery_note}</span></label>'
             '<button class="btn primary" type="submit">Подтвердить и сгенерировать</button></form>'
             f'<form method="post" action="{base}/cancel"><button class="btn secondary" type="submit">Остановить задание</button></form>'
             f'<a class="wb-back" href="/studio/products/{product_id}/whiteboard">К простым видео</a></footer></section>')
@@ -306,7 +322,7 @@ def job_html(state, product_id, *, error=None):
         return approval_card(state, product_id, error or MESSAGES.get(state.get('error')))
     base = f'/studio/products/{product_id}/whiteboard/{state["task_id"]}'
     stages = {'storyboard': 'Сценарий', 'storyboard_quality': 'Проверка логики сценария', 'science_review': 'Проверка научных утверждений', 'image': 'Рисунок', 'regions': 'Области рисования', 'speech': 'Озвучка',
-              'visual_review': 'Критик проверяет рисунки', 'visual_decision': 'Автор разбирает замечания',
+              'visual_review': 'Критик проверяет рисунки', 'visual_recheck':'Повторная проверка исправленных рисунков', 'visual_decision': 'Автор разбирает замечания',
               'image_revision': 'Перерисовка выбранной сцены',
               'audio_reuse': 'Использование исходной озвучки без генерации',
               'preflight': 'Проверка доступа к моделям', 'queued': 'Очередь',
@@ -394,7 +410,11 @@ def job_html(state, product_id, *, error=None):
         reason = MESSAGES.get(state.get('last_error'), 'временный сбой')
         provider_wait = (state.get('last_error') in {'openrouter_unavailable', 'claudehub_unavailable'}
                          and state.get('auto_resumes', 0) > state.get('auto_resume_limit', 0))
-        if state.get('image_outage_since'):
+        if state.get('recovery_policy_version'):
+            body += ('<p class="sg-warning" role="status"><strong>Автоматическое восстановление</strong><br>'
+                     f'Причина: {esc(reason)}. Следующая попытка: {esc(state["retry_at"][:16].replace("T", " "))} UTC. '
+                     'Готовые этапы сохраняются; все запросы учтены в общем лимите.</p>')
+        elif state.get('image_outage_since'):
             body += (f'<p class="sg-warning" role="status"><strong>Ожидаем восстановления модели.</strong><br>'
                      f'Начало сбоя: {esc(state["image_outage_since"][:16].replace("T", " "))} UTC. '
                      f'Следующая проверка: {esc(state["retry_at"][:16].replace("T", " "))} UTC. '
@@ -412,7 +432,13 @@ def job_html(state, product_id, *, error=None):
     elif state['status'] == 'failed' and state.get('auto_resumes') and not state.get('top_up'):
         body += (f'<p>Автоматических продолжений было: {state["auto_resumes"]}. '
                  'Сбой повторяется; ошибки сохранены в журнале ниже для разбора.</p>')
-    if state.get('top_up'):
+    if state.get('recovery_upgrade_available'):
+        body += (f'<form method="post" action="{base}/recover" class="sg-form">'
+                 f'<input type="hidden" name="request_digest" value="{esc(state["request_digest"])}">'
+                 '<input type="hidden" name="confirmed" value="yes">'
+                 '<p>Продолжение с автоматическими резервами. До 70 запросов всего, включая уже начатые; готовые этапы сохраняются.</p>'
+                 '<button class="btn primary" type="submit">Продолжить создание</button></form>')
+    elif state.get('top_up'):
         top_up_max = min(TOP_UP_STEP, TOP_UP_TOTAL - int(state.get('extra_calls', 0)))
         top_up_choices = sorted({n for n in (3, 5, top_up_max) if 0 < n <= top_up_max})
         default_top_up = min(5, top_up_max)
@@ -428,12 +454,12 @@ def job_html(state, product_id, *, error=None):
                     'в рамках того же лимита.</p>' if state.get('repair_regenerate_images') else '')
                  + '<button class="btn primary" type="submit">Добавить вызовы и доделать видео</button></form>')
     elif state.get('resumable'):
-        left = max(0, state.get('call_limit_total', state['max_api_calls']) - budgeted_attempts(state))
+        left = max(0, state.get('call_limit_total', state['max_api_calls']) - (started_attempts(state) if state.get('recovery_policy_version') else budgeted_attempts(state)))
         body += (f'<form method="post" action="{base}/resume" class="sg-form">'
                  '<p>Готовые этапы (сценарий, готовые рисунки и озвучка) сохранены и повторно не оплачиваются. '
-                 'Заново будет вызван только остановившийся этап и следующие за ним.</p>'
-                 f'<label class="sg-field"><span><input type="checkbox" name="confirmed" value="yes" required> '
-                 f'Разрешаю продолжить платную генерацию: осталось не более {left} API-вызовов из подтверждённого лимита</span></label>'
+                 'Заново будет вызван ошибочный этап и только зависимые от него результаты.</p>'
+                 + (f'<input type="hidden" name="confirmed" value="yes"><p>Осталось до {left} вызовов в уже подтверждённом лимите.</p>' if state.get('recovery_policy_version') else
+                 f'<label class="sg-field"><span><input type="checkbox" name="confirmed" value="yes" required> Разрешаю продолжить платную генерацию: осталось не более {left} API-вызовов из подтверждённого лимита</span></label>')
                  + ('<p>Если основной критик недоступен, можно использовать резервный Grok 4.6 '
                     'в рамках того же лимита.</p>' if state.get('repair_regenerate_images') else '')
                  + '<button class="btn primary" type="submit">Продолжить с места остановки</button></form>')
@@ -475,10 +501,10 @@ def job_html(state, product_id, *, error=None):
         body += ('<p>Для оценки рисунков используется Gemini Flash 3.8 или, если он недоступен, '
                  'резервный Grok 4.6 через ClaudeHub. Лимит вызовов не увеличивается.</p>')
     if state.get('visual_review_enabled'):
-        body += '<p>Один проход визуального критика. Автор выбирает существенные исправления; каждая выбранная сцена перерисовывается максимум один раз.</p>'
+        body += ('<p>Исправленные рисунки проходят повторную проверку; новые запросы ограничены общим бюджетом.</p>' if state.get('recovery_policy_version') else '<p>Один проход визуального критика. Автор выбирает существенные исправления; каждая выбранная сцена перерисовывается максимум один раз.</p>')
     if state.get('image_provider') == 'claudehub':
-        policy = ('Резервная модель разрешена только после 24 часов недоступности основной.'
-                  if state.get('image_recovery') else 'Автоматической замены модели нет для этого разрешения.')
+        policy = ('Резервная модель выбирается при недоступности основной, в пределах общего лимита.' if state.get('recovery_policy_version') else ('Резервная модель разрешена только после 24 часов недоступности основной.'
+                  if state.get('image_recovery') else 'Автоматической замены модели нет для этого разрешения.'))
         body += (f'<p>Основная модель рисунков: {esc(state["models"]["image"])} через API ClaudeHub. {policy}</p>')
         if state.get('active_image_model'):
             body += f'<p>Текущая резервная модель: {esc(state["active_image_model"])}.</p>'
@@ -538,7 +564,7 @@ def job_html(state, product_id, *, error=None):
             body += (f'<p><strong>Сцена {issue["scene_index"] + 1}: {label}</strong><br>'
                      f'{esc(issue["evidence"])}<br>Предложение: {esc(issue["correction"])}<br>'
                      f'Решение автора: {esc(choice.get("reason", ""))}</p>')
-        body += '<p>Второго прохода критика после перерисовки нет. Перед публикацией проверьте итоговые рисунки.</p></details>'
+        body += ('<p>Повторная проверка выполнена.</p></details>' if review.get('revised_images_reviewed_again') else '<p>Перед публикацией проверьте итоговые рисунки.</p></details>')
     region_audit = (review.get('region_layout') or []) if isinstance(review, dict) else (state.get('region_layout') or [])
     if any(isinstance(item, dict) and item.get('operation') == 'offline_fallback_region_split'
            for item in region_audit):
@@ -556,7 +582,7 @@ def job_html(state, product_id, *, error=None):
                  f'<input type="hidden" name="request_digest" value="{state["request_digest"]}">'
                  f'<label class="sg-field"><span><input type="checkbox" name="confirmed" value="yes" required> '
                  f'Разрешаю {"перерисовку" if state.get("visual_repair_from") else "генерацию видео"}: до {state["max_api_calls"]} API-вызовов. '
-                 + ('До 105 дополнительных потенциально платных попыток при сбоях изображений; резервная модель только после 24 часов. ' if state.get('image_recovery') else '')
+                 + ('До 105 дополнительных потенциально платных попыток при сбоях изображений; резервная модель только после 24 часов. ' if state.get('image_recovery') and not state.get('recovery_policy_version') else '')
                  + '</span></label>'
                  f'<button class="btn primary" type="submit">{"Подтвердить перерисовку" if state.get("visual_repair_from") else "Подтвердить и сгенерировать"}</button></form>')
     if state['status'] in {'queued', 'running', 'waiting_approval'}:
@@ -616,9 +642,9 @@ def creation_form(product_id, *, fields=None, error=None, durations=None, owner_
     )
     call_options = ''.join(
         f'<option value="{value}"' + (' selected' if maximum == str(value) else '') + f'>{label}</option>'
-        for value, label in [('auto', 'Автоматически, с резервом сценариста' if owner_default else 'Минимум без запаса на ошибки'),
-                             ('robust', 'Автозавершение · ещё до 5 вызовов' if owner_default else 'Автозавершение · до 5 дополнительных вызовов'),
-                             (19, '19'), (25, '25'), (34, '34'), (45, '45')]
+        for value, label in [('auto', 'Автоматически, с резервом восстановления (50–70)' if owner_default else 'Минимум без запаса на ошибки'),
+                             ('robust', 'Автозавершение · до 70 вызовов' if owner_default else 'Автозавершение · до 5 дополнительных вызовов'),
+                             *([(50,'50'),(70,'70')] if owner_default else [(19,'19'),(25,'25'),(34,'34'),(45,'45'),(50,'50'),(70,'70')])]
     )
     feedback = f'<p class="sg-warning" role="alert">{esc(error)}</p>' if error else ''
     return f"""
@@ -695,7 +721,7 @@ def creation_form(product_id, *, fields=None, error=None, durations=None, owner_
             </label>
             <label class="sg-field"><span>Максимум платных API-вызовов</span>
               <select name="max_api_calls">{call_options}</select>
-              <small>При «Автозавершении» заранее подтверждается максимум на 5 вызовов больше необходимого: они расходуются только при необходимости. Отдельный резерв восстановления изображений (до 105 потенциально платных попыток) подтверждается при запуске. Это ограничение вызовов, а не стоимости в деньгах.</small>
+              <small>{'Автоматический режим: 50–70 вызовов всего. Включены все резервы, новые запросы только при необходимости. Повторы ограничены, списания по числу запросов, а не фиксированной сумме.' if owner_default else 'При автозавершении предусмотрен запас на ошибки. Точный предел показан перед запуском.'}</small>
             </label>
           </div>
         </details>
@@ -874,7 +900,8 @@ async def studio_topic_quote(product_id: UUID, request: Request, db: Session = D
     except (TypeError, ValueError, KeyError, ValidationError):
         raise HTTPException(422, 'Проверьте тему и лимит API-вызовов.') from None
     return {'required_calls': needed, 'limit': limit, 'allowed': limit >= needed,
-            'image_recovery_reserve': IMAGE_RECOVERY_RESERVE,
+            'image_recovery_reserve': 0 if product.slug == OUTAGE_PILOT_SLUG and limit>=50 else IMAGE_RECOVERY_RESERVE,
+            'recovery_policy_version':int(product.slug == OUTAGE_PILOT_SLUG and limit>=50),
             'science_review': requires_science_review(draft),
             'science_repair': science_repair,
             'content_guard_version': draft.content_guard_version,
@@ -992,6 +1019,20 @@ async def studio_resume(product_id: UUID, task_id: UUID, request: Request, db: S
         return page(_owner_product(db, product_id), 'Генерация видео',
                     job_html(state, product_id, error=MESSAGES['approval_invalid']), status=409)
     return RedirectResponse(f'/studio/products/{product_id}/whiteboard/{task_id}', status_code=303)
+
+
+@router.post('/studio/products/{product_id}/whiteboard/{task_id}/recover')
+async def studio_recover(product_id: UUID,task_id: UUID,request: Request,db: Session=Depends(get_db),
+                         actor=Depends(require_studio_auth),settings=Depends(get_settings)):
+    state=_load(db,product_id,task_id)
+    fields=await _studio_form(request)
+    try:
+        upgrade_recovery_job(db,product_id,task_id,settings,decided_by=actor or 'local-owner',
+            confirmed=fields.get('confirmed')=='yes',request_digest=fields.get('request_digest'))
+    except (ReadinessError,ValueError):
+        db.rollback()
+        return page(_owner_product(db,product_id),'Генерация видео',job_html(state,product_id,error=MESSAGES['approval_invalid']),status=409)
+    return RedirectResponse(f'/studio/products/{product_id}/whiteboard/{task_id}',status_code=303)
 
 
 @router.post('/studio/products/{product_id}/whiteboard/{task_id}/resume-fish')

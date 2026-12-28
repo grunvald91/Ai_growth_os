@@ -154,6 +154,13 @@ class ReadinessError(RuntimeError):
 
 
 MESSAGES = {
+    'provider_funds_exhausted': 'Провайдер явно подтвердил исчерпание средств. Платные запросы остановлены.',
+    'visual_recheck_blocked': 'Повторная проверка нашла существенный дефект рисунков. Сохранены изображения для адресного исправления.',
+    'visual_review_unavailable': 'Критик рисунков не ответил или вернул некорректный результат.',
+    'image_revision_invalid': 'Модель не вернула пригодный рисунок.',
+    'storyboard_quality_invalid': 'Не получен пригодный ответ редактора сценария.',
+    'token_limit': 'Достигнут защитный предел расхода токенов. Готовые этапы сохранены.',
+    'recovery_exhausted': 'Все доступные способы восстановления этого этапа исчерпаны. Готовые этапы сохранены.',
     'claudehub_storyboard_unavailable': 'Основная и разрешённые резервные модели сценариста временно недоступны. Проверка повторится без платных вызовов.',
     'speechify_unavailable': 'Speechify временно недоступен. Готовые этапы сохранены.',
     'speechify_key_invalid': 'Speechify отклонил API-ключ или доступ.',
@@ -231,6 +238,14 @@ def safe_error(exc) -> str:
             if exc.response.status_code in TRANSIENT_STATUSES:
                 return 'fish_unavailable'
             return 'fish_request_rejected'
+        if host == 'api.claudehub.fun' and exc.response.status_code == 402 and len(exc.response.content) <= 16_384:
+            try:
+                body=exc.response.json(); items=(body, body.get('error',{})) if isinstance(body,dict) else ()
+                codes={item.get(k) for item in items if isinstance(item,dict) for k in ('code','type') if isinstance(item.get(k),str)}
+                if codes & {'insufficient_balance','insufficient_funds','insufficient_credits','balance_exhausted'}:
+                    return 'provider_funds_exhausted'
+            except (ValueError,TypeError):
+                pass
         if host == 'api.claudehub.fun' and exc.response.status_code in (401, 403):
             return 'claudehub_rejected'
         if exc.response.status_code == 403:
@@ -244,7 +259,7 @@ def safe_error(exc) -> str:
 
 async def preflight(settings, models: WhiteboardModels, voice: str, *, client=None, claudehub_client=None,
                     skip_speech=False, fish_client=None, speechify_client=None,
-                    vision_fallback=False, prefer_vision_reserve=False, storyboard_candidates=()):
+                    vision_fallback=False, prefer_vision_reserve=False, storyboard_candidates=(), image_candidates=()):
     """Only GETs. Fail before any paid call, using the actual adapter's HTTP client."""
     fish_required = not skip_speech and speech_on_fish(models)
     speechify_required = not skip_speech and speech_on_speechify(models)
@@ -312,9 +327,14 @@ async def preflight(settings, models: WhiteboardModels, voice: str, *, client=No
                            and item.get('enabled') is not False}
         except (KeyError, ValueError, TypeError):
             raise ReadinessError('claudehub_unavailable') from None
-        if models.image not in identifiers:
-            raise ReadinessError('claudehub_image_unavailable')
         selected = {}
+        if image_candidates:
+            image = next((model for model in image_candidates if model in identifiers and model in CLAUDEHUB_IMAGE_MODELS), None)
+            if image is None:
+                raise ReadinessError('claudehub_image_unavailable')
+            selected['image_model'] = image
+        elif models.image not in identifiers:
+            raise ReadinessError('claudehub_image_unavailable')
         if storyboard_candidates:
             # GET catalogue only. Choose in frozen approval order, never revive
             # an already abandoned model, and never issue a speculative POST.

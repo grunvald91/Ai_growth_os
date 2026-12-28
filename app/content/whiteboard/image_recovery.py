@@ -24,6 +24,10 @@ def image_recovery_enabled(payload):
 
 def effective_image_model(value, payload):
     primary = payload.models.image
+    if getattr(payload,'recovery_policy_version',0) == 1:
+        from .recovery_policy import image_chain
+        chosen = value.get('active_image_model')
+        return chosen if chosen in image_chain(primary) else primary
     backup = GPT_IMAGE_MODEL if primary == DEFAULT_IMAGE_MODEL else DEFAULT_IMAGE_MODEL
     if image_recovery_enabled(payload) and value.get('active_image_model') == backup:
         return backup

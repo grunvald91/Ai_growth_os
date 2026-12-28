@@ -22,11 +22,12 @@ from .runtime import TRANSIENT_STATUSES, ReadinessError, WhiteboardModels, regio
 from .runtime import CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE, ProviderRequestNotSent, storyboard_quality_model, science_recheck_model, science_correction_reserve_model
 from .image_recovery import IMAGE_RECOVERY_RESERVE, MAX_UNSENT_IMAGE_STREAK, image_recovery_enabled, schedule_image_recovery, effective_image_model
 from pydantic import Field, model_validator
+from . import recovery_policy as recovery
 
 AGENT = 'whiteboard_renderer'
 ACTION = 'paid_whiteboard_video_generation'
 # The most API calls one video job may be approved for (the one-minute video needs more).
-MAX_API_CALLS = 60
+MAX_API_CALLS = 70
 TOP_UP_TOTAL = 25  # Maximum additional owner-authorized calls for a job.
 # Owner-authorized pilot for the ServGo workspace only. A 5xx gateway
 # outcome can still be billed: allow a small separate bounded pool.
@@ -77,6 +78,11 @@ def with_storyboard_quality(request, *, visual_review, explicit_limit=None):
     return candidate
 
 
+class SpeechReserve(Contract):
+    model: Literal['fish/s2.1-pro-free', 'speechify/simba-3.5', 'x-ai/grok-voice-tts-1.0']
+    voice: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_.:-]+$")
+
+
 class JobRequest(Contract):
     schema_version: int = 1
     request: WhiteboardRequest
@@ -96,9 +102,17 @@ class JobRequest(Contract):
     vision_fallback: bool = False
     storyboard_reserves: list[str] = Field(default_factory=list, max_length=3)
     science_repair: bool = False
+    recovery_policy_version: Literal[0, 1] = 0
+    speech_reserves: list[SpeechReserve] = Field(default_factory=list, max_length=2)
 
     @model_validator(mode='after')
     def review_budget(self):
+        if self.recovery_policy_version and (self.visual_repair_from is not None or self.image_provider != 'claudehub'
+                or not self.request.content_guard_version or self.max_api_calls < 50):
+            raise ValueError('Recovery policy requires a new protected generation with 50+ calls')
+        if self.speech_reserves and (not self.recovery_policy_version or len({x.model for x in self.speech_reserves}) != len(self.speech_reserves)
+                or self.models.speech in {x.model for x in self.speech_reserves}):
+            raise ValueError('Invalid approved speech reserves')
         if self.science_repair and (self.image_provider != 'claudehub' or self.visual_repair_from is not None
                                     or self.request.science_policy_version < 2 or not requires_science_review(self.request)):
             raise ValueError('Science repair requires a v2 scientific generation')
@@ -160,6 +174,7 @@ def records(db, task, *, lock=False):
     if not payload.storyboard_reserves:
         payload = legacy_storyboard_payload(db, task, source, state, approval, payload)
     payload = science_repair_payload(db, task, source, state, approval, payload)
+    payload = recovery_upgrade_payload(db,task,source,state,approval,payload)
     return source, state, approval, payload
 
 
@@ -265,7 +280,67 @@ def science_repair_payload(db, task, source, state, approval, payload):
     return payload.model_copy(update={'science_repair': True})
 
 
-def queue_job(db, request: WhiteboardRequest, models: WhiteboardModels, *, max_api_calls=25, visual_review=False, image_provider='openrouter', storyboard_reserves=(), science_repair=False):
+def recovery_upgrade_payload(db,task,source,state,approval,payload):
+    """Append-only recovery authorization; the old request/digest never changes."""
+    val=json.loads(state.content)
+    grant_id=val.get('recovery_upgrade_id')
+    if grant_id is None:
+        return payload
+    try:
+        grant=db.get(Approval,UUID(grant_id))
+        if (grant is None or grant.product_id!=task.product_id or grant.artifact_id!=source.id
+                or grant.action_type!=RECOVERY_UPGRADE_ACTION or grant.status!='approved'
+                or approval.status!='approved' or payload.recovery_policy_version
+                or db.get(Product,task.product_id).slug!=OUTAGE_PILOT_SLUG or legacy_grant_active(val)
+                or payload.visual_repair_from is not None):
+            raise ValueError('invalid recovery grant')
+        data=json.loads(grant.reason)
+        if set(data)!={'request_digest','max_api_calls','speech_reserves','science_repair'} or data['request_digest']!=digest(source.content) or data['max_api_calls']!=70:
+            raise ValueError('invalid recovery grant')
+        return JobRequest.model_validate({**payload.model_dump(),'recovery_policy_version':1,
+            'max_api_calls':70,'speech_reserves':data['speech_reserves'],'science_repair':data['science_repair']})
+    except (ValueError,TypeError,AttributeError,KeyError) as exc:
+        raise ReadinessError('approval_invalid') from exc
+
+
+def can_upgrade_recovery(db,task,payload,value):
+    product=db.get(Product,task.product_id)
+    return (task.status==TaskStatus.FAILED and product is not None and product.slug==OUTAGE_PILOT_SLUG
+            and payload.recovery_policy_version==0 and payload.request.content_guard_version==1
+            and payload.image_provider=='claudehub' and payload.visual_repair_from is None
+            and not legacy_grant_active(value) and value.get('error') in recovery.RECOVERABLE
+            and started_attempts(value)<70)
+
+
+def upgrade_recovery_job(db,product_id,task_id,settings,*,decided_by,confirmed,request_digest):
+    """Only a single authenticated owner's existing failed video may be upgraded."""
+    db.scalar(select(Product).where(Product.id==product_id).with_for_update())
+    task=owner_task(db,product_id,task_id,lock=True)
+    source,state,approval,payload=records(db,task,lock=True)
+    value=json.loads(state.content)
+    if not confirmed or request_digest!=digest(source.content) or approval.status!='approved' or not can_upgrade_recovery(db,task,payload,value):
+        raise ReadinessError('approval_invalid')
+    prior_runs=db.scalar(select(func.count()).select_from(AgentRun).where(AgentRun.task_id==task.id))
+    if prior_runs>=70:
+        raise ReadinessError('call_limit')
+    reserves=recovery.speech_options(settings,payload.models.speech)[:2]
+    repair=requires_science_review(payload.request) and payload.request.science_policy_version>=2
+    approved=JobRequest.model_validate({**payload.model_dump(),'recovery_policy_version':1,'max_api_calls':70,
+                                      'speech_reserves':reserves,'science_repair':repair})
+    value['attempts_started']=max(started_attempts(value),prior_runs)
+    if not recovery.decide(approved,value,value.get('error')) and not recovery.manual_plan(value):
+        raise ReadinessError('recovery_exhausted')
+    grant=Approval(product_id=product_id,artifact_id=source.id,action_type=RECOVERY_UPGRADE_ACTION,status='approved',
+        risk_level='YELLOW',requested_by='owner',decided_by=decided_by,decided_at=datetime.now(timezone.utc),
+        reason=json.dumps({'request_digest':digest(source.content),'max_api_calls':70,'speech_reserves':reserves,'science_repair':repair},sort_keys=True))
+    db.add(grant);db.flush()
+    value.update(recovery_upgrade_id=str(grant.id),stage='queued',error=None,retry_at=None,resume_requested=True,
+                 last_error=json.loads(state.content).get('error'))
+    state.content=json.dumps(value);task.status=TaskStatus.QUEUED;db.commit()
+    return task
+
+
+def queue_job(db, request: WhiteboardRequest, models: WhiteboardModels, *, max_api_calls=25, visual_review=False, image_provider='openrouter', storyboard_reserves=(), science_repair=False, recovery_policy_version=0, speech_reserves=()):
     # New approvals are v1. Do not alter already persisted legacy requests:
     # only requests entering the queue path are upgraded.
     if request.science_policy_version == 0:
@@ -285,7 +360,8 @@ def queue_job(db, request: WhiteboardRequest, models: WhiteboardModels, *, max_a
         raise ValueError('Science correction policy is not enabled for this workspace')
     payload = JobRequest(request=request.model_copy(update={'request_generation': True}),
                          models=models, max_api_calls=max_api_calls, visual_review=visual_review, image_provider=image_provider,
-                          image_recovery=image_provider == 'claudehub', storyboard_reserves=list(storyboard_reserves), science_repair=science_repair)
+                          image_recovery=image_provider == 'claudehub', storyboard_reserves=list(storyboard_reserves), science_repair=science_repair,
+                          recovery_policy_version=recovery_policy_version, speech_reserves=list(speech_reserves))
     return _persist_job(db, product, payload, commit=True)
 
 
@@ -297,7 +373,8 @@ def _persist_job(db, product, payload, *, commit):
         'repair_manifest_sha256', 'inherited_calls', 'repair_regenerate_images'} | ({'visual_review'} if not visual_review else set())
         | ({'image_provider', 'image_recovery'} if image_provider == 'openrouter' else set())
         | ({'storyboard_reserves'} if not payload.storyboard_reserves else set())
-        | ({'science_repair'} if not payload.science_repair else set()))
+        | ({'science_repair'} if not payload.science_repair else set())
+        | ({'recovery_policy_version','speech_reserves'} if not payload.recovery_policy_version else set()))
     title = 'WHITEBOARD-JOB: ' + digest(content)[:24]
     existing = db.scalar(select(Task).where(Task.product_id == product.id, Task.assigned_agent == AGENT,
                                            Task.title == title, Task.status.in_([
@@ -386,6 +463,7 @@ RESUMABLE_ERRORS = frozenset({'generation_failed', 'interrupted', 'provider_serv
                               'openrouter_unavailable', 'claudehub_unavailable', 'claudehub_storyboard_unavailable', 'fish_unavailable', 'speechify_unavailable', 'science_sources_missing', 'storyboard_empty', 'storyboard_content_invalid'})
 RESUME_ACTION = 'whiteboard_resume'
 AUTO_RESUME_ACTION = 'whiteboard_auto_resume'
+RECOVERY_UPGRADE_ACTION = 'whiteboard_recovery_v1'
 # Pause before an automatic continuation, the same every time (it never grows):
 # 5 minutes when the provider is down or silent (it is checked again at that rhythm),
 # 30 seconds for anything else (a reply that missed our format; waiting does not help it).
@@ -425,6 +503,8 @@ def legacy_grant_remaining(value):
 
 def call_limit(value, payload) -> int:
     """Approved limit plus owner-confirmed top-ups; never anything automatic."""
+    if recovery.active(payload):
+        return payload.max_api_calls  # hard non-refundable budget for all future attempts
     credits = min(IMAGE_RECOVERY_RESERVE, max(0, int(value.get('image_recovery_failures', 0)))) if image_recovery_enabled(payload) else 0
     limit = payload.max_api_calls + int(value.get('extra_calls', 0)) + credits
     if legacy_grant_active(value):
@@ -469,6 +549,11 @@ def pilot_outage_status(exc) -> int | None:
 
 
 def can_resume(task_status, value, payload) -> bool:
+    if recovery.active(payload):
+        return (task_status == TaskStatus.FAILED and value.get('error') in recovery.RECOVERABLE
+                and (started_attempts(value)<call_limit(value,payload) or value.get('failed_stage')=='rendering')
+                and (int(value.get('provider_tokens',0))<recovery.MAX_VIDEO_TOKENS or value.get('failed_stage')=='rendering')
+                and int(value.get('recovery_count',0)) < recovery.MAX_RECOVERIES)
     return (task_status == TaskStatus.FAILED and value.get('error') in RESUMABLE_ERRORS | {'call_limit', 'speechify_quota', 'speechify_key_invalid', 'speechify_outcome_unknown', 'claudehub_vision_reserve_unavailable', 'claudehub_vision_unavailable'}
             and (payload.visual_repair_from is None or payload.repair_regenerate_images)
             # Rendering is local: a job stopped there needs no further paid calls.
@@ -479,6 +564,8 @@ def can_resume(task_status, value, payload) -> bool:
 
 def can_top_up(task_status, value, payload) -> bool:
     """The approved calls are spent: only the owner may add more to finish the video."""
+    if recovery.active(payload):
+        return False
     return (task_status == TaskStatus.FAILED and not legacy_grant_active(value)
             and value.get('error') in RESUMABLE_ERRORS | {'call_limit', 'speechify_quota', 'speechify_key_invalid', 'speechify_outcome_unknown', 'claudehub_vision_reserve_unavailable', 'claudehub_vision_unavailable'}
             and (payload.visual_repair_from is None or payload.repair_regenerate_images) and value.get('failed_stage') != 'rendering'
@@ -522,7 +609,7 @@ def vision_fallback_allowed(value, payload):
 
 def actual_vision_model(value, payload, stage):
     key = 'critic_model' if stage == 'visual_review' else 'regions_model'
-    if vision_fallback_allowed(value, payload) and value.get(key) == CLAUDEHUB_VISION_RESERVE:
+    if (vision_fallback_allowed(value, payload) or recovery.active(payload)) and value.get(key) == CLAUDEHUB_VISION_RESERVE:
         return CLAUDEHUB_VISION_RESERVE
     return payload.models.regions
 
@@ -552,6 +639,8 @@ def science_review_model(value, payload):
     Stay on the selected reserve during the same recovery; a different-stage
     failure must not change the cause or the checkpoint identity.
     """
+    if recovery.active(payload):
+        return recovery.select_reviewer(payload,value,effective_storyboard_model(value,payload),'science') or payload.models.regions
     primary, reserve = payload.models.regions, effective_storyboard_model(value, payload)
     if primary == reserve:
         return primary
@@ -601,6 +690,20 @@ def schedule_auto_resume(db, task, source, value, payload, code, *, attempts, no
     already confirmed, completed stages are reused, and every automatic attempt
     is recorded as its own policy Approval row.
     """
+    if recovery.active(payload):
+        if value.get('failed_stage')!='rendering' and (started_attempts(value)>=call_limit(value,payload) or int(value.get('provider_tokens',0))>=recovery.MAX_VIDEO_TOKENS):
+            return False
+        decision = recovery.decide(payload,value,code,now=now)
+        if decision is None:
+            return False
+        at, strategy = decision
+        now = now or datetime.now(timezone.utc)
+        db.add(Approval(product_id=task.product_id, artifact_id=source.id, action_type=AUTO_RESUME_ACTION,
+            risk_level='YELLOW', status='approved', requested_by='policy', decided_by='policy:recovery_v1',
+            decided_at=now, reason=f'{strategy}; {code}; {started_attempts(value)}/{call_limit(value,payload)}'))
+        value.update(stage='retry_wait',error=None,last_error=code,resume_requested=True,retry_at=at.isoformat())
+        task.status=TaskStatus.QUEUED
+        return True
     if value.get('failed_stage') in {'science_correction', 'science_correction_reserve', 'science_corrected_review'}:
         return False  # A possibly billed correction/recheck is never repeated automatically.
     if (value.get('failed_stage') == 'science_review'
@@ -738,6 +841,10 @@ def resume_job(db, product_id, task_id, *, confirmed, decided_by, extra_calls=0)
         proposed['vision_fallback_on_resume'] = True
     if not confirmed or approval.status != 'approved' or not can_resume(task.status, proposed, payload):
         raise ReadinessError('approval_invalid')
+    if recovery.active(payload):
+        decision = recovery.decide(payload,proposed,value.get('error'))
+        if decision is None and not recovery.manual_plan(proposed):
+            raise ReadinessError('recovery_exhausted')
     db.add(Approval(product_id=product_id, artifact_id=source.id, action_type=RESUME_ACTION, risk_level='YELLOW',
                     status='approved', requested_by='owner', decided_by=decided_by,
                     decided_at=datetime.now(timezone.utc),
@@ -757,6 +864,8 @@ FISH_RESUME_ACTION = 'whiteboard_resume_fish'
 
 
 def can_switch_to_fish(task_status, value, payload):
+    if recovery.active(payload):
+        return False
     return (task_status in {TaskStatus.FAILED, TaskStatus.QUEUED}
             and (task_status == TaskStatus.FAILED or value.get('stage') == 'retry_wait')
             and not value.get('fish_resume')
@@ -769,6 +878,14 @@ def can_switch_to_fish(task_status, value, payload):
 
 
 def effective_speech(db, task, source, value, payload):
+    if recovery.active(payload) and value.get('recovery_speech_model'):
+        model = value['recovery_speech_model']
+        if model==payload.models.speech:
+            return model,payload.request.voice
+        reserve = next((r for r in payload.speech_reserves if r.model == model),None)
+        if reserve is None:
+            raise ReadinessError('approval_invalid')
+        return reserve.model,reserve.voice
     grant_data = value.get('fish_resume')
     if grant_data is None:
         return payload.models.speech, payload.request.voice
@@ -868,8 +985,8 @@ class CallLedger:
             if stage in {'science_correction', 'science_correction_reserve', 'science_corrected_review'}:
                 if not payload.science_repair or not requires_science_review(payload.request) or payload.visual_repair_from is not None:
                     raise ReadinessError('approval_invalid')
-                if db.scalar(select(AgentRun.id).where(AgentRun.task_id == task.id,
-                        AgentRun.agent_name == 'whiteboard_' + stage).limit(1)) is not None:
+                if db.scalar(select(func.count()).select_from(AgentRun).where(AgentRun.task_id == task.id,
+                        AgentRun.agent_name == 'whiteboard_' + stage)) >= (3 if recovery.active(payload) else 1):
                     raise ReadinessError('science_repair_used')
                 if stage == 'science_correction_reserve':
                     first = db.scalar(select(AgentRun).where(AgentRun.task_id == task.id,
@@ -877,7 +994,7 @@ class CallLedger:
                     if (not payload.request.content_guard_version or first is None or first.status != 'completed'
                             or not any(isinstance(e, dict) and e.get('kind') == 'whiteboard_provider_attempt' and e.get('http_status') == 200
                                        for e in (first.output_references or []))
-                            or science_correction_reserve_model(effective_storyboard_models(value, payload), payload.storyboard_reserves) is None):
+                            or (recovery.correction_author_reserve(payload,value,effective_storyboard_model(value,payload)) if recovery.active(payload) else science_correction_reserve_model(effective_storyboard_models(value, payload), payload.storyboard_reserves)) is None):
                         raise ReadinessError('approval_invalid')
                 minimum_remaining = required_calls(payload.request, visual_review=payload.visual_review) - int(bool(payload.request.quality_policy_version))
                 if stage == 'science_corrected_review':
@@ -885,8 +1002,8 @@ class CallLedger:
             if stage == 'storyboard_quality':
                 if not payload.request.quality_policy_version or payload.visual_repair_from is not None:
                     raise ReadinessError('approval_invalid')
-                if db.scalar(select(AgentRun.id).where(AgentRun.task_id == task.id,
-                        AgentRun.agent_name == 'whiteboard_storyboard_quality').limit(1)) is not None:
+                if db.scalar(select(func.count()).select_from(AgentRun).where(AgentRun.task_id == task.id,
+                        AgentRun.agent_name == 'whiteboard_storyboard_quality')) >= (3 if recovery.active(payload) else 1):
                     raise ReadinessError('storyboard_quality_used')
                 # Preserve the remaining approved production budget before starting an advisory call.
                 minimum_remaining = required_calls(payload.request, visual_review=False) - 1
@@ -911,12 +1028,23 @@ class CallLedger:
                     revision_attempts = value.get('advisory_revision_attempts', [])
                     if not isinstance(revision_attempts, list) or any(type(i) is not int or not 0 <= i < payload.request.scenes for i in revision_attempts):
                         raise ReadinessError('approval_invalid')
-                    if scene_index in revision_attempts:
+                    if revision_attempts.count(scene_index) >= (3 if recovery.active(payload) else 1):
                         raise ReadinessError('visual_advisory_used')
                 if stage in {'visual_review', 'visual_decision'} and db.scalar(
-                    select(AgentRun.id).where(AgentRun.task_id == task.id,
-                        AgentRun.agent_name == 'whiteboard_' + stage).limit(1)) is not None:
+                    select(func.count()).select_from(AgentRun).where(AgentRun.task_id == task.id,
+                        AgentRun.agent_name == 'whiteboard_' + stage)) >= (2 if recovery.active(payload) else 1):
                     raise ReadinessError('visual_advisory_used')
+            if stage == 'visual_recheck':
+                if not recovery.active(payload) or not payload.visual_review or payload.visual_repair_from is not None:
+                    raise ReadinessError('approval_invalid')
+                if db.scalar(select(func.count()).select_from(AgentRun).where(AgentRun.task_id==task.id,AgentRun.agent_name=='whiteboard_visual_recheck'))>=4:
+                    raise ReadinessError('visual_advisory_used')
+                minimum_remaining=1+int(value.get('advisory_media_calls_remaining',3*payload.request.scenes+1))
+            if recovery.active(payload):
+                if int(value.get('provider_tokens',0)) >= recovery.MAX_VIDEO_TOKENS:
+                    raise ReadinessError('token_limit')
+                if call_limit(value,payload) - started_attempts(value) < minimum_remaining:
+                    raise ReadinessError('call_limit')
             if call_limit(value, payload) - budgeted_attempts(value) < minimum_remaining:
                 raise ReadinessError('call_limit')
             # Optional owner-authorized hard ceiling on the number of *begun*
@@ -950,7 +1078,7 @@ class CallLedger:
                     raise ReadinessError('call_limit')
             if check_only:
                 return None
-            model_stage = {'storyboard_quality': 'storyboard', 'visual_review': 'regions', 'visual_decision': 'storyboard',
+            model_stage = {'storyboard_quality': 'storyboard', 'visual_review': 'regions', 'visual_recheck':'regions', 'visual_decision': 'storyboard',
                            'visual_decision_recovery': 'storyboard', 'image_revision': 'image',
                            'science_review': 'regions', 'science_correction': 'storyboard', 'science_correction_reserve': 'storyboard', 'science_corrected_review': 'regions'}.get(stage, stage)
             speech_model, _ = effective_speech(db, task, source, value, payload)
@@ -964,10 +1092,11 @@ class CallLedger:
                            provider=provider_name,
                            model=(effective_image_model(value, payload) if model_stage == 'image' else
                                   speech_model if model_stage == 'speech' else
-                                  storyboard_quality_model(effective_storyboard_models(value, payload), payload.request.quality_policy_version) if stage == 'storyboard_quality' else
+                                  (recovery.select_reviewer(payload,value,effective_storyboard_model(value,payload),'quality') if recovery.active(payload) else storyboard_quality_model(effective_storyboard_models(value, payload), payload.request.quality_policy_version)) if stage == 'storyboard_quality' else
                                   science_review_model(value, payload) if stage == 'science_review' else
-                                  science_recheck_model(effective_storyboard_models(value, payload)) if stage == 'science_corrected_review' else
-                                  science_correction_reserve_model(effective_storyboard_models(value, payload), payload.storyboard_reserves) if stage == 'science_correction_reserve' else
+                                  (recovery.select_reviewer(payload,value,effective_storyboard_model(value,payload),'science_recheck') if recovery.active(payload) else science_recheck_model(effective_storyboard_models(value, payload))) if stage == 'science_corrected_review' else
+                                  (recovery.correction_author_reserve(payload,value,effective_storyboard_model(value,payload)) if recovery.active(payload) else science_correction_reserve_model(effective_storyboard_models(value, payload), payload.storyboard_reserves)) if stage == 'science_correction_reserve' else
+                                  value.get('recovery_visual_critic_model') if stage == 'visual_recheck' else
                                   actual_vision_model(value, payload, stage) if stage in {'regions', 'visual_review'} else
                                   effective_storyboard_model(value, payload) if model_stage == 'storyboard' else
                                   getattr(payload.models, model_stage)), status='running',
@@ -979,6 +1108,7 @@ class CallLedger:
                 value['attempts_started'] += 1  # Never decremented on HTTP 502.
             if stage == 'science_review':
                 value['science_review_model'] = run.model
+            task.updated_at=datetime.now(timezone.utc)
             value.update(calls=value['calls'] + 1, stage=stage, error=None,
                          last_call_started_at=datetime.now(timezone.utc).isoformat())
             state.content = json.dumps(value)
@@ -1017,13 +1147,18 @@ class CallLedger:
                                       and image_recovery_enabled(payload))
                     recorded = value.get('attempts_started')
                     count = outage_attempts(value)
-                    if (not expanded_image and value.get('owner_chat_paid_attempt_cap') is None
+                    if (not recovery.active(payload) and not expanded_image and value.get('owner_chat_paid_attempt_cap') is None
                             and type(recorded) is int
                             and count < min(OUTAGE_ATTEMPT_LIMIT, recorded - not_sent_attempts(value))):
                         value['provider_outage_attempts'] = count + 1
                         state.content = json.dumps(value)
                         error = f'provider_outage_billing_unknown:{outage_status}'
             if trace:
+                _, state, _, payload = records(db,task,lock=True)
+                if recovery.active(payload):
+                    value=json.loads(state.content)
+                    value['provider_tokens']=int(value.get('provider_tokens',0)) + sum(int(e.get('total_tokens',0)) for e in trace if type(e.get('total_tokens')) is int and e['total_tokens']>=0)
+                    state.content=json.dumps(value)
                 run.output_references = [*(run.output_references or []), *trace]
             run.status = 'failed' if error else 'completed'
             run.error = error
@@ -1059,7 +1194,17 @@ class GuardedStage:
             trace = []
             scope = provider_attempts.set(trace)
             try:
-                result = await method(*args, **kwargs)
+                # Existing adapter timeouts remain in place. The outer deadline
+                # also prevents a stalled provider from holding the worker forever.
+                if self.stage in {'image','image_revision'}:
+                    deadline=660
+                elif self.stage in {'speech','regions','visual_review','visual_recheck'}:
+                    deadline=360
+                else:
+                    deadline=360
+                import asyncio
+                async with asyncio.timeout(deadline):
+                    result = await method(*args, **kwargs)
             except BaseException as exc:
                 # Keep the exception type so a timeout is distinguishable from a refusal.
                 not_sent = isinstance(exc, ProviderRequestNotSent)

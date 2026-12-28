@@ -128,6 +128,7 @@ class WhiteboardPipeline:
 
         protected = bool(request.content_guard_version)
         strict_science = bool(getattr(self, 'strict_science_repair', False))
+        resilient = bool(getattr(self,'recovery_enabled',False))
 
         def reject_content(issues, code='storyboard_content_invalid'):
             if issues:
@@ -191,6 +192,11 @@ class WhiteboardPipeline:
 
             async def review_once():
                 def keep(reason):
+                    if resilient and not getattr(self,'quality_fallback_allowed',False):
+                        # A rejected revision is not a successful editorial check.
+                        # The coordinator first tries another author/critic.
+                        raise ReadinessError('storyboard_unresolved' if reason in {'regressed','invalid_reply'}
+                                             else 'storyboard_quality_invalid')
                     return QualityReviewResult(status='unavailable', reason=reason,
                                                storyboard=draft.model_dump())
                 reviewer = getattr(self, 'quality_reviewer', None)
@@ -292,7 +298,23 @@ class WhiteboardPipeline:
                 raise ReadinessError('science_reviewer_missing')
             self._report('science_review', completed, total)
             async def review_facts():
-                return await self.science_reviewer.review(storyboard, request)
+                try:
+                    return await self.science_reviewer.review(storyboard, request)
+                except (httpx.HTTPError,ValueError,TypeError,TimeoutError,ReadinessError) as exc:
+                    if not (resilient and getattr(self,'science_no_source_fallback_allowed',False)
+                            and isinstance(prepared_sources,ScienceSources) and not prepared_sources.sources
+                            and not strict_science):
+                        raise
+                    from .science import FactFinding, factual_narrations, _evidence_digest, _story_digest, known_mass_falsehood
+                    if known_mass_falsehood(request,storyboard):
+                        raise ReadinessError('science_unsupported') from None
+                    # No study and no successful factual response: this is an
+                    # explicitly incomplete review, never a successful verdict.
+                    return FactReview(status='blocked',findings=[FactFinding(claim=line,verdict='unverified',
+                        explanation='Научные источники не найдены; проверка модели недоступна.')
+                        for line in factual_narrations(storyboard,request)],
+                        summary='Научные источники не найдены. Изложена возможная интерпретация без подтверждения.',
+                        evidence_request_digest=_evidence_digest(request),evidence_story_digest=_story_digest(storyboard))
             assessment = (await self.checkpoints.json_stage('science-review', review_facts, FactReview)
                           if self.checkpoints else await review_facts())
             supported = evidence_supported(assessment, request, storyboard)
@@ -393,8 +415,11 @@ class WhiteboardPipeline:
         visual_context = visual_story_context(storyboard, request)
 
         async def generate_scene(index, scene):
-            return await self.images.generate(scene, request, **visual_context_kwargs(
+            image = await self.images.generate(scene, request, **visual_context_kwargs(
                 self.images, scene_context=visual_context['scenes'][index]))
+            if resilient and (not isinstance(image,bytes) or not image.startswith(b'\x89PNG\r\n\x1a\n')):
+                raise ReadinessError('image_revision_invalid')
+            return image
 
         reviewed_images = {}
         visual_audit = None
@@ -449,6 +474,8 @@ class WhiteboardPipeline:
                     reason = 'provider_unavailable'
                 except (ValueError, TypeError, KeyError, IndexError):
                     reason = 'invalid_reply'
+                if resilient and not getattr(self,'vision_fallback_exhausted',False):
+                    raise ReadinessError('visual_review_unavailable')
                 return VisualReview(checked_scenes=[], unavailable_reason=reason)
             review = (await self.checkpoints.json_stage('visual-review', review_images, VisualReview)
                       if self.checkpoints else await review_images())
@@ -535,7 +562,16 @@ class WhiteboardPipeline:
             for item in decision.decisions:
                 self._check_text(item.reason)
             completed += 1
-            chosen = [index for index in range(len(originals)) if decision.accepted(review, index)]
+            targets={}
+            if resilient:
+                from .review import VisualIssue
+                for raw in getattr(self,'recovery_visual_targets',[]):
+                    issue=VisualIssue.model_validate(raw)
+                    if not issue.eligible or issue.severity != 'blocking' or issue.scene_index>=len(originals):
+                        raise ReadinessError('approval_invalid')
+                    self._check_text(issue.correction); self._check_text(issue.evidence)
+                    targets.setdefault(issue.scene_index,[]).append(issue)
+            chosen = [index for index in range(len(originals)) if decision.accepted(review, index) or index in targets]
             total += len(chosen)
             fallback_kind = author_fallback_kind(decision)
             visual_audit = {'policy': REVIEW_POLICY, 'critic_passes': int(review.unavailable_reason is None),
@@ -553,7 +589,7 @@ class WhiteboardPipeline:
                 self.progress({'visual_review_result': visual_audit})
             for index, scene in enumerate(storyboard.scenes):
                 image = originals[index]
-                corrections = decision.accepted(review, index)
+                corrections = tuple(targets.get(index,())) or decision.accepted(review, index)
                 if corrections:
                     self._report('image_revision', completed, total, scene=index)
                     async def revise():
@@ -570,7 +606,9 @@ class WhiteboardPipeline:
                                 raise
                         except (TimeoutError, httpx.HTTPError, ValueError, ProviderRequestNotSent):
                             pass
-                        # Cache the original as the final image. No repeated paid redraw on resume.
+                        if resilient:
+                            raise ReadinessError('image_revision_invalid')
+                        # Legacy optional advisory pass keeps the original.
                         return originals[index]
                     image = (await self.checkpoints.bytes_stage(f'scene-{index:02}-image-revised', revise)
                              if self.checkpoints else await revise())
@@ -583,6 +621,29 @@ class WhiteboardPipeline:
                 visual_audit['images'].append({'scene_index': index,
                     'original_sha256': hashlib.sha256(originals[index]).hexdigest(),
                     'final_sha256': hashlib.sha256(image).hexdigest()})
+            if resilient and getattr(self,'final_critic',None) is not None:
+                self._report('visual_recheck',completed,total+1)
+                async def recheck_images():
+                    result=await self.final_critic.review(storyboard,tuple(reviewed_images[i] for i in range(len(originals))),
+                        **visual_context_kwargs(self.final_critic,visual_context=visual_context))
+                    result.check_for(storyboard)
+                    if result.unavailable_reason:
+                        raise ReadinessError('visual_review_unavailable')
+                    return result
+                checked=(await self.checkpoints.json_stage('visual-recheck',recheck_images,VisualReview)
+                         if self.checkpoints else await recheck_images())
+                problems=[i for i in checked.issues if i.eligible and i.severity=='blocking']
+                for issue in problems:
+                    self._check_text(issue.evidence); self._check_text(issue.correction)
+                visual_audit['final_review']=checked.model_dump()
+                visual_audit['revised_images_reviewed_again']=True
+                total+=1; completed+=1
+                if problems:
+                    if self.progress:
+                        self.progress({'recovery_visual_targets':[i.model_dump() for i in problems], 'visual_review_result':visual_audit})
+                    raise ReadinessError('visual_recheck_blocked')
+                if self.progress:
+                    self.progress({'recovery_visual_targets':[], 'visual_review_result':visual_audit})
             visual_audit['redrawn_scenes'] = [i for i in chosen if i not in visual_audit.get('redraw_not_changed_scenes', [])]
             from .review import semantic_visual_findings
             findings = semantic_visual_findings(review, decision, visual_audit['redrawn_scenes'])

@@ -19,6 +19,7 @@ from .checkpoints import CheckpointStore, CheckpointError, _Lock
 from .jobs import (AGENT, CallLedger, GuardedStage, job_directory, owner_task, record_error, records, refund_unanswered,
                    retry_due, schedule_auto_resume, effective_speech, vision_fallback_allowed, prefers_vision_reserve, science_review_model, effective_storyboard_model)
 from .pipeline import WhiteboardPipeline
+from . import recovery_policy as recovery
 from .image_recovery import effective_image_model, image_recovery_enabled
 from .render import MarkerSweepRenderer
 from .review import ClaudeHubVisualCritic, LLMVisualAuthor, OpenRouterVisualCritic
@@ -33,7 +34,7 @@ class CachedAudioOnlySpeech:
         raise PermissionError('New speech generation is forbidden during image regeneration')
 
 
-def build_pipeline(settings, payload, store, *, critic_model=None, science_model=None):
+def build_pipeline(settings, payload, store, *, critic_model=None, science_model=None, quality_model_override=None, science_recheck_override=None, science_correction_override=None):
     if payload.image_provider != 'claudehub' or payload.models.image not in CLAUDEHUB_IMAGE_MODELS:
         raise ReadinessError('image_provider_required')
     privacy = PrivacyGateway()
@@ -60,7 +61,7 @@ def build_pipeline(settings, payload, store, *, critic_model=None, science_model
         from .motion_style import MotionStyledRenderer
     from .contracts import WhiteboardStoryboard
     planner_cls = MotionStoryboardProvider if motion else LLMStoryboardProvider
-    quality_model = storyboard_quality_model(payload.models, payload.request.quality_policy_version)
+    quality_model = quality_model_override or storyboard_quality_model(payload.models, payload.request.quality_policy_version)
     pipeline = WhiteboardPipeline(
         storyboard=planner_cls(service, model=payload.models.storyboard),
         quality_reviewer=planner_cls(service, model=quality_model) if quality_model and payload.request.quality_policy_version == 2 else None,
@@ -81,9 +82,9 @@ def build_pipeline(settings, payload, store, *, critic_model=None, science_model
         visual_author=LLMVisualAuthor(service, model=payload.models.storyboard) if payload.visual_review else None)
     if payload.science_repair:
         pipeline.science_corrector = planner_cls(service, model=payload.models.storyboard)
-        pipeline.science_recheck = FactReviewer(science_service, science_recheck_model(payload.models))
+        pipeline.science_recheck = FactReviewer(science_service, science_recheck_override or science_recheck_model(payload.models))
         if payload.request.content_guard_version:
-            reserve = science_correction_reserve_model(payload.models, payload.storyboard_reserves)
+            reserve = (science_correction_override if recovery.active(payload) else science_correction_reserve_model(payload.models, payload.storyboard_reserves))
             if reserve:
                 pipeline.science_corrector_reserve = planner_cls(service, model=reserve)
     return pipeline
@@ -100,9 +101,17 @@ def _append_error_log(directory, entry):
         logging.getLogger(__name__).warning('whiteboard_error_log_failed')
 
 
-def _failure(session_factory, product_id, task_id, code, *, exception=None, directory=None, auto_resume_attempts=0):
+def _failure(session_factory, product_id, task_id, code, *, exception=None, directory=None, auto_resume_attempts=0,stale_before=None):
     with session_factory() as db:
         task = owner_task(db, product_id, task_id, lock=True)
+        if task.status == TaskStatus.COMPLETED:
+            return
+        if stale_before is not None:
+            updated=task.updated_at
+            if updated is not None and updated.tzinfo is None:
+                updated=updated.replace(tzinfo=timezone.utc)
+            if task.status!=TaskStatus.RUNNING or updated is None or updated>=stale_before:
+                return
         if task.status == TaskStatus.CANCELLED:
             code = 'cancelled'
         else:
@@ -121,9 +130,8 @@ def _failure(session_factory, product_id, task_id, code, *, exception=None, dire
                     details['validation_types'] = sorted({e['type'] for e in exception.errors(include_input=False)})
                 if isinstance(exception, httpx.HTTPStatusError):
                     details['http_status'] = exception.response.status_code
-                if type(exception) in (ValueError, CheckpointError):
-                    # Our own fixed messages; never provider responses or validation input.
-                    details['reason'] = str(exception)[:200]
+                # Do not log arbitrary exception strings; providers and parsers
+                # can put private input into a ValueError.
                 value['diagnostic'] = details
             if (value.get('failed_stage') == 'visual_review' and
                     value.get('critic_model') in {CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE}):
@@ -171,8 +179,8 @@ def recover_interrupted_jobs(session_factory, settings):
         try:
             with _Lock(directory / 'job.lock'):
                 _failure(session_factory, product_id, task_id, 'interrupted', directory=directory,
-                         auto_resume_attempts=settings.whiteboard_auto_resume_attempts)
-        except CheckpointError:
+                         auto_resume_attempts=settings.whiteboard_auto_resume_attempts,stale_before=cutoff)
+        except (CheckpointError,ReadinessError,ValueError):
             continue
 
 
@@ -190,13 +198,23 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
             .where(Task.assigned_agent == AGENT, Task.status == TaskStatus.QUEUED)
             .order_by(Task.priority.desc(), Task.created_at, Task.id))
         task = None
+        malformed=[]
         try:
             for candidate, saved in queued:
-                if saved is None or retry_due(json.loads(saved)):
-                    task = candidate
-                    break
+                try:
+                    value=json.loads(saved) if saved is not None else None
+                    if not isinstance(value,dict):
+                        raise ValueError('missing job state')
+                    if retry_due(value):
+                        task = candidate; break
+                except (ValueError,TypeError):
+                    malformed.append(candidate.id)
         finally:
             queued.close()
+        if malformed:
+            db.execute(update(Task).where(Task.id.in_(malformed),Task.assigned_agent==AGENT,Task.status==TaskStatus.QUEUED).values(status=TaskStatus.FAILED))
+            db.commit()
+            logging.getLogger(__name__).warning('whiteboard_invalid_queue_state count=%s',len(malformed))
         if task is None:
             return 0
         task_id, product_id = task.id, task.product_id
@@ -236,7 +254,7 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                 value = json.loads(state.content); value.update(stage='preflight', error=None)
                 for key in ('retry_at', 'failed_stage', 'diagnostic'):
                     value.pop(key, None)
-                resuming = bool(value.pop('resume_requested', False))
+                resuming = bool(value.get('resume_requested',False) or value.get('recovery_reset')) if recovery.active(payload) else bool(value.pop('resume_requested', False))
                 refund_unanswered(value)
                 speech_model, speech_voice = effective_speech(db, task, source, value, payload)
                 storyboard_completed = db.scalar(select(AgentRun.id).where(AgentRun.task_id == task.id,
@@ -255,17 +273,29 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
             if readiness is None:
                 candidates = [payload.models.storyboard, *payload.storyboard_reserves]
                 available_candidates = candidates[candidates.index(active_storyboard):] if payload.storyboard_reserves and not storyboard_completed else ()
+                image_candidates = ()
+                if recovery.active(payload):
+                    chain = recovery.image_chain(payload.models.image)
+                    index=chain.index(active_model)
+                    image_candidates = chain[index:]
+                    if value.get('last_error')=='claudehub_image_unavailable':
+                        image_candidates += chain[:index]
                 ready = await preflight(job_settings, execution_models, speech_voice,
                                         skip_speech=payload.repair_regenerate_images,
-                                        vision_fallback=vision_fallback_allowed(value, payload),
-                                        prefer_vision_reserve=prefers_vision_reserve(value, payload),
+                                        vision_fallback=vision_fallback_allowed(value, payload) or recovery.active(payload),
+                                        prefer_vision_reserve=prefers_vision_reserve(value, payload) or bool(value.get('recovery_vision_reserve')),
+                                        **({'image_candidates':image_candidates} if image_candidates else {}),
                                         **({'storyboard_candidates': available_candidates} if available_candidates else {}))
                 critic_model = ready.get('critic_model', critic_model)
                 regions_model = ready.get('regions_model', execution_models.regions)
                 selected_storyboard = ready.get('storyboard_model', active_storyboard)
                 if selected_storyboard != active_storyboard and selected_storyboard not in available_candidates:
                     raise ReadinessError('approval_invalid')
-                execution_models = execution_models.model_copy(update={'regions': regions_model, 'storyboard': selected_storyboard})
+                selected_image=ready.get('image_model',active_model)
+                if selected_image != active_model and selected_image not in image_candidates:
+                    raise ReadinessError('approval_invalid')
+                execution_models = execution_models.model_copy(update={'regions': regions_model, 'storyboard': selected_storyboard,'image':selected_image})
+                active_model=selected_image
                 execution_payload = execution_payload.model_copy(update={'models': execution_models})
                 job_settings = scoped_settings(settings, execution_models, speech_voice)
                 with session_factory() as db:
@@ -275,6 +305,8 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                         raise ReadinessError('cancelled' if task.status == TaskStatus.CANCELLED else 'approval_invalid')
                     value = json.loads(state.content)
                     value.update(critic_model=critic_model, regions_model=regions_model)
+                    if recovery.active(payload):
+                        value['active_image_model']=active_model
                     if selected_storyboard != active_storyboard:
                         value['active_storyboard_model'] = selected_storyboard
                     state.content = json.dumps(value)
@@ -286,8 +318,20 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                 store = CheckpointStore(directory / 'stages', payload.request, models=payload.models.model_dump(),
                                         visual_review=payload.visual_review,
                                         image_provider='claudehub' if payload.image_provider == 'claudehub' else None)
-            if resuming:
-                # The owner confirmed a paid continuation of the failed stage.
+            if recovery.active(payload):
+                store.recover_integrity()
+                if resuming:
+                    store.reset_recovery(value.get('recovery_reset'),scene=value.get('scene_index'),beat=value.get('beat_index'),
+                                         visual_targets=value.get('recovery_visual_targets',()))
+                    with session_factory() as db:
+                        current=owner_task(db,product_id,task_id,lock=True)
+                        _, saved, _, checked=records(db,current,lock=True)
+                        if current.status != TaskStatus.RUNNING or checked != payload:
+                            raise ReadinessError('approval_invalid')
+                        current_value=json.loads(saved.content); current_value.pop('recovery_reset',None); current_value.pop('resume_requested',None)
+                        saved.content=json.dumps(current_value); db.commit()
+            elif resuming:
+                # Legacy approvals retain their original narrowly scoped reset.
                 store.reset_unfinished()
             if payload.visual_repair_from is not None:
                 from .repair import prime_visual_repair
@@ -301,7 +345,33 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                 models = {'critic_model': critic_model}
                 if requires_science_review(payload.request):
                     models['science_model'] = science_review_model(value, payload)
+                if recovery.active(payload):
+                    models['quality_model_override']=recovery.select_reviewer(payload,value,active_storyboard,'quality')
+                    models['science_recheck_override']=recovery.select_reviewer(payload,value,active_storyboard,'science_recheck')
+                    models['science_correction_override']=recovery.correction_author_reserve(payload,value,active_storyboard)
                 pipeline = build_pipeline(job_settings, execution_payload, store, **models)
+            pipeline.recovery_enabled = recovery.active(payload)
+            if recovery.active(payload):
+                quality_pool=recovery.reviewer_chain(payload,active_storyboard)
+                quality_current=recovery.select_reviewer(payload,value,active_storyboard,'quality')
+                science_current=recovery.select_reviewer(payload,value,active_storyboard,'science')
+                pipeline.science_no_source_fallback_allowed=bool(quality_pool and science_current == quality_pool[-1])
+                pipeline.quality_fallback_allowed=(bool(quality_pool and quality_current == quality_pool[-1])
+                    and active_storyboard == ([payload.models.storyboard,*payload.storyboard_reserves][-1]))
+                pipeline.vision_fallback_exhausted=bool(value.get('recovery_vision_reserve'))
+                pipeline.recovery_visual_targets=value.get('recovery_visual_targets',[])
+                if payload.visual_review and not factory:
+                    first=critic_model
+                    alternate=CLAUDEHUB_VISION_RESERVE if first != CLAUDEHUB_VISION_RESERVE else CLAUDEHUB_VISION_MODEL
+                    chosen=first if value.get('recovery_recheck_switched') else alternate
+                    pipeline.final_critic=ClaudeHubVisualCritic(api_key=job_settings.xai_api_key,base_url=job_settings.xai_base_url,model=chosen)
+                    with session_factory() as db:
+                        current=owner_task(db,product_id,task_id,lock=True)
+                        _, saved, _, checked=records(db,current,lock=True)
+                        if current.status!=TaskStatus.RUNNING or checked!=payload:
+                            raise ReadinessError('approval_invalid')
+                        current_value=json.loads(saved.content); current_value['recovery_visual_critic_model']=chosen
+                        saved.content=json.dumps(current_value); db.commit()
             if logo_bytes is not None:
                 pipeline.renderer.logo_bytes = logo_bytes
             pipeline.cached_audio_only = payload.visual_repair_from is not None
@@ -333,6 +403,7 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                                     regions[entry['scene_index']] = entry
                             if regions:
                                 fresh['region_layout'] = [regions[i] for i in sorted(regions)]
+                    current.updated_at=datetime.now(timezone.utc)
                     value.update(update)
                     saved.content = json.dumps(value)
                     db.commit()
@@ -343,7 +414,8 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
             if payload.request.quality_policy_version and not pipeline.cached_audio_only:
                 author = pipeline.storyboard.provider
                 version = payload.request.quality_policy_version
-                model = storyboard_quality_model(execution_models, version)
+                model = (recovery.select_reviewer(payload,value,active_storyboard,'quality') if recovery.active(payload)
+                         else storyboard_quality_model(execution_models, version))
                 reviewer = author if version == 1 else getattr(pipeline, 'quality_reviewer', None)
                 # A v2 task must not silently fall back to the author.
                 if version == 2 and (reviewer is author or getattr(reviewer, 'model', model) != model):
@@ -370,11 +442,23 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                     raise ReadinessError('approval_invalid')
                 pipeline.revision_images = GuardedStage(pipeline.images.provider, 'image_revision', ledger)
                 pipeline.critic = GuardedStage(pipeline.critic, 'visual_review', ledger)
+                if recovery.active(payload) and getattr(pipeline,'final_critic',None) is not None:
+                    pipeline.final_critic=GuardedStage(pipeline.final_critic,'visual_recheck',ledger)
                 if pipeline.cached_audio_only and callable(getattr(pipeline.visual_author, 'recover', None)):
                     pipeline.recovery_author = GuardedStage(pipeline.visual_author, 'visual_decision_recovery', ledger)
                 pipeline.visual_author = GuardedStage(pipeline.visual_author, 'visual_decision', ledger)
             output_dir = directory / 'output'
             output_dir.mkdir(exist_ok=True, mode=0o700)
+            if recovery.active(payload):
+                # A failed render may leave MP4 or sidecars. Keep the failed
+                # candidate under a private per-job directory, never publish it.
+                from uuid import uuid4
+                leftovers=[p for p in (output_dir/'video.mp4',output_dir/'video.json',output_dir/'video.srt') if p.exists()]
+                if leftovers:
+                    if any(p.is_symlink() or not p.is_file() for p in leftovers):
+                        raise ReadinessError('approval_invalid')
+                    quarantine=directory/'failed-renders'/uuid4().hex; quarantine.mkdir(parents=True,mode=0o700)
+                    for p in leftovers: os.replace(p,quarantine/p.name)
             # Up to ~19 sequential provider calls of several minutes each (twice as many for the one-minute video).
             async with asyncio.timeout(3600 if payload.request.scenes == 3 else 7200):
                 output = await pipeline.produce(payload.request, output_dir / 'video.mp4', approval_verified=True)

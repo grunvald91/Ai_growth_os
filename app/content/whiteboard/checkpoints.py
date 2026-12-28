@@ -154,6 +154,94 @@ class CheckpointStore:
                 self._write_manifest(state)
             return names
 
+    def _invalidate(self, state, names, reason):
+        """Retain bounded provenance for an invalidated stage; do not touch unrelated files."""
+        history = state.get('recovery_history', [])
+        for name in sorted(set(names)):
+            if name not in state['stages']:
+                continue
+            self._validate_name(name)
+            previous = state['stages'].pop(name)
+            history.append({'stage': name, 'status': previous.get('status'),
+                            'sha256': previous.get('sha256'), 'reason': reason})
+            # The old bytes remain private until the replacement is committed.
+            # The manifest no longer considers them valid or billable cache hits.
+        state['recovery_history'] = history[-50:]
+        if names:
+            self._write_manifest(state)
+
+    def reset_recovery(self, strategy, *, scene=None, beat=None, visual_targets=()):
+        """Apply a persisted bounded v1 recovery decision under the job lock.
+
+        Pre-media invalidations never throw away already generated media. A
+        science recheck is independent of the author checkpoint, and a speech
+        replacement does not touch images or already verified earlier clips.
+        """
+        with self._lock():
+            state = self._read_manifest()
+            stages = state['stages']
+            names = {n for n,stage in stages.items() if stage.get('status') != 'complete'}
+            if strategy in {'rebuild_story','quality_review_only','science_review_only','science_recheck_only'}:
+                if any(n.startswith('scene-') for n in stages):
+                    raise CheckpointError('Refusing to change a story after media production started')
+                if strategy == 'rebuild_story':
+                    names |= {n for n in stages if n.startswith('storyboard') or n.startswith('science-') and n != 'science-sources'}
+                elif strategy == 'quality_review_only':
+                    names |= {n for n in stages if n in {'storyboard-quality','storyboard'} or n.startswith('science-') and n != 'science-sources'}
+                elif strategy == 'science_review_only':
+                    names |= {n for n in stages if n.startswith('science-') and n != 'science-sources'}
+                else:
+                    names.add('science-corrected-review')
+            if strategy in {'visual_repair','visual_recheck_only'}:
+                names.add('visual-recheck')
+                if strategy == 'visual_repair':
+                    for target in visual_targets:
+                        index=target.get('scene_index') if isinstance(target,dict) else None
+                        if type(index) is not int or not 0 <= index < 6:
+                            raise CheckpointError('Invalid recovery visual target')
+                        names |= {f'scene-{index:02}-image-revised',f'scene-{index:02}-regions'}
+            if strategy == 'speech_reserve' and type(scene) is int and type(beat) is int and 0 <= scene < 6 and 0 <= beat < 10:
+                names.add(f'scene-{scene:02}-beat-{beat:02}-speech')
+            self._invalidate(state,names,strategy or 'unfinished')
+
+    def recover_integrity(self):
+        """Detect missing or corrupted material and invalidate its dependencies.
+
+        The request/manifest identity itself stays fail-closed. A damaged
+        image needs its region plan redone, but does not invalidate speech;
+        a damaged screenplay invalidates all derived media.
+        """
+        with self._lock():
+            state=self._read_manifest(); stages=state['stages']; bad=set()
+            for name, stage in stages.items():
+                self._validate_name(name)
+                if stage.get('status') != 'complete':
+                    continue
+                try:
+                    self._cached(name,stage,limit=12_000_000)
+                except CheckpointError:
+                    bad.add(name)
+            if not bad:
+                return []
+            if any(name.startswith('storyboard') or name.startswith('science-') for name in bad):
+                # All of these can affect the final script. Never reuse assets
+                # whose source storyboard or evidence can no longer be proved.
+                names=set(stages)
+                if 'science-sources' not in bad:
+                    names.discard('science-sources')
+            else:
+                names=set(bad)
+                for name in bad:
+                    match=re.fullmatch(r'(scene-0[0-5])-image(?:-revised)?',name)
+                    if match:
+                        prefix=match.group(1)
+                        names |= {n for n in stages if n.startswith(prefix+'-') and ('image' in n or 'regions' in n)}
+                        names |= {n for n in stages if n.startswith('visual-')}
+                    elif name.startswith('visual-'):
+                        names |= {n for n in stages if n.startswith('visual-') or n.endswith('-image-revised') or n.endswith('-regions')}
+            self._invalidate(state,names,'integrity_failed')
+            return sorted(names)
+
     def reset_empty_science_sources(self, *, keep_completed_empty=False) -> None:
         """Recover only the free source lookup; preserve nonempty evidence and all paid stages."""
         name = 'science-sources'
@@ -365,7 +453,7 @@ class CheckpointStore:
             # A late redraw keeps all six old region plans for provenance and
             # can append up to six replacement layouts plus decision/audit.
             # Only these fixed metadata/stage names may use the bounded reserve.
-            recovery_stage = (name in {'visual-decision-recovery', 'visual-layout-audit-recovered'}
+            recovery_stage = (name in {'visual-decision-recovery', 'visual-layout-audit-recovered','visual-recheck'}
                               or re.fullmatch(r'scene-0[0-5]-recovered-regions', name) is not None)
             science_stages = {'science-corrected-storyboard','science-corrected-review','science-corrected-sources'}
             science_extra = 3 if name in science_stages or science_stages.issubset(state['stages']) else 0
