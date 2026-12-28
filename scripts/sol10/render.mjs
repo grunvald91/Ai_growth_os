@@ -3,6 +3,7 @@ import {createRequire} from 'node:module';
 import {readFile, writeFile, mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import assert from 'node:assert/strict';
+import {createInterface} from 'node:readline';
 const {chromium}=createRequire(new URL('../sol01/package.json',import.meta.url))('playwright');
 const [inputs,out]=process.argv.slice(2);
 const read=async file=>JSON.parse(await readFile(file,'utf8'));
@@ -22,12 +23,17 @@ try {
     return file?route.fulfill({path:resolve(file),contentType:'text/javascript'}):route.abort();
   });
   page.on('pageerror',err=>console.error(err.message));
-  if(inputs==='--request'){
-    const request=await read(resolve(out,'request.json'));
-    bundle=await read(request.bundle);
-    bundle.detailInserts=request.detailInserts??[];
-    await page.goto(origin+'/');
-    await page.waitForFunction(()=>typeof window.renderFrame==='function',null,{timeout:120000});
+  let loadedKey;
+  async function renderRequest(folder){
+    const request=await read(resolve(folder,'request.json'));
+    const key=JSON.stringify([request.bundle,request.detailInserts??[]]);
+    if(key!==loadedKey){
+      bundle=await read(request.bundle);
+      bundle.detailInserts=request.detailInserts??[];
+      await page.goto(origin+'/');
+      await page.waitForFunction(()=>typeof window.renderFrame==='function',null,{timeout:120000});
+      loadedKey=key;
+    }
     const rows=[];
     for(const [lo,hi] of request.spans){
       assert.ok(Number.isInteger(lo)&&Number.isInteger(hi)&&0<=lo&&lo<hi&&hi<=bundle.project.frames);
@@ -35,11 +41,19 @@ try {
         const {trace,png}=await page.evaluate(n=>window.renderFrame(n),f);
         assert.equal(trace.f,f);
         assert.ok(!trace.camera.collision);
-        await writeFile(resolve(out,f+'.png'),Buffer.from(png,'base64'));
+        await writeFile(resolve(folder,f+'.png'),Buffer.from(png,'base64'));
         rows.push(trace);
       }
     }
-    await writeFile(resolve(out,'trace.json'),JSON.stringify(rows));
+    await writeFile(resolve(folder,'trace.json'),JSON.stringify(rows));
+  }
+  if(inputs==='--session'){
+    for await(const line of createInterface({input:process.stdin})){
+      await renderRequest(JSON.parse(line).folder);
+      console.log('rendered');
+    }
+  }else if(inputs==='--request'){
+    await renderRequest(out);
   }else{
   for(const [id,project,field,actor] of [[1,'not-today','watch','hero-voice'],[12,'doorstep','jacket','courier']]){
     const folder=resolve(out,String(id));

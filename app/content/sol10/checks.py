@@ -183,6 +183,14 @@ def continuity(left,right,changes):
             yield issue('continuity',changes['frame'],a,b,'continuity_editor',action=k)
 
 
+def longest(values):
+    run=peak=0
+    for v in values:
+        run=run+1 if v else 0
+        peak=max(peak,run)
+    return peak
+
+
 def camera(rows,pixels,authorization=None):
     empty = 0
     portraits,shots = {},[]
@@ -206,11 +214,10 @@ def camera(rows,pixels,authorization=None):
                           x['actor'] and x['start']<=f<x['end']),None)
         if f not in allowed and (required or authorization is None and speaker['actor']):
             valid=not required or (speaker['actor'],speaker['line'])==(required['actor'],required['line'])
-            face=valid and bool(speaker['visible'])
+            face=valid and bool(speaker['visible']) and speaker.get('face_points',1)>0
             mouth=valid and bool(speaker.get('mouth_visible',face))
             portraits.setdefault(required['line'] if required else speaker['line'],[]).append((f,face,mouth))
     for line,samples in portraits.items():
-        from .delivery import longest
         n=len(samples)
         face=sum(x[1] for x in samples)/n
         mouth=sum(x[2] for x in samples)/n
@@ -232,7 +239,7 @@ def av(mouths,lines,subtitles,timings,views,pixels,speech,decoded):
         hi = min(len(src),line['audibleEndSample']-mouths[0][0]*2000)
         if hi-lo>2000 and (rms(src[lo:hi])<1e-5 or rms(mix[lo:hi])<1e-5):
             yield issue('inaudible',mouths[0][0]+lo//2000,'speech in stem and delivery','silent','mixer',action=line['lineId'])
-    from .delivery import active_frames,longest
+    from .delivery import active_frames
     by_frame = dict(mouths)
     for f,actors in mouths:
         for actor,m in actors.items():
@@ -265,6 +272,10 @@ def av(mouths,lines,subtitles,timings,views,pixels,speech,decoded):
                         dict(active=len(act),open_fraction=fraction,closed_active_run=closed_run),'facial_artist',action=k)
                 elif len(act)>=10 and len(shapes)==1 and 'closed' not in shapes:
                     yield issue('static_mouth',act[0],'varying articulation',sorted(shapes),'facial_artist',action=k)
+                moving=[n for n in segment if state(n)!='closed']
+                if moving and (abs(moving[0]-act[0])>3 or abs(moving[-1]-act[-1])>3):
+                    yield issue('articulation_offset',min(moving[0],act[0]),'speech and mouth boundaries within 3 frames',
+                        dict(active=[act[0],act[-1]],mouth=[moving[0],moving[-1]]),'facial_artist',action=k)
                 quiet=[n for n in segment if n not in act and state(n)!='closed']
                 if longest(n in quiet for n in segment)>=7:
                     yield issue('mouth_pause',quiet[0],'closed during sustained pause',len(quiet),'facial_artist',action=k)

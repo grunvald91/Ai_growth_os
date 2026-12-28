@@ -67,7 +67,7 @@ def cases(film,out):
                     '-c:v','libx264','-preset','veryfast','-c:a','copy'])
         rows = data('view/s5')
         for r in rows:
-            r['review']['speaker']['visible']=False
+            r['review']['speaker'].update(visible=False,mouth_visible=False,face_points=0)
         yield change(8,'hidden','view/s5',rows)
         rows = data('view/s2')
         rows[10]['collision']=True
@@ -120,6 +120,18 @@ def cases(film,out):
         subs['s5-line-1']='Опоздал!'
         yield change(22,'subtitle','subtitles/s5',subs)
         yield video(24,'container',None)
+        line=data('line/s5-line-1')
+        lo,hi=line['audibleStartSample']//2000,(line['audibleEndSample']+1999)//2000
+        rows=data('mouths/s5')
+        for f,actors in rows:
+            if lo<=f<hi and f!=lo+3:
+                actors[line['actor']]=dict(mouth='closed',lineId=None)
+        yield change(39,'silent_mouth','mouths/s5',rows)
+        rows=data('view/s5')
+        for r in rows:
+            if lo<=r['f']<hi and r['f']!=lo+3:
+                r['review']['speaker'].update(visible=False,mouth_visible=False,face_points=0)
+        yield change(40,'hidden','view/s5',rows)
     if film.project=='courier-cta':
         edits = data('edit/s5')
         cta = next(x for x in data('edit/s3') if x['cta'])

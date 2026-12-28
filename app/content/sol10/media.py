@@ -45,8 +45,8 @@ def decode(raw):
             meta = json.loads(subprocess.check_output(['ffprobe','-v','error','-show_entries',
                 'stream=codec_type,r_frame_rate,start_time','-of','json',path],stderr=subprocess.PIPE,timeout=30))
             streams = {s['codec_type']:s for s in meta['streams']}
-            frames = np.frombuffer(ff('-i',path,'-map','0:v:0','-vf','scale=144:256','-vsync','0',
-                                      '-pix_fmt','rgb24','-f','rawvideo','-'),np.uint8).reshape(-1,256,144,3)
+            frames = np.frombuffer(ff('-i',path,'-map','0:v:0','-vf','scale=288:512','-vsync','0',
+                                      '-pix_fmt','rgb24','-f','rawvideo','-'),np.uint8).reshape(-1,512,288,3)
             audio = np.frombuffer(ff('-i',path,'-map','0:a:0','-ac','1','-ar','48000','-f','f32le','-'),'<f4')
             return dict(frames=len(frames),samples=len(audio),fps=streams['video']['r_frame_rate'],
                         skew=float(streams['audio']['start_time'])-float(streams['video']['start_time'])),frames,audio

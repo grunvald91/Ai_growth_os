@@ -56,8 +56,19 @@ def speech_delivery(lines,start,speech,mix,decoded):
             if q-p<240 or rms(s[p:q])<threshold:
                 continue
             m=features(x[p:q],y[p:q])
+            # Estimate the portion of the approved mix coherent with the
+            # independent speech stem. Subtract the corresponding background
+            # from both sides, then measure whether that speech survives AAC.
+            speech_window=s[p:q]
+            speech_gain=float(x[p:q]@speech_window)/max(1e-12,float(speech_window@speech_window))
+            if speech_gain>.05:
+                target=speech_gain*speech_window
+                delivered=y[p:q]-(x[p:q]-target)
+                speech_features=features(target,delivered)
+                m.update(speech_gain=speech_features['gain'],speech_correlation=speech_features['correlation'],
+                         speech_spectrum=speech_features['spectrum'],speech_relative_error=speech_features['relative_error'])
             active.append(p)
-            if m['gain']<.55 or m['correlation']<.78 or m['relative_error']>.48 or m['spectrum']<.78:
+            if (m.get('speech_gain',1)<.45 and m.get('speech_relative_error',0)>.55) or m['gain']<.55 or m['correlation']<.78 or m['relative_error']>.48 or m['spectrum']<.78:
                 bad.append((p,m))
         if not active:
             continue
@@ -94,10 +105,10 @@ def audio_delivery(plan,mix,decoded):
             yield issue('audio_delivery',plan['start']+p//HOP,'decoded audio matches staged mix',m,'mixer')
 
 
-SHAPE=(256,144,3)
+SHAPE=(512,288,3)
 
 def video_frames(path):
-    raw=ff('-i',path,'-map','0:v:0','-vf','scale=144:256','-vsync','0','-pix_fmt','rgb24','-f','rawvideo','-')
+    raw=ff('-i',path,'-map','0:v:0','-vf','scale=288:512','-vsync','0','-pix_fmt','rgb24','-f','rawvideo','-')
     return np.frombuffer(raw,np.uint8).reshape((-1,*SHAPE))
 
 
@@ -111,8 +122,11 @@ def unpack(blob):
 
 def picture_measure(expected,actual):
     diff=np.abs(expected.astype(np.int16)-actual.astype(np.int16)).mean(axis=2)
-    blocks=diff.reshape(64,4,36,4).mean(axis=(1,3))
-    return dict(mean=float(diff.mean()),local=float(blocks.max()),changed_blocks=int((blocks>8).sum()))
+    fine=diff.reshape(128,4,72,4).mean(axis=(1,3))
+    blocks=diff.reshape(64,8,36,8).mean(axis=(1,3))
+    row,col=np.unravel_index(int(np.argmax(fine)),fine.shape)
+    return dict(mean=float(diff.mean()),local=float(blocks.max()),fine=float(fine.max()),
+                worst_region=[int(col)*4,int(row)*4,4,4],changed_blocks=int((blocks>8).sum()))
 
 
 def picture_check(start,expected,actual):
@@ -121,5 +135,5 @@ def picture_check(start,expected,actual):
         return
     for n,(a,b) in enumerate(zip(first,second)):
         m=picture_measure(a,b)
-        if m['mean']>4 or m['local']>10 and m['changed_blocks']>=1:
+        if m['mean']>4 or m['local']>10 or m['fine']>14:
             yield issue('picture_delivery',start['start']+n,'rendered frame matches staged picture',m,'camera_director')

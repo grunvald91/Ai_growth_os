@@ -22,6 +22,14 @@ BRIEFS = {
 }
 
 
+def approved_asset(name):
+    return name.startswith(('approved/','media/approved/'))
+
+
+def staged_reference(name):
+    return name=='picture_source' or name.startswith(('media/staged_visual/','render_plan/','dial_probes/','trace/'))
+
+
 class Critic(RoleConfig):
     @property
     def response_schema(self):
@@ -40,7 +48,7 @@ class Unit:
 
 
 class Domain:
-    version = 'sol10.1.1'
+    version = 'sol10.1.2'
 
     async def prepare(self, doc, steps, roles):
         self.rows = doc
@@ -172,7 +180,7 @@ class Review:
 
     async def _repair(self,assets,reference,revision,budget,workers):
         path = self.root/('repair-'+str(revision)+'.json')
-        if any(k.startswith('approved/') and k in reference and reference[k]!=v
+        if any(approved_asset(k) and k in reference and reference[k]!=v
                for k,v in assets.items()):
             raise ValueError('cannot restore across approval revisions')
         initial = self.put(assets)
@@ -191,11 +199,16 @@ class Review:
         commit()
         current = json.loads(self.read(state['head']))
         report = await self.inspect(current,state['revision'])
+        def rebuild_signature(i):
+            inputs=getattr(self.builder,'inputs',lambda *_:set())(i,current)
+            scope=set(i['evidence']['hashes']) | self.builder.outputs(i,current) | inputs
+            return digest([i['responsible_role'],self.builder.recipe(i),{k:current[k] for k in scope}])
+        def available(i):
+            return self.can_rebuild(i) and rebuild_signature(i) not in state['tried'].get(i['issue_id'],[])
         while len(state['history'])<budget:
             pending = sorted((i for i in report['issues'].values() if i['allowed_repair']!='none' and i['severity'] in ('P0','P1','P2')
                               and (any(k in reference and reference[k]!=current[k] for k in i['evidence']['hashes'])
-                                   or self.derive(i) or self.can_rebuild(i) or i['responsible_role'] in (workers or {}))
-                              and i['issue_id'] not in state.get('exhausted',[])
+                                   or self.derive(i) or available(i) or i['responsible_role'] in (workers or {}))
                               and len(state['tried'].get(i['issue_id'],[]))<3),
                              key=lambda i:(i['severity'], 0 if i['category'] in ('voice','wav_changed','clipped','flat_delivery') else
                                             2 if i['category'] in ('speech_delivery','audio_delivery','mix_shift','missing_effect','extra','masking','delivery_difference','inaudible') else 1,
@@ -206,7 +219,7 @@ class Review:
             iid,owner = issue['issue_id'],issue['responsible_role']
             tried = state['tried'].setdefault(iid,[])
             local = {k:reference[k] for k in issue['evidence']['hashes']
-                     if not k.startswith('approved/') and k in reference and reference[k]!=current[k]}
+                     if not approved_asset(k) and k in reference and reference[k]!=current[k]}
             worker = (workers or {}).get(owner)
             derived = self.derive(issue) if not tried and not worker else {}
             patch = worker(deepcopy(issue),dict(local),len(tried)+1) if worker else (derived or local)
@@ -215,21 +228,21 @@ class Review:
             if rebuild:
                 method = self.builder.recipe(issue)
                 # Compare the plan before executing a costly, deterministic worker.
-                scope = set(issue['evidence']['hashes']) | self.builder.outputs(issue,current)
+                inputs = getattr(self.builder,'inputs',lambda *_:set())(issue,current)
+                scope = set(issue['evidence']['hashes']) | self.builder.outputs(issue,current) | inputs
                 plan_key = digest([owner,method,{k:current[k] for k in scope}])
                 if plan_key not in tried:
                     try:
-                        scope = set(issue['evidence']['hashes']) | self.builder.outputs(issue,current)
                         patch = await self.builder.build(deepcopy(issue),{k:current[k] for k in scope})
                     except (OSError,ValueError,RuntimeError,TimeoutError) as exc:
                         state.setdefault('errors',[]).append(dict(issue=iid,error=type(exc).__name__,detail=str(exc)[:300]))
                         patch = {}
             if rebuild:
                 patch = {k:v for k,v in patch.items() if k not in current or current[k]!=v}
-            writable = {k for k in issue['evidence']['hashes'] if not k.startswith('approved/')}
+            writable = {k for k in issue['evidence']['hashes'] if not approved_asset(k)}
             if rebuild:
                 writable |= self.builder.outputs(issue,current)
-            if any(k.startswith('approved/') or k not in current for k in patch) or not set(patch)<=writable:
+            if any(approved_asset(k) or k not in current or (staged_reference(k) and not rebuild) for k in patch) or not set(patch)<=writable:
                 raise ValueError('outside repair scope')
             signature = plan_key if rebuild else digest(patch)
             duplicate = signature in tried
@@ -263,9 +276,6 @@ class Review:
                     current = candidate
                     state['revision'] += 1
                     report = await self.inspect(current,state['revision'])
-            if rebuild and not patch:
-                # The same immutable inputs cannot produce a different repair.
-                state.setdefault('exhausted',[]).append(iid)
             commit()
         if any(x['severity'] in ('P0','P1','P2') for x in report['issues'].values()):
             report.update(status='review_required',publish_allowed=False)

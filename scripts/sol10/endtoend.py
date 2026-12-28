@@ -26,7 +26,10 @@ def edit_audio(film,assets,folder,change):
     events=read(film.builder.source/'observed-events.json')['events']
     first=lines[0]
     lo,hi=first['startSample'],first['endSample']
-    if change=='all':
+    if change=='tail':
+        a=max(0,lo-3600)
+        y[a:]=bed[a:]
+    elif change=='all':
         for x in lines:
             a,b=x['startSample'],x['endSample']
             y[a:b]=bed[a:b]
@@ -119,7 +122,7 @@ def mutation(film,assets,folder,domain,change):
 def cases(film,out):
     tests=[]
     if film.project=='doorstep':
-        tests=[(25,'audio','all'),(26,'audio','one'),(27,'audio','other'),(28,'audio','end'),
+        tests=[(25,'audio','tail'),(26,'audio','one'),(27,'audio','other'),(28,'audio','end'),
                (29,'visual','mouth'),(30,'visual','actor'),(32,'visual','parcel'),
                (34,'audio','step'),(35,'visual','freeze'),(36,'audio','shift'),
                (37,'audio','begin'),(38,'audio','quiet')]
@@ -174,11 +177,21 @@ async def combined(film,original,out):
         logs=film.builder.log.copy()
         source_dir,model=film.builder.source,film.builder.model
         film.builder.close()
-        film.builder=Rebuild(film,source_dir,model)
-        state,after=await film.repair(a,{},rev,budget=12)
+        from .run import load
+        reopened=load(source_dir.parent,film.root.parent,film.project)
+        reopened.builder=Rebuild(reopened,source_dir,model)
+        film.builder=reopened.builder
+        state,after=await reopened.repair(a,{},rev,budget=12)
         restored=state['history'][0]==checkpoint['history'][0] and len(state['history'])>=2 and state['history'][1]['before']==previous
         fixed=json.loads(film.read(state['head']))
-        ok=categories<=seen and restored and not after['issues'] and all(x['result']=='accepted' for x in state['history'])
+        preserves=[]
+        for item in state['history']:
+            if item.get('result')=='accepted' and item['method']=='remix':
+                old=json.loads(film.read(item['before']))
+                new=json.loads(film.read(item['candidate']))
+                keys=[k for k in old if k.startswith('media/video/') or k=='picture_source']
+                preserves.append(all(old[k]==new[k] for k in keys))
+        ok=categories<=seen and restored and not after['issues'] and all(preserves) and any(preserves) and all(x['result']=='accepted' for x in state['history'])
         for tag,doc in [('before',a),('after',fixed)]:
             p=folder/(tag+'.mp4')
             p.write_bytes(source(film,doc).read_bytes())
@@ -186,7 +199,7 @@ async def combined(film,original,out):
         write(folder/'before-review.json',before)
         write(folder/'after-review.json',after)
         record=dict(id=label,project=film.project,detected=sorted(seen),expected=sorted(categories),
-                    verified=ok,resumed=restored,checkpoint=previous,head=state['head'],history=state['history'],
+                    verified=ok,resumed=restored,audio_preserved_picture=preserves,checkpoint=previous,head=state['head'],history=state['history'],
                     operations=logs+film.builder.log,initial=state['initial'])
         write(folder/'result.json',record)
         results.append(record)

@@ -214,3 +214,25 @@ class Quality(IsolatedAsyncioTestCase):
             self.assertIn('silent_mouth',check(['closed']*3+['open']+['closed']*(n-4)))
             self.assertIn('static_mouth',check(['open']*n))
             self.assertNotIn('silent_mouth',check(['closed' if i%5==0 else 'open' if i%2 else 'round' for i in range(n)]))
+
+    def test_picture_delivery_detects_local_change(self):
+        try:
+            from app.content.sol10.delivery import pack,picture_check,SHAPE
+            import numpy as np
+        except ImportError:
+            self.skipTest('media dependencies used by SOL-10 workflow')
+        reference=np.zeros((3,*SHAPE),np.uint8)+100
+        actual=reference.copy()
+        actual[1,100:104,120:124]=35
+        self.assertEqual(list(picture_check({'start':0},pack(reference),pack(reference))),[])
+        self.assertEqual([(x[0],x[1]) for x in picture_check({'start':10},pack(reference),pack(actual))],
+                         [('picture_delivery',11)])
+
+    async def test_worker_cannot_replace_independent_picture_reference(self):
+        f=self.film
+        key='media/staged_visual/s'
+        f.add(key,b'expected')
+        f.units['a']=Unit('physics','a',('a',key),lambda v,p:evaluate(v))
+        bad=dict(f.assets,a=f.put(1))
+        with self.assertRaises(ValueError):
+            await f.repair(bad,{},1,workers={'motion_planner':lambda *_:{key:f.put(b'forged')}})

@@ -24,18 +24,21 @@ class Rebuild:
         self.tmp = tempfile.TemporaryDirectory(dir=film.root)
         self.work = Path(self.tmp.name)
         self.sampler = None
+        self.sample_details = None
+        self.renderer = None
         self.speech = None
         self.mix = None
         self.log = []
 
     def close(self):
-        if self.sampler:
-            self.sampler.stdin.close()
-            try:
-                self.sampler.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                self.sampler.kill()
-                self.sampler.wait()
+        for process in (self.sampler,self.renderer):
+            if process and process.poll() is None:
+                process.stdin.close()
+                try:
+                    process.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
         self.tmp.cleanup()
 
     def recipe(self,issue):
@@ -49,7 +52,7 @@ class Rebuild:
             return 'solve_motion'
         if cat in ('missing','omitted','ignition','handoff','order'):
             return 'stage_event'
-        if cat in ('silent_mouth','static_mouth','mouth_pause'):
+        if cat in ('silent_mouth','static_mouth','mouth_pause','articulation_offset'):
             return 'restore_articulation'
         if cat in ('inside','hidden','camera_jump'):
             return 'frame_subject'
@@ -65,6 +68,8 @@ class Rebuild:
     def outputs(self,issue,current):
         method = self.recipe(issue)
         visual = method in ('render_span','release_handle','detail_insert')
+        if method=='synthesize_line':
+            return {k for k in current if k.startswith(('lines/','delivery_lines/'))}
         if not visual and method not in ('remix','remux'):
             return set()
         keys = {k for k in current if k=='container' or k.startswith(('pixels/','media/decoded/','media/video/','dial_probes/'))}
@@ -78,10 +83,26 @@ class Rebuild:
             keys.add('audio_plan')
         return keys
 
-    def sample(self,start,end):
+    def inputs(self,issue,current):
+        method=self.recipe(issue)
+        s=issue['scene_id']
+        if method in ('solve_motion','stage_event','frame_subject','restore_articulation'):
+            return {k+'/'+s for k in ('render_plan','media/staged_visual','media/video')}
+        return set()
+
+    def sample(self,start,end,details):
+        if self.sampler is not None and details!=self.sample_details:
+            self.sampler.stdin.close()
+            self.sampler.wait(timeout=10)
+            self.sampler=None
         if self.sampler is None:
+            bundle=read(self.bundle)
+            bundle['detailInserts']=details
+            filename=self.work/'sample-bundle.json'
+            filename.write_text(json.dumps(bundle))
+            self.sample_details=details
             self.sampler = subprocess.Popen(['node','--no-warnings','--experimental-loader',
-                './scripts/sol10/three-loader.mjs','scripts/sol10/resample.mjs',self.bundle],
+                './scripts/sol10/three-loader.mjs','scripts/sol10/resample.mjs',filename],
                 stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
         path = self.work/'sample.json'
         self.sampler.stdin.write(json.dumps(dict(start=start,end=end,output=str(path)))+'\n')
@@ -107,7 +128,10 @@ class Rebuild:
             if affected:
                 lo = max(lo,min(a['start'] for a in affected))
                 hi = min(hi,max(a['end'] for a in affected))
-        fresh = self.sample(lo,hi)
+        details=json.loads(self.film.read(current['render_plan/'+s]))
+        fresh = self.sample(lo,hi,details)
+        picture_findings=list(delivery.picture_check(dict(start=self.bounds[s][0]),
+            self.film.read(current['media/staged_visual/'+s]),self.film.read(current['media/video/'+s])))
         for t in fresh:
             row = rows[t['f']-self.bounds[s][0]]
             if kind=='view':
@@ -118,7 +142,9 @@ class Rebuild:
                 rows[t['f']-self.bounds[s][0]]=[t['f'],t['mouths']]
             else:
                 row.update(select(t,'objects actions parcel watch_readout'))
-        self.log.append(dict(method=method,start=lo,end_exclusive=hi))
+        self.log.append(dict(method=method,start=lo,end_exclusive=hi,
+             component_only=True,staged_picture=current['media/staged_visual/'+s],actual_picture=current['media/video/'+s],
+             picture_verified=not picture_findings,dependent_picture_findings=len(picture_findings)))
         return {key:self.film.put(rows)}
 
     async def speak(self,issue,current):
@@ -141,9 +167,30 @@ class Rebuild:
         from app.content.sol10.pcm_compare import line_window,compare_pcm
         window = line_window(self.source/'dialogue/dialogue-mix.wav',meta['startSample'],meta['endSample'])
         measured = compare_pcm(path.read_bytes(),window,approved['sha256'])
+        if not measured or not measured['equivalent']:
+            raise ValueError('new utterance requires measured articulation and timing review')
+        new_bounds=[meta['startSample']+result['audible_start'],meta['startSample']+result['audible_end']]
+        if new_bounds!=[meta['audibleStartSample'],meta['audibleEndSample']]:
+            raise ValueError('new utterance requires retiming and subtitle review')
+        bundle=read(self.bundle)
+        if meta['actor']:
+            start=meta['startSample']//2000
+            track=bundle['speechPerformance']['frames'][meta['actor']]
+            expected=[x['mouth'] for x in track[start:start+len(result['mouths'])]]
+            actual=[x['mouth'] for x in result['mouths']]
+            if expected!=actual:
+                raise ValueError('new utterance requires restaging articulation')
         self.log.append(dict(method='synthesize_line',line=line,cache_hit=result['cache_hit'],
-                             sha256=result['sha256'],samples=result['samples'],pcm_comparison=measured))
-        return {k:self.film.put(meta),'media/'+k:self.film.put(path.read_bytes())}
+                             sha256=result['sha256'],samples=result['samples'],pcm_comparison=measured,articulation_verified=True,audible_bounds=new_bounds))
+        meta.update(sha256=result['sha256'],cacheKey=result['key'],
+                    durationSeconds=result['samples']/48000)
+        patch={k:self.film.put(meta),'media/'+k:self.film.put(path.read_bytes())}
+        for field in current:
+            if field.startswith(('lines/','delivery_lines/')):
+                rows=json.loads(self.film.read(current[field]))
+                if any(x['lineId']==line for x in rows):
+                    patch[field]=self.film.put([meta if x['lineId']==line else x for x in rows])
+        return patch
 
     def render(self,issue,current,patch):
         from .insert import splice
@@ -179,7 +226,17 @@ class Rebuild:
         path.mkdir(exist_ok=True)
         request = dict(bundle=str(self.bundle),spans=[[lo,hi]],detailInserts=details)
         (path/'request.json').write_text(json.dumps(request))
-        subprocess.run(['node','scripts/sol10/render.mjs','--request',path],check=True,timeout=420)
+        if self.renderer is None or self.renderer.poll() is not None:
+            self.renderer=subprocess.Popen(['node','scripts/sol10/render.mjs','--session'],
+                stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+        self.renderer.stdin.write(json.dumps({'folder':str(path)})+'\n')
+        self.renderer.stdin.flush()
+        import select as io_select
+        if not io_select.select([self.renderer.stdout],[],[],420)[0] or self.renderer.stdout.readline().strip()!='rendered':
+            self.renderer.kill()
+            self.renderer.wait()
+            self.renderer=None
+            raise RuntimeError('local renderer failed or timed out')
         rows = read(path/'trace.json')
         if [r['f'] for r in rows]!=list(range(lo,hi)):
             raise ValueError('missing rendered frames')
@@ -241,19 +298,43 @@ class Rebuild:
         previous={e['id']:e for s in self.bounds for e in json.loads(
             self.film.read(current['contacts/'+s]))['events']}
         actual={e['id']:e for e in observed['events']}
-        if previous==actual:
+        acoustic=lambda frames:[(x['zone'],x['inside']) for x in frames]
+        if previous==actual and acoustic(plan['listenerFrames'])==acoustic(observed['listenerFrames']):
             return False
-        # Preserve the approved sound choice. Changed identities require a new
-        # sound-design decision; no guessed asset or score is substituted.
-        if set(previous)!=set(actual) or any(previous[k]['kind']!=v['kind'] for k,v in actual.items()):
-            raise ValueError('changed event identity requires sound-design review')
+        # Match contact occurrences by approved action, physical role and
+        # order, independently of frame-dependent event IDs.
+        from collections import defaultdict
+        def groups(events):
+            buckets=defaultdict(list)
+            for e in events.values():
+                k=tuple(e.get(f) for f in ('action_id','kind','actor_id','object_id','foot','surface','gait'))
+                buckets[k].append(e)
+            return {k:sorted(v,key=lambda e:(e['frame'],e['id'])) for k,v in buckets.items()}
+        old,new=groups(previous),groups(actual)
+        if old.keys()!=new.keys() or any(len(old[k])!=len(new[k]) for k in old):
+            raise ValueError('changed event count or source requires sound-design review')
+        mapping={a['id']:b for k in old for a,b in zip(old[k],new[k])}
+        clock={previous[k]['frame']:v['frame'] for k,v in mapping.items() if previous[k]['kind']=='starter'}
+        clock.update({previous[k]['endFrame']:v['endFrame'] for k,v in mapping.items()
+                      if previous[k]['kind']=='starter' and 'endFrame' in previous[k]})
         for cue in plan['cues']:
-            if cue['id'] in actual:
-                cue.update(actual[cue['id']])
+            if cue['id'] in mapping:
+                cue.update(mapping[cue['id']])
+            elif cue['id'].startswith('accent-') and cue['id'][7:] in mapping:
+                event=mapping[cue['id'][7:]]
+                cue.update(id='accent-'+event['id'],frame=event['frame'])
+            elif cue['kind']=='score-bed':
+                for field in ('frame','endFrame'):
+                    cue[field]=clock.get(cue[field],cue[field])
+        plan['listenerFrames']=observed['listenerFrames']
+        if not set(x['zone'] for x in plan['listenerFrames'])<=set(plan['ambienceGains']):
+            raise ValueError('new acoustic zone requires sound-design review')
         for s,(lo,hi) in self.bounds.items():
             contacts=json.loads(self.film.read(current['contacts/'+s]))
             contacts['events']=[e for e in observed['events'] if lo<=e['frame']<hi]
+            contacts['zones']=[a['zone'] for a in plan['listenerFrames'][lo:hi]]
             patch['contacts/'+s]=self.film.put(contacts)
+            patch['zones/'+s]=self.film.put(contacts['zones'])
         patch['audio_plan']=self.film.put(plan)
         return True
 
@@ -278,6 +359,7 @@ class Rebuild:
             shutil.copyfile(self.source/'mix-settings.json',staged/'mix-settings.json')
             shutil.copyfile(self.source/'dialogue/subtitles-ru.srt',folder/'subtitles-ru.srt')
             timeline=read(self.source/'dialogue/speech-timeline.json')
+            timeline['lines']=[json.loads(self.film.read(current['line/'+x['lineId']])) for x in timeline['lines']]
             signal=bytearray(timeline['durationFrames']*4000)
             for x in timeline['lines']:
                 k='media/line/'+x['lineId']

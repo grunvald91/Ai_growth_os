@@ -13,8 +13,8 @@ async def controls(film,baseline,out):
     from itertools import chain
     from .endtoend import cases as endtoend_cases
     results = []
-    for n,category,assets,k in chain(cases(film,out),endtoend_cases(film,out)):
-        rev = n*100
+    for ordinal,(n,category,assets,k) in enumerate(chain(cases(film,out),endtoend_cases(film,out)),1):
+        rev = ordinal*100
         folder = out/str(n)
         folder.mkdir(exist_ok=True)
         before = await film.inspect(assets,rev)
@@ -22,7 +22,9 @@ async def controls(film,baseline,out):
         match = next((x for x in findings if x['category']==category),None)
         # Critic and executor do not receive the mutation id, category or a
         # clean component manifest. Compare only after the transaction ends.
+        log_start=len(film.builder.log)
         state,after = await film.repair(assets,{},rev)
+        rebuild_operations=film.builder.log[log_start:]
         fixed = json.loads(film.read(state['head']))
         ok = bool(match and fixed!=assets and after['issues']==baseline['issues']
                   and state['history'] and state['history'][-1]['result']=='accepted'
@@ -37,7 +39,8 @@ async def controls(film,baseline,out):
             for tag in ('before','after'):
                 if n==24 and tag=='before':
                     continue
-                ff('-ss','0.60','-i',folder/(tag+'.mp4'),'-frames:v','1',folder/(tag+'.png'))
+                frame = (match['frame_start']+match['frame_end'])//2 if match else 0
+                ff('-i',folder/(tag+'.mp4'),'-vf',f"select='eq(n,{frame})'",'-frames:v','1',folder/(tag+'.png'))
                 ff('-i',folder/(tag+'.mp4'),'-vn','-ar','48000',folder/(tag+'.wav'))
         elif k.startswith('media/'):
             for tag,doc in [('before',assets),('after',fixed)]:
@@ -54,16 +57,23 @@ async def controls(film,baseline,out):
         write(folder/'revisions.json',dict(initial=state['initial'],head=state['head'],changed=changed,
                  unchanged=unaffected,before=assets,after=fixed,accepted_before=original,
                  original_mp4=original_picture,final_mp4=final_picture))
+        if n in (17,18,20,21,25,26,27,28,33,34,36,37,38):
+            ok=ok and all(fixed[k]==assets[k] for k in assets if k.startswith('media/video/') or k=='picture_source')
         if k!='container':
             # These mutations changed a component only. The accepted encoded
             # master must remain exactly the independent picture/audio delivery.
             ok=ok and final_picture==original_picture
         write(folder/'before-review.json',before)
         write(folder/'after-review.json',after)
-        results.append(dict(id=n,project=film.project,defect=category,component=k,detected=bool(match),
+        labels={25:'all speech replaced by ambience',26:'one line replaced by ambience',27:'line replaced with another',
+                28:'line ending removed',29:'actual render with one articulated frame',30:'actor hidden in rendered action',
+                31:'wrong digits in rendered watch',32:'parcel hidden in rendered scene',33:'sustained motor effect',
+                34:'step absent with correct cue journal',35:'held video frame during speech',36:'line delayed',
+                37:'line beginning removed',38:'line strongly attenuated',39:'one articulated frame in trace',40:'one visible speaker frame in trace'}
+        results.append(dict(id=n,project=film.project,defect=category,mutation=labels.get(n,category),component=k,detected=bool(match),
                             critic=match and match['critic_role'],owner=match and match['responsible_role'],
                             observed=match and match['observed'],kind='mp4' if k=='container' else 'component',method=state['history'][0]['method'] if state['history'] else None,iterations=len(state['history']),
-                            verified=ok,history=state['history'],status=after['status']))
+                            verified=ok,history=state['history'],rebuild_operations=rebuild_operations,status=after['status']))
     return results
 
 
@@ -89,13 +99,13 @@ def summarize(out,films,results,combined):
            'speech':['measured_duration','articulation','mix'],'articulation':['render'],
            'camera':['render'],'render':['picture_revision','decode'],'picture_revision':['mux'],
            'effect':['mix'],'mix':['mux'],'mux':['decode'],'decode':['critics'],'critics':['accept_or_rollback']}
-    write(out/'dependencies.json',graph)
+    write(out/'dependencies.json',dict(graph=graph,executed={str(x['id']):dict(rechecks=x['history'],rebuild=x.get('rebuild_operations',x.get('operations',[]))) for x in results+combined}))
     write(out/'revision-checksums.json',{str(x['id']):json.loads((out/str(x['id'])/'revisions.json').read_text())
           for x in results})
     write(out/'rechecks.json',results)
     write(out/'cache.json',{k:r['replay'] for k,r in films.items()})
     write(out/'clean-findings.json',{k:r['issues'] for k,r in films.items()})
-    fields = ['id','project','defect','component','kind','detected','critic','owner','observed','method','iterations','verified','status']
+    fields = ['id','project','defect','mutation','component','kind','detected','critic','owner','observed','method','iterations','verified','status']
     with (out/'controls.csv').open('w',newline='') as stream:
         writer = csv.DictWriter(stream,fieldnames=fields,extrasaction='ignore')
         writer.writeheader()
@@ -129,5 +139,5 @@ def summarize(out,films,results,combined):
         page += '<p>'+str(x['id'])+' · '+ ' · '.join(
             '<a href="'+str(x['id'])+'/'+p.name+'">'+p.name+'</a>' for p in sorted(folder.iterdir()))+'</p>'
     (out/'index.html').write_text(page)
-    assert [r['id'] for r in results]==list(range(1,39)) and all(x['verified'] for x in results) and len(combined)==3 and all(x['verified'] for x in combined)
+    assert [r['id'] for r in results]==list(range(1,41)) and all(x['verified'] for x in results) and len(combined)==3 and all(x['verified'] for x in combined)
 

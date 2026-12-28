@@ -102,7 +102,7 @@ class Film(Review):
         probes = sorted(probes,key=lambda x:x['f'])
         h = self.put(raw)
         from app.content.sol06.store import digest
-        cache = self.root/('decoded-'+digest(['sol10.1',h,self.fragments,probes])+'.json')
+        cache = self.root/('decoded-'+digest(['sol10.1-288',h,self.fragments,probes])+'.json')
         if cache.exists():
             assets.update(read(cache))
             return
@@ -182,7 +182,12 @@ class Film(Review):
                     yield checks.issue('asr_error',line['startSample']//2000,'transcription',
                                        type(exc).__name__,'reviewer','P2',line['lineId'])
             yield from media.speech(plan,line,raw,equivalent=equivalent)
+        from hashlib import sha256
+        staged_dialogue=out/'dialogue/dialogue-mix.wav'
         for line in timeline:
+            window=line_window(staged_dialogue,line['startSample'],line['endSample'])
+            if sha256(window).hexdigest()!=line['sha256']:
+                raise ValueError('independent approved speech window does not authenticate')
             k = line['lineId']
             scene = trace[line['startSample']//2000]['fragment']
             plan = dict(script.get(k,{'text':cta}),voice=profiles[line['speaker']]['voice'],sha256=line['sha256'],
@@ -203,6 +208,7 @@ class Film(Review):
         sync = read(final/'synchronization.json')['cues']
         tracks = {k:media.pcm((final/(k+'.wav')).read_bytes()) for k in
                   ('actions','atmosphere','music','mix-full','speech')}
+        approved_dialogue=media.pcm(staged_dialogue.read_bytes())
         carry = out/(name+'-carry-clearance.json')
         certificate = self.add('clearance',dict(support=read(out/(name+'-foot-support.json'))['passed'],
                                  carry=read(carry)['status'] if carry.exists() else None))
@@ -236,10 +242,20 @@ class Film(Review):
                 **select(r['camera'],'review position collision fov')) for r in rows])
             # Approved watch poses request a prop insert; actor-less narration has
             # no visual speaker. An actual review record cannot grant exemptions.
+            exceptions={f:'approved visible watch insert' for a in actions if a.get('to')=='look-at-wrist'
+                        for f in range(a['start'],a['end']) if trace[f]['watch_readout']}
+            for line in lines:
+                approved_line=script.get(line['lineId'],{})
+                if not approved_line.get('listener_reaction') or not approved_line.get('addressee'):
+                    continue
+                for shot in project['camera']['shots']:
+                    if shot['subject']==approved_line['addressee'] and shot['focus']=='face':
+                        for f in range(max(start,shot['start'],line['audibleStartSample']//2000),
+                                       min(end,shot['end'],(line['audibleEndSample']+1999)//2000)):
+                            exceptions[f]='approved listener reaction'
             intent = dict(lines=[dict(line=l['lineId'],actor=l['actor'],start=l['audibleStartSample']//2000,
                          end=(l['audibleEndSample']+1999)//2000) for l in lines],
-                         offscreen=[f for a in actions if a.get('to')=='look-at-wrist'
-                                    for f in range(a['start'],a['end'])])
+                         offscreen=sorted(exceptions),exceptions={str(k):v for k,v in exceptions.items()})
             unit('camera',(views,pix,add('approved/visibility',intent)),checks.camera,
                  lambda v,x,p:dict(purpose=v[len(v)//2]['review'],frames=stills(x),approved=p))
             self.units['picture-'+s] = Unit('camera',s,(add('approved/frame_start',dict(start=start)),
@@ -268,7 +284,7 @@ class Film(Review):
                  media.sound,lambda p,c,z,a,b,m,x,y:dict(events=p,actions=a,ambience=b,delivery=y))
             self.units['audio-delivery-'+s] = Unit('sound',s,('approved/frame_start/'+s,stems[3],decoded),delivery.audio_delivery)
             self.units['speech-delivery-'+s] = Unit('speech',s,(add('delivery_lines',lines),'approved/frame_start/'+s,
-                    stems[-1],stems[3],decoded),
+                    add('media/approved/speech',media.wav(approved_dialogue[start*2000:end*2000])),stems[3],decoded),
                     lambda l,p,w,m,d: delivery.speech_delivery(l,p['start'],w,m,d))
             sub = {l['lineId']:subtitles[i] for i,l in enumerate(timeline) if l in lines and i<len(subtitles)}
             timings = {l['lineId']:blocks[i].split('\n')[1] for i,l in enumerate(timeline)
