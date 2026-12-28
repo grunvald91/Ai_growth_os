@@ -45,7 +45,7 @@ export function assemble(planned){
   const lead=firstSteps[0]?.actor;
   const recipient=actorIds.find(x=>x!==lead);
   const compact=env.spacing==='compact';
-  const carX=compact?2.8:3.4, doorX=-3.4, curbX=2.19, receiverX=5.1;
+  const carX=car&&curb?5.7:compact?2.8:3.4, doorX=-3.4, curbX=2.19, receiverX=5.1;
   if(!lead||!actorIds.includes(lead))return fail(fs[0],'No lead actor');
   if((car||door)&&env.kind!=='yard'||!door&&!car&&(parcel||curb)&&env.kind!=='street')return fail(fs[0],'Incompatible calibrated environment');
   if(actorIds.length>(parcel?2:1)||actorIds.length<1)return fail(fs[0],'Unsupported actor layout');
@@ -87,7 +87,7 @@ export function assemble(planned){
     actions.push({id,type,start,end,...fields});links[id]={fragment_id:fid,macro,action_id:atom};return id;
   };
   const min={open:36,exit:44,enter:44,approach_gate:52,close:32,watch:52,approach_car:96,board:60,start_fail:56,react:40,
-    carry_run:56,trip:52,release:7,catch:8,recover:32,approach_recipient:132,transfer:42,stand:24,knock:32,run_toward:56,look_prop:40,approach_holder:96};
+    carry_run:56,trip:52,release:7,catch:8,recover:32,approach_recipient:132,transfer:42,stand:24,knock:32,run_toward:56,look_prop:40,approach_holder:96,clear_threshold:44,withdraw_gate:56};
   let cursor=0;
   let ownership=parcel?typed(parcel,'holder'):null,houseOpen=door&&typed(door,'openness')==='open',carOpen=car&&typed(car,'openness')==='open',boarded=false,failed=false,flight=false,trip=false;
   for(const t of p.timeline){
@@ -145,6 +145,13 @@ export function assemble(planned){
             }else emit('set-gate',a,b,{gate:g,to:'closed'});
             if(g===door)houseOpen=false;else carOpen=false;break;}
           case 'watch':typeFor(props,c.target,'watch');emit('pose',a,b,{actor:lead,to:'look-at-wrist'});break;
+          case 'withdraw_gate':{
+            typeFor(props,c.target,'door');
+            const away=move(a,b,pos(doorX+1.85,0,-1));
+            const facing=visual.actors[c.actor].facing===-1?Math.PI:0;
+            visual.doorSteps[away]={startHeading:facing,endHeading:facing,facing};break;}
+          case 'clear_threshold':typeFor(props,c.target,'door');
+            move(a,b,pos(doorX+1.6,0,-1));break;
           case 'run_toward':typeFor(props,c.target,'car');move(a,b,pos(.65),'run');break;
           case 'look_prop':typeFor(props,c.target,'parcel');assert(ownership===c.actor,'prop is not held');
             emit('pose',a,b,{actor:c.actor,to:'look-at-parcel'});break;
@@ -152,7 +159,14 @@ export function assemble(planned){
             assert(c.actor===recipient&&c.receiver===lead&&ownership===lead,'Expected approach to the current holder');
             const to=at.get(lead);
             move(a,b,pos(to[0]+.86,0,to[2]));break;}
-          case 'approach_car':typeFor(props,c.target,'car');move(a,b,pos(carX+.15,0,-1.2),'run');break;
+          case 'approach_car':typeFor(props,c.target,'car');
+            if(curb&&at.get(c.actor)[0]<curbX){
+              // Clear the obstacle laterally before continuing toward the car.
+              const cut=a+Math.floor((b-a)*.35);
+              move(a,cut,pos(at.get(c.actor)[0],0,-1.2),'walk');
+              move(cut,b,pos(carX+.15,0,-1.2),'run');
+            }else move(a,b,pos(carX+.15,0,-1.2),'run');
+            break;
           case 'board':typeFor(props,c.target,'car');assert(carOpen,'board closed gate');
             emit('board',a,b,{actor:lead,seat});at.set(lead,pos(carX+.15,0,-.45));boarded=true;break;
           case 'start_fail':typeFor(props,c.target,'car');assert(boarded,'not seated');

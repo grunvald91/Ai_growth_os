@@ -234,8 +234,8 @@ class Film(Review):
                  add('prior',geometry(trace[start-1]) if start else None),certificate),checks.physics,
                  lambda motion,*_: [r['physical'] for r in motion[:12]])
             plan = dict(event=source['event'],dialogue=source['dialogue'],actions=actions)
-            unit('story',(add('approved/story',plan),add('events',[select(r,'f actions watch_readout objects parcel')
-                 for r in rows]),pix),checks.story,lambda p,r,x:dict(scene=p,frames=stills(x),
+            unit('story',(add('approved/story',plan),add('events',[dict(select(r,'f actions watch_readout objects parcel'),
+                      **({'prop_attention':r['prop_attention']} if 'prop_attention' in r else {})) for r in rows]),pix),checks.story,lambda p,r,x:dict(scene=p,frames=stills(x),
                  actual=[r[0],r[len(r)//2],r[-1]]))
             views = add('view',[dict(f=r['f'],insert=any(a.get('to')=='look-at-wrist'
                 and a['id'] in r['actions'] for a in actions),readout=r['watch_readout'],

@@ -49,6 +49,8 @@ async def generate(req, *, state, out, project, revision=1, model=None, plan_onl
                    repair_budget=12):
     req=Request.model_validate(req)
     key(project)
+    if len(project)>58:
+        raise ValueError('project identifier too long')
     if type(revision) is not int or not 1<=revision<=100000:
         raise ValueError('invalid revision')
     # The CLI is for the local operator. Do not mount this directory in a
@@ -77,7 +79,7 @@ async def _generate(req,state,out,name,revision,model,plan_only,repair_budget):
     try:
         composed=make_plan(req.description,req.seconds)
     except Unsupported as exc:
-        return dict(base,status='unsupported_capability',limitations=[exc.detail])
+        return dict(base,status='unsupported_capability',limitations=exc.details)
     write(out/'composed-plan.json',composed)
     adapter=ScenarioChoices(composed)
     brief={'topic':req.description,'genre':'fiction','duration':'auto',
@@ -109,7 +111,7 @@ async def _generate(req,state,out,name,revision,model,plan_only,repair_budget):
         return dict(base,status='unsupported_capability' if bundle['status']=='unsupported' else 'review_required',
                     stage='compiler',limitations=bundle.get('unsupported',[]),compiler=bundle)
     planned=dict(base,stage='assembled',duration_frames=bundle['project']['frames'],
-                 duration_seconds=bundle['project']['frames']/bundle['project']['fps'],
+                 duration_seconds=bundle['project']['frames']/bundle['project']['fps'],requested_seconds=req.seconds,
                  role_calls=len(adapter.calls)+len(choices.calls),status='planned')
     if plan_only:
         return planned
@@ -143,7 +145,7 @@ async def _generate(req,state,out,name,revision,model,plan_only,repair_budget):
         write(out/'cache.json',dict(scenario_calls=adapter.calls,staging_calls=choices.calls,media=evidence,
                                     quality_replay=replay['operations']))
         return dict(planned,status=quality['status'],stage='quality',mp4='result.mp4',
-                    issues=len(quality['issues']),missing=quality['missing'],
+                    issues=len(quality['issues']),blocking=sum(x['severity'] in ('P0','P1') for x in quality['issues'].values()),missing=quality['missing'],
                     publish_allowed=False,semantic_quality_confirmed=False)
     finally:
         film.builder.close()

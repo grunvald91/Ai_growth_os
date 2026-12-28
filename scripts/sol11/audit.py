@@ -72,6 +72,8 @@ ACTIONS={
  'knock_gate':('door','near closed gate','knock','three knuckle impacts'),
  'run_toward_vehicle':('car','standing','running toward vehicle','steps, cloth'),
  'observe_prop':('parcel','held by actor','attention to parcel','none'),
+ 'withdraw_gate':('door','near gate; standing','outside sweep zone','steps'),
+ 'clear_threshold':('door','outside open doorway','clear departure path','steps'),
  'approach_holder':('actor, parcel','recipient standing; holder has parcel','near holder','steps'),
 }
 

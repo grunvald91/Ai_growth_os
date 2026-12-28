@@ -36,10 +36,10 @@ EMOTIONS = {'смущ': 'смущение', 'радост': 'радость', '�
 DISPLAY = {'door':'Дверь дома', 'car':'Автомобиль', 'watch':'Наручные часы', 'parcel':'Коробка', 'curb':'Бордюр'}
 MIN = {'open_gate':1.6,'cross_out':2.0,'approach_gate':2.4,'knock_gate':1.5,
        'observe_prop':2.0,'stand':2.2,'run_toward_vehicle':2.5,'trip_on':2.3,
-       'regain_balance':1.5,'observe_time':2.5,'approach_vehicle':4.2,
+       'regain_balance':1.5,'withdraw_gate':2.5,'clear_threshold':2.0,'observe_time':2.5,'approach_vehicle':4.2,
        'approach_holder':4.5,'handover_prop':2.2}
 PHYSICAL = {'open_gate':'открывает дверь', 'cross_out':'выходит через проём',
-            'approach_gate':'подходит к двери', 'knock_gate':'стучит в дверь',
+            'withdraw_gate':'освобождает зону открывания двери','clear_threshold':'отходит от порога', 'approach_gate':'подходит к двери', 'knock_gate':'стучит в дверь',
             'observe_prop':'смотрит на коробку', 'stand':'говорит, оставаясь на месте',
             'run_toward_vehicle':'торопится к автомобилю', 'trip_on':'спотыкается о бордюр',
             'regain_balance':'восстанавливает равновесие', 'observe_time':'смотрит на часы',
@@ -47,10 +47,32 @@ PHYSICAL = {'open_gate':'открывает дверь', 'cross_out':'выход
             'handover_prop':'передаёт коробку другому человеку'}
 
 
+UNAVAILABLE = (
+    (r'забыл|забыла|замечает|заметил', 'recognition_or_absence', 'No calibrated visible recognition of a missing object'),
+    (r'забирает|поднимает|поднял', 'free_prop_pickup', 'No calibrated pickup/grasp of an initially unheld object'),
+    (r'возвращаетс|вернулс', 'return_path', 'Offline grammar does not resolve return destination'),
+    (r'навстречу|друг другу', 'reciprocal_actor_gait', 'No independently calibrated simultaneous approach paths'),
+    (r'узна[юе]т', 'recognition', 'No calibrated recognition reaction'),
+    (r'приветств', 'greeting', 'No calibrated reciprocal greeting action'),
+    (r'вертол[её]т|летит|пол[её]т', 'flight', 'No helicopter asset or aerodynamic motion primitive'),
+    (r'ныря|плыв|под водой', 'underwater', 'No water environment or swimming motion'),
+    (r'руш|разруш', 'destruction', 'No destructible structures or debris dynamics'),
+    (r'толп|сто человек|много человек', 'crowd', 'No independently calibrated multi-actor crowd trajectories'),
+)
+
+
+def restricted_detail(clause):
+    return next((dict(status='unsupported_capability',clause=clause,missing=kind,reason=reason,equivalent=None)
+                 for pattern,kind,reason in UNAVAILABLE if re.search(pattern,clause,re.I)),
+                dict(status='unsupported_capability',clause=clause,missing='unrecognized_clause',
+                     reason='No supported complete clause in the offline grammar; no substitution',equivalent=None))
+
+
 class Unsupported(ValueError):
     def __init__(self, clause, capability, reason):
         self.detail = dict(status='unsupported_capability', clause=clause,
                            missing=capability, reason=reason, equivalent=None)
+        self.details = [self.detail]
         super().__init__(reason)
 
 
@@ -74,6 +96,7 @@ def clauses(description):
     names = {}
     actor = None
     result = []
+    unsupported=[]
     for part in re.split(r'[.;,!?]+|\s+и\s+', body):
         part = part.strip()
         if not part:
@@ -97,10 +120,15 @@ def clauses(description):
                         actor = names[key][0]
         if not match or not actor:
             original = re.sub(r'Q(\d+)Q',lambda m:'«'+quotes[int(m[1])]+'»',part)
-            raise Unsupported(original, 'unrecognized_clause', 'No supported complete clause in the offline grammar; no substitution')
+            unsupported.append(restricted_detail(original))
+            continue
         op,m = match
         q = m.groupdict().get('quote')
         result.append(Clause(op,actor,part,quotes[int(q[1:-1])] if q else None,m.groupdict().get('clock')))
+    if unsupported:
+        exc=Unsupported(description,'unsupported_clauses','One or more clauses cannot be staged')
+        exc.details=unsupported
+        raise exc
     if not result or len(names)>2:
         raise Unsupported(description,'actor_layout','One or two named actors required')
     return result, dict(names.values())
@@ -132,7 +160,8 @@ def make_plan(description, seconds=None):
         first=next(r for r in rows if r.actor==a)
         state[a]=dict(zone='inside' if first.operation in ('open','exit') else 'outside',
                       posture='standing',activity='idle',balance='stable',attention='none',reaction='none')
-    if 'door' in props: state['door']={'openness':'closed'}
+    if 'door' in props:
+        state['door']={'openness':'open' if 'parcel' in props and rows[0].operation=='exit' else 'closed'}
     if 'car' in props: state['car']={'openness':'closed','power':'off','ignition':'idle'}
     if 'watch' in props: state['watch']={'clock':next((r.clock for r in rows if r.clock),'09:00'),'wearer':lead}
     if 'curb' in props: state['curb']={'fixed':'true'}
@@ -143,7 +172,7 @@ def make_plan(description, seconds=None):
             raise Unsupported(source,typ,'Required actor or object missing')
         plan.append(dict(actor_id=actor,action_type=typ,target_id=target,receiver_id=receiver,
                          spoken=spoken,source=source,emotion=emotion))
-    gate_open=False
+    gate_open=state.get('door',{}).get('openness')=='open'
     near_gate=set()
     for r in rows:
         a,op,source=r.actor,r.operation,r.text
@@ -152,11 +181,18 @@ def make_plan(description, seconds=None):
             if not gate_open:
                 add('open_gate',a,'door',source=source); gate_open=True
             add('cross_out',a,'door',source=source)
+            if 'parcel' in props:
+                add('clear_threshold',a,'door',source=source)
         elif op=='knock':
             if a not in near_gate:
                 add('approach_gate',a,'door',source=source); near_gate.add(a)
             add('knock_gate',a,'door',source=source)
         elif op=='open':
+            # Free the sweep area for an outward-opening door while another
+            # actor stands there holding a parcel. This is a geometric
+            # preparatory action, not an alternative to the requested opening.
+            if lead!=a and lead in near_gate and 'parcel' in props:
+                add('withdraw_gate',lead,'door',source=source); near_gate.discard(lead)
             add('open_gate',a,'door',source=source);gate_open=True
         elif op=='look_prop':
             add('observe_prop',a,'parcel',source=source)

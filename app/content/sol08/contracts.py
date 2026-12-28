@@ -7,7 +7,7 @@ Color = Literal['red','blue','green','brown','gold','grey']
 Capability = Literal['door','car','watch','parcel','curb']
 Motion = Literal['open','exit','close','watch','approach_car','board','start_fail',
                  'react','carry_run','trip','release','catch','recover','approach_recipient','transfer',
-                 'approach_gate','enter','stand','knock','run_toward','look_prop','approach_holder']
+                 'approach_gate','enter','stand','knock','run_toward','look_prop','approach_holder','clear_threshold','withdraw_gate']
 
 
 class Environment(Closed):
@@ -34,7 +34,7 @@ class Prop(Closed):
 ActionType = Literal['open_gate','close_gate','cross_out','cross_in','observe_time',
     'approach_vehicle','board_vehicle','failed_ignition','react_failure','run_carrying',
     'trip_on','release_prop','catch_prop','regain_balance','approach_person','handover_prop',
-    'approach_gate','stand','knock_gate','run_toward_vehicle','observe_prop','approach_holder','unsupported']
+    'approach_gate','stand','knock_gate','run_toward_vehicle','observe_prop','approach_holder','clear_threshold','withdraw_gate','unsupported']
 Channel = Literal['zone','posture','activity','balance','attention','reaction','openness',
     'power','ignition','holder','grip','clock','wearer','fixed']
 ContactKind = Literal['handle','foot_obstacle','grasp_both','catch_both','shared_grip','seat','ignition','steering','face','knuckle']

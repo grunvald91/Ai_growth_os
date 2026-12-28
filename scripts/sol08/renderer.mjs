@@ -197,7 +197,7 @@ export function createStaging(bundle){
       const p={hips,heading,feet,wrists,touch,lean:(walk?.lean??0)*.3,
         leanAngle:-(walk?.lean??0)-stumblePose.lean-effort*.08-react*.06-doorLean,
         twist:(walk?.stride??0)*-.11,roll:(walk?.sway??0)*.035+stumble*.12,
-        torsoDrop:react*.035+relief*.023,reactionWeight:react,headYaw:0,headTilt:-watch*.38-stumble*.16+react*.22+relief*.23-lookProp*.32,blink,look:watch,
+        torsoDrop:react*.035+relief*.023,reactionWeight:react,headYaw:0,headTilt:-watch*.38-stumble*.16+react*.22+relief*.23-lookProp*.64,blink,look:watch,
         emotion:intensity,facial,grip:[.20,.20],presentWatch:watch,
         stumblePose,boarding:board,seatedKnees:board?{weight:board.kneeSeated,z:[null,1.1],trailUp:board.trailKneeUp,trailPole:.45,trailPoleZ:-.40}:null};
       poses.set(id,p);
@@ -436,8 +436,11 @@ export function createStaging(bundle){
       });
       return inside;
     }
-    const actorMarker=a=>emit(a,'actor',[primary.torso,primary.head,p.hips,
-      ...primary.feet.map(foot=>foot.at)],[rig.root]);
+    const actorMarker=a=>{
+      const who=a.actor??a.driver??v.gateActors?.[a.id]??lead;
+      const m=marks.get(who),pose=poses.get(who);
+      emit(a,'actor',[m.torso,m.head,pose.hips,...m.feet.map(foot=>foot.at)],[rigs.get(who).root]);
+    };
     const anatomy=[
       {marker:'head',points:[primary.head,primary.head.clone().add(vec(0,.27,0))],ignore:[rig.root]},
       {marker:'face',points:primary.faceMarkers,ignore:[]},
@@ -460,9 +463,10 @@ export function createStaging(bundle){
         actorMarker(a);
         for(const [i,t] of p.touch.entries())if(t?.kind==='handle'&&t.weight>.95)
           emit(a,'handle',handPoints(primary,i),[primary.handRoots[i]]);
-      }else if(['exit','enter','approach_gate','approach_car','approach_recipient','stand','recover','carry_run','react','board','run_toward','look_prop','approach_holder'].includes(m)){
+      }else if(['exit','enter','approach_gate','approach_car','approach_recipient','stand','recover','carry_run','react','board','run_toward','look_prop','approach_holder','clear_threshold','withdraw_gate'].includes(m)){
         actorMarker(a);
         if(m==='recover'&&catchSequence)emit(a,'recovery-face',primary.faceMarkers);
+        if(m==='look_prop'&&parcelInfo)emit(a,'parcel',from(parcelInfo.center),[models.get(parcelInfo.id)]);
         if(m==='react'){
           emit(a,'face',primary.faceMarkers);
           for(const [i,t] of p.touch.entries())if(t?.kind==='face'&&t.weight>.95)emit(a,'facepalm',handPoints(primary,i),[primary.handRoots[i]]);
@@ -702,7 +706,14 @@ export function createStaging(bundle){
       legs:leadMarks.boardingVolumes.legs.map(parts=>parts.map(orientedBounds)),
       solids:vehicle.boardingSolids.map(({name,kind,mesh})=>({name,kind,...orientedBounds(mesh)}))
     }:null;
-    return {f,fragment:fid,...(bundle.captureAudio?{audioGates,mouths:Object.fromEntries([...poses].map(([id,p])=>[id,{mouth:p.facial.mouth,lineId:p.facial.lineId}]))}:{}),doors:Object.fromEntries(doorStates),physical,parcel:parcelInfo,parcelProbe,toeDistance,boardingProbe,objects:frame.objects,actions:frame.actions,keyEvents,
+    const lookAct=macro.find(a=>a.type==='pose'&&a.to==='look-at-parcel');
+    const lookMarks=lookAct&&marks.get(lookAct.actor);
+    const attention=lookMarks&&parcelInfo?{
+      actor:lookAct.actor,prop:parcelInfo.id,holder:parcelInfo.holder,
+      angle_degrees:+(lookMarks.face.clone().sub(lookMarks.head).angleTo(from(parcelInfo.center).sub(lookMarks.head))*180/Math.PI).toFixed(3),
+      visible:keyEvents.some(x=>x.action_id===bundle.links[lookAct.id]?.action_id&&x.marker==='parcel'&&x.clear&&x.inFrame)
+    }:null;
+    return {f,fragment:fid,...(lookAct?{prop_attention:attention}:{}),...(bundle.captureAudio?{audioGates,mouths:Object.fromEntries([...poses].map(([id,p])=>[id,{mouth:p.facial.mouth,lineId:p.facial.lineId}]))}:{}),doors:Object.fromEntries(doorStates),physical,parcel:parcelInfo,parcelProbe,toeDistance,boardingProbe,objects:frame.objects,actions:frame.actions,keyEvents,
       watch_readout:watchAct&&p.presentWatch>.98?rig.displayTime:null,
       camera:{position:arr(eye),target:arr(target),fov,shot_id:shotId,scale,composition,visibility:keyEvents,collision:cameraCollision,
         ...(review?{review}:{} )}};

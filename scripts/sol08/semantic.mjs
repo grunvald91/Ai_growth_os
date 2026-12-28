@@ -4,7 +4,7 @@ export const macroFor=Object.freeze({
   approach_vehicle:'approach_car',board_vehicle:'board',failed_ignition:'start_fail',react_failure:'react',
   run_carrying:'carry_run',trip_on:'trip',release_prop:'release',catch_prop:'catch',
   regain_balance:'recover',approach_person:'approach_recipient',handover_prop:'transfer',approach_gate:'approach_gate',stand:'stand',knock_gate:'knock',
-  run_toward_vehicle:'run_toward',observe_prop:'look_prop',approach_holder:'approach_holder',
+  run_toward_vehicle:'run_toward',observe_prop:'look_prop',approach_holder:'approach_holder',clear_threshold:'clear_threshold',withdraw_gate:'withdraw_gate',
 });
 const assert=(ok,msg)=>{if(!ok)throw Error(msg);};
 const fact=(entity_id,channel,value)=>({entity_id,channel,value});
@@ -65,6 +65,12 @@ export function actionRule(a,kinds){
       is('car');pre=[stand];effects=[P('activity','running')];break;
     case 'observe_prop':
       is('parcel');pre=[stand,O('holder',A)];effects=[P('attention','prop_seen')];break;
+    case 'withdraw_gate':
+      is('door');pre=[stand,P('zone','near_gate')];
+      effects=[P('zone','outside'),P('activity','idle')];break;
+    case 'clear_threshold':
+      is('door');pre=[stand,P('zone','outside'),O('openness','open')];
+      effects=[P('activity','idle')];break;
     case 'approach_holder':
       is('actor');assert(T===R&&R!==A,'Invalid destination actor');
       pre=[stand];effects=[P('zone','near_recipient'),F(R,'zone','near_recipient'),P('activity','idle')];break;
