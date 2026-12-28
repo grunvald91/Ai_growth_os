@@ -119,3 +119,32 @@ class Quality(IsolatedAsyncioTestCase):
         state,report = await self.film.repair(self.bad,self.good,2)
         self.assertEqual(state['history'][0]['operations'],['a'])
         self.assertFalse(report['issues'])
+
+    async def test_no_reference_rebuild_is_scoped_and_resumable(self):
+        calls = []
+        film = self.film
+        class Builder:
+            def recipe(self,issue):
+                return 'solve_motion'
+            def outputs(self,issue,current):
+                return set()
+            async def build(self,issue,scope):
+                calls.append(sorted(scope))
+                return {'a':film.put(0)}
+        film.builder = Builder()
+        film.can_rebuild = lambda issue: True
+        state,result = await film.repair(self.bad,{},1)
+        self.assertFalse(result['issues'])
+        self.assertEqual(state['history'][0]['method'],'solve_motion')
+        self.assertEqual(state['history'][0]['operations'],['a'])
+        self.assertEqual((await film.repair(self.bad,{},1))[0],state)
+        self.assertEqual(calls,[['a']])
+
+    async def test_asr_uncertainty_never_edits_audio(self):
+        def disagree(x):
+            yield issue('asr_disagreement',7,'word','words','speech_director','P2')
+        self.film.units['b'] = Unit('speech','b',('b',),disagree)
+        state,result = await self.film.repair(dict(self.good,b=self.film.put(2)),self.good,1)
+        self.assertFalse(state['history'])
+        self.assertEqual(result['status'],'review_required')
+        self.assertEqual(next(iter(result['issues'].values()))['allowed_repair'],'none')

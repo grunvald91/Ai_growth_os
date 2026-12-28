@@ -139,27 +139,35 @@ class Film(Review):
         if recognize is None:
             recognize = media.offline_recognizer()
         self.asr = 'unavailable' if not recognize else 'local'
+        def check_line(plan,line,raw):
+            if recognize:
+                from hashlib import sha256
+                from app.content.checkpoint_io import atomic_write
+                # Bind the transcript to the current PCM, including repairs.
+                cache = self.root/('asr-'+sha256(raw).hexdigest()+'.json')
+                try:
+                    if not cache.exists():
+                        atomic_write(self.root,cache,json.dumps(recognize(raw)).encode())
+                    transcript = read(cache)
+                    if not isinstance(transcript,str) or not transcript.strip():
+                        raise ValueError('empty transcript')
+                    line = dict(line,transcript=transcript)
+                except Exception as exc:
+                    yield checks.issue('asr_error',line['startSample']//2000,'transcription',
+                                       type(exc).__name__,'reviewer','P2',line['lineId'])
+            yield from media.speech(plan,line,raw)
         for line in timeline:
             k = line['lineId']
             scene = trace[line['startSample']//2000]['fragment']
             plan = dict(script.get(k,{'text':cta}),voice=profiles[line['speaker']]['voice'],sha256=line['sha256'],
-                        other_voices=[])
+                        other_voices=[],asr=self.asr)
             raw = (out/'dialogue'/Path(line['wav']).name).read_bytes()
             from hashlib import sha256
             fingerprint = sha256(raw).hexdigest()
             if any(x['sha256']==fingerprint and x['voice']!=line['voice'] for x in timeline):
                 plan['other_voices'] = [fingerprint]
-            if recognize:
-                try:
-                    cache = self.root/('asr-'+fingerprint+'.json')
-                    if not cache.exists():
-                        from app.content.checkpoint_io import atomic_write
-                        atomic_write(self.root,cache,json.dumps(recognize(raw)).encode())
-                    line['transcript'] = read(cache)
-                except Exception:
-                    self.asr = 'recognition_error'
             self.units['speech-'+k] = Unit('speech',scene,(self.add('approved/line/'+k,plan),
-                self.add('line/'+k,line),self.add('media/line/'+k,raw)),media.speech,
+                self.add('line/'+k,line),self.add('media/line/'+k,raw)),check_line,
                 lambda p,l,w:dict(reference=p['text'],stress=p.get('stress'),emotion=p.get('emotion'),wav=w))
         physical = read(out/'observed-events.json')
         observed = physical['events']

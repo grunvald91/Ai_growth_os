@@ -345,7 +345,10 @@ export function createStaging(bundle){
     const shoulder=plan.scale==='wide'?1.13:1;
     let fov=plan.scale==='wide'?67:plan.scale==='close'?38:55;
     camera.up.set(0,1,0);
-    if(watchAct&&p.presentWatch>0){
+    // A hard cut must also suppress the roll into and out of the macro lens.
+    // Keep the staging camera level until the dial is held still.
+    const manualInsert=watchAct&&bundle.detailInserts?.includes(watchAct.id);
+    if(watchAct&&p.presentWatch>0&&(!manualInsert||p.presentWatch>.98)){
       const point=worldPoint(rig.watchCase,0,.043,0);
       const normal=worldPoint(rig.watchCase,0,1.043,0).sub(point).normalize();
       const blend=smooth((p.presentWatch-.60)/.38);
@@ -570,10 +573,10 @@ export function createStaging(bundle){
     const spoken=spokenAt[f];
     const dominant=gateAct??passAct??boardAct??engineAct??transfer??watchAct??macro[0];
     const actionActor=dominant?.actor??dominant?.driver??v.gateActors?.[dominant?.id]??lead;
-    // A verified insert owns only the readable part of the watch pose.
-    // Keep dialogue framing on either side, with the original sound and rig.
-    const detailCut=insert&&bundle.detailInserts?.includes(watchAct.id);
-    const reviewed=detailCut?null:calibration?.reviewCandidate??((!calibration||calibration?.reviewProbe)&&reviewViews.get(f));
+    // Keep the original staging view on both sides of the held dial.
+    // An isolated review override at release would create a one-frame cut.
+    const detailCut=insert&&manualInsert;
+    const reviewed=manualInsert?null:calibration?.reviewCandidate??((!calibration||calibration?.reviewProbe)&&reviewViews.get(f));
     const chosen=calibration?.candidate??(group&&calibratedCameras.get(group));
     if(chosen){
       eye.copy(chosen.eye);target.copy(chosen.target);fov=chosen.fov;

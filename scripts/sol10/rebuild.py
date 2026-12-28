@@ -152,7 +152,9 @@ class Rebuild:
                 raise ValueError('missing wrist action')
             details.append(action['id'])
             hold = [x['f'] for x in asset('events') if x['watch_readout'] and action['id'] in x['actions']]
-            lo,hi = min(hold),max(hold)+1
+            if not hold:
+                raise ValueError('no readable hold')
+            lo,hi = action['start'],action['end']
         if not start<=lo<hi<=end:
             raise ValueError('outside scene')
         path = self.work/('frames-'+issue['issue_id'])
@@ -171,7 +173,7 @@ class Rebuild:
             motion[i].update(select(t,'physical parcel parcelProbe boardingProbe objects'))
             view[i].update(select(t['camera'],'review position collision fov'))
             events[i].update(select(t,'objects actions parcel watch_readout'))
-            if method=='detail_insert' and (not t['camera']['review']['visible'] or not t['watch_readout']):
+            if method=='detail_insert' and (not t['camera']['review']['visible'] or bool(t['watch_readout'])!=(t['f'] in hold)):
                 raise ValueError('lost dial witness')
         for field,data in [('view',view),('events',events),('motion',motion)]:
             patch[field+'/'+s] = self.film.put(data)

@@ -1,21 +1,34 @@
-# SOL-10
+# SOL-10 · Независимое ревью
 
-Run `python -m scripts.sol10.run inputs private-state evidence` in the same environment as SOL-09 with Pillow, NumPy, SciPy and FFmpeg. Use a fresh private workspace for each acceptance run. The workflow binds the five synthetic SOL-09 masters and SOL-07 staging to their SHA-256 digests and revision 32482e2. If GitHub expires the artifacts, regenerate the inputs using the SOL-09 workflow and update the audited manifest.
+Воспроизведение в окружении SOL-09 с FFmpeg, NumPy, SciPy, Pillow, Node, Chromium и локальными ресурсами из [workflow](../../.github/workflows/servgo-sol10-quality.yml).
 
-## Integration
+```sh
+python -m scripts.sol10.run inputs private-state evidence
+node scripts/sol10/render.mjs inputs evidence
+```
 
-Use Film(root, tenant, project).load(approved_passport, output_directory), then await inspect(film.assets, revision). The project id selects the SOL-09 output paths. The checks receive only projected components. The caller owns tenant authorization and supplies the trusted SOL-07 approval. Keep the content store private. Only publish when publish_allowed is true. This branch neither invokes a publisher nor changes production entry points.
+Для отдельного приёмочного прогона нужен новый закрытый каталог состояния. В приложении авторизованный вызывающий код создаёт Film(root, tenant, project), вызывает load(approved_passport, output_directory), затем await film.inspect(film.assets, revision). Подключение исполнителей показано в run.py. Для ремонта без готового эталона используется await film.repair(assets, {}, revision). Повтор той же транзакции использует тот же номер, новая редакция требует номера выше последней сохранённой ревизии. Предыдущий манифест остаётся доступен через film.read(state['initial']), принятый через film.read(state['head']). Продвижение результата требует publish_allowed. Публикация здесь не вызывается.
 
-To restore a damaged export, pass the current component manifest and a previously verified manifest of the same approved cut to repair. Use a monotonically increasing revision above the last returned revision. The head digest points to an immutable manifest. read(head) retrieves the manifest. The container record points at the selected MP4 by sha256. Worker callbacks are trusted local code and receive an issue, the allowed component digests and an attempt number. Code recomputes affected checks before advancing the head. The coordinator can derive individual display, continuity, speaker and subtitle fields from local evidence. Controls 1, 11, 12, 16 and 22 withhold the damaged component from the repair reference. An unresolved defect without a suitable reference requires review. Changing an approved cut needs a new revision and a new reference.
+## Самопроверка по пунктам ТЗ
 
-## Evidence limits
+| № | Что проверять при ревью | Свидетельство и границы |
+|---|---|---|
+| 1 | Независимые входы | Паспорт SOL-07, постановка и геометрия SOL-08, события, WAV и декодированный MP4 SOL-09. Дайджесты пяти исходных поставок закреплены в workflow. |
+| 2 | Восемь ролей | [Оркестратор](../../app/content/sol10/engine.py) и [проекции данных](../../app/content/sol10/pipeline.py). Семантический адаптер получает выдержку. Его текст остаётся неподтверждённым. |
+| 3 | Сценарий | Журнал действий, исход, порядок и предметы. Все кадры удержания часов повторно читаются по пикселям 28 сегментов. Свободный смысл реплик требует семантического ревью. |
+| 4 | Движение | Все кадры, контакты, опоры, суставы, посадка, пересечения и промежуточные положения объёмов. Дискретная интерполяция не доказывает непрерывную свободу от столкновений. |
+| 5 | Камера | Геометрия SOL-08, видимость и контраст реальных кадров. Для часов проверяются две склейки, сохранение действия и читаемость. Одного контраста недостаточно для оценки композиции. |
+| 6 | Непрерывность | Состояния на соседних границах и разрешённые изменения. Доступны только признаки из сцены и визуального описания. |
+| 7 | Реплики | План, кастинг, фактический WAV, длина, активность и динамика. Локальный Whisper используется при наличии пакета и весов. Расхождение ASR не разрешает менять реплику. Динамика не доказывает эмоцию, хеш не доказывает произношение. |
+| 8 | Звуки | События контакта, координаты, поверхность, зоны, стемы и корреляция с декодированным звуком. Допуск 2000 отсчётов при 48 кГц и 24 кадрах/с. |
+| 9 | Синхронизация | Движения рта из трассы, таймлайн, SRT, слышимость и длительности после кодирования. Независимое чтение губ по изображению не выполнялось. |
+| 10 | Динамика | Паузы, смены планов, реакция, CTA и защищённые окна. Художественный смысл оценивается отдельно. |
+| 11 | Замечания | before-review.json содержит диапазон, идентификатор, доказательство, серьёзность и исполнителя. Неподтверждённые советы не запускают ремонт. |
+| 12 | Исполнители | [Rebuild](rebuild.py) пересчитывает ограниченные интервалы по постановке, синтезирует реплику через локальный SOL-09 или запускает SOL-05. Сведение пересобирает шину целиком, видео при аудиоремонте копируется из немого источника. При замене кадров заново кодируется видеопоток, рендерятся только изменённые интервалы. |
+| 13 | Ограничения | До трёх попыток на замечание и 12 на сеанс по умолчанию. Откат при регрессии, блокировка при недоступности и журнал попыток. |
+| 14 | Повтор | cache.json, routing.json и [тесты](../../tests/test_sol10_quality.py) проверяют повтор, область изменений, восстановление и неизменность согласованных данных. |
+| 15 | Контрольные копии | [Мутации](controls.py) отделены от исполнителей. В 7, 17, 18, 20, 21, 24 меняется MP4, в 13–15 меняется WAV. Остальные случаи меняют данные проекта и трассы. Для 1 и 12 дополнительно рендерятся кадры. |
+| 16 | Приёмка | [Отчёт](report.py) требует 24 обнаружения и повторные проверки без восстановления из чистого манифеста. clean-findings.json описывает исходные пять фильмов, false-positives.json перечисляет ошибки калибровки. Независимой разметки нет. simulator.json проверяет передачу данных. Реальные семантические модели в CI отключены. |
+| 17 | Артефакты | В обоих архивах сверить source-sha.txt с HEAD. В архиве качества открыть index.html, quality.json, controls.csv, rechecks.json, repairs/not-today/candidate.json и candidate.mp4. Сравнить листы кадров, WAV и ролики в каталогах 1–24. Второй архив содержит общие тесты. |
 
-- Geometry uses rendered trace coordinates, SOL-08 contact/clearance probes and sampled interpolation. Sampling is bounded and does not prove continuous collision freedom. Rig traces alone cannot prove how a frame looks.
-- Controls 1 and 12 also render selected frames through SOL-08 in Actions. Cases 7, 17, 18, 20, 21 and 24 mutate an encoded file. Cases 13–15 replace line WAVs. Other controls mutate scoped trace, state or editorial data. JSON restoration does not imply a newly rendered movie. MP4 restoration reuses the known-good encoded output. No generative restaging is attempted.
-- ASR uses a local Whisper installation and cached multilingual weights or an injected recognizer. Transcript disagreement requires human review. Acoustic dynamics do not prove emotion. A known swapped waveform or a conflicting casting record is distinct from identifying an unseen voice.
-- The optional semantic adapter receives scoped media only. Its text is unconfirmed and cannot authorize repairs. The CI simulator exercises transport and caching only. No paid inference or publishing is configured.
-- The reports separate pre-existing observations from regressions. A verified control means the introduced finding disappeared and the immutable components returned to the original baseline. The overall status can still require review.
-
-## Physical clock versus viewer reading
-
-The dial checker projects all 28 segment centers into the decoded frame using SOL-03 marker coordinates. Green pixels determine lit segments. It accounts for an upside-down dial and reports unreadable digits separately. For a reversed insert on the original not-today master the acceptance job also invokes the original SOL-08 wrist camera on the held frames. The separate candidate MP4 retains the original AAC, re-encodes the video and gets a second pixel reading. This only repairs the insert. It does not resolve other findings or authorize publication.
+Встроенные исполнители покрывают известные виды повреждений. Неоднозначные случаи и отсутствие необходимых проверок сохраняют review_required. Срок хранения исходных артефактов ограничен GitHub. После их истечения нужно воспроизвести SOL-09 по зафиксированной ревизии и сверить новый манифест.

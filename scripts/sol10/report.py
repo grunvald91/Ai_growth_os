@@ -54,7 +54,7 @@ async def controls(film,baseline,out):
 
 def summarize(out,films,results):
     results.sort(key=lambda x:x['id'])
-    write(out/'quality.json',dict(films=films,controls=results,real_models='not_run',
+    write(out/'quality.json',dict(films=films,controls=results,real_models='not_run',real_semantic_critics='not_run',speech_synthesis='local SOL-09 Silero',
           simulator='see simulator.json; transport and evidence only',status='review_required'))
     write(out/'simulator.json',{k:r['simulator'] for k,r in films.items()})
     write(out/'false-positives.json',dict(
@@ -80,7 +80,7 @@ def summarize(out,films,results):
     page = """<!doctype html><meta charset=utf-8><title>SOL-10</title>
     <style>body{font:16px system-ui;margin:3rem;color:#203047}table{border-collapse:collapse}
     td,th{padding:.5rem;border-bottom:1px solid #ccc;text-align:left}th{background:#edf4ff}</style>
-    <h1>SOL-10 · Контроль качества</h1><p>Требуется ревью. Семантические модели и распознавание не запущены.
+    <h1>SOL-10 · Контроль качества</h1><p>Требуется ревью. Статус семантических моделей и локального распознавания указан в quality.json.
     Эмоция проверяется только по динамике сигнала. Восстановление по исходной постановке без эталонной копии результата. Для дефектов журналов повторно вычисляются данные сцены.</p>
     <p><a href="quality.json">JSON</a> · <a href="controls.csv">CSV</a> ·
     <a href="clean-findings.json">Замечания на исходных фильмах</a></p><table>"""

@@ -49,7 +49,7 @@ async def main(root,state,out):
             return dict(provider=cfg.provider,model=cfg.model,output='{"findings":[]}')
         film.semantic = ('stub','scope-test',simulate)
         simulation = await film.inspect(film.assets,5000)
-        assert not simulation['publish_allowed'] and simulation['missing']==['real_semantic_critics']
+        assert not simulation['publish_allowed'] and simulation['missing']==result['missing'] and 'real_semantic_critics' in result['missing']
         assert len(calls)==len(film.units)-1
         result['simulator'] = dict(calls=calls,verdict='transport_only')
         (out/(name+'.json')).write_text(json.dumps(result,ensure_ascii=False,indent=2))

@@ -40,7 +40,7 @@ class Unit:
 
 
 class Domain:
-    version = 'sol10.2'
+    version = 'sol10.3'
 
     async def prepare(self, doc, steps, roles):
         self.rows = doc
@@ -124,8 +124,8 @@ class Review:
             return dict(provider=cfg.provider, model=cfg.model, output=json.dumps({'findings': list(groups.values())}))
 
         issues, log, missing = {}, {}, []
-        if getattr(self,'asr',None)=='recognition_error':
-            missing.append('asr_error')
+        if getattr(self,'asr',None)=='unavailable':
+            missing.append('local_asr')
         if not self.semantic or self.semantic[0]=='stub':
             missing.append('real_semantic_critics')
         if self.semantic:
@@ -150,9 +150,9 @@ class Review:
                     iid = digest([k,row['category'],row['action_id'],row['observed'] if advisory else None])[:24]
                     issues[iid] = dict(row,issue_id=iid,scene_id=u.scene,critic_role=role,
                         confidence=.4 if advisory else 1.,evidence=dict(unit=k,**contexts[k]),
-                        allowed_repair='none' if advisory else 'restore_local_component',
+                        allowed_repair='none' if advisory or row['category'].startswith('asr_') else 'repair_local_component',
                         verification_method='human' if advisory else 'repeat_measurement')
-        blocked = missing or any(x['severity'] in ('P0','P1') or x['category']=='unconfirmed' for x in issues.values())
+        blocked = missing or any(x['severity'] in ('P0','P1') or x['category'] in ('unconfirmed','asr_disagreement','asr_error') for x in issues.values())
         return dict(status='review_required' if blocked else 'accepted',publish_allowed=not bool(blocked),
                     issues=issues,missing=missing,operations=log)
 
@@ -192,7 +192,7 @@ class Review:
         current = json.loads(self.read(state['head']))
         report = await self.inspect(current,state['revision'])
         while len(state['history'])<budget:
-            pending = sorted((i for i in report['issues'].values() if i['severity'] in ('P0','P1','P2')
+            pending = sorted((i for i in report['issues'].values() if i['allowed_repair']!='none' and i['severity'] in ('P0','P1','P2')
                               and (any(k in reference and reference[k]!=current[k] for k in i['evidence']['hashes'])
                                    or self.derive(i) or self.can_rebuild(i) or i['responsible_role'] in (workers or {}))
                               and i['issue_id'] not in state.get('exhausted',[])
@@ -216,7 +216,8 @@ class Review:
                 plan_key = digest([owner,method,issue['evidence']['hashes']])
                 if plan_key not in tried:
                     try:
-                        patch = await self.builder.build(issue,current)
+                        scope = set(issue['evidence']['hashes']) | self.builder.outputs(issue,current)
+                        patch = await self.builder.build(deepcopy(issue),{k:current[k] for k in scope})
                     except (OSError,ValueError,RuntimeError,TimeoutError) as exc:
                         state.setdefault('errors',[]).append(dict(issue=iid,error=type(exc).__name__))
                         patch = {}
@@ -261,4 +262,6 @@ class Review:
                 # The same immutable inputs cannot produce a different repair.
                 state.setdefault('exhausted',[]).append(iid)
             commit()
+        if any(x['severity'] in ('P0','P1','P2') for x in report['issues'].values()):
+            report.update(status='review_required',publish_allowed=False)
         return state,report

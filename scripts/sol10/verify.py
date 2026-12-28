@@ -59,6 +59,14 @@ def verify(film,source,out,state,after):
                          old_delta=step(initial,who,hand,event),new_delta=step(rows,who,hand,event),
                          peak_delta=peak(rows,who,hand,lo,min(hi+1,len(rows))))
             assert max_error<=.03 and check['peak_delta']<.25 and check['new_delta']<check['old_delta']
+        if row['method']=='detail_insert':
+            held = [x['f'] for x in render if x['watch_readout']]
+            cuts = [b['f'] for a,b in zip(render,render[1:]) if
+                    dist(a['camera']['position'],b['camera']['position'])>1.5 or
+                    abs(a['camera']['fov']-b['camera']['fov'])>4]
+            assert cuts==[min(held),max(held)+1] and len(held)==cuts[1]-cuts[0]
+            assert all(x['camera']['review']['visible'] and not x['camera']['collision'] for x in render)
+            check.update(cuts=cuts,held_frames=len(held))
         checks.append(check)
     path = builder.work/'rechecked.json'
     path.write_text(json.dumps(rows))
@@ -76,6 +84,8 @@ def verify(film,source,out,state,after):
         center = check.get('frame',(start+end)//2)
         samples = sorted({f for f in (start-2,start-1,start,start+1,center-1,center,center+1,end-2,end-1,end,end+1)
                           if 0<=f<len(rows)})
+        if 'cuts' in check:
+            samples = sorted({center} | {c+i for c in check['cuts'] for i in range(-3,3)})
         expr = '+'.join(f'eq(n,{f})' for f in samples)
         for tag,video in [('before',original),('after',master)]:
             ff('-i',video,'-vf',f"select='{expr}',scale=225:400,tile={len(samples)}x1",

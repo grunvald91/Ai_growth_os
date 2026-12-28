@@ -52,12 +52,13 @@ def inspect_dials(path,trace):
     selected = [r for r in trace if r['watch_readout']]
     if not selected:
         return []
-    # Select start, middle and end of each hold, including separate camera views.
-    samples = []
-    for i,r in enumerate(selected):
-        if i%6==0 or i==len(selected)-1:
-            samples.append(r)
-    expr = '+'.join('eq(n,'+str(r['f'])+')' for r in samples)
-    raw = ff('-i',path,'-vf',"select='"+expr+"',scale=720:1280",'-vsync','0','-pix_fmt','rgb24','-f','rawvideo','-')
-    frames = np.frombuffer(raw,np.uint8).reshape(-1,1280,720,3)
-    return [dict(f=r['f'],rendered=project(img,r)) for r,img in zip(samples,frames)]
+    # Bound raw frame memory and check every readable frame, including cut edges.
+    results = []
+    for offset in range(0,len(selected),12):
+        samples = selected[offset:offset+12]
+        expr = '+'.join('eq(n,'+str(r['f'])+')' for r in samples)
+        raw = ff('-i',path,'-vf',"select='"+expr+"',scale=720:1280",'-vsync','0','-pix_fmt','rgb24','-f','rawvideo','-')
+        frames = np.frombuffer(raw,np.uint8).reshape(-1,1280,720,3)
+        for i,r in enumerate(samples):
+            results.append(dict(f=r['f'],rendered=project(frames[i],r) if i<len(frames) else None))
+    return results
