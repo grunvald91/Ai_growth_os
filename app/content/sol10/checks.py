@@ -1,0 +1,216 @@
+"""Frame numbers are zero based. Distances use SOL-03 scene units."""
+from math import dist
+import re
+
+
+def issue(category,f,expected,observed,owner='motion_planner',level='P1',action=None):
+    return category,f,expected,observed,owner,level,action
+
+
+def dot(x,y):
+    return sum(a*b for a,b in zip(x,y))
+
+
+def cross(x,y):
+    return [x[i-2]*y[i-1]-x[i-1]*y[i-2] for i in range(3)]
+
+
+def penetration(a,b):
+    delta = [x-y for x,y in zip(a['center'],b['center'])]
+    depth = float('inf')
+    for axis in a['axes']+b['axes']+[cross(u,v) for u in a['axes'] for v in b['axes']]:
+        length = dot(axis,axis)**.5
+        if length<1e-8:
+            continue
+        overlap = sum(h*abs(dot(axis,u)) for box in (a,b)
+                      for h,u in zip(box['half'],box['axes']))-abs(dot(axis,delta))
+        if overlap<=0:
+            return 0
+        depth = min(depth,overlap/length)
+    return depth
+
+
+def interpolate(a,b,t):
+    def lerp(x,y):
+        return [v+t*(w-v) for v,w in zip(x,y)]
+    axes = []
+    for u,v in zip(a['axes'],b['axes']):
+        z = lerp(u,v)
+        length = dot(z,z)**.5
+        axes.append([x/length for x in z] if length else u)
+    return dict(center=lerp(a['center'],b['center']),half=lerp(a['half'],b['half']),axes=axes)
+
+
+def sweep(a,b,old_a,old_b):
+    depth = penetration(a,b)
+    if old_a and old_b:
+        travel = sum(dist(x['center'],y['center'])+sum(h*dist(u,v) for h,u,v in
+                     zip(x['half'],x['axes'],y['axes'])) for x,y in ((a,old_a),(b,old_b)))
+        steps = min(128,1+int(travel/.025))
+        for i in range(1,steps):
+            depth = max(depth,penetration(interpolate(old_a,a,i/steps),interpolate(old_b,b,i/steps)))
+    return depth
+
+
+def physics(rows,prior,certificate):
+    bends,plants = {},{}
+    if not certificate['support'] or certificate['carry'] not in (None,'accepted'):
+        yield issue('clearance',rows[0]['f'],'SOL-08 clearance',certificate)
+    for r in rows:
+        f = r['f']
+        old = {a['id']:a for a in prior['physical']} if prior else {}
+        for a in r['physical']:
+            who = a['id']
+            p = old.get(who)
+            if p:
+                jump = dist(a['hips'],p['hips'])
+                if jump>.55:
+                    yield issue('teleport',f,'hips delta <= .55',jump,action=who)
+                for x,y in zip(a['hands']+[v['joint'] for v in a['feet']],
+                               p['hands']+[v['joint'] for v in p['feet']]):
+                    if dist(x,y)>.65:
+                        yield issue('limb_jump',f,'delta <= .65',dist(x,y),action=who)
+            for i,foot in enumerate(a['feet']):
+                plant = foot['plant']
+                floor = 0
+                if plant and plant.startswith('cabin-') and r['boardingProbe']:
+                    surface = next(s for s in r['boardingProbe']['solids'] if s['kind']=='floor')
+                    floor = surface['center'][1]+surface['half'][1]
+                    if any(abs(foot['point'][j]-surface['center'][j])>surface['half'][j] for j in (0,2)):
+                        yield issue('cabin',f,'inside floor',foot['point'],action=who)
+                if foot['sole']<floor-.008:
+                    yield issue('ground',f,floor,foot['sole'],action=who)
+                if not 0<=foot['knee']<=160:
+                    yield issue('joint',f,'0..160 degrees',foot['knee'],action=who)
+                if not p or not plant or p['feet'][i]['plant']!=plant:
+                    plants[who,i] = foot['point']
+                drift = dist(plants.setdefault((who,i),p['feet'][i]['point'] if p else foot['point']),foot['point'])
+                if plant and drift>.025:
+                    yield issue('slide',f,'plant drift <= .025',drift,action=who)
+            moving = p and dist(p['hips'],a['hips'])>.012 and not (a['seat'] or a['boarding'])
+            bent = moving and who in r['gait'] and min(x['knee'] for x in a['feet'])>37
+            bends[who] = bends.get(who,0)+1 if bent else 0
+            if bends[who]>=10:
+                yield issue('crouch',f,'leg extension during gait',bends[who],action=who)
+            if moving and who in r['gait'] and dist(p['hips'],a['hips'])>.12 and all(
+                    dist(x['point'],y['point'])<.0001 for x,y in zip(a['feet'],p['feet'])):
+                yield issue('glide',f,'moving feet','fixed feet',action=who)
+            if a['seat'] and r['objects'].get(a['seat'],{}).get('occupant')!=who:
+                yield issue('seat',f,who,r['objects'].get(a['seat']),action=who)
+            for c in a['contacts']:
+                if c and c['weight']>.98 and c['distance']>.10:
+                    yield issue('lost_contact',f,c['kind'],c['distance'],action=who)
+        parcel = r['parcelProbe']
+        if parcel:
+            prev = prior and prior['parcelProbe']
+            for subject in parcel['actors']:
+                before = prev and next((x['torso'] for x in prev['actors'] if x['id']==subject['id']),None)
+                depth = sweep(parcel['box'],subject['torso'],prev and prev['box'],before)
+                if depth>.008:
+                    yield issue('penetration',f,'<= .008',depth,action=subject['id'])
+            if prev and dist(prev['box']['center'],parcel['box']['center'])>.7:
+                yield issue('object_jump',f,'continuous parcel',parcel['box']['center'])
+        prior = r
+
+
+def story(plan,rows,pixels):
+    event = plan['event']
+    expected = [x['id'] for x in plan['actions']]
+    actual = list(dict.fromkeys(k for r in rows for k in r['actions'] if k in expected))
+    for a in plan['actions']:
+        if a['id'] not in actual:
+            yield issue('omitted',a['start'],a['id'],actual,action=a['id'])
+        if a['type']=='attempt-start' and a['outcome']=='off':
+            car = a['assembly']
+            for r in rows:
+                obj = r['objects'].get(car,{})
+                if obj.get('power') not in ('off','starting') or obj.get('position')!=rows[0]['objects'][car]['position']:
+                    yield issue('ignition',r['f'],'off, stationary',obj,action=a['id'])
+        if a['type']=='parcel-transfer' and (rows[-1]['parcel'] or {}).get('holder')!=a['receiver']:
+            yield issue('handoff',rows[-1]['f'],a['receiver'],rows[-1]['parcel'],action=a['id'])
+    times = [s['value'] for s in event['after'] if re.fullmatch(r'\d\d:\d\d',s['value'])]
+    for r in rows:
+        if times and r['watch_readout'] and r['watch_readout'] not in times:
+            yield issue('clock',r['f'],times,r['watch_readout'],'prop_designer')
+        for obj in set(event['objects'])-set(r['objects']):
+            yield issue('missing',r['f'],obj,'absent','prop_designer',action=obj)
+    first = {k:next(r['f'] for r in rows if k in r['actions']) for k in actual}
+    for a in plan['actions']:
+        for b in plan['actions']:
+            if a['end']<=b['start'] and first.get(a['id'],-1)>first.get(b['id'],10**6):
+                yield issue('order',rows[0]['f'],[a['id'],b['id']],actual)
+
+
+def continuity(left,right,changes):
+    for k in sorted(left.keys()|right.keys()):
+        if k in changes['approved'] and right.get(k) in changes['approved'][k]:
+            continue
+        a,b = left.get(k),right.get(k)
+        if a!=b and not (k.endswith('.position') and a and b and dist(a,b)<.45):
+            yield issue('continuity',changes['frame'],a,b,'continuity_editor',action=k)
+
+
+def camera(rows,pixels):
+    empty = 0
+    portraits,shots = {},[]
+    for i,r in enumerate(rows):
+        f,view = r['f'],r['review']
+        if r['collision']:
+            yield issue('inside',f,'free camera',r['position'],'camera_director')
+        empty = empty+1 if not view['visible'] else 0
+        if empty>=12 or i<len(pixels) and pixels[i]['contrast']<2:
+            yield issue('empty',f,'readable action',dict(empty_frames=empty,
+                        contrast=pixels[i]['contrast'] if i<len(pixels) else None),'camera_director')
+        if not shots or shots[-1][0]!=view['shot']:
+            shots.append((view['shot'],f))
+        elif dist(rows[i-1]['position'],r['position'])>1.5:
+            yield issue('camera_jump',f,'continuous shot',r['position'],'camera_director')
+        speaker = view['speaker']
+        if speaker['actor'] and view['kind']=='settled':
+            portraits.setdefault(speaker['line'],[]).append((f,speaker['visible']))
+    for line,samples in portraits.items():
+        if len(samples)>=6 and not any(x[1] for x in samples):
+            yield issue('hidden',samples[0][0],'speaker visible during portrait',len(samples),'camera_director',action=line)
+    if any(b[1]-a[1]<12 for a,b in zip(shots,shots[3:])):
+        yield issue('rapid_cuts',shots[0][1],'readable shots',shots,'editor','P2')
+
+
+def av(mouths,lines,subtitles,views,pixels,speech,decoded):
+    from .media import pcm,rms
+    src,mix = pcm(speech),pcm(decoded)
+    for line in lines:
+        lo = max(0,line['audibleStartSample']-mouths[0][0]*2000)
+        hi = min(len(src),line['audibleEndSample']-mouths[0][0]*2000)
+        if hi-lo>2000 and (rms(src[lo:hi])<1e-5 or rms(mix[lo:hi])<1e-5):
+            yield issue('inaudible',mouths[0][0]+lo//2000,'speech in stem and delivery','silent','mixer',action=line['lineId'])
+    opened = set()
+    for f,actors in mouths:
+        for actor,m in actors.items():
+            if m['mouth']=='closed':
+                continue
+            active = next((x for x in lines if x['startSample']//2000<=f<(x['endSample']+1999)//2000
+                           and x['lineId']==m['lineId']),None)
+            if active is None or active['actor']!=actor:
+                yield issue('mouth',f,active and active['actor'],actor,'facial_artist',action=m['lineId'])
+            else:
+                opened.add(active['lineId'])
+    for i,x in enumerate(lines):
+        k,f = x['lineId'],x['startSample']//2000
+        if x['actor'] and k not in opened and mouths[0][0]<=f and x['endSample']<=(mouths[-1][0]+1)*2000:
+            yield issue('silent_mouth',f,k,'closed','facial_artist',action=k)
+        if i and lines[i-1]['endSample']>x['startSample']:
+            yield issue('overlap',f,lines[i-1]['endSample'],x['startSample'],'editor',action=k)
+        if subtitles.get(k)!=x['text']:
+            yield issue('subtitle',f,x['text'],subtitles.get(k),'editor',action=k)
+
+
+def pacing(intent,windows,pixels):
+    for x in windows:
+        if x['cta'] and any(x['start']<end and x['end']>start for start,end in intent['protected']):
+            yield issue('cta',x['start'],'outside payoff',x,'editor',action=x['id'])
+    if not intent['hold']:
+        still = 0
+        for i,p in enumerate(pixels):
+            still = still+1 if p['delta']<.1 else 0
+            if still==48:
+                yield issue('static',intent['start']+i,'visible progress',still,'editor','P3')

@@ -1,0 +1,151 @@
+"""Project SOL-07, SOL-08 and SOL-09 deliverables onto independent SOL-06 tasks."""
+import json
+from pathlib import Path
+from . import checks, media
+from .engine import Review, Unit
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def select(row,fields):
+    return {k:row[k] for k in fields.split()}
+
+
+def stills(rows):
+    return [bytes.fromhex(x['jpeg_hex']) for x in rows if 'jpeg_hex' in x]
+
+
+def edges(frame,visual):
+    result = {k+'.'+field:v for k,obj in frame['objects'].items() for field,v in obj.items()
+              if field in ('position','openness','power','owner','color','size')}
+    result.update({k+'.'+field:v for group in ('actors','props') for k,x in visual[group].items()
+                   for field,v in x.items() if field not in ('facing',)})
+    if frame['parcel']:
+        result['holder'] = frame['parcel']['holder']
+    result['time'] = visual.get('time_of_day')
+    return result
+
+
+class Film(Review):
+    def dependencies(self,current,patch,reference):
+        if any(k=='container' or k.startswith(('pixels/','media/decoded/')) for k in patch):
+            raw = self.read(json.loads(self.read(reference['container']))['sha256'])
+            delivery = {}
+            self.master(raw,delivery)
+            patch.update({k:v for k,v in delivery.items() if v!=current[k]})
+        return patch
+
+    def master(self,raw,assets):
+        h = self.put(raw)
+        cache = self.root/('decoded-'+h+'.json')
+        if cache.exists():
+            assets.update(read(cache))
+            return
+        meta,frames,samples = media.decode(raw)
+        changes = {'container':self.put(dict(meta,sha256=h))}
+        for fragment in self.fragments:
+            scene,start,end = (fragment[k] for k in ('fragment_id','start','end'))
+            changes['pixels/'+scene] = self.put(media.frame_rows(frames[start:end]))
+            changes['media/decoded/'+scene] = self.put(media.wav(samples[start*2000:end*2000]))
+        from app.content.checkpoint_io import atomic_write
+        from app.content.sol06.store import encode
+        atomic_write(self.root,cache,encode(changes))
+        assets.update(changes)
+
+    def load(self,approved,out,recognize=None):
+        name = self.project
+        bundle = read(out/(name+'-base-bundle.json'))
+        trace = read(out/(name+'-trace.json'))
+        project = bundle['project']
+        self.fragments = bundle['fragments']
+        final = out/'final'
+        self.master((final/(name+'.mp4')).read_bytes(),self.assets)
+        self.units['container'] = Unit('av','delivery',(self.add('approved/frames',project['frames']),'container'),
+                                       media.container)
+        timeline = read(out/'dialogue/speech-timeline.json')['lines']
+        profiles = read(out/'audio-plan.json')['voice_profiles']
+        script = {x['id']:x for scene in approved['fragments'].values() for x in scene['dialogue']['lines']}
+        cta = approved['cta_audit'].get('context',{}).get('text')
+        schedule = project['dialogue']['speech']
+        subtitles = [x.split('\n',2)[-1] for x in (final/'subtitles-ru.srt').read_text().strip().split('\n\n')]
+        self.asr = 'unavailable' if not recognize else 'local'
+        for line in timeline:
+            k = line['lineId']
+            scene = trace[line['startSample']//2000]['fragment']
+            plan = dict(script.get(k,{'text':cta}),voice=profiles[line['speaker']]['voice'],sha256=line['sha256'],
+                        other_voices=[x['sha256'] for x in timeline if x['voice']!=line['voice']])
+            raw = (out/'dialogue'/Path(line['wav']).name).read_bytes()
+            if recognize:
+                try:
+                    line['transcript'] = recognize(raw)
+                except Exception:
+                    self.asr = 'recognition_error'
+            self.units['speech-'+k] = Unit('speech',scene,(self.add('approved/line/'+k,plan),
+                self.add('line/'+k,line),self.add('media/line/'+k,raw)),media.speech,
+                lambda p,l,w:dict(reference=p['text'],stress=p.get('stress'),emotion=p.get('emotion'),wav=w))
+        observed = read(out/'observed-events.json')['events']
+        sync = read(final/'synchronization.json')['cues']
+        tracks = {k:media.pcm((final/(k+'.wav')).read_bytes()) for k in
+                  ('actions','atmosphere','music','mix-full','speech')}
+        carry = out/(name+'-carry-clearance.json')
+        certificate = self.add('clearance',dict(support=read(out/(name+'-foot-support.json'))['passed'],
+                                 carry=read(carry)['status'] if carry.exists() else None))
+        previous = None
+        for frag in self.fragments:
+            s,start,end = (frag[k] for k in ('fragment_id','start','end'))
+            rows = trace[start:end]
+            source = approved['fragments'][s]
+            actions = [a for a in project['staging']['actions'] if start<=a['start']<end]
+            lines = [x for x in timeline if x['startSample']<end*2000 and x['endSample']>start*2000]
+            pix = 'pixels/'+s
+            decoded = 'media/decoded/'+s
+            def add(k,value):
+                return self.add(k+'/'+s,value)
+            def unit(role,inputs,fn,excerpt):
+                self.units[role+'-'+s] = Unit(role,s,inputs,fn,excerpt)
+            def geometry(r):
+                return dict(select(r,'f physical parcelProbe boardingProbe objects'),gait=[a.get('actor') for a in actions
+                    if a['type'] in ('move','pass') and a['id'] in r['actions']])
+            unit('physics',(add('motion',[geometry(r) for r in rows]),
+                 add('prior',geometry(trace[start-1]) if start else None),certificate),checks.physics,
+                 lambda motion,*_: [r['physical'] for r in motion[:12]])
+            plan = dict(event=source['event'],dialogue=source['dialogue'],actions=actions)
+            unit('story',(add('approved/story',plan),add('events',[select(r,'f actions watch_readout objects parcel')
+                 for r in rows]),pix),checks.story,lambda p,r,x:dict(scene=p,frames=stills(x),
+                 actual=[r[0],r[len(r)//2],r[-1]]))
+            views = add('view',[dict(f=r['f'],**select(r['camera'],'review position collision')) for r in rows])
+            unit('camera',(views,pix),checks.camera,lambda v,x:dict(purpose=v[len(v)//2]['review'],frames=stills(x)))
+            if previous:
+                before = edges(trace[start-1],bundle['visual'])
+                after = edges(rows[0],bundle['visual'])
+                changes = dict(source.get('approved_changes',{}))
+                for a in project['staging']['actions']:
+                    if a['end']==start and a['type']=='set-gate':
+                        changes[a['gate']+'.openness'] = [a['to']]
+                    if a['type']=='attempt-start' and start in (a['start'],a['end']):
+                        changes[a['assembly']+'.power'] = ['starting' if start==a['start'] else a['outcome']]
+                    if a['start']==start and a['type'] in ('parcel-release','parcel-catch'):
+                        changes['holder'] = [None if a['type']=='parcel-release' else a['actor']]
+                unit('continuity',(add('left',before),add('right',after),add('approved/change',
+                      dict(frame=start,approved=changes))),checks.continuity,
+                      lambda a,b,c:dict(before=a,after=b,changes=c))
+            previous = s
+            cues = [c for c in sync if c['role']=='actions' and start<=c['frame']<end]
+            events = [e for e in observed if start<=e['frame']<end]
+            stems = [add('media/'+k,media.wav(x[start*2000:end*2000])) for k,x in tracks.items()]
+            unit('sound',(add('contacts',dict(start=start,events=events)),add('cues',cues),*stems[:4],decoded),
+                 media.sound,lambda p,c,a,b,m,x,y:dict(events=p,actions=a,ambience=b,delivery=y))
+            sub = {l['lineId']:subtitles[i] for i,l in enumerate(timeline) if l in lines and i<len(subtitles)}
+            unit('av',(add('mouths',[(r['f'],r['mouths']) for r in rows]),add('lines',lines),
+                 add('subtitles',sub),views,pix,stems[-1],decoded),checks.av,
+                 lambda m,l,t,v,x,w,y:dict(lines=l,subtitles=t,frames=stills(x),delivery=y))
+            protected = [[a['start'],a['end']] for a in actions if a['type'] in ('parcel-transfer','attempt-start')]
+            intent = dict(start=start,genre=approved['genre'],beat=source['beat']['role'],
+                          protected=protected,hold=bool(source['scene'].get('reaction')))
+            windows = [dict(id=a['id'],start=a['start'],end=a['end'],cta=a['text']==cta)
+                       for a in schedule if a['start']<end and a['end']>start]
+            unit('pacing',(add('approved/intent',intent),add('edit',windows),pix),checks.pacing,
+                 lambda p,w,x:dict(intent=p,edits=w,frames=stills(x)))
+        return self

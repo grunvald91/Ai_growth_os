@@ -1,0 +1,26 @@
+import asyncio
+import json
+import sys
+from pathlib import Path
+from app.content.sol10.pipeline import Film,read
+
+NAMES = ['not-today','doorstep','courier','homecoming','courier-cta']
+
+
+def load(root,state,name):
+    tag = name+('-base' if name in ('not-today','courier','homecoming') else '')
+    approved = read(root/'compiled-staging'/(tag+'-plan.json'))['passport']
+    return Film(state,'public-fixture',name).load(approved,root/name)
+
+
+async def main(root,state,out):
+    out.mkdir(exist_ok=True,parents=True)
+    for name in NAMES:
+        film = load(root,state,name)
+        result = await film.inspect(film.assets,1)
+        print(name,result['missing'],[(x['category'],x['scene_id'],x['action_id']) for x in result['issues'].values()],flush=True)
+        (out/(name+'.json')).write_text(json.dumps(result,ensure_ascii=False,indent=2))
+
+
+if __name__=='__main__':
+    asyncio.run(main(*map(Path,sys.argv[1:])))

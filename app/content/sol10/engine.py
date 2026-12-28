@@ -134,6 +134,9 @@ class Review:
         return dict(status='review_required' if blocked else 'accepted',publish_allowed=not bool(blocked),
                     issues=issues,missing=missing,operations=log)
 
+    def dependencies(self, current, patch, reference):
+        return patch
+
     async def repair(self, assets, reference, revision, *, budget=12, workers=None):
         """One persistent session per immutable input revision. No edits to approved inputs."""
         path = self.root/('repair-'+str(revision)+'.json')
@@ -151,6 +154,7 @@ class Review:
         report = await self.inspect(current,state['revision'])
         while len(state['history'])<budget:
             pending = sorted((i for i in report['issues'].values() if i['severity'] in ('P0','P1','P2')
+                              and any(reference.get(k)!=current[k] for k in i['evidence']['hashes'])
                               and len(state['tried'].get(i['issue_id'],[]))<3),
                              key=lambda i:(i['severity'],i['frame_start'],i['issue_id']))
             if not pending:
@@ -171,6 +175,7 @@ class Review:
                        result='duplicate' if duplicate else 'unavailable')
             state['history'].append(row)
             if patch and not duplicate:
+                patch = self.dependencies(current,patch,reference)
                 candidate = {**current,**patch}
                 state['revision'] += 1
                 checked = await self.inspect(candidate,state['revision'])
