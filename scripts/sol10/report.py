@@ -30,7 +30,6 @@ async def controls(film,baseline,out):
                   and state['history'] and state['history'][-1]['result']=='accepted'
                   and all(r['method']!='restore_verified_component' for r in state['history'])
                   and after['missing']==baseline['missing'])
-        print(n,category,ok,[x['category'] for x in findings][:6],before['missing'],state.get('errors'),flush=True)
         if k=='container':
             master = film.read(json.loads(film.read(fixed[k]))['sha256'])
             (folder/'after.mp4').write_bytes(master)
@@ -59,10 +58,20 @@ async def controls(film,baseline,out):
                  original_mp4=original_picture,final_mp4=final_picture))
         if n in (17,18,20,21,25,26,27,28,33,34,36,37,38):
             ok=ok and all(fixed[k]==assets[k] for k in assets if k.startswith('media/video/') or k=='picture_source')
+        speech_lines=sorted({x['action_id'] for x in findings if x['category']=='speech_delivery'})
+        if n in (25,26,27,28,33,34,36,37,38):
+            # The mutation harness alone knows the altered interval. A second
+            # untouched utterance must not be accused after tandem AAC.
+            from app.content.sol10.pipeline import read
+            lines=read(film.builder.source/'dialogue/speech-timeline.json')['lines']
+            expected_lines=sorted(x['lineId'] for x in lines) if n==25 else (
+                [] if n in (33,34) else [lines[0]['lineId']])
+            ok=ok and speech_lines==expected_lines
         if k!='container':
             # These mutations changed a component only. The accepted encoded
             # master must remain exactly the independent picture/audio delivery.
             ok=ok and final_picture==original_picture
+        print(n,category,ok,[x['category'] for x in findings][:6],before['missing'],state.get('errors'),flush=True)
         write(folder/'before-review.json',before)
         write(folder/'after-review.json',after)
         labels={25:'all speech replaced by ambience',26:'one line replaced by ambience',27:'line replaced with another',
@@ -73,13 +82,36 @@ async def controls(film,baseline,out):
         results.append(dict(id=n,project=film.project,defect=category,mutation=labels.get(n,category),component=k,detected=bool(match),
                             critic=match and match['critic_role'],owner=match and match['responsible_role'],
                             observed=match and match['observed'],kind='mp4' if k=='container' else 'component',method=state['history'][0]['method'] if state['history'] else None,iterations=len(state['history']),
-                            verified=ok,history=state['history'],rebuild_operations=rebuild_operations,status=after['status']))
+                            verified=ok,history=state['history'],rebuild_operations=rebuild_operations,speech_lines=speech_lines,status=after['status']))
     return results
 
 
+async def codec_control(film,baseline,out):
+    """Negative control: no defect injected, merely transcode AAC again."""
+    from .endtoend import source
+    from hashlib import sha256
+    folder=out/'codec-negative'/film.project
+    folder.mkdir(parents=True,exist_ok=True)
+    master=source(film,film.assets)
+    target=folder/'reencoded.mp4'
+    ff('-i',master,'-c:v','copy','-c:a','aac','-b:a','256k',target)
+    assets=dict(film.assets)
+    film.master(target.read_bytes(),assets)
+    report=await film.inspect(assets,6500)
+    picture=lambda p:sha256(ff('-i',p,'-map','0:v:0','-c:v','copy','-f','h264','-')).hexdigest()
+    new=[x for k,x in report['issues'].items() if k not in baseline['issues']]
+    record=dict(project=film.project,new_findings=new,verified=not new and report['missing']==baseline['missing']
+                and picture(master)==picture(target),picture_before=picture(master),picture_after=picture(target))
+    write(folder/'review.json',report)
+    write(folder/'result.json',record)
+    print('codec-negative',film.project,record['verified'],[x['category'] for x in new],flush=True)
+    return record
+
 def summarize(out,films,results,combined):
     results.sort(key=lambda x:x['id'])
-    write(out/'quality.json',dict(films=films,controls=results,combined=combined,real_models='not_run',real_semantic_critics='not_run',speech_synthesis='local SOL-09 Silero',
+    codec=[r['codec_negative'] for r in films.values()]
+    write(out/'codec-negative.json',codec)
+    write(out/'quality.json',dict(films=films,controls=results,combined=combined,codec_negative=codec,real_models='not_run',real_semantic_critics='not_run',speech_synthesis='local SOL-09 Silero',
           simulator='see simulator.json; transport and evidence only',status='review_required'))
     write(out/'simulator.json',{k:r['simulator'] for k,r in films.items()})
     write(out/'false-positives.json',dict(
@@ -90,7 +122,9 @@ def summarize(out,films,results,combined):
             'Release and catch can change the holder at a fragment boundary.',
             'A completed gate action can change openness at the next frame.',
             'A courier knocking while holding a parcel needs one supporting hand.',
-            'Unnormalized correlation could align a quiet event with a later louder one.'],
+            'Unnormalized correlation could align a quiet event with a later louder one.',
+            'Automatic stereo-to-mono gain and tandem AAC phase distortion caused spurious speech findings; channel projection is equalized, with full-band and speech-band witnesses.'],
+        codec_negative=codec,
         unresolved='See clean-findings.json. No independent human labels supplied.'))
     write(out/'repair-history.json',{k:r.get('repair') for k,r in films.items() if 'repair' in r})
     write(out/'routing.json',[x['history'] for x in results]+[x['history'] for x in combined])
@@ -125,6 +159,7 @@ def summarize(out,films,results,combined):
         d='combined-'+x['id']
         page += '<p>'+html.escape(str((x['id'],x['verified'],x['resumed'])))+' · '+ ' · '.join(
             '<a href="'+d+'/'+name+'">'+name+'</a>' for name in ('result.json','before.mp4','after.mp4','before.wav','after.wav'))+'</p>'
+    page += '<h2>Отрицательные AAC-контроли</h2><p><a href="codec-negative.json">Пять повторных кодирований без внесения дефекта</a></p>'
     page += '<h2>Исходные фильмы</h2>'
     for name,r in films.items():
         page += '<h3>'+html.escape(name)+'</h3>'
@@ -139,5 +174,5 @@ def summarize(out,films,results,combined):
         page += '<p>'+str(x['id'])+' · '+ ' · '.join(
             '<a href="'+str(x['id'])+'/'+p.name+'">'+p.name+'</a>' for p in sorted(folder.iterdir()))+'</p>'
     (out/'index.html').write_text(page)
-    assert [r['id'] for r in results]==list(range(1,41)) and all(x['verified'] for x in results) and len(combined)==3 and all(x['verified'] for x in combined)
+    assert [r['id'] for r in results]==list(range(1,41)) and all(x['verified'] for x in results) and len(combined)==3 and all(x['verified'] for x in combined) and len(codec)==5 and all(x['verified'] for x in codec)
 

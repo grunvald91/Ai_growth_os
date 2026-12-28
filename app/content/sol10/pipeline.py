@@ -102,7 +102,7 @@ class Film(Review):
         probes = sorted(probes,key=lambda x:x['f'])
         h = self.put(raw)
         from app.content.sol06.store import digest
-        cache = self.root/('decoded-'+digest(['sol10.1-288',h,self.fragments,probes])+'.json')
+        cache = self.root/('decoded-'+digest(['sol10.1-288-equal-channel',h,self.fragments,probes])+'.json')
         if cache.exists():
             assets.update(read(cache))
             return

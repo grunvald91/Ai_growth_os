@@ -48,7 +48,7 @@ class Unit:
 
 
 class Domain:
-    version = 'sol10.1.2'
+    version = 'sol10.1.3'
 
     async def prepare(self, doc, steps, roles):
         self.rows = doc

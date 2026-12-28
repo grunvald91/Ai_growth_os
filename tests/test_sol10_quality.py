@@ -194,6 +194,7 @@ class Quality(IsolatedAsyncioTestCase):
             l=dict(lineId='l',audibleStartSample=0,audibleEndSample=len(mix))
             def check(x):return list(speech_delivery([l],0,wav(speech),wav(mix),wav(x)))
             self.assertFalse(check(mix+rng.normal(0,.002,len(mix))))
+            self.assertIn('speech_delivery',[i[0] for i in speech_delivery([l],0,wav(speech),wav(bed),wav(bed))])
             for bad in (bed,bed+.1*speech,np.roll(mix,6000),np.r_[mix[:len(mix)//2],bed[len(mix)//2:]],
                         np.r_[bed[:len(mix)//2],mix[len(mix)//2:]]):
                 self.assertIn('speech_delivery',[x[0] for x in check(bad)])
@@ -214,6 +215,22 @@ class Quality(IsolatedAsyncioTestCase):
             self.assertIn('silent_mouth',check(['closed']*3+['open']+['closed']*(n-4)))
             self.assertIn('static_mouth',check(['open']*n))
             self.assertNotIn('silent_mouth',check(['closed' if i%5==0 else 'open' if i%2 else 'round' for i in range(n)]))
+
+    def test_articulation_before_audible_interval(self):
+        try:
+            from app.content.sol10.checks import av
+            from app.content.sol10.media import wav
+            import numpy as np
+        except ImportError:
+            self.skipTest('media dependencies used by SOL-10 workflow')
+        n=48
+        line=dict(lineId='l',actor='a',startSample=0,endSample=n*2000,
+                  audibleStartSample=10*2000,audibleEndSample=40*2000,text='word')
+        a=np.zeros(n*2000);a[10*2000:40*2000]=.1*np.sin(np.arange(30*2000)*.05)
+        audio=wav(a)
+        mouths=[(i,{'a':dict(mouth='closed' if i>=40 else 'open' if i%2 else 'round',lineId='l')})
+                for i in range(n)]
+        self.assertIn('articulation_offset',[x[0] for x in av(mouths,[line],{'l':'word'},{},[],[],audio,audio)])
 
     def test_picture_delivery_detects_local_change(self):
         try:

@@ -1,7 +1,7 @@
 """Measurements on delivery samples and staged picture. No ASR or model calls."""
 import gzip
 import numpy as np
-from scipy.signal import correlate
+from scipy.signal import correlate, butter, sosfiltfilt
 from .checks import issue
 from .media import pcm, rms, ff
 
@@ -38,38 +38,73 @@ def longest(values):
     return peak
 
 
+# A speech-band witness is less sensitive to phase and high-frequency losses
+# introduced by tandem AAC. Evaluate full bandwidth as a separate witness;
+# when the band carries little signal, do not discard high-frequency sound.
+SPEECH_BAND = butter(4,[100,5500],btype='bandpass',fs=48000,output='sos')
+
+def band(signal):
+    return sosfiltfilt(SPEECH_BAND,signal) if len(signal)>64 else signal
+
+def speech_features(s,x,y):
+    m=features(x,y)
+    g=float(x@s)/max(1e-12,float(s@s))
+    if g>.05:
+        target=g*s
+        delivered=y-(x-target)
+        f=features(target,delivered)
+        m.update(speech_gain=f['gain'],speech_correlation=f['correlation'],
+                 speech_spectrum=f['spectrum'],speech_relative_error=f['relative_error'])
+    return m
+
+def lost(m):
+    return ((m.get('speech_gain',1)<.45 and m.get('speech_relative_error',0)>.55)
+        or m['gain']<.55 or m['correlation']<.78 or m['relative_error']>.48 or m['spectrum']<.78)
+
+def broad_loss(m):
+    return m['relative_error']>.65 and (m['correlation']<.75 or m['gain']<.55 or m['gain']>1.5)
+
 def speech_delivery(lines,start,speech,mix,decoded):
     s,x,y=map(pcm,(speech,mix,decoded))
     if len(y)<len(x)-HOP:
         return  # container checks and broad AV repair handle truncated stream
+    bs,bx,by=map(band,(s,x,y))
     for line in lines:
         lo=max(0,line['audibleStartSample']-start*HOP)
         hi=min(len(s),line['audibleEndSample']-start*HOP)
         if hi<=lo:
             continue
+        # A matching background-only mix is not proof of speech delivery.
+        # Independently require coherence with the authenticated dry line.
+        a,b,c=bs[lo:hi],bx[lo:hi],by[lo:hi]
+        if rms(a)>.001:
+            staged,delivered=features(a,b),features(a,c)
+            if (staged['gain']<.18 or staged['correlation']<.35) and (
+                    delivered['gain']<.18 or delivered['correlation']<.35):
+                evidence=dict(approved_speech_in_mix=staged,approved_speech_in_delivery=delivered)
+                for f in (start+lo//HOP,start+(hi-1)//HOP):
+                    yield issue('speech_delivery',f,'authenticated speech present in mix and MP4',
+                                evidence,'mixer',action=line['lineId'])
+                continue
         bad=[]
         active=[]
         threshold=max(.001,rms(s[lo:hi])*.10)
-        # 20ms windows, including partially audible boundaries.
+        # 20ms windows, including partially audible boundaries. Keep the
+        # original sensitivity on coherent speech in the encoded audio.
         for p in range(lo,hi,960):
             q=min(p+960,hi)
             if q-p<240 or rms(s[p:q])<threshold:
                 continue
-            m=features(x[p:q],y[p:q])
-            # Estimate the portion of the approved mix coherent with the
-            # independent speech stem. Subtract the corresponding background
-            # from both sides, then measure whether that speech survives AAC.
-            speech_window=s[p:q]
-            speech_gain=float(x[p:q]@speech_window)/max(1e-12,float(speech_window@speech_window))
-            if speech_gain>.05:
-                target=speech_gain*speech_window
-                delivered=y[p:q]-(x[p:q]-target)
-                speech_features=features(target,delivered)
-                m.update(speech_gain=speech_features['gain'],speech_correlation=speech_features['correlation'],
-                         speech_spectrum=speech_features['spectrum'],speech_relative_error=speech_features['relative_error'])
+            raw=speech_features(s[p:q],x[p:q],y[p:q])
+            filtered=speech_features(bs[p:q],bx[p:q],by[p:q])
+            fraction=rms(bs[p:q])/max(1e-7,rms(s[p:q]))
+            m=raw if fraction<.15 else filtered
             active.append(p)
-            if (m.get('speech_gain',1)<.45 and m.get('speech_relative_error',0)>.55) or m['gain']<.55 or m['correlation']<.78 or m['relative_error']>.48 or m['spectrum']<.78:
-                bad.append((p,m))
+            # A genuine high-frequency disappearance must also remain visible
+            # in the full-band spectrum (not just a codec phase difference).
+            high_loss=fraction<.6 and raw['gain']<.55 and raw['spectrum']<.75
+            if lost(m) or high_loss:
+                bad.append((p,dict(**m,band_fraction=fraction,full_band=raw,speech_band=filtered)))
         if not active:
             continue
         if bad:
@@ -95,14 +130,18 @@ def audio_delivery(plan,mix,decoded):
     x,y=map(pcm,(mix,decoded))
     if len(y)<len(x)-HOP:
         return
+    bx,by=map(band,(x,y))
     for p in range(0,len(x)-HOP+1,HOP):
         a,b=x[p:p+HOP],y[p:p+HOP]
         # Include unexpected sound in quiet intervals, and all intervals without events.
         if max(rms(a),rms(b))<.003:
             continue
         m=features(a,b)
-        if m['relative_error']>.65 and (m['correlation']<.75 or m['gain']<.55 or m['gain']>1.5):
-            yield issue('audio_delivery',plan['start']+p//HOP,'decoded audio matches staged mix',m,'mixer')
+        filtered=features(bx[p:p+HOP],by[p:p+HOP])
+        fraction=rms(bx[p:p+HOP])/max(1e-7,rms(a))
+        if broad_loss(m) and (broad_loss(filtered) or fraction<.15 or m['spectrum']<.70):
+            yield issue('audio_delivery',plan['start']+p//HOP,'decoded audio matches staged mix',
+                        dict(**m,band_fraction=fraction,speech_band=filtered),'mixer')
 
 
 SHAPE=(512,288,3)

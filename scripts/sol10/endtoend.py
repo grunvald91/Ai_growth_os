@@ -17,6 +17,13 @@ def stereo(path):
     return np.frombuffer(raw,'<f4').reshape(-1,2).copy()
 
 
+def isolated_step(events,lines):
+    # A missing step is independent of speech: do not choose a cue whose
+    # onset overlaps any utterance that a combined scenario can also mutate.
+    return next(e for e in events if e['kind']=='footstep' and all(
+        e['frame']*2000+4800<=l['startSample'] or e['frame']*2000>=l['endSample'] for l in lines))
+
+
 def edit_audio(film,assets,folder,change):
     src=source(film,assets)
     y=stereo(src)
@@ -63,7 +70,7 @@ def edit_audio(film,assets,folder,change):
         tone=.17*np.sin(2*np.pi*43*t)+.06*np.sin(2*np.pi*86*t)+.04*np.sin(2*np.pi*129*t)
         y[a:b]=np.clip(y[a:b]+tone[:,None],-.95,.95)
     elif change=='step':
-        e=next(e for e in events if e['kind']=='footstep')
+        e=isolated_step(events,lines)
         a=e['frame']*2000
         b=a+4800
         y[a:b]=bed[a:b]
@@ -146,6 +153,7 @@ async def combined(film,original,out):
     for label in ('A','C') if film.project=='not-today' else ('B',):
         folder=out/('combined-'+label)
         folder.mkdir(exist_ok=True)
+        log_start=len(film.builder.log)
         a=dict(original if label=='C' else film.assets)
         if label=='A':
             a=mutation(film,a,folder/'1','visual','clock')
@@ -172,9 +180,29 @@ async def combined(film,original,out):
         rev=7000+ord(label)*100
         before=await film.inspect(a,rev)
         seen={x['category'] for x in before['issues'].values()}
+        def found(cat,*,action=None,frame=None):
+            return any(x['category']==cat and (action is None or x['action_id']==action) and
+                       (frame is None or x['frame_start']<=frame<=x['frame_end']) for x in before['issues'].values())
+        timeline=read(film.builder.source/'dialogue/speech-timeline.json')['lines']
+        if label=='A':
+            step=isolated_step(read(film.builder.source/'observed-events.json')['events'],timeline)
+            clock=next(p['f'] for k,v in a.items() if k.startswith('dial_probes/') for p in json.loads(film.read(v)))
+            independent_evidence=dict(clock=found('picture_delivery',frame=clock),
+                step=found('audio_delivery',frame=step['frame']) or found('delivery_difference',action=step['id']),
+                line=found('clipped',action=timeline[0]['lineId']) and found('speech_delivery',action=timeline[0]['lineId']))
+        elif label=='B':
+            spoken=next(l for l in timeline if l['actor'])
+            first=(spoken['audibleStartSample']//2000)
+            penetration=next(f['start'] for f in film.fragments if f['fragment_id']=='s4')+62
+            independent_evidence=dict(hidden=found('picture_delivery',frame=first),
+                penetration=found('penetration',frame=penetration) and found('picture_delivery',frame=penetration),
+                shifted_line=found('speech_delivery',action=spoken['lineId']))
+        else:
+            independent_evidence=dict(hand=found('limb_jump'),clock=found('dial_pixels'),
+                speech=all(found('speech_delivery',action=l['lineId']) for l in timeline))
         checkpoint,_=await film.repair(a,{},rev,budget=1)
         previous=checkpoint['head']
-        logs=film.builder.log.copy()
+        logs=film.builder.log[log_start:]
         source_dir,model=film.builder.source,film.builder.model
         film.builder.close()
         from .run import load
@@ -191,7 +219,7 @@ async def combined(film,original,out):
                 new=json.loads(film.read(item['candidate']))
                 keys=[k for k in old if k.startswith('media/video/') or k=='picture_source']
                 preserves.append(all(old[k]==new[k] for k in keys))
-        ok=categories<=seen and restored and not after['issues'] and all(preserves) and any(preserves) and all(x['result']=='accepted' for x in state['history'])
+        ok=categories<=seen and all(independent_evidence.values()) and restored and not after['issues'] and all(preserves) and any(preserves) and all(x['result']=='accepted' for x in state['history'])
         for tag,doc in [('before',a),('after',fixed)]:
             p=folder/(tag+'.mp4')
             p.write_bytes(source(film,doc).read_bytes())
@@ -199,7 +227,7 @@ async def combined(film,original,out):
         write(folder/'before-review.json',before)
         write(folder/'after-review.json',after)
         record=dict(id=label,project=film.project,detected=sorted(seen),expected=sorted(categories),
-                    verified=ok,resumed=restored,audio_preserved_picture=preserves,checkpoint=previous,head=state['head'],history=state['history'],
+                    verified=ok,resumed=restored,independent_evidence=independent_evidence,audio_preserved_picture=preserves,checkpoint=previous,head=state['head'],history=state['history'],
                     operations=logs+film.builder.log,initial=state['initial'])
         write(folder/'result.json',record)
         results.append(record)

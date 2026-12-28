@@ -37,6 +37,13 @@ def ff(*args):
                                    stderr=subprocess.PIPE,timeout=120)
 
 
+def decode_audio(path):
+    # The WAV critic uses the arithmetic channel mean. FFmpeg's automatic
+    # stereo-to-mono downmix can use 0.707 per channel (+3.01 dB for speech).
+    # Decode both channels and use the exact same projection as pcm().
+    stereo = np.frombuffer(ff('-i',path,'-map','0:a:0','-ac','2','-ar','48000','-f','f32le','-'),'<f4')
+    return stereo.reshape(-1,2).mean(axis=1)
+
 def decode(raw):
     with tempfile.TemporaryDirectory() as work:
         path = Path(work)/'master.mp4'
@@ -47,7 +54,7 @@ def decode(raw):
             streams = {s['codec_type']:s for s in meta['streams']}
             frames = np.frombuffer(ff('-i',path,'-map','0:v:0','-vf','scale=288:512','-vsync','0',
                                       '-pix_fmt','rgb24','-f','rawvideo','-'),np.uint8).reshape(-1,512,288,3)
-            audio = np.frombuffer(ff('-i',path,'-map','0:a:0','-ac','1','-ar','48000','-f','f32le','-'),'<f4')
+            audio = decode_audio(path)
             return dict(frames=len(frames),samples=len(audio),fps=streams['video']['r_frame_rate'],
                         skew=float(streams['audio']['start_time'])-float(streams['video']['start_time'])),frames,audio
         except (KeyError,ValueError,subprocess.SubprocessError):

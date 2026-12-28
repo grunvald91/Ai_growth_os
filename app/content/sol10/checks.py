@@ -272,12 +272,14 @@ def av(mouths,lines,subtitles,timings,views,pixels,speech,decoded):
                         dict(active=len(act),open_fraction=fraction,closed_active_run=closed_run),'facial_artist',action=k)
                 elif len(act)>=10 and len(shapes)==1 and 'closed' not in shapes:
                     yield issue('static_mouth',act[0],'varying articulation',sorted(shapes),'facial_artist',action=k)
-                moving=[n for n in segment if state(n)!='closed']
+                scheduled=range(max(mouths[0][0],x['startSample']//2000),
+                                min(mouths[-1][0]+1,(x['endSample']+1999)//2000))
+                moving=[n for n in scheduled if state(n)!='closed']
                 if moving and (abs(moving[0]-act[0])>3 or abs(moving[-1]-act[-1])>3):
                     yield issue('articulation_offset',min(moving[0],act[0]),'speech and mouth boundaries within 3 frames',
                         dict(active=[act[0],act[-1]],mouth=[moving[0],moving[-1]]),'facial_artist',action=k)
-                quiet=[n for n in segment if n not in act and state(n)!='closed']
-                if longest(n in quiet for n in segment)>=7:
+                quiet=[n for n in scheduled if n not in act and state(n)!='closed']
+                if longest(n in quiet for n in scheduled)>=7:
                     yield issue('mouth_pause',quiet[0],'closed during sustained pause',len(quiet),'facial_artist',action=k)
         if i and lines[i-1]['endSample']>x['startSample']:
             yield issue('overlap',f,lines[i-1]['endSample'],x['startSample'],'editor',action=k)

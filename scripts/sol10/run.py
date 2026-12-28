@@ -18,7 +18,7 @@ def load(root,state,name):
 
 async def main(root,state,out):
     out.mkdir(exist_ok=True,parents=True)
-    from .report import controls,summarize
+    from .report import controls,summarize,codec_control
     from .endtoend import combined as combined_cases
     films,results,combined = {},[],[]
     for name in NAMES:
@@ -40,6 +40,7 @@ async def main(root,state,out):
                     result['repair'],film.assets = verify(film,root/name,out,transaction,baseline)
                 assert not baseline['issues'], baseline['issues']
             results.extend(await controls(film,baseline,out))
+            result['codec_negative']=await codec_control(film,baseline,out)
             result['rebuild_operations'] = film.builder.log.copy()
             combined.extend(await combined_cases(film,original,out))
         finally:
