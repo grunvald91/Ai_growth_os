@@ -1,0 +1,76 @@
+import csv
+import json
+import html
+from app.content.sol10.media import ff,decode
+from .controls import cases
+
+
+def write(path,value):
+    path.write_text(json.dumps(value,ensure_ascii=False,indent=2))
+
+
+async def controls(film,baseline,out):
+    results = []
+    for n,category,assets,k in cases(film,out):
+        rev = n*100
+        folder = out/str(n)
+        folder.mkdir(exist_ok=True)
+        before = await film.inspect(assets,rev)
+        findings = [x for i,x in before['issues'].items() if i not in baseline['issues']]
+        match = next((x for x in findings if x['category']==category),None)
+        state,after = await film.repair(assets,film.assets,rev)
+        fixed = json.loads(film.read(state['head']))
+        ok = bool(match and fixed==film.assets and after['issues']==baseline['issues']
+                  and after['missing']==baseline['missing'])
+        print(n,category,ok,[x['category'] for x in findings][:6],before['missing'],flush=True)
+        if k=='container':
+            master = film.read(json.loads(film.read(fixed[k]))['sha256'])
+            (folder/'after.mp4').write_bytes(master)
+            meta,frames,audio = decode(master)
+            assert meta['frames']==json.loads(film.read(film.assets['approved/frames']))
+            for tag in ('before','after'):
+                if n==24 and tag=='before':
+                    continue
+                ff('-ss','0.60','-i',folder/(tag+'.mp4'),'-frames:v','1',folder/(tag+'.png'))
+                ff('-i',folder/(tag+'.mp4'),'-vn','-ar','48000',folder/(tag+'.wav'))
+        elif k.startswith('media/'):
+            for tag,doc in [('before',assets),('after',fixed)]:
+                (folder/(tag+'.wav')).write_bytes(film.read(doc[k]))
+        else:
+            for tag,doc in [('before',assets),('after',fixed)]:
+                (folder/(tag+'.json')).write_bytes(film.read(doc[k]))
+        write(folder/'before-review.json',before)
+        write(folder/'after-review.json',after)
+        results.append(dict(id=n,project=film.project,defect=category,component=k,detected=bool(match),
+                            critic=match and match['critic_role'],owner=match and match['responsible_role'],
+                            observed=match and match['observed'],iterations=len(state['history']),
+                            verified=ok,history=state['history'],status=after['status']))
+    return results
+
+
+def summarize(out,films,results):
+    results.sort(key=lambda x:x['id'])
+    write(out/'quality.json',dict(films=films,controls=results,real_models='not_run',
+          simulator='contract tests only',asr='unavailable',status='review_required'))
+    write(out/'routing.json',[x['history'] for x in results])
+    write(out/'rechecks.json',results)
+    write(out/'cache.json',{k:r['replay'] for k,r in films.items()})
+    write(out/'clean-findings.json',{k:r['issues'] for k,r in films.items()})
+    fields = ['id','project','defect','component','detected','critic','owner','observed','iterations','verified','status']
+    with (out/'controls.csv').open('w',newline='') as stream:
+        writer = csv.DictWriter(stream,fieldnames=fields,extrasaction='ignore')
+        writer.writeheader()
+        writer.writerows(results)
+    page = """<!doctype html><meta charset=utf-8><title>SOL-10</title>
+    <style>body{font:16px system-ui;margin:3rem;color:#203047}table{border-collapse:collapse}
+    td,th{padding:.5rem;border-bottom:1px solid #ccc;text-align:left}th{background:#edf4ff}</style>
+    <h1>SOL-10 · Контроль качества</h1><p>Требуется ревью. Семантические модели и распознавание не запущены.
+    Эмоция проверяется только по динамике сигнала. Восстановление из проверенных компонентов SOL-09.
+    Для журналов рендера проверены данные, повторная постановка не выполнялась.</p>
+    <p><a href="quality.json">JSON</a> · <a href="controls.csv">CSV</a> ·
+    <a href="clean-findings.json">Замечания на исходных фильмах</a></p><table>"""
+    page += '<tr>'+''.join('<th>'+k+'</th>' for k in fields)+'</tr>'
+    for x in results:
+        page += '<tr>'+''.join('<td>'+html.escape(str(x[k]))+'</td>' for k in fields)+'</tr>'
+    (out/'index.html').write_text(page+'</table>')
+    assert [r['id'] for r in results]==list(range(1,25)) and all(x['verified'] for x in results)

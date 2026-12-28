@@ -15,12 +15,20 @@ def load(root,state,name):
 
 async def main(root,state,out):
     out.mkdir(exist_ok=True,parents=True)
+    from .report import controls,summarize
+    films,results = {},[]
     for name in NAMES:
         film = load(root,state,name)
         result = await film.inspect(film.assets,1)
         print(name,result['missing'],[(x['category'],x['scene_id'],x['action_id']) for x in result['issues'].values()],flush=True)
+        replay = await film.inspect(film.assets,1)
+        result['replay'] = replay['operations']
+        assert set(result['replay'].values())=={'cached'}
+        films[name] = result
+        results.extend(await controls(film,result,out))
         (out/(name+'.json')).write_text(json.dumps(result,ensure_ascii=False,indent=2))
 
+    summarize(out,films,results)
 
 if __name__=='__main__':
     asyncio.run(main(*map(Path,sys.argv[1:])))

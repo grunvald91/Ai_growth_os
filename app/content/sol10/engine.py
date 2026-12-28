@@ -5,7 +5,7 @@ from pathlib import Path
 from hashlib import sha256
 from copy import deepcopy
 
-from app.content.checkpoint_io import atomic_write
+from app.content.checkpoint_io import atomic_write, DirectoryLock
 from app.content.sol06.contracts import RoleConfig
 from app.content.sol06.engine import Orchestrator, Step
 from app.content.sol06.store import digest, encode, key
@@ -76,7 +76,7 @@ class Review:
         self.assets[name] = self.put(value)
         return name
 
-    async def inspect(self, assets, revision):
+    async def inspect(self, assets, revision, changed=()):
         roles, contexts, jobs = {}, {}, {}
         for ident, unit in self.units.items():
             for advisory in (False, True):
@@ -90,6 +90,9 @@ class Review:
                                          ('hashes',), ('report',), 'findings', 'scene')
                 jobs[k] = (role, unit, advisory)
                 contexts[k] = {'hashes': {i:assets[i] for i in unit.inputs}, 'scene':unit.scene}
+
+                if not advisory and set(changed).intersection(unit.inputs):
+                    contexts[k]['recheck'] = revision
 
         async def dispatch(cfg, payload):
             _, unit, advisory = jobs[payload['scope_id']]
@@ -139,6 +142,10 @@ class Review:
 
     async def repair(self, assets, reference, revision, *, budget=12, workers=None):
         """One persistent session per immutable input revision. No edits to approved inputs."""
+        with DirectoryLock(self.root/'repair.lock'):
+            return await self._repair(assets,reference,revision,budget,workers)
+
+    async def _repair(self,assets,reference,revision,budget,workers):
         path = self.root/('repair-'+str(revision)+'.json')
         initial = self.put(assets)
         state = json.loads(path.read_bytes()) if path.exists() else dict(
@@ -149,6 +156,10 @@ class Review:
         def commit():
             atomic_write(self.root,path,encode(state))
 
+        if state.pop('inflight',False):
+            state['revision'] += 2
+            state['history'][-1]['result'] = 'interrupted_rollback'
+            state['tried'][state['history'][-1]['issue']].pop()
         commit()
         current = json.loads(self.read(state['head']))
         report = await self.inspect(current,state['revision'])
@@ -178,7 +189,10 @@ class Review:
                 patch = self.dependencies(current,patch,reference)
                 candidate = {**current,**patch}
                 state['revision'] += 1
-                checked = await self.inspect(candidate,state['revision'])
+                state['inflight'] = True
+                commit()
+                checked = await self.inspect(candidate,state['revision'],patch)
+                state.pop('inflight')
                 row.update(candidate=self.put(candidate),changed=sorted(patch),
                            operations=[k for k,v in checked['operations'].items() if v!='cached'])
                 old,new = report['issues'],checked['issues']
@@ -192,6 +206,8 @@ class Review:
                 else:
                     row['result'] = 'accepted'
                     state['head'] = row['candidate']
-                    current,report = candidate,checked
+                    current = candidate
+                    state['revision'] += 1
+                    report = await self.inspect(current,state['revision'])
             commit()
         return state,report

@@ -1,0 +1,90 @@
+name: ServGo SOL-10 quality
+on:
+  pull_request:
+    paths:
+      - "app/content/sol10/**"
+      - "scripts/sol10/**"
+      - "tests/test_sol10_quality.py"
+      - ".github/workflows/servgo-sol10-quality.yml"
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: sol10-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  quality:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Fetch and authenticate immutable SOL-09 fixture inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p evidence inputs
+          git rev-parse HEAD > evidence/source-sha.txt
+          while read -r id sha name; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$id.zip"
+            echo "$sha  $RUNNER_TEMP/$id.zip" | sha256sum -c -
+            unzip -q "$RUNNER_TEMP/$id.zip" -d "inputs/$name"
+            grep -Fxq '32482e251bdf55550416cfc589b57077377eb816' "inputs/$name/source-sha.txt"
+            echo "$id $sha $name" >> evidence/inputs.txt
+          done <<'LIST'
+          18001526961 44dcf837d04cfcd15108874824542c96a66e12ba73fe00578cbcfd9a4e025981 doorstep
+          18001247158 ba379b0295a22b9b546a7066fd6cbe0b612d5f2514d2dff889f3e530755d847a not-today
+          18001075662 7cd06d84da587035cc22561a5082689bac4462205d6bb3a923536eb8ed1207da homecoming
+          18000715815 8f1fa85cf19a3e5920356cddf77bafaed19cc18a054cb3d73b36677592c00007 compiled-staging
+          18000162524 ad8e0cef50de214c90a7d5fccf6ed811c7f6477e8ee3fc67b024aaf4ae823beb courier
+          17999833469 a2d6fbdd1efb99aee1635fc4193802d7e75c8b85360b43f077c1e4fc064c02ee courier-cta
+          LIST
+          cp inputs/doorstep/final/CREDITS.txt evidence/
+      - name: Local dependencies
+        run: |
+          python -m pip install -e '.[test]' numpy==1.26.4 scipy==1.13.1 pillow
+          if ! command -v ffmpeg || ! command -v ffprobe; then bash scripts/ci/install_media_tools.sh; fi
+      - name: Profile tests
+        run: |
+          python -m pytest -v tests/test_sol10_quality.py tests/test_sol06_orchestrator.py tests/test_sol09_audio.py | tee evidence/profile.txt
+          node --test scripts/sol08/carry-clearance.test.mjs scripts/sol08/review-camera.test.mjs | tee evidence/geometry.txt
+      - name: Five original masters and 24 independent copies
+        run: python -m scripts.sol10.run inputs "$RUNNER_TEMP/sol10-private" evidence | tee evidence/controls.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: sol10-quality-${{ github.event.pull_request.head.sha }}
+          path: evidence
+          if-no-files-found: error
+  general:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - run: |
+          mkdir evidence
+          git rev-parse HEAD > evidence/source-sha.txt
+          bash scripts/ci/install_media_tools.sh
+          python -m pip install -e '.[test]'
+          python -m pytest -q | tee evidence/general.txt
+          node --test tests/create_dispatcher_intent.test.cjs tests/studio_network.test.cjs tests/studio_chat_network.test.cjs | tee evidence/javascript.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: sol10-general-${{ github.event.pull_request.head.sha }}
+          path: evidence

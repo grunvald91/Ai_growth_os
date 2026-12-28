@@ -1,0 +1,100 @@
+import json
+from tempfile import TemporaryDirectory
+from unittest import IsolatedAsyncioTestCase
+
+from app.content.sol10.engine import Review, Unit
+from app.content.sol10.checks import issue, sweep
+
+
+def evaluate(value):
+    if value:
+        yield issue('defect' if value>0 else 'regression',2,0,value)
+
+
+class Quality(IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = tmp.name
+        self.film = self.open()
+        self.good = self.film.assets
+        self.bad = dict(self.good,a=self.film.put(1))
+
+    def open(self,tenant='company'):
+        f = Review(self.directory,tenant,'project')
+        for k,r in zip('abc',('physics','speech','camera')):
+            f.units[k] = Unit(r,k,(f.add(k,0),),evaluate,lambda x:dict(sample=x))
+        return f
+
+    async def test_local_repair_and_replay(self):
+        state,result = await self.film.repair(self.bad,self.good,1)
+        self.assertEqual(state['history'][0]['operations'],['a'])
+        self.assertEqual(json.loads(self.film.read(state['initial'])),self.bad)
+        self.assertFalse(result['issues'])
+        self.assertFalse(result['publish_allowed'])
+        resumed,check = await self.open().repair(self.bad,self.good,1)
+        self.assertEqual(resumed,state)
+        self.assertEqual(set(check['operations'].values()),{'cached'})
+
+    async def test_rollback_limit_and_duplicates(self):
+        def wrong(issue,local,attempt):
+            return {'a':self.film.put(-1)}
+        state,check = await self.film.repair(self.bad,self.good,1,workers={'motion_planner':wrong})
+        self.assertEqual([x['result'] for x in state['history']],['rollback','duplicate','duplicate'])
+        self.assertEqual(state['head'],state['initial'])
+        self.assertEqual(check['status'],'review_required')
+
+    async def test_attempts(self):
+        state,_ = await self.film.repair(self.bad,self.good,1,workers={
+            'motion_planner':lambda i,p,n:{'a':self.film.put(-n)}})
+        self.assertEqual([x['result'] for x in state['history']],['rollback']*3)
+
+    async def test_budget(self):
+        bad = dict(self.bad,b=self.film.put(2))
+        state,report = await self.film.repair(bad,self.good,1,budget=1)
+        self.assertEqual(len(state['history']),1)
+        self.assertEqual(len(report['issues']),1)
+
+    async def test_interrupted_candidate(self):
+        original = self.film.inspect
+        async def stop(assets,rev,*args):
+            result = await original(assets,rev,*args)
+            if rev==2:
+                raise InterruptedError()
+            return result
+        self.film.inspect = stop
+        with self.assertRaises(InterruptedError):
+            await self.film.repair(self.bad,self.good,1)
+        state,report = await self.open().repair(self.bad,self.good,1)
+        self.assertFalse(report['issues'])
+        self.assertEqual(state['history'][0]['result'],'interrupted_rollback')
+
+    async def test_scoped_cache_and_isolation(self):
+        await self.film.inspect(self.good,1)
+        result = await self.open().inspect(dict(self.good,b=self.film.put(2)),2)
+        self.assertEqual(result['operations'],dict(a='cached',b='complete',c='cached'))
+        other = self.open('other')
+        self.assertEqual(set((await other.inspect(other.assets,1))['operations'].values()),{'complete'})
+
+    async def test_outside_scope(self):
+        with self.assertRaises(ValueError):
+            await self.film.repair(self.bad,self.good,1,workers={'motion_planner':lambda *args:{'b':'x'}})
+
+    async def test_untrusted_simulator(self):
+        calls = []
+        async def simulator(cfg,data):
+            calls.append(data)
+            return dict(provider=cfg.provider,model=cfg.model,output=json.dumps({'findings':['uncertain']}))
+        self.film.semantic = ('stub','simulation',simulator)
+        result = await self.film.inspect(self.good,1)
+        self.assertEqual(calls,[{'sample':0}]*3)
+        self.assertEqual(len(result['issues']),3)
+        self.assertTrue(all(x['allowed_repair']=='none' for x in result['issues'].values()))
+        self.assertFalse(result['publish_allowed'])
+        await self.film.inspect(self.good,1)
+        self.assertEqual(len(calls),3)
+
+    def test_intermediate_collision(self):
+        def box(x):
+            return dict(center=[x,0,0],half=[.05]*3,axes=[[1,0,0],[0,1,0],[0,0,1]])
+        self.assertGreater(sweep(box(1),box(0),box(-1),box(0)),.05)
