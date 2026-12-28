@@ -57,3 +57,12 @@ test('extends a corrected moving camera through the settled tail of the same tak
   assert.equal(report.status,'accepted');
   assert.equal(report.repairs[0].end,44);
 });
+
+test('keeps dialogue framing through silent reaction in the same action and shot',()=>{
+  const report=run(44,(f,c)=>frame(f,{action:f<35?'speaking-pose':'settled',
+    speaker:{line:f>=8&&f<20?'line-a':null,actor:f>=8&&f<20?'a':null,
+      visible:Boolean(c),height:c?150:0}}),actors=>[{angle:90,actors,framing:'dialogue',distance:2}]);
+  assert.equal(report.status,'accepted');
+  assert.equal(report.repairs[0].start,0);
+  assert.equal(report.repairs[0].end,44);
+});

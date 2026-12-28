@@ -340,6 +340,7 @@ export function createStaging(bundle){
     const curbId=Object.keys(v.props).find(x=>v.props[x].kind==='curb');
     const target=primary.torso.clone(), eye=from(shot.cameraPosition);
     const watchAct=macro.find(a=>a.type==='pose'&&a.to==='look-at-wrist');
+    const lookAct=macro.find(a=>a.type==='pose'&&a.to==='look-at-parcel');
     const gateAct=macro.find(a=>a.type==='set-gate'),passAct=macro.find(a=>a.type==='pass');
     const boardAct=macro.find(a=>a.type==='board'),engineAct=macro.find(a=>a.type==='attempt-start');
     const transfer=macro.find(a=>a.type==='parcel-transfer');
@@ -372,6 +373,11 @@ export function createStaging(bundle){
       if(inside)eye.copy(dp).add(vec(-1.22, .89, 1.38*shoulder));
       else eye.copy(dp).add(vec(2.1*shoulder,1.12,1.34));
       fov=inside?82:65;
+    }else if(lookAct&&parcelInfo){
+      const looker=marks.get(lookAct.actor),heading=poses.get(lookAct.actor).heading;
+      target.copy(looker.head).lerp(from(parcelInfo.center),.55);
+      eye.copy(target).add(vec(Math.cos(heading)*1.12,1.05,2.4));
+      fov=56;
     }else if(transfer&&parcelInfo){
       target.copy(from(parcelInfo.center)).add(vec(0,.15,0));
       eye.copy(target).add(vec(.20,2.0,2.8*shoulder));fov=59;
@@ -461,12 +467,14 @@ export function createStaging(bundle){
         }
       }else if(m==='open'||m==='close'){
         actorMarker(a);
-        for(const [i,t] of p.touch.entries())if(t?.kind==='handle'&&t.weight>.95)
-          emit(a,'handle',handPoints(primary,i),[primary.handRoots[i]]);
+        const who=v.gateActors?.[a.id]??a.actor??lead;
+        const opener=marks.get(who);
+        for(const [i,t] of poses.get(who).touch.entries())if(t?.kind==='handle'&&t.weight>.95)
+          emit(a,'handle',handPoints(opener,i),[opener.handRoots[i]]);
       }else if(['exit','enter','approach_gate','approach_car','approach_recipient','stand','recover','carry_run','react','board','run_toward','look_prop','approach_holder','clear_threshold','withdraw_gate'].includes(m)){
         actorMarker(a);
         if(m==='recover'&&catchSequence)emit(a,'recovery-face',primary.faceMarkers);
-        if(m==='look_prop'&&parcelInfo)emit(a,'parcel',from(parcelInfo.center),[models.get(parcelInfo.id)]);
+        if(m==='look_prop'&&parcelInfo)emit(a,'parcel',boxCorners(from(parcelInfo.center),parcelInfo.yaw,registry.get(parcelInfo.id).size),[models.get(parcelInfo.id)]);
         if(m==='react'){
           emit(a,'face',primary.faceMarkers);
           for(const [i,t] of p.touch.entries())if(t?.kind==='face'&&t.weight>.95)emit(a,'facepalm',handPoints(primary,i),[primary.handRoots[i]]);
@@ -690,7 +698,11 @@ export function createStaging(bundle){
       const resolved=dominant===undefined||transfer&&parcelInfo?.grip==='transferred';
       const speakingSubject=speaker.visible&&(resolved||speaker.actor===actionActor);
       const closingPortrait=resolved&&reviewed?.actors.some(id=>faceView(id).visible);
-      const witness=hasBody?'actor':detail?'interaction':showsLeaf?'door_leaf':
+      // An observable gaze toward a held prop needs both an actor and the
+      // actual prop. Seeing only the back of the actor is not a witness.
+      const attentionVisible=lookAct&&hasBody&&focused.some(m=>m.marker==='parcel'&&m.clear&&m.inFrame);
+      const witness=lookAct?(attentionVisible?'interaction':null):
+        hasBody?'actor':detail?'interaction':showsLeaf?'door_leaf':
         speakingSubject||closingPortrait?'portrait':null;
       review={f,...(detailCut?{purpose:'prop_insert'}:{}),action:bundle.links[dominant?.id]?.action_id??'settled',shot:shotId,
         visible:witness!==null,witness,collision:cameraCollision,kind:dominant?.type??'settled',
@@ -706,7 +718,6 @@ export function createStaging(bundle){
       legs:leadMarks.boardingVolumes.legs.map(parts=>parts.map(orientedBounds)),
       solids:vehicle.boardingSolids.map(({name,kind,mesh})=>({name,kind,...orientedBounds(mesh)}))
     }:null;
-    const lookAct=macro.find(a=>a.type==='pose'&&a.to==='look-at-parcel');
     const lookMarks=lookAct&&marks.get(lookAct.actor);
     const attention=lookMarks&&parcelInfo?{
       actor:lookAct.actor,prop:parcelInfo.id,holder:parcelInfo.holder,

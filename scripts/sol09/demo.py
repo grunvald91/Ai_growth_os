@@ -240,7 +240,7 @@ async def edit_timing(root,name,out,bundle,measure,performance,observations,revi
     return path,journal,tasks
 
 
-async def build(args, *, change=None, revision=1, roles_root=None, music_enabled=True):
+async def build(args, *, change=None, revision=1, roles_root=None, music_enabled=True, frame_cache=False):
     started=time.perf_counter()
     name,inbox,out,root=args.name,args.inputs,args.out,args.state
     roles_root=roles_root or root
@@ -356,8 +356,12 @@ async def build(args, *, change=None, revision=1, roles_root=None, music_enabled
     render_inputs={'world':bundle['project']['world'],'staging':bundle['project']['staging'],
                    'camera':bundle['project']['camera'],'frames':bundle['project']['frames'],'visual':bundle['visual'],
                    'measured_dialogue':bundle['measuredDialogue'],'mouths':lips,'renderer':render_version}
+    if frame_cache:
+        picture_files.add(name+'-frame-cache.json')
+        render_inputs['frame_cache']=True
     def picture_stage():
-        run('node','scripts/sol08/render.mjs',out,'--project',name)
+        extra=['--frame-cache',str(media.scope/'lossless-frames')] if frame_cache else []
+        run('node','scripts/sol08/render.mjs',out,'--project',name,*extra)
         return picture_files
     picture_receipt=media.materialize('picture',render_inputs,out,picture_files,picture_stage)
     tracefile=out/trace_name

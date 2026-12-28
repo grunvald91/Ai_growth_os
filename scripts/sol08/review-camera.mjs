@@ -70,8 +70,14 @@ export function reviewCamera(frameCount,probe,choices,override){
     // Retain a corrected moving take through the idle tail of that same shot.
     // Probe and validate the added frames too; leaving the old static camera
     // at the motion boundary would introduce an unmotivated jump.
-    while(end<frameCount&&baseline[end].shot===baseline[end-1].shot&&
-          baseline[end].action==='settled'&&baseline[end].speaker.line===null)end++;
+    // A dialogue correction must also own the silent reaction / hold in
+    // the same action and take. Avoid a discontinuous return exactly at the
+    // last audible sample; the entire extended interval is scored and checked.
+    const first=baseline[start],last=baseline[end-1];
+    while(start>0&&baseline[start-1].shot===first.shot&&
+          baseline[start-1].action===first.action&&baseline[start-1].speaker.line===null)start--;
+    while(end<frameCount&&baseline[end].shot===last.shot&&
+          [last.action,'settled'].includes(baseline[end].action)&&baseline[end].speaker.line===null)end++;
     const rows=Array.from({length:end-start},(_,i)=>probe(start+i));
     const anchors=[0,Math.floor((rows.length-1)*.25),Math.floor((rows.length-1)*.5),
       Math.floor((rows.length-1)*.75),rows.length-1];

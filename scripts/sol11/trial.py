@@ -76,7 +76,10 @@ os.kill(os.getpid(),signal.SIGKILL)
                     assert j['media']['syntheses']==1
                     keys=[l['id'] for l in spoken[:-1]]
                     assert all(j['media']['lines'][k]==journal['media']['lines'][k] for k in keys)
-                    record['speech_revision_picture_scope']='phase-level picture rebuild (not fragment-local)'
+                    stats=read(out/'speech-revision/media'/('sol11-'+project+'-frame-cache.json'))
+                    record['speech_revision_picture_scope']=dict(rendered=len(stats['rendered']),reused=len(stats['reused']),
+                                                                verified=stats['validated_reuse'])
+                    assert stats['reused'] and stats['validated_reuse']
             if name=='last-second':
                 # Change one approved action detail (watch readout), leaving
                 # all other clauses intact. Record actual invalidations.
@@ -87,7 +90,9 @@ os.kill(os.getpid(),signal.SIGKILL)
                 if action_rev.get('mp4'):
                     assert read(out/'action-revision/composed-plan.json')['clock']=='08:15'
                     j=read(out/'action-revision/cache.json')
-                    record['action_revision_picture_scope']='phase-level picture rebuild (not fragment-local)'
+                    stats=read(out/'action-revision/media'/('sol11-'+project+'-frame-cache.json'))
+                    record['action_revision_picture_scope']=dict(rendered=len(stats['rendered']),reused=len(stats['reused']),
+                                                                 verified=stats['validated_reuse'])
 
         results.append(record)
         write(args.out/'trials.json',results)

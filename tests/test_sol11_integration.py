@@ -66,3 +66,15 @@ def test_local_approved_line_edit_preserves_other_scope(tmp_path):
     assert b['lines'][-1]['text']=='Понятно.'
     assert 0<second['role_calls']<first['role_calls']
     assert a['typed']==b['typed']
+
+
+def test_held_prop_attention_requires_visible_object():
+    from app.content.sol10.checks import story
+    action=dict(id='look',type='pose',to='look-at-parcel',actor='a',start=0,end=30)
+    plan=dict(event={'after':[],'objects':[]},actions=[action])
+    rows=[dict(f=i,actions=['look'],objects={},prop_attention=dict(actor='a',holder='a',
+                      angle_degrees=12,visible=False)) for i in range(30)]
+    assert [finding[0] for finding in story(plan,rows,[])]==['prop_attention']
+    for row in rows:
+        row['prop_attention']['visible']=True
+    assert not list(story(plan,rows,[]))

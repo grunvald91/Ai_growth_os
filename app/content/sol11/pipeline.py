@@ -137,7 +137,7 @@ async def _generate(req,state,out,name,revision,model,plan_only,repair_budget):
     media_dir=out/'media'
     try:
         evidence=await build(SimpleNamespace(name=name,inputs=inputs,out=media_dir,state=state/'media',model=Path(model)),
-                             revision=revision,music_enabled=req.music)
+                             revision=revision,music_enabled=req.music,frame_cache=True)
     except (ValueError,RuntimeError,subprocess.SubprocessError,OSError) as exc:
         return dict(planned,status='review_required',stage='media',error=type(exc).__name__,reason=str(exc)[:500])
     from app.content.sol10.pipeline import Film
