@@ -49,7 +49,19 @@ def _response_evidence(response):
         # and arbitrary provider text never enter the trace.
         if len(response.content) <= 1_000_000 and 'json' in response.headers.get('content-type',''):
             try:
-                usage = response.json().get('usage',{})
+                body = response.json()
+                usage = body.get('usage',{})
+                # Speechify's documented response field is a billed count,
+                # not an estimate from private narration. The existing JSON
+                # size bound above remains unchanged.
+                count = body.get('billable_characters_count')
+                if type(count) is int and 0 <= count <= 2000:
+                    try:
+                        url = response.request.url
+                        if url.host == 'api.speechify.ai' and url.path.rstrip('/') == '/v1/audio/speech':
+                            evidence['billable_characters_count'] = count
+                    except RuntimeError:
+                        pass
                 if isinstance(usage,dict):
                     nums = [usage.get('prompt_tokens'),usage.get('completion_tokens')]
                     # Retain only numeric provider totals by direction, so a
@@ -63,7 +75,7 @@ def _response_evidence(response):
                         total = sum(nums)
                     if type(total) is int and total >= 0:
                         evidence['total_tokens']=total
-            except (ValueError,TypeError,AttributeError,RecursionError):
+            except (ValueError,TypeError,AttributeError,RecursionError,RuntimeError):
                 pass
         return evidence
     if len(response.content) > 16_384:
