@@ -272,11 +272,22 @@ class CheckpointStore:
                 return {'storyboard':True,'image':True,'vision':True,'speech':True}
 
     def vision_readiness_remaining(self, *, initial_advisory_only=False, visual_advisory_only=False):
-        """For versioned vision selections, do not probe already cached roles."""
+        """Use after recover_integrity/reset_recovery under the job lock.
+
+        Recheck each referenced file before treating a role as cached, so a
+        corrupted complete manifest entry cannot suppress the required probe.
+        """
         with self._lock():
             stages = self._read_manifest()['stages']
             def done(name):
-                return stages.get(name, {}).get('status') == 'complete'
+                stage = stages.get(name, {})
+                if stage.get('status') != 'complete':
+                    return False
+                try:
+                    self._cached(name, stage, limit=64_000)
+                except CheckpointError:
+                    return False
+                return True
             initial = bool(self.identity.get('visual_review') and not initial_advisory_only and not done('visual-review'))
             final = bool(self.identity.get('visual_review') and not visual_advisory_only and not done('visual-recheck'))
             regions = not visual_advisory_only
