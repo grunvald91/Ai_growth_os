@@ -24,8 +24,20 @@ async def main(root,state,out):
         replay = await film.inspect(film.assets,1)
         result['replay'] = replay['operations']
         assert set(result['replay'].values())=={'cached'}
+        result['asr'] = film.asr
         films[name] = result
         results.extend(await controls(film,result,out))
+        calls = []
+        async def simulate(cfg,data):
+            # Exercise each specialized evidence path without scoring artistic quality.
+            assert data and 'passport' not in data and 'project' not in data
+            calls.append(dict(role=cfg.role,fields=sorted(data) if isinstance(data,dict) else ['motion_excerpt']))
+            return dict(provider=cfg.provider,model=cfg.model,output='{"findings":[]}')
+        film.semantic = ('stub','scope-test',simulate)
+        simulation = await film.inspect(film.assets,5000)
+        assert not simulation['publish_allowed'] and simulation['missing']==['real_semantic_critics']
+        assert len(calls)==len(film.units)-1
+        result['simulator'] = dict(calls=calls,verdict='transport_only')
         (out/(name+'.json')).write_text(json.dumps(result,ensure_ascii=False,indent=2))
 
     summarize(out,films,results)

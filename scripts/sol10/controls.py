@@ -79,10 +79,12 @@ def cases(film,out):
         edge['entry-door.openness']='open'
         yield change(11,'continuity','right/s2',edge)
         edge = data('right/s2')
-        edge['courier.jacket']='violet'
+        edge['courier.jacket']='red'
         yield change(12,'continuity','right/s2',edge)
         k = 'media/line/s5-line-1'
-        yield change(13,'voice',k,raw('media/line/s5-line-2'))
+        wrong = data('line/s5-line-1')
+        wrong['voice'] = data('line/s5-line-2')['voice']
+        yield 13,'voice',{**base,k:base['media/line/s5-line-2'],'line/s5-line-1':film.put(wrong)},k
         x = pcm(raw(k))
         y = x.copy()
         for i in range(0,len(y)-959,960):

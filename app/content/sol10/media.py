@@ -107,7 +107,9 @@ def speech(plan,line,raw):
         yield report('asr_disagreement',plan['text'],line['transcript'],'P2')
 
 
-def sound(plan,cues,action,bed,music,mix,decoded):
+def sound(plan,cues,zones,action,bed,music,mix,decoded):
+    if zones!=plan['zones']:
+        yield issue('acoustics',plan['start'],sorted(set(plan['zones'])),sorted(set(zones)),'sound_designer')
     expected = {e['id']:e for e in plan['events']}
     heard = set()
     for c in cues:
@@ -147,3 +149,24 @@ def sound(plan,cues,action,bed,music,mix,decoded):
                 residual = rms(y[region]-x[region])/rms(x[region])
                 if residual>.55:
                     yield issue('delivery_difference',f,'mix matches AAC',residual,'mixer',action=k)
+
+
+def offline_recognizer():
+    # An installed library without weights must not start a network download.
+    import os
+    from importlib.util import find_spec
+    if not find_spec('whisper'):
+        return None
+    configured = os.environ.get('SOL10_WHISPER_WEIGHTS')
+    candidates = [Path(configured)] if configured else [
+        Path.home()/'.cache'/'whisper'/(name+'.pt') for name in ('small','base','tiny')]
+    weights = next((p for p in candidates if p.is_file()),None)
+    if not weights:
+        return None
+    import whisper
+    model = whisper.load_model(str(weights),device='cpu')
+    def transcribe(raw):
+        from scipy.signal import resample_poly
+        audio = resample_poly(pcm(raw),1,3).astype('float32')
+        return model.transcribe(audio,language='ru',fp16=False)['text'].strip()
+    return transcribe

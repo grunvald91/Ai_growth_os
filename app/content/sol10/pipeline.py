@@ -24,7 +24,7 @@ def edges(frame,visual):
                    for field,v in x.items() if field not in ('facing',)})
     if frame['parcel']:
         result['holder'] = frame['parcel']['holder']
-    result['time'] = visual.get('time_of_day')
+    result['time'] = {k:v['light']['time'] for k,v in visual['locations'].items()}
     return result
 
 
@@ -39,7 +39,8 @@ class Film(Review):
 
     def master(self,raw,assets):
         h = self.put(raw)
-        cache = self.root/('decoded-'+h+'.json')
+        from app.content.sol06.store import digest
+        cache = self.root/('decoded-'+digest([h,self.fragments])+'.json')
         if cache.exists():
             assets.update(read(cache))
             return
@@ -69,23 +70,36 @@ class Film(Review):
         script = {x['id']:x for scene in approved['fragments'].values() for x in scene['dialogue']['lines']}
         cta = approved['cta_audit'].get('context',{}).get('text')
         schedule = project['dialogue']['speech']
-        subtitles = [x.split('\n',2)[-1] for x in (final/'subtitles-ru.srt').read_text().strip().split('\n\n')]
+        blocks = (final/'subtitles-ru.srt').read_text().strip().split('\n\n')
+        subtitles = [x.split('\n',2)[-1] for x in blocks]
+        if recognize is None:
+            recognize = media.offline_recognizer()
         self.asr = 'unavailable' if not recognize else 'local'
         for line in timeline:
             k = line['lineId']
             scene = trace[line['startSample']//2000]['fragment']
             plan = dict(script.get(k,{'text':cta}),voice=profiles[line['speaker']]['voice'],sha256=line['sha256'],
-                        other_voices=[x['sha256'] for x in timeline if x['voice']!=line['voice']])
+                        other_voices=[])
             raw = (out/'dialogue'/Path(line['wav']).name).read_bytes()
+            from hashlib import sha256
+            fingerprint = sha256(raw).hexdigest()
+            if any(x['sha256']==fingerprint and x['voice']!=line['voice'] for x in timeline):
+                plan['other_voices'] = [fingerprint]
             if recognize:
                 try:
-                    line['transcript'] = recognize(raw)
+                    cache = self.root/('asr-'+fingerprint+'.json')
+                    if not cache.exists():
+                        from app.content.checkpoint_io import atomic_write
+                        atomic_write(self.root,cache,json.dumps(recognize(raw)).encode())
+                    line['transcript'] = read(cache)
                 except Exception:
                     self.asr = 'recognition_error'
             self.units['speech-'+k] = Unit('speech',scene,(self.add('approved/line/'+k,plan),
                 self.add('line/'+k,line),self.add('media/line/'+k,raw)),media.speech,
                 lambda p,l,w:dict(reference=p['text'],stress=p.get('stress'),emotion=p.get('emotion'),wav=w))
-        observed = read(out/'observed-events.json')['events']
+        physical = read(out/'observed-events.json')
+        observed = physical['events']
+        listener = read(final/'engine-audio-plan.json')['listenerFrames']
         sync = read(final/'synchronization.json')['cues']
         tracks = {k:media.pcm((final/(k+'.wav')).read_bytes()) for k in
                   ('actions','atmosphere','music','mix-full','speech')}
@@ -106,7 +120,9 @@ class Film(Review):
             def unit(role,inputs,fn,excerpt):
                 self.units[role+'-'+s] = Unit(role,s,inputs,fn,excerpt)
             def geometry(r):
-                return dict(select(r,'f physical parcelProbe boardingProbe objects'),gait=[a.get('actor') for a in actions
+                return dict(select(r,'f physical parcel parcelProbe boardingProbe objects'),
+                    knocking=next((a.get('actor') for a in actions if a['id'] in r['actions'] and a['type']=='knock'),None),
+                    crossings=[a for a in actions if a['type']=='pass' and a['id'] in r['actions']],gait=[a.get('actor') for a in actions
                     if a['type'] in ('move','pass') and a['id'] in r['actions']])
             unit('physics',(add('motion',[geometry(r) for r in rows]),
                  add('prior',geometry(trace[start-1]) if start else None),certificate),checks.physics,
@@ -132,17 +148,22 @@ class Film(Review):
                       dict(frame=start,approved=changes))),checks.continuity,
                       lambda a,b,c:dict(before=a,after=b,changes=c))
             previous = s
+            zones = [a['zone'] for a in physical['listenerFrames'][start:end]]
+            rendered_zones = [a['zone'] for a in listener[start:end]]
             cues = [c for c in sync if c['role']=='actions' and start<=c['frame']<end]
             events = [e for e in observed if start<=e['frame']<end]
             stems = [add('media/'+k,media.wav(x[start*2000:end*2000])) for k,x in tracks.items()]
-            unit('sound',(add('contacts',dict(start=start,events=events)),add('cues',cues),*stems[:4],decoded),
-                 media.sound,lambda p,c,a,b,m,x,y:dict(events=p,actions=a,ambience=b,delivery=y))
+            unit('sound',(add('contacts',dict(start=start,events=events,zones=zones)),add('cues',cues),add('zones',rendered_zones),*stems[:4],decoded),
+                 media.sound,lambda p,c,z,a,b,m,x,y:dict(events=p,actions=a,ambience=b,delivery=y))
             sub = {l['lineId']:subtitles[i] for i,l in enumerate(timeline) if l in lines and i<len(subtitles)}
+            timings = {l['lineId']:blocks[i].split('\n')[1] for i,l in enumerate(timeline)
+                       if l in lines and i<len(blocks) and '\n' in blocks[i]}
             unit('av',(add('mouths',[(r['f'],r['mouths']) for r in rows]),add('lines',lines),
-                 add('subtitles',sub),views,pix,stems[-1],decoded),checks.av,
-                 lambda m,l,t,v,x,w,y:dict(lines=l,subtitles=t,frames=stills(x),delivery=y))
+                 add('subtitles',sub),add('timings',timings),views,pix,stems[-1],decoded),checks.av,
+                 lambda m,l,t,b,v,x,w,y:dict(lines=l,subtitles=t,frames=stills(x),delivery=y))
             protected = [[a['start'],a['end']] for a in actions if a['type'] in ('parcel-transfer','attempt-start')]
             intent = dict(start=start,genre=approved['genre'],beat=source['beat']['role'],
+                          reaction=read(out/'final-reaction.json')['duration_seconds'] if end==len(trace) else None,
                           protected=protected,hold=bool(source['scene'].get('reaction')))
             windows = [dict(id=a['id'],start=a['start'],end=a['end'],cta=a['text']==cta)
                        for a in schedule if a['start']<end and a['end']>start]

@@ -100,6 +100,28 @@ def physics(rows,prior,certificate):
             for c in a['contacts']:
                 if c and c['weight']>.98 and c['distance']>.10:
                     yield issue('lost_contact',f,c['kind'],c['distance'],action=who)
+        probe = r['boardingProbe']
+        if probe:
+            parts = [('pelvis',probe['pelvis'])]+[(str(i)+'-'+str(j),box)
+                     for i,leg in enumerate(probe['legs']) for j,box in enumerate(leg)]
+            for solid in probe['solids']:
+                for part,box in parts:
+                    if solid['kind']=='seat-pad' and (part=='pelvis' or part.endswith(('-0','-2'))):
+                        continue
+                    depth = penetration(box,solid)
+                    if depth>.008:
+                        yield issue('boarding',f,'clearance >= -.008',depth,action=solid['name'])
+        for gate in r['crossings']:
+            door = r['objects'].get(gate['gate'],{})
+            if door.get('openness')!='open':
+                yield issue('closed_gate',f,'open',door.get('openness'),action=gate['id'])
+        held = r['parcel']
+        if held and held['grip'] in ('held','transferred'):
+            hands = [c for a in r['physical'] if a['id']==held['holder'] for c in a['contacts']
+                     if c and c['kind']=='parcel' and c['weight']>=.999 and c['distance']<=.03]
+            required = 1 if r['knocking']==held['holder'] else 2
+            if len(hands)<required:
+                yield issue('grip',f,dict(hands=required,max_cm=3),len(hands),action=held['holder'])
         parcel = r['parcelProbe']
         if parcel:
             prev = prior and prior['parcelProbe']
@@ -129,6 +151,8 @@ def story(plan,rows,pixels):
         if a['type']=='parcel-transfer' and (rows[-1]['parcel'] or {}).get('holder')!=a['receiver']:
             yield issue('handoff',rows[-1]['f'],a['receiver'],rows[-1]['parcel'],action=a['id'])
     times = [s['value'] for s in event['after'] if re.fullmatch(r'\d\d:\d\d',s['value'])]
+    if any(a.get('to')=='look-at-wrist' for a in plan['actions']) and not any(r['watch_readout'] for r in rows):
+        yield issue('unreadable_time',rows[0]['f'],times,'no readout','camera_director')
     for r in rows:
         if times and r['watch_readout'] and r['watch_readout'] not in times:
             yield issue('clock',r['f'],times,r['watch_readout'],'prop_designer')
@@ -175,7 +199,7 @@ def camera(rows,pixels):
         yield issue('rapid_cuts',shots[0][1],'readable shots',shots,'editor','P2')
 
 
-def av(mouths,lines,subtitles,views,pixels,speech,decoded):
+def av(mouths,lines,subtitles,timings,views,pixels,speech,decoded):
     from .media import pcm,rms
     src,mix = pcm(speech),pcm(decoded)
     for line in lines:
@@ -200,6 +224,11 @@ def av(mouths,lines,subtitles,views,pixels,speech,decoded):
             yield issue('silent_mouth',f,k,'closed','facial_artist',action=k)
         if i and lines[i-1]['endSample']>x['startSample']:
             yield issue('overlap',f,lines[i-1]['endSample'],x['startSample'],'editor',action=k)
+        times = re.findall(r'(\d+):(\d+):(\d+),(\d+)',timings.get(k,''))
+        stamps = [((int(h)*60+int(m))*60+int(s))*48000+int(ms)*48 for h,m,s,ms in times]
+        expected = [x['audibleStartSample'],x['audibleEndSample']]
+        if len(stamps)!=2 or any(abs(a-b)>2000 for a,b in zip(stamps,expected)):
+            yield issue('subtitle_timing',f,expected,stamps,'editor',action=k)
         if subtitles.get(k)!=x['text']:
             yield issue('subtitle',f,x['text'],subtitles.get(k),'editor',action=k)
 
@@ -208,6 +237,8 @@ def pacing(intent,windows,pixels):
     for x in windows:
         if x['cta'] and any(x['start']<end and x['end']>start for start,end in intent['protected']):
             yield issue('cta',x['start'],'outside payoff',x,'editor',action=x['id'])
+    if intent.get('reaction') is not None and intent['reaction']<.25:
+        yield issue('reaction',intent['start'],'>= .25 s',intent['reaction'],'editor','P2')
     if not intent['hold']:
         still = 0
         for i,p in enumerate(pixels):

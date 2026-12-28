@@ -51,7 +51,17 @@ async def controls(film,baseline,out):
 def summarize(out,films,results):
     results.sort(key=lambda x:x['id'])
     write(out/'quality.json',dict(films=films,controls=results,real_models='not_run',
-          simulator='contract tests only',asr='unavailable',status='review_required'))
+          simulator='see simulator.json; transport and evidence only',status='review_required'))
+    write(out/'simulator.json',{k:r['simulator'] for k,r in films.items()})
+    write(out/'false-positives.json',dict(
+        resolved_during_calibration=[
+            'Starter cranking with power=starting and no motion is not a successful start.',
+            'Boarding is not walking. Knee extension applies only to the moving actor.',
+            'Release and catch can change the holder at a fragment boundary.',
+            'A completed gate action can change openness at the next frame.',
+            'A courier knocking while holding a parcel needs one supporting hand.',
+            'Unnormalized correlation could align a quiet event with a later louder one.'],
+        unresolved='See clean-findings.json. No independent human labels supplied.'))
     write(out/'routing.json',[x['history'] for x in results])
     write(out/'rechecks.json',results)
     write(out/'cache.json',{k:r['replay'] for k,r in films.items()})
@@ -72,5 +82,17 @@ def summarize(out,films,results):
     page += '<tr>'+''.join('<th>'+k+'</th>' for k in fields)+'</tr>'
     for x in results:
         page += '<tr>'+''.join('<td>'+html.escape(str(x[k]))+'</td>' for k in fields)+'</tr>'
-    (out/'index.html').write_text(page+'</table>')
+    page += '</table><h2>Исходные фильмы</h2>'
+    for name,r in films.items():
+        page += '<h3>'+html.escape(name)+'</h3>'
+        for x in r['issues'].values():
+            page += '<p>'+html.escape(str((x['category'],x['frame_start'],x['observed'])))+'</p>'
+        if not r['issues']:
+            page += '<p>Нет замечаний детерминированных проверок.</p>'
+    page += '<h2>Материалы проверки</h2>'
+    for x in results:
+        folder = out/str(x['id'])
+        page += '<p>'+str(x['id'])+' · '+ ' · '.join(
+            '<a href="'+str(x['id'])+'/'+p.name+'">'+p.name+'</a>' for p in sorted(folder.iterdir()))+'</p>'
+    (out/'index.html').write_text(page)
     assert [r['id'] for r in results]==list(range(1,25)) and all(x['verified'] for x in results)

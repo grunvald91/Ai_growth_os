@@ -58,6 +58,10 @@ jobs:
           node --test scripts/sol08/carry-clearance.test.mjs scripts/sol08/review-camera.test.mjs | tee evidence/geometry.txt
       - name: Five original masters and 24 independent copies
         run: python -m scripts.sol10.run inputs "$RUNNER_TEMP/sol10-private" evidence | tee evidence/controls.log
+      - name: Re-render affected frames with SOL-08
+        run: |
+          (cd scripts/sol01 && npm ci --ignore-scripts --no-audit --no-fund && ./node_modules/.bin/playwright install --only-shell chromium)
+          node scripts/sol10/render.mjs inputs evidence | tee evidence/local-render.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
