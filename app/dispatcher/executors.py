@@ -835,6 +835,9 @@ def whiteboard_confirmation(task_id, state):
                  f"Рисунки: {state['models']['image']}.",
                  f"Озвучка: {state['models']['speech']} · {state['request']['voice']}.",
                  *(["Резерв озвучки: " + ", ".join(x["model"] for x in state["speech_reserves"])] if state.get("speech_reserves") else []),
+                 *([f"Визуальный критик и разметка: {', '.join(state['vision_models']['initial'])}.",
+                    f"Повторная визуальная проверка: {', '.join(state['vision_models']['final'])}; сначала другое семейство."]
+                    if state.get("vision_policy_version") == 2 else []),
                  *(["Все попытки входят в общий предел; автоматические резервы без дополнительных подтверждений."] if state.get("recovery_policy_version") else []),
                  f"Научное подтверждение: {'включено' if state['request'].get('science_mode') == 'scientific' else 'выключено'}.",
                  *(['Если найдены противоречия: одна точечная правка и одна независимая перепроверка.'] if state.get('science_repair_enabled') else []),
