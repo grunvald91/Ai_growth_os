@@ -490,7 +490,8 @@ async def test_v2_catalogue_picks_actual_distinct_vision_roles_without_post(envi
 
 
 @pytest.mark.asyncio
-async def test_v2_worker_uses_catalogue_selection_and_ledgers_actual_independent_models(environment,monkeypatch):
+@pytest.mark.parametrize('partial_resume',[False,True])
+async def test_v2_worker_uses_catalogue_selection_and_ledgers_actual_independent_models(environment,monkeypatch,partial_resume):
     from app.content.whiteboard import media_validation, worker
     from app.content.whiteboard.review import VisualReview,VisualDecision
     from app.content.whiteboard.pipeline import WhiteboardPipeline
@@ -507,16 +508,24 @@ async def test_v2_worker_uses_catalogue_selection_and_ledgers_actual_independent
         tid=queue_job(db,req,models,max_api_calls=50,image_provider='claudehub',visual_review=True,
             storyboard_reserves=['grok-4.7'],recovery_policy_version=1,vision_policy_version=2).id
     approve(environment,tid)
+    if partial_resume:
+        with factory() as db:
+            _,state,_,payload=records(db,owner_task(db,pid,tid))
+            value=json.loads(state.content)
+            value['recovery_regions_model']='gpt-6.2-astra'
+            state.content=json.dumps(value);db.commit()
     observed={'images':0,'review':0,'recheck':0,'regions':0}
     monkeypatch.setattr(media_validation,'validate_speech_clip',lambda *_:{})
     monkeypatch.setattr(media_validation,'validate_media_readiness',lambda *_:{'duration_seconds':30})
     catalogue_calls=[]
+    preflight_roles=[]
     def catalogue(request):
         catalogue_calls.append(request.method)
         return httpx.Response(200,json={'data':[
             {'id':models.image},{'id':models.storyboard}, {'id':'gpt-6.2-sol','vision':True,'available':False},
-            {'id':'gemini-4-argon','vision':True},{'id':'gpt-6.2-astra','vision':True}]})
+            {'id':'gemini-4-argon','vision':True},{'id':'gpt-6.2-astra','vision':True}, {'id':'grok-4.7','vision':True}]})
     async def actual_preflight(settings,models,voice,**kw):
+        preflight_roles.append((bool(kw.get('vision_candidates')),bool(kw.get('recheck_candidates')),bool(kw.get('region_candidates'))))
         kw['skip_speech']=True
         async with httpx.AsyncClient(base_url='https://api.claudehub.fun/v1/',transport=httpx.MockTransport(catalogue)) as hub:
             return await preflight(settings,models,voice,claudehub_client=hub,**kw)
@@ -528,6 +537,9 @@ async def test_v2_worker_uses_catalogue_selection_and_ledgers_actual_independent
     class FinalCritic:
         async def review(self,*a,**kw):
             observed['recheck']+=1
+            if partial_resume and observed['recheck']==1:
+                response=httpx.Response(502,request=httpx.Request('POST','https://api.claudehub.fun/v1/chat/completions'))
+                raise httpx.HTTPStatusError('gateway',request=response.request,response=response)
             return VisualReview(checked_scenes=[0,1,2],issues=[])
     class Author:
         async def decide(self,*a,**kw): return VisualDecision(decisions=[])
@@ -538,20 +550,24 @@ async def test_v2_worker_uses_catalogue_selection_and_ledgers_actual_independent
         async def detect(self,*a,**kw):
             observed['regions']+=1;return await super().detect(*a,**kw)
     def make(settings,payload,store):
-        assert payload.models.regions=='gemini-4-argon'
+        assert payload.models.regions==('gpt-6.2-astra' if partial_resume else 'gemini-4-argon')
         p=WhiteboardPipeline(storyboard=Planner(story(3)),images=Images(),speech=FakeSpeech(),regions=Regions(),
             renderer=FakeRenderer(),sanitizer=PrivacyGateway(),checkpoints=store,visual_review=True,critic=Critic(),visual_author=Author(),max_api_calls=50)
         p.final_critic=FinalCritic();return p
     await run_whiteboard_once(factory,settings,factory=make)
+    if partial_resume:
+        _expire_pause(factory,pid,tid)
+        await run_whiteboard_once(factory,settings,factory=make)
     status,val=_state(factory,pid,tid)
     assert status==TaskStatus.COMPLETED,val
-    assert catalogue_calls==['GET']
-    assert observed=={'images':3,'review':1,'recheck':1,'regions':3}
+    assert catalogue_calls==['GET']*(2 if partial_resume else 1)
+    assert preflight_roles==([(True,True,True),(False,True,True)] if partial_resume else [(True,True,True)])
+    assert observed=={'images':3,'review':1,'recheck':2 if partial_resume else 1,'regions':3}
     with factory() as db:
         runs=list(db.scalars(select(AgentRun).where(AgentRun.task_id==tid)))
-        assert {r.model for r in runs if r.agent_name=='whiteboard_regions'}=={'gemini-4-argon'}
+        assert {r.model for r in runs if r.agent_name=='whiteboard_regions'}==({'gpt-6.2-astra'} if partial_resume else {'gemini-4-argon'})
         assert {r.model for r in runs if r.agent_name=='whiteboard_visual_review'}=={'gemini-4-argon'}
-        assert {r.model for r in runs if r.agent_name=='whiteboard_visual_recheck'}=={'gpt-6.2-astra'}
+        assert {r.model for r in runs if r.agent_name=='whiteboard_visual_recheck'}==({'gpt-6.2-astra','grok-4.7'} if partial_resume else {'gpt-6.2-astra'})
         source,_,approval,payload=records(db,owner_task(db,pid,tid))
         assert payload.models.regions=='gpt-6.2-sol' and json.loads(source.content)['vision_policy_version']==2
         assert approval.reason=='sha256:'+digest(source.content)
@@ -577,3 +593,38 @@ async def test_v2_vision_readiness_excludes_only_completed_role_checkpoints(envi
     for i in range(3):
         await store.bytes_stage(f'scene-{i:02}-regions',fake_regions)
     assert store.vision_readiness_remaining()=={'initial':False,'final':False,'regions':False}
+    # A complete entry with a changed region file is no longer ready; normal
+    # integrity recovery invalidates only that region and leaves both critics.
+    (store.directory/'scene-01-regions.data').write_bytes(b'changed')
+    assert store.vision_readiness_remaining()=={'initial':False,'final':False,'regions':True}
+    assert store.recover_integrity()==['scene-01-regions']
+    assert store.vision_readiness_remaining()=={'initial':False,'final':False,'regions':True}
+    await store.bytes_stage('scene-01-regions',fake_regions)
+    # A changed final review invalidates all visual review/region descendants
+    # before preflight. Existing storyboard and untouched media are retained.
+    (store.directory/'visual-recheck.data').write_bytes(b'changed')
+    assert store.vision_readiness_remaining()=={'initial':False,'final':True,'regions':False}
+    invalidated=store.recover_integrity()
+    assert set(invalidated)=={'visual-review','visual-recheck',*(f'scene-{i:02}-regions' for i in range(3))}
+    assert store.vision_readiness_remaining()=={'initial':True,'final':True,'regions':True}
+    assert store.load('storyboard')
+
+def test_v2_critic_exhaustion_remains_bounded_and_advisory_requires_safe_evidence():
+    from types import SimpleNamespace
+    owner=SimpleNamespace(vision_policy_version=2, models=SimpleNamespace(regions='gpt-6.2-sol',storyboard='kimi-k3'),
+        storyboard_reserves=[],speech_reserves=[])
+    # Eight actual initial critic failures cannot schedule a ninth call.
+    value={'critic_model':recovery.VISION_V2_INITIAL[7],
+           'recovery_vision_failed_initial':list(recovery.VISION_V2_INITIAL[:7])}
+    assert recovery.next_vision(owner,value,'initial') is None
+    final_pool=recovery.vision_candidates(owner,{'critic_model':'gpt-6.2-sol'},'final')
+    assert len(final_pool)==8
+    for unsafe in (False,True):
+        state={'failed_stage':'visual_recheck','critic_model':'gpt-6.2-sol',
+               'recovery_visual_critic_model':final_pool[-1],
+               'recovery_vision_failed_final':final_pool[:-1],
+               'recovery_by_stage':{'visual_recheck:-:-':7},
+               'visual_review_result':{'review':{'issues':[{'severity':'blocking','confidence':'high','category':'mechanics'}] if unsafe else []}}}
+        action=recovery.decide(owner,state,'provider_server_error')
+        assert bool(action) is not unsafe
+        assert bool(state.get('recovery_visual_advisory_only')) is not unsafe
