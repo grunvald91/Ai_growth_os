@@ -271,6 +271,26 @@ class CheckpointStore:
             except (ValueError,TypeError,KeyError,CheckpointError):
                 return {'storyboard':True,'image':True,'vision':True,'speech':True}
 
+    def vision_readiness_remaining(self, *, initial_advisory_only=False, visual_advisory_only=False):
+        """For versioned vision selections, do not probe already cached roles."""
+        with self._lock():
+            stages = self._read_manifest()['stages']
+            def done(name):
+                return stages.get(name, {}).get('status') == 'complete'
+            initial = bool(self.identity.get('visual_review') and not initial_advisory_only and not done('visual-review'))
+            final = bool(self.identity.get('visual_review') and not visual_advisory_only and not done('visual-recheck'))
+            regions = not visual_advisory_only
+            if regions and done('storyboard'):
+                try:
+                    name = 'science-corrected-storyboard' if done('science-corrected-storyboard') else 'storyboard'
+                    scenes = json.loads(self._cached(name, stages[name], limit=64_000))['scenes']
+                    if not 1 <= len(scenes) <= 6:
+                        raise ValueError('invalid scene count')
+                    regions = any(not done(f'scene-{i:02}-regions') for i in range(len(scenes)))
+                except (ValueError, TypeError, KeyError, CheckpointError):
+                    pass
+            return {'initial': initial, 'final': final, 'regions': regions}
+
     def reset_empty_science_sources(self, *, keep_completed_empty=False) -> None:
         """Recover only the free source lookup; preserve nonempty evidence and all paid stages."""
         name = 'science-sources'
