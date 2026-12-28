@@ -288,10 +288,12 @@ class CheckpointStore:
                 except CheckpointError:
                     return False
                 return True
-            initial = bool(self.identity.get('visual_review') and not initial_advisory_only and not done('visual-review'))
-            final = bool(self.identity.get('visual_review') and not visual_advisory_only and not done('visual-recheck'))
+            review_enabled = bool(self.identity.get('visual_review'))
+            storyboard_ready = done('storyboard')
+            initial = review_enabled and not initial_advisory_only and (not storyboard_ready or not done('visual-review'))
+            final = review_enabled and not visual_advisory_only and (not storyboard_ready or not done('visual-recheck'))
             regions = not visual_advisory_only
-            if regions and done('storyboard'):
+            if regions and storyboard_ready:
                 try:
                     name = 'science-corrected-storyboard' if done('science-corrected-storyboard') else 'storyboard'
                     scenes = json.loads(self._cached(name, stages[name], limit=64_000))['scenes']
