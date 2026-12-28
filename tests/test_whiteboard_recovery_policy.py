@@ -403,3 +403,177 @@ async def test_compact_claudehub_review_copies_preserve_source_and_aspect_ratio(
     assert len(copies)==3 and all(mime=='image/jpeg' and len(data)<=450000 for mime,data in copies)
     out=Image.open(io.BytesIO(copies[0][1]));assert out.height==1600 and abs(out.width/out.height-1024/1792)<.002
     assert buf.getvalue()==original
+
+
+def test_owner_entry_point_freezes_v2_vision_and_old_approval_unchanged(environment):
+    from uuid import UUID
+    factory, settings, pid, other = environment
+    old_tid = owner_job(environment)
+    with factory() as db:
+        source, _, approval, old = records(db, owner_task(db, pid, old_tid))
+        old_content, old_reason = source.content, approval.reason
+        assert 'vision_policy_version' not in old_content
+        assert 'vision_policy_version' not in old.model_dump_json()
+        assert recovery.vision_candidates(old, {}, 'initial') == list(recovery.VISION_MODELS)
+    with client() as browser:
+        state = browser.post(f'/products/{pid}/whiteboard/jobs', json={
+            'topic':'Новая тема о зимней дороге', 'visual_review':True}).json()
+        quote = browser.get(f'/studio/products/{pid}/whiteboard/quote.json',
+            params={'topic':'Новая тема о зимней дороге','max_api_calls':'auto'}).json()
+        other_state = browser.post(f'/products/{other}/whiteboard/jobs',json={'topic':'Другая тема'}).json()
+        lower = browser.post(f'/products/{pid}/whiteboard/jobs',json={'topic':'Ограниченный бюджет','max_api_calls':25}).json()
+        page=browser.get(f'/studio/products/{pid}/whiteboard/{state["task_id"]}').text
+    assert state['recovery_policy_version']==1 and state['vision_policy_version']==2
+    assert state['models']['regions']=='gpt-6.2-sol'
+    assert state['vision_models']['initial']==list(recovery.VISION_V2_INITIAL)
+    assert state['vision_models']['final']==list(recovery.VISION_V2_FINAL)
+    assert state['vision_models']['regions']==list(recovery.VISION_V2_INITIAL)
+    assert quote['vision_policy_version']==2 and quote['vision_models']==state['vision_models']
+    assert quote['limit']==state['max_api_calls']
+    assert 'gpt-6.2-sol' in page and 'gemini-4-argon' in page
+    assert 'vision_policy_version' not in other_state and other_state['models']['regions']=='gemini-flash-3.8'
+    assert 'vision_policy_version' not in lower and lower['models']['regions']=='gemini-flash-3.8'
+    with factory() as db:
+        source, _, approval, old = records(db, owner_task(db,pid,old_tid))
+        assert source.content==old_content and approval.reason==old_reason
+        source2, _, approved2, new = records(db,owner_task(db,pid,UUID(state['task_id'])))
+        assert json.loads(source2.content)['vision_policy_version']==2 and approved2.reason=='sha256:'+digest(source2.content)
+        assert recovery.vision_candidates(old, {}, 'initial')==list(recovery.VISION_MODELS)
+        bad = new.request.model_copy(update={'product_id':other})
+        with pytest.raises(ValueError,match='not enabled'):
+            queue_job(db,bad,new.models,max_api_calls=50,image_provider='claudehub',recovery_policy_version=1,
+                      vision_policy_version=2)
+
+
+def test_v2_vision_role_order_uses_actual_initial_and_never_switches_text_review_to_premium():
+    from types import SimpleNamespace
+    owner = SimpleNamespace(vision_policy_version=2,models=SimpleNamespace(regions='gpt-6.2-sol'),
+        storyboard_reserves=['kimi-k3','grok-4.7'])
+    assert recovery.vision_candidates(owner,{},'initial')==list(recovery.VISION_V2_INITIAL)
+    assert recovery.vision_candidates(owner,{},'regions')==list(recovery.VISION_V2_INITIAL)
+    first = recovery.vision_candidates(owner,{'critic_model':'gpt-6.2-sol'},'final')
+    assert first[0]=='gemini-4-argon' and 'gpt-6.2-sol' not in first
+    switched = recovery.vision_candidates(owner,{'critic_model':'gemini-4-argon'},'final')
+    assert switched[0]=='gpt-6.2-sol' and 'gemini-4-argon' not in switched
+    assert recovery.vision_candidates(owner,{},'final',defer_initial=True)==list(recovery.VISION_V2_FINAL)
+    value={'critic_model':'gpt-6.2-sol'}
+    assert recovery.next_vision(owner,value,'initial')=='gemini-4-argon'
+    value['critic_model']='gemini-4-argon'
+    assert recovery.next_vision(owner,value,'initial')=='gpt-6.2-astra'
+    assert value['recovery_vision_failed_initial']==['gpt-6.2-sol','gemini-4-argon']
+    assert recovery.reviewer_chain(owner,'kimi-2.7')[0]=='gemini-flash-3.8'
+    assert 'gpt-6.2-sol' not in recovery.reviewer_chain(owner,'kimi-2.7')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('sol_available, critic_model, final_model', [
+    (True,'gpt-6.2-sol','gemini-4-argon'),(False,'gemini-4-argon','gpt-6.2-astra')])
+async def test_v2_catalogue_picks_actual_distinct_vision_roles_without_post(environment,sol_available,critic_model,final_model):
+    from app.content.whiteboard.runtime import generation_profile, scoped_settings
+    _,settings,_,_=environment
+    models,voice=generation_profile(settings,'gemini_ru')
+    models=models.model_copy(update={'regions':'gpt-6.2-sol'})
+    seen=[]
+    def catalogue(request):
+        seen.append((request.method,request.url.path))
+        return httpx.Response(200,json={'data':[
+            {'id':models.image}, {'id':'gpt-6.2-sol','vision':True,'enabled':sol_available},
+            {'id':'gemini-4-argon','supports_vision':True}, {'id':'gpt-6.2-astra','supports_images':True},
+            {'id':'gemini-4-neon','vision':False}]})
+    async with httpx.AsyncClient(base_url='https://api.claudehub.fun/v1/',transport=httpx.MockTransport(catalogue)) as hub:
+        actual=await preflight(scoped_settings(settings,models,voice),models,voice,skip_speech=True,
+            claudehub_client=hub,vision_candidates=recovery.VISION_V2_INITIAL,recheck_candidates=recovery.VISION_V2_FINAL,
+            region_candidates=recovery.VISION_V2_INITIAL,distinct_vision_recheck=True,initial_vision_model='gpt-6.2-sol')
+    assert seen==[('GET','/v1/models')]
+    assert actual['critic_model']==actual['regions_model']==critic_model and actual['recheck_model']==final_model
+    assert recovery.family(actual['critic_model'])!=recovery.family(actual['recheck_model'])
+
+
+@pytest.mark.asyncio
+async def test_v2_worker_uses_catalogue_selection_and_ledgers_actual_independent_models(environment,monkeypatch):
+    from app.content.whiteboard import media_validation, worker
+    from app.content.whiteboard.review import VisualReview,VisualDecision
+    from app.content.whiteboard.pipeline import WhiteboardPipeline
+    from app.privacy import PrivacyGateway
+    from test_whiteboard_content_guard_integration import story,Planner
+    from test_whiteboard import FakeImages,FakeRegions,FakeSpeech,FakeRenderer
+    factory,settings,pid,_=environment
+    with factory() as db:
+        db.get(Product,pid).slug='servgo';db.commit()
+        req=WhiteboardRequest(product_id=pid,topic='Почему меняется видимый размер предмета?',cta_position='off',
+            voice='eve',duration_seconds=30,scenes=3,science_policy_version=2,content_guard_version=1)
+        models=configured_models(settings).model_copy(update={'image':'gemini-3.1-flash-image','regions':'gpt-6.2-sol',
+            'speech':'x-ai/grok-voice-tts-1.0'})
+        tid=queue_job(db,req,models,max_api_calls=50,image_provider='claudehub',visual_review=True,
+            storyboard_reserves=['grok-4.7'],recovery_policy_version=1,vision_policy_version=2).id
+    approve(environment,tid)
+    observed={'images':0,'review':0,'recheck':0,'regions':0}
+    monkeypatch.setattr(media_validation,'validate_speech_clip',lambda *_:{})
+    monkeypatch.setattr(media_validation,'validate_media_readiness',lambda *_:{'duration_seconds':30})
+    catalogue_calls=[]
+    def catalogue(request):
+        catalogue_calls.append(request.method)
+        return httpx.Response(200,json={'data':[
+            {'id':models.image},{'id':models.storyboard}, {'id':'gpt-6.2-sol','vision':True,'available':False},
+            {'id':'gemini-4-argon','vision':True},{'id':'gpt-6.2-astra','vision':True}]})
+    async def actual_preflight(settings,models,voice,**kw):
+        kw['skip_speech']=True
+        async with httpx.AsyncClient(base_url='https://api.claudehub.fun/v1/',transport=httpx.MockTransport(catalogue)) as hub:
+            return await preflight(settings,models,voice,claudehub_client=hub,**kw)
+    monkeypatch.setattr(worker,'preflight',actual_preflight)
+    class Critic:
+        async def review(self,*a,**kw):
+            observed['review']+=1
+            return VisualReview(checked_scenes=[0,1,2],issues=[])
+    class FinalCritic:
+        async def review(self,*a,**kw):
+            observed['recheck']+=1
+            return VisualReview(checked_scenes=[0,1,2],issues=[])
+    class Author:
+        async def decide(self,*a,**kw): return VisualDecision(decisions=[])
+    class Images(FakeImages):
+        async def generate(self,*a,**kw):
+            observed['images']+=1;return await super().generate(*a,**kw)
+    class Regions(FakeRegions):
+        async def detect(self,*a,**kw):
+            observed['regions']+=1;return await super().detect(*a,**kw)
+    def make(settings,payload,store):
+        assert payload.models.regions=='gemini-4-argon'
+        p=WhiteboardPipeline(storyboard=Planner(story(3)),images=Images(),speech=FakeSpeech(),regions=Regions(),
+            renderer=FakeRenderer(),sanitizer=PrivacyGateway(),checkpoints=store,visual_review=True,critic=Critic(),visual_author=Author(),max_api_calls=50)
+        p.final_critic=FinalCritic();return p
+    await run_whiteboard_once(factory,settings,factory=make)
+    status,val=_state(factory,pid,tid)
+    assert status==TaskStatus.COMPLETED,val
+    assert catalogue_calls==['GET']
+    assert observed=={'images':3,'review':1,'recheck':1,'regions':3}
+    with factory() as db:
+        runs=list(db.scalars(select(AgentRun).where(AgentRun.task_id==tid)))
+        assert {r.model for r in runs if r.agent_name=='whiteboard_regions'}=={'gemini-4-argon'}
+        assert {r.model for r in runs if r.agent_name=='whiteboard_visual_review'}=={'gemini-4-argon'}
+        assert {r.model for r in runs if r.agent_name=='whiteboard_visual_recheck'}=={'gpt-6.2-astra'}
+        source,_,approval,payload=records(db,owner_task(db,pid,tid))
+        assert payload.models.regions=='gpt-6.2-sol' and json.loads(source.content)['vision_policy_version']==2
+        assert approval.reason=='sha256:'+digest(source.content)
+
+@pytest.mark.asyncio
+async def test_v2_vision_readiness_excludes_only_completed_role_checkpoints(environment,tmp_path):
+    from app.content.whiteboard.contracts import WhiteboardStoryboard
+    from app.content.whiteboard.review import VisualReview
+    from test_whiteboard_content_guard_integration import story
+    _,settings,pid,_=environment
+    request=WhiteboardRequest(product_id=pid,topic='Проверка этапов',duration_seconds=30,scenes=3,
+        cta_position='off',voice='eve',science_policy_version=2,content_guard_version=1)
+    models=configured_models(settings).model_copy(update={'image':'gemini-3.1-flash-image','regions':'gpt-6.2-sol'})
+    store=CheckpointStore(tmp_path/'vision-stages',request,models=models.model_dump(),visual_review=True,image_provider='claudehub')
+    assert store.vision_readiness_remaining()=={'initial':True,'final':True,'regions':True}
+    async def storyboard(): return story(3)
+    await store.json_stage('storyboard',storyboard,WhiteboardStoryboard)
+    async def review():return VisualReview(checked_scenes=[0,1,2],issues=[])
+    await store.json_stage('visual-review',review,VisualReview)
+    assert store.vision_readiness_remaining()=={'initial':False,'final':True,'regions':True}
+    await store.json_stage('visual-recheck',review,VisualReview)
+    async def fake_regions(): return b"synthetic-checkpoint"
+    for i in range(3):
+        await store.bytes_stage(f'scene-{i:02}-regions',fake_regions)
+    assert store.vision_readiness_remaining()=={'initial':False,'final':False,'regions':False}
