@@ -308,7 +308,7 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                     if value.get('last_error')=='claudehub_image_unavailable':
                         image_candidates += chain[:index]
                 vision_options={}
-                if recovery.active(payload) and pending_checks is not None and pending_checks['vision']:
+                if recovery.active(payload) and pending_checks is not None and (any(vision_needs.values()) if vision_needs is not None else pending_checks['vision']):
                     initial=recovery.vision_candidates(payload,value,'initial')
                     final=recovery.vision_candidates(payload,value,'final',initial=(critic_model if recovery.vision_v2(payload) else initial[0] if initial else critic_model),
                         defer_initial=bool(vision_needs and vision_needs['initial']))
