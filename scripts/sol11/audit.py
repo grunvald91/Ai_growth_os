@@ -46,7 +46,7 @@ LIMITATIONS=[
     'Look at held parcel, unladen stumble and approach to holder are new universal primitives; verify actual frames before claiming acceptance.',
     '24 fps, 720x1280, voxel; other formats and styles return structured unsupported.',
     'Local Russian speech only. ASR depends on preinstalled local weights; no external ASR required for delivery checks.',
-    'Emotion presets and facial labels do not establish perceptual emotion; no dedicated embarrassment facial expression.',
+    'Emotion presets and facial labels do not establish perceptual emotion; new approximate smile/embarrassment expressions are unverified semantically.',
     'SOL-09 checkpoints are phase-level for picture; speech/action edits may rerender the whole picture. SOL-10 repairs have scoped executors; not all issues repairable.',
     'No real image/audio/multimodal model transport wired to SOL-10 in this trial; review_required remains mandatory.',
 ]
@@ -114,7 +114,7 @@ def audit(out):
                         'review_required_runtime_or_mixed'))
     catalog=dict(actors=['sol03_voxel'],wardrobe=list(Color.__args__),locations=['yard','street'],
                  props=list(Capability.__args__),motions=list(Motion.__args__),voices=sorted(VOICES),
-                 speech_emotions=list(EMOTIONS),facial_emotions=['neutral','surprised','afraid','disappointed'],
+                 speech_emotions=list(EMOTIONS),facial_emotions=['neutral','surprised','afraid','disappointed','joyful','embarrassed'],
                  camera=dict(scale=['wide','medium','close'],angles=['front','side','three_quarter'],movement=['fixed','follow']),
                  actions={name:dict(objects=row[0],preconditions=row[1],result=row[2],sounds=row[3],
                      spatial_scope='calibrated SOL-08 constructor/path; exact bounds and collisions via compiler and renderer',

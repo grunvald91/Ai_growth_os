@@ -136,7 +136,8 @@ class StagingChoices:
         elif field=='facial':
             actor,typ,_,_,emotion,_=parse_event(c['fragment']['event']['action'])
             value=dict(actors=[dict(actor=a,emotion='afraid' if a==actor and typ=='trip_on' else
-                 'surprised' if a==actor and emotion in ('радость','смущение') else 'neutral',
+                 'joyful' if a==actor and emotion=='радость' else 'embarrassed' if a==actor and emotion=='смущение' else
+                 'disappointed' if a==actor and emotion=='грусть' else 'neutral',
                  gaze='down' if a==actor and typ=='observe_prop' else 'interaction',
                  blink='normal',onset='throughout') for a in c['actor_ids']])
         elif field=='camera':

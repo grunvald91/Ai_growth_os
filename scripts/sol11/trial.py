@@ -5,6 +5,8 @@ import asyncio
 import json
 from pathlib import Path
 import subprocess
+import sys
+import signal
 
 from app.content.sol11.pipeline import generate, read, write
 from scripts.sol11.cases import BASE, VARIATIONS, LIMITS, RENDER, request
@@ -20,9 +22,28 @@ async def run(args):
         # IDs are opaque and carry no expected action or defect. Same scope for replay.
         project='trial-'+str(list(dict.fromkeys([*BASE,*VARIATIONS,*LIMITS])).index(name)+1)
         out=args.out/name
+        recovered=None
+        if not args.plan_only:
+            # Kill a separate process at a durable assembly checkpoint, then
+            # resume the identical scoped request in this process.
+            worker='''import asyncio,json,os,signal,sys
+from pathlib import Path
+from app.content.sol11.pipeline import generate
+r=asyncio.run(generate(json.loads(sys.stdin.read()),state=Path(sys.argv[1]),out=Path(sys.argv[2]),project=sys.argv[3],plan_only=True))
+if r["status"]!="planned":sys.exit(2)
+os.kill(os.getpid(),signal.SIGKILL)
+'''
+            killed=subprocess.run([sys.executable,'-c',worker,str(args.state),str(out/'interrupted'),project],
+                                  input=json.dumps(req),text=True,timeout=120)
+            assert killed.returncode==-signal.SIGKILL,killed.returncode
+            recovered=read(out/'interrupted/result.json')
+            assert recovered['status']=='planned'
         result=await generate(req,state=args.state,out=out,project=project,model=args.model,plan_only=args.plan_only)
         print(name,result['status'],result.get('stage'),result.get('limitations'),result.get('reason'),flush=True)
         record=dict(case=name,**result)
+        if recovered:
+            record['recovery']=dict(exit='SIGKILL after durable assembly',checkpoint=recovered,resume_role_calls=result['role_calls'])
+            assert result['role_calls']==0
         if args.plan_only and result['status']=='planned':
             repeated=await generate(req,state=args.state,out=out/'replay',project=project,plan_only=True)
             record['replay_calls']=repeated['role_calls']
@@ -35,6 +56,16 @@ async def run(args):
             assert journal['media']['syntheses']==0 and not journal['media']['render']['executed'] and not journal['media']['preflight']['executed']
             assert not journal['media']['mix']['executed']
             assert (out/'result.mp4').read_bytes()==(out/'replay/result.mp4').read_bytes()
+            if name=='wrong-door':
+                changed=await generate(dict(req,music=True),state=args.state,out=out/'music-revision',project=project,
+                                       model=args.model,revision=2)
+                record['music_revision']=changed
+                if changed.get('mp4'):
+                    j=read(out/'music-revision/cache.json')
+                    assert not j['scenario_calls'] and not j['staging_calls']
+                    assert j['media']['syntheses']==0 and not j['media']['render']['executed'] and not j['media']['preflight']['executed']
+                    assert j['media']['mix']['executed'] and j['media']['lines']==journal['media']['lines']
+                    assert j['media']['render']['artifacts']==journal['media']['render']['artifacts']
         results.append(record)
         write(args.out/'trials.json',results)
     if args.plan_only:
@@ -42,6 +73,9 @@ async def run(args):
     else:
         # Distinguish an actual assembled master from a blocked generation.
         assert all(r.get('mp4') and (args.out/r['case']/r['mp4']).is_file() for r in results),results
+        # A master with unresolved deterministic blocking issues is not a pass.
+        assert all(r.get('blocking')==0 for r in results),results
+        assert all(r.get('music_revision',{'blocking':0}).get('blocking')==0 for r in results),results
 
 
 if __name__=='__main__':

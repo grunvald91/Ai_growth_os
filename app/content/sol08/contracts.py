@@ -101,7 +101,7 @@ class Animation(Closed):
 
 class Face(Closed):
     actor: Id
-    emotion: Literal['neutral','surprised','afraid','disappointed']
+    emotion: Literal['neutral','surprised','afraid','disappointed','joyful','embarrassed']
     gaze: Literal['forward','interaction','down']
     blink: Literal['normal','rare']
     onset: Literal['after_cause','throughout']

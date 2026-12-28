@@ -11,6 +11,7 @@ EMOTIONS = {
     'disappointed': ('disappointed', 'разочар', 'досад'),
     'irritated': ('irritated', 'раздраж', 'злост', 'сердит'),
     'tired': ('tired', 'устал', 'утомл'),
+    'embarrassed': ('embarrassed', 'смущ', 'неловк'),
     'sad': ('sad', 'груст', 'грусть', 'печал', 'уныл'),
 }
 
@@ -27,6 +28,7 @@ STYLES = {
     'irritated': ('clipped', 'fast'),
     'tired': ('weary', 'slow'),
     'sad': ('quiet', 'slow'),
+    'embarrassed': ('quiet', 'slow'),
 }
 
 

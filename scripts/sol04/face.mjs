@@ -1,6 +1,6 @@
 /** Strict, reusable renderer boundary for independently authored actor performances. */
 export const MOUTHS=Object.freeze(['closed','ajar','open','wide','round']);
-export const EMOTIONS=Object.freeze(['neutral','surprised','afraid','disappointed']);
+export const EMOTIONS=Object.freeze(['neutral','surprised','afraid','disappointed','joyful','embarrassed']);
 const neutral=Object.freeze({mouth:'closed',strength:0,emotion:'neutral',intensity:0,lineId:null,
   gaze:Object.freeze([0,0]),blink:0});
 const fields=new Set(Object.keys(neutral));

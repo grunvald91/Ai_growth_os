@@ -67,6 +67,11 @@ export function reviewCamera(frameCount,probe,choices,override){
   const baseline=Array.from({length:frameCount},(_,f)=>probe(f));
   const repairs=[];
   function tryWindow(start,end,group=[]){
+    // Retain a corrected moving take through the idle tail of that same shot.
+    // Probe and validate the added frames too; leaving the old static camera
+    // at the motion boundary would introduce an unmotivated jump.
+    while(end<frameCount&&baseline[end].shot===baseline[end-1].shot&&
+          baseline[end].action==='settled'&&baseline[end].speaker.line===null)end++;
     const rows=Array.from({length:end-start},(_,i)=>probe(start+i));
     const anchors=[0,Math.floor((rows.length-1)*.25),Math.floor((rows.length-1)*.5),
       Math.floor((rows.length-1)*.75),rows.length-1];

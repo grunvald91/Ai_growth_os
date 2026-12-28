@@ -50,3 +50,10 @@ test('does not trade a previously visible protected contact for a face',()=>{
   assert.equal(report.status,'staging_error');
   assert.ok(report.issues.some(r=>r.code==='speaker_occluded'||r.code==='protected_contact_occluded'));
 });
+
+test('extends a corrected moving camera through the settled tail of the same take',()=>{
+  const report=run(44,(f,c)=>frame(f,{action:f<32?'walk':'settled',
+    visible:f>=32||Boolean(c)}),()=>[{angle:90,actors:[],framing:'action',distance:2}]);
+  assert.equal(report.status,'accepted');
+  assert.equal(report.repairs[0].end,44);
+});
