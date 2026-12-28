@@ -23,7 +23,7 @@ CONTENT_FAILURES = {'storyboard_empty','storyboard_truncated','storyboard_conten
                     'science_unsupported','science_content_invalid','science_reviewer_missing','science_sources_missing',
                     'media_content_invalid','review_budget','science_repair_used','storyboard_quality_used'}
 RECOVERABLE = CONTENT_FAILURES | PREFLIGHT_WAIT | {'generation_failed','provider_server_error','interrupted',
-              'visual_review_too_large','visual_review_unavailable','image_revision_invalid','visual_recheck_blocked','visual_advisory_used','visual_decision_recovery_used'}
+              'visual_review_too_large','visual_review_unavailable','image_revision_invalid','visual_recheck_blocked','visual_decision_invalid','visual_advisory_used','visual_decision_recovery_used'}
 
 
 def active(payload):
@@ -181,6 +181,14 @@ def decide(payload, value, code, *, now=None):
             return None
         value['recovery_speech_model'] = nxt
         plan = 'speech_reserve'
+    elif stage == 'visual_decision':
+        current=value.get('recovery_visual_author_model',author)
+        pool=list(dict.fromkeys([author,*payload.storyboard_reserves]))
+        nxt=advance(pool,current)
+        if not nxt:
+            return None
+        value['recovery_visual_author_model']=nxt
+        plan='visual_decision_only'
     elif stage == 'visual_recheck':
         if code == 'visual_recheck_blocked':
             chain=image_chain(payload.models.image)
@@ -199,9 +207,10 @@ def decide(payload, value, code, *, now=None):
         else:
             return None
     elif stage in {'regions','visual_review'}:
-        if value.get('recovery_vision_reserve'):
+        flag='recovery_regions_reserve' if stage=='regions' else 'recovery_vision_reserve'
+        if value.get(flag):
             return None
-        value['recovery_vision_reserve'] = True
+        value[flag] = True
         plan = 'vision_reserve'
     elif stage == 'rendering':
         plan = 'render_again'

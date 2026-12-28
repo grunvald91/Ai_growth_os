@@ -274,3 +274,26 @@ async def test_final_visual_critic_repairs_only_blocking_scene_with_reserve(envi
     assert status==TaskStatus.COMPLETED,val
     assert observed=={'original':3,'review':1,'recheck':2,'revised':[('gpt-image-2.6',(1,))]}
     assert val['visual_review_result']['revised_images_reviewed_again'] is True
+
+
+def test_scientific_notice_is_separate_visible_band():
+    from PIL import Image
+    from app.content.whiteboard.render import MarkerSweepRenderer
+    r=MarkerSweepRenderer(width=360,height=640)
+    art=Image.new('RGB',(360,640),'red')
+    assert r.science_notice_frame(art) is art
+    r.science_notice='Научные источники не найдены'
+    shown=r.science_notice_frame(art)
+    assert shown.size==art.size and shown.getpixel((0,0))==(18,35,54)
+    assert shown.getpixel((180,639))==(255,0,0)
+
+
+@pytest.mark.asyncio
+async def test_completed_render_inputs_do_not_require_unavailable_api(environment):
+    from app.content.whiteboard.runtime import scoped_settings
+    _,settings,_,_=environment
+    models=configured_models(settings).model_copy(update={'image':'gemini-3.1-flash-image','regions':'gemini-flash-3.8','speech':'fish/s2.1-pro-free'})
+    # All media already present, and no credentials needed for local render.
+    settings=scoped_settings(settings.model_copy(update={'xai_api_key':None,'fish_api_key':None,'openrouter_api_key':None}),models,'default')
+    result=await preflight(settings,models,'default',skip_images=True,skip_vision=True,skip_speech=True)
+    assert result['ready']

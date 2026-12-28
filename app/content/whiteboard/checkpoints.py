@@ -242,6 +242,35 @@ class CheckpointStore:
             self._invalidate(state,names,'integrity_failed')
             return sorted(names)
 
+    def readiness_remaining(self):
+        """Provider checks are needed only for stages not yet checkpointed.
+
+        Use after hash verification and recovery invalidation under the job
+        lock. Any uncertainty conservatively requires the provider.
+        """
+        with self._lock():
+            stages=self._read_manifest()['stages']
+            def done(name): return stages.get(name,{}).get('status')=='complete'
+            if not done('storyboard'):
+                return {'storyboard':True,'image':True,'vision':True,'speech':True}
+            try:
+                name='science-corrected-storyboard' if done('science-corrected-storyboard') else 'storyboard'
+                data=json.loads(self._cached(name,stages[name],limit=64_000))
+                scenes=data['scenes']
+                if not 1<=len(scenes)<=6:
+                    raise ValueError('invalid scene count')
+                imaging=any(not done(f'scene-{i:02}-image') for i in range(len(scenes)))
+                vision=any(not done(f'scene-{i:02}-regions') for i in range(len(scenes)))
+                speech=any(not done(f'scene-{i:02}-beat-{j:02}-speech') for i,s in enumerate(scenes) for j in range(len(s['beats'])))
+                if self.identity.get('visual_review') and not done('visual-recheck'):
+                    imaging=vision=True
+                from .science import requires_science_review
+                request=WhiteboardRequest.model_validate(self.identity['request'])
+                science=requires_science_review(request) and not (done('science-review') and (not done('science-corrected-storyboard') or done('science-corrected-review')))
+                return {'storyboard':science,'image':imaging,'vision':vision or science,'speech':speech}
+            except (ValueError,TypeError,KeyError,CheckpointError):
+                return {'storyboard':True,'image':True,'vision':True,'speech':True}
+
     def reset_empty_science_sources(self, *, keep_completed_empty=False) -> None:
         """Recover only the free source lookup; preserve nonempty evidence and all paid stages."""
         name = 'science-sources'

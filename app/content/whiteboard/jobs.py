@@ -308,7 +308,7 @@ def can_upgrade_recovery(db,task,payload,value):
     return (task.status==TaskStatus.FAILED and product is not None and product.slug==OUTAGE_PILOT_SLUG
             and payload.recovery_policy_version==0 and payload.request.content_guard_version==1
             and payload.image_provider=='claudehub' and payload.visual_repair_from is None
-            and not legacy_grant_active(value) and value.get('error') in recovery.RECOVERABLE
+            and not legacy_grant_active(value) and value.get('owner_chat_paid_attempt_cap') is None and value.get('error') in recovery.RECOVERABLE
             and started_attempts(value)<70)
 
 
@@ -1098,6 +1098,7 @@ class CallLedger:
                                   (recovery.correction_author_reserve(payload,value,effective_storyboard_model(value,payload)) if recovery.active(payload) else science_correction_reserve_model(effective_storyboard_models(value, payload), payload.storyboard_reserves)) if stage == 'science_correction_reserve' else
                                   value.get('recovery_visual_critic_model') if stage == 'visual_recheck' else
                                   actual_vision_model(value, payload, stage) if stage in {'regions', 'visual_review'} else
+                                  value.get('recovery_visual_author_model',effective_storyboard_model(value,payload)) if stage=='visual_decision' and recovery.active(payload) else
                                   effective_storyboard_model(value, payload) if model_stage == 'storyboard' else
                                   getattr(payload.models, model_stage)), status='running',
                            started_at=datetime.now(timezone.utc), input_references=[str(source.id)])

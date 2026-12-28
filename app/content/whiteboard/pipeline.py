@@ -509,6 +509,8 @@ class WhiteboardPipeline:
                     except (TimeoutError, httpx.TimeoutException, httpx.NetworkError,
                             httpx.RemoteProtocolError):
                         fallback_reason = VISUAL_DECISION_PROVIDER_FALLBACK_REASON
+                    if resilient and not getattr(self,'visual_author_fallback_allowed',False):
+                        raise ReadinessError('visual_decision_invalid')
                     # Critic evidence remains available for human review, but an
                     # unavailable advisory author never authorizes extra revisions.
                     return VisualDecision(decisions=[IssueDecision(
@@ -788,6 +790,9 @@ class WhiteboardPipeline:
                 audit_stage, save_layout_audit, limit=64_000))
             if audit_snapshot['regions']:
                 visual_audit['region_layout'] = audit_snapshot['regions']
+        if resilient and science_audit and science_audit.get('status')=='editorial_fallback' and hasattr(self.renderer,'science_notice'):
+            self.renderer.science_notice=('Научные источники не найдены' if not science_audit.get('source_ids')
+                                         else 'Научное подтверждение неполное')
         self._report('rendering', completed, total)
         duration = await self.renderer.render(tuple(assets), destination, request)
         if not destination.is_file() or destination.stat().st_size == 0:

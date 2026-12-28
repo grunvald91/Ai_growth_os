@@ -341,6 +341,9 @@ def job_html(state, product_id, *, error=None):
     if completed and warning:
         body += f'<p class="sg-warning" role="alert">{esc(warning)}</p>'
     if completed:
+        science_status=state.get('science_review_result') or {}
+        if state.get('recovery_policy_version') and science_status.get('status')=='editorial_fallback':
+            body += f'<p class="sg-warning" role="status">{esc(science_status.get("warning","Научное подтверждение неполное."))}</p>'
         # The actual playable file must be the focal point, not the log or API metadata.
         if state['request'].get('duration_seconds') == 'auto':
             length_label = (f"{state['actual_duration_seconds']:.1f} с · сцен: {state['actual_scene_count']}"
@@ -372,11 +375,15 @@ def job_html(state, product_id, *, error=None):
                  + '<details class="wb-result-technical"><summary>Подробности создания</summary>')
     limit = state.get("call_limit_total", state["max_api_calls"])
     body += (f'<p class="wb-stage-line">{esc(stages.get(state.get("stage"), "Подготовка задания"))} · '
-             f'Зарезервировано вызовов: {budgeted_attempts(state)} из {limit}</p>')
+             f'Зарезервировано вызовов: {started_attempts(state) if state.get("recovery_policy_version") else budgeted_attempts(state)} из {limit}</p>')
     attempts = started_attempts(state)
     unsent = not_sent_attempts(state)
     outages = outage_attempts(state)
-    if type(state.get('attempts_started')) is int:
+    if state.get('recovery_policy_version'):
+        body += f'<p class="wb-attempt-line">Запросы с неизвестным результатом входят в общий предел. Учтено токенов: {int(state.get("provider_tokens",0))}.</p>'
+        if state.get('recovery_speech_model') and state['recovery_speech_model']!=state['models']['speech']:
+            body += f'<p>Озвучка продолжена через резерв: {esc(state["recovery_speech_model"])}. Готовые реплики сохранены; голос может отличаться.</p>'
+    elif type(state.get('attempts_started')) is int:
         body += (f'<p class="wb-attempt-line">Технических попыток: {attempts}. '
                  + (f'Не отправлено провайдеру: {unsent}. ' if unsent else '')
                  + (f'В отдельном резерве сбоев провайдера: {outages}. ' if outages else '')
@@ -564,7 +571,7 @@ def job_html(state, product_id, *, error=None):
             body += (f'<p><strong>Сцена {issue["scene_index"] + 1}: {label}</strong><br>'
                      f'{esc(issue["evidence"])}<br>Предложение: {esc(issue["correction"])}<br>'
                      f'Решение автора: {esc(choice.get("reason", ""))}</p>')
-        body += ('<p>Повторная проверка выполнена.</p></details>' if review.get('revised_images_reviewed_again') else '<p>Перед публикацией проверьте итоговые рисунки.</p></details>')
+        body += ('<p>Повторная проверка выполнена.</p></details>' if review.get('revised_images_reviewed_again') else '<p>Перед публикацией проверьте итоговые рисунки.</p></details>' if state.get('recovery_policy_version') else '<p>Второго прохода критика после перерисовки нет. Перед публикацией проверьте итоговые рисунки.</p></details>')
     region_audit = (review.get('region_layout') or []) if isinstance(review, dict) else (state.get('region_layout') or [])
     if any(isinstance(item, dict) and item.get('operation') == 'offline_fallback_region_split'
            for item in region_audit):
