@@ -1,6 +1,7 @@
 """Use SOL-06 checkpoints, stable task scopes and closed result contracts."""
 from pathlib import Path
 from copy import deepcopy
+from dataclasses import replace
 import re
 from app.content.sol06.engine import Orchestrator, Step
 from app.content.sol06.contracts import ContractViolation
@@ -188,8 +189,14 @@ class Domain:
 
 
 class Pipeline:
-    def __init__(self,root,adapter):
-        self.engine=Orchestrator(Path(root)/'sol08',adapter,ROLES,max_parallel=3,domain=Domain())
+    def __init__(self,root,adapter,*,assignments=None):
+        roles=ROLES
+        if assignments is not None:
+            require(set(assignments)==set(ROLES),'explicit staging model assignment required for all roles')
+            require(all(assignments['semantic_auditor'][1]!=v[1] for k,v in assignments.items()
+                        if k!='semantic_auditor'),'independent staging critic model required')
+            roles={k:replace(v,provider=assignments[k][0],model=assignments[k][1]) for k,v in ROLES.items()}
+        self.engine=Orchestrator(Path(root)/'sol08',adapter,roles,max_parallel=3,domain=Domain())
 
     async def run(self,*,tenant_id,project_id,revision,passport,camera_edits=None,light_edits=None):
         p=validate_handoff(passport)

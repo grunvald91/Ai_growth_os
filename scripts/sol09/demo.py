@@ -240,7 +240,7 @@ async def edit_timing(root,name,out,bundle,measure,performance,observations,revi
     return path,journal,tasks
 
 
-async def build(args, *, change=None, revision=1, roles_root=None):
+async def build(args, *, change=None, revision=1, roles_root=None, music_enabled=True):
     started=time.perf_counter()
     name,inbox,out,root=args.name,args.inputs,args.out,args.state
     roles_root=roles_root or root
@@ -391,7 +391,7 @@ async def build(args, *, change=None, revision=1, roles_root=None):
         music[0][3]['preference']='quiet' if music[0][3]['catalog'][0]=='music' else 'light'
         if music[0][3]['preference']=='light':
             music[0][3]['catalog'].reverse()
-    decisions,mix_log=await decide(roles_root,name,'mix',actions+ambience+music,revision)
+    decisions,mix_log=await decide(roles_root,name,'mix',actions+ambience+(music if music_enabled else []),revision)
     # A standard no-music alternative and identical replay read the already
     # materialized PCM/events. They are data projections, not new tasks.
     mixout=out/'final'
@@ -404,14 +404,14 @@ async def build(args, *, change=None, revision=1, roles_root=None):
     for e in phys['events']:
         choice=decisions[labels[e['id']]]
         cues.append({**e,'gain':choice['gain'],'asset':choice['asset'],'variant':choice['variant']})
-    score=decisions['score']
+    score=decisions.get('score',{'silence':'never','accent':'none','gain':0.,'theme':'music','mood':'quiet'})
     motor=[e for e in phys['events'] if e['kind']=='starter']
     start=0
     score_anchors=[]
     for e in motor if score['silence']=='during_ignition' else ():
         if e['frame']>start:score_anchors.append((start,e['frame']))
         start=e['endFrame']
-    if start<phys['frames']:score_anchors.append((start,phys['frames']))
+    if music_enabled and start<phys['frames']:score_anchors.append((start,phys['frames']))
     for i,(begin,end) in enumerate(score_anchors):
         cues.append(dict(id=f'score-{i}',kind='score-bed',frame=begin,endFrame=end,gain=score['gain']))
     accents=[]
@@ -423,7 +423,8 @@ async def build(args, *, change=None, revision=1, roles_root=None):
                                 end_frame=min(phys['frames'],e['frame']+21)))
     mixer=dict(version=1,fps=phys['fps'],frames=phys['frames'],listenerFrames=phys['listenerFrames'],cues=cues,
                ambienceGains={z:decisions['ambience-'+z]['gain'] for z in zones},
-               ambienceSeed=sol05.seed('sol09.1:'+name),ambienceExterior=exterior,musicAsset=score['theme'])
+               ambienceSeed=sol05.seed('sol09.1:'+name),ambienceExterior=exterior,musicAsset=score['theme'],
+               **({'musicEnabled':False} if not music_enabled else {}))
     settings={'music':{'music':{'urgency':1.,'light':.87,'relief':.74,'quiet':.60}[score['mood']]}}
     write_json(out/'mix-input.json',mixer)
     write_json(out/'mix-settings.json',settings)
@@ -435,7 +436,7 @@ async def build(args, *, change=None, revision=1, roles_root=None):
     # Synthesis reporting can differ on a cache hit, but PCM and actual timing
     # completely determine the mix.
     def mix_stage():
-        sol05.work(out,out/'mix-input.json',mixout,out/'mix-settings.json',target_lufs=-15)
+        sol05.work(out,out/'mix-input.json',mixout,out/'mix-settings.json',target_lufs=-15,music_enabled=music_enabled)
         return {p.name for p in mixout.iterdir() if p.is_file()}
     mix_required={'ServGo-SOL-05.mp4','ServGo-SOL-05-no-music.mp4','mix-full.wav','mix-no-music.wav',
                   'speech.wav','music.wav','actions.wav','atmosphere.wav','synchronization.json',
@@ -455,7 +456,7 @@ async def build(args, *, change=None, revision=1, roles_root=None):
     if name.startswith('courier') and any(e['kind']=='parcel-drop' for e in phys['events']):
         raise ValueError('A captured parcel does not hit the ground')
     ambient_assets=read(mixout/'ambience-profile.json')['assets']
-    id_tags={x['asset'] for x in cues if 'asset' in x}|set(ambient_assets)|{score['theme']}|{x['kind'] for x in cues if x['kind']=='comic-sting'}
+    id_tags={x['asset'] for x in cues if 'asset' in x}|set(ambient_assets)|({score['theme']} if music_enabled else set())|{x['kind'] for x in cues if x['kind']=='comic-sting'}
     speech_cues=[]
     for r in manifest['lines']:
         cue=scene_by_line[r['lineId']]
@@ -481,7 +482,7 @@ async def build(args, *, change=None, revision=1, roles_root=None):
                     'action_id':atom['action_id'] if atom else None}})
     audio=AudioPlan(project_id=name,revision=1,fps=phys['fps'],duration_frames=phys['frames'],
         voice_profiles=cast,speech_cues=speech_cues,action_sound_cues=effects,atmosphere_cues=weather,
-        music_cues=music_cues+accents,acoustic_transitions=transitions,mix_settings={'music_enabled':True},
+        music_cues=music_cues+accents,acoustic_transitions=transitions,mix_settings={'music_enabled':music_enabled},
         synchronization_links=[x['link'] for x in [*speech_cues,*effects,*weather,*music_cues,*accents]],
         asset_references=catalog(mixout,id_tags,manifest['lines']),
         diagnostics=['Local Silero preset prosody; semantic emotion labels are direction, not acoustic validation.',

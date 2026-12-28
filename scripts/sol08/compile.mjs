@@ -47,7 +47,7 @@ export function assemble(planned){
   const compact=env.spacing==='compact';
   const carX=compact?2.8:3.4, doorX=-3.4, curbX=2.19, receiverX=5.1;
   if(!lead||!actorIds.includes(lead))return fail(fs[0],'No lead actor');
-  if((car||door)&&env.kind!=='yard'||!door&&(parcel||curb)&&env.kind!=='street')return fail(fs[0],'Incompatible calibrated environment');
+  if((car||door)&&env.kind!=='yard'||!door&&!car&&(parcel||curb)&&env.kind!=='street')return fail(fs[0],'Incompatible calibrated environment');
   if(actorIds.length>(parcel?2:1)||actorIds.length<1)return fail(fs[0],'Unsupported actor layout');
   visual.lead=lead;
   const gate=car?car+'-door':null, seat=car?car+'-seat':null;
@@ -58,6 +58,7 @@ export function assemble(planned){
     const start=zone==='inside'&&door?pos(doorX-.53,0,-1):
       zone==='near_gate'&&door?pos(doorX+.70,0,-1):
       zone==='near_recipient'?pos(receiverX):
+      id===recipient&&zone==='outside'&&door?pos(doorX+4.0,0,-1):
       zone==='outside'&&door?pos(doorX+2.7,0,-1):pos(-.65);
     if(!['inside','outside','near_gate','near_recipient'].includes(zone)||typed(id,'posture')!=='standing')return fail(fs[0],'Unsupported initial placement or posture for '+id);
     at.set(id,start);
@@ -86,13 +87,13 @@ export function assemble(planned){
     actions.push({id,type,start,end,...fields});links[id]={fragment_id:fid,macro,action_id:atom};return id;
   };
   const min={open:36,exit:44,enter:44,approach_gate:52,close:32,watch:52,approach_car:96,board:60,start_fail:56,react:40,
-    carry_run:56,trip:52,release:7,catch:8,recover:32,approach_recipient:132,transfer:42,stand:24,knock:32};
+    carry_run:56,trip:52,release:7,catch:8,recover:32,approach_recipient:132,transfer:42,stand:24,knock:32,run_toward:56,look_prop:40,approach_holder:96};
   let cursor=0;
   let ownership=parcel?typed(parcel,'holder'):null,houseOpen=door&&typed(door,'openness')==='open',carOpen=car&&typed(car,'openness')==='open',boarded=false,failed=false,flight=false,trip=false;
   for(const t of p.timeline){
     if(t.kind==='cta')continue;
     const f=fs.find(x=>x.id===t.fragment_id),row=p.fragments[f.id],choices=roles['action.'+f.id].steps;
-    if(choices.some(x=>x.actor!==lead&&(!door||!['open','close','exit','stand'].includes(x.motion))))
+    if(choices.some(x=>x.actor!==lead&&(!door||!['open','close','exit','stand','approach_holder'].includes(x.motion))))
       return fail(f,'Unsupported secondary actor motion');
     let actionId=null;
     try{
@@ -144,6 +145,13 @@ export function assemble(planned){
             }else emit('set-gate',a,b,{gate:g,to:'closed'});
             if(g===door)houseOpen=false;else carOpen=false;break;}
           case 'watch':typeFor(props,c.target,'watch');emit('pose',a,b,{actor:lead,to:'look-at-wrist'});break;
+          case 'run_toward':typeFor(props,c.target,'car');move(a,b,pos(.65),'run');break;
+          case 'look_prop':typeFor(props,c.target,'parcel');assert(ownership===c.actor,'prop is not held');
+            emit('pose',a,b,{actor:c.actor,to:'look-at-parcel'});break;
+          case 'approach_holder':{
+            assert(c.actor===recipient&&c.receiver===lead&&ownership===lead,'Expected approach to the current holder');
+            const to=at.get(lead);
+            move(a,b,pos(to[0]+.86,0,to[2]));break;}
           case 'approach_car':typeFor(props,c.target,'car');move(a,b,pos(carX+.15,0,-1.2),'run');break;
           case 'board':typeFor(props,c.target,'car');assert(carOpen,'board closed gate');
             emit('board',a,b,{actor:lead,seat});at.set(lead,pos(carX+.15,0,-.45));boarded=true;break;
@@ -205,6 +213,16 @@ export function assemble(planned){
     caught.settle_to=heldAt(profile.anchor,profile.heading,stumbleSample(caught.end,profile));
     visual.stumbles.push(profile);
   }
+  for(const a of actions.filter(x=>x.type==='pose'&&x.to==='stumble')){
+    if(visual.stumbles.some(x=>x.start===a.start))continue;
+    const recover=actions.find(x=>x.actor===a.actor&&x.type==='pose'&&x.to==='stand'&&x.start===a.end);
+    const move=actions.findLast(x=>x.actor===a.actor&&x.type==='move'&&x.end===a.start);
+    if(!recover||!move)return fail(fs[0],'Unpaired stumble/recovery');
+    const launch=a.start+Math.max(1,Math.floor((a.end-a.start)*.5));
+    const impact=Math.max(launch+1,a.end-1);
+    visual.stumbles.push({actor:a.actor,prop:null,start:a.start,shotStart:Math.max(move.start,move.end-18),
+      launch,impact,settle:a.end,end:recover.end,anchor:move.to,heading:0,unladen:true});
+  }
   // The SOL-02 clock is half-open; show a genuine post-action hold. Never
   // pretend the exclusive terminal boundary itself was a rendered frame.
   const fps=24,finalHold=12;
@@ -254,7 +272,7 @@ export function assemble(planned){
             value==='near_gate'?door&&Math.abs(x-doorX)<=1&&Math.abs(z+1)<=.5:
             value==='near_vehicle'?car&&Math.abs(x-carX)<=.7&&Math.abs(z+1.2)<=.5:
             value==='in_vehicle'?Boolean(o.seat):
-            value==='near_recipient'?recipient&&Math.abs(x-(door?actual[recipient].position[0]:receiverX))<=1.0:false;
+            value==='near_recipient'?recipient&&(id===recipient || (door?Math.abs(x-actual[recipient].position[0])<=1.0:Math.abs(x-receiverX)<=1.0)):false;
           assert(ok,'Physical zone contradiction '+k);
         }
       }

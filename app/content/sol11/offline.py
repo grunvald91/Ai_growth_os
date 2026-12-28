@@ -1,0 +1,229 @@
+"""Finite, compositional RU clause grammar -- not a natural-language model.
+
+Only recognized complete clauses are accepted. Unknown prose is not routed to
+a demonstration storyboard. The user never supplies frame numbers or motion IDs.
+Role results are explicit offline simulations; SOL-10 remains independent.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import re
+import subprocess
+
+REPO = Path(__file__).resolve().parents[3]
+PHASES = ('opening', 'cause', 'development', 'key', 'resolution')
+NAMES = r'(?:другой человек|другой мужчина|человек|мужчина|курьер|получатель|герой|он|[А-ЯЁ][а-яё]{1,30})'
+CLOCK = r'(?P<clock>(?:[01]\d|2[0-3]):[0-5]\d)'
+# Whole *clause* patterns, never whole descriptions/project identifiers.
+GRAMMAR = (
+    ('exit', r'(?:выходит|вышел|выбегает) из дома(?: с (?:коробкой|посылкой)(?: в руках)?)?'),
+    ('knock', r'(?:стучит|постучал|стучится)(?: три раза)? в дверь'),
+    ('open', r'(?:открывает|открыл)(?: (?:входную )?дверь)?'),
+    ('look_prop', r'(?:смотрит|взглянул|глядит|взглядывает) на (?:коробку|посылку)'),
+    ('say', r'(?:(?:смущ[её]нно|радостно|спокойно|грустно|взволнованно) )?(?:говорит|отвечает|сказал|произносит):?\s*(?P<quote>Q\d+Q)'),
+    ('thank', r'(?:(?:радостно|смущ[её]нно|спокойно|грустно) )?(?:благодарит|говорит спасибо)(?: (?:его|ему))?'),
+    ('run', r'(?:торопится|спешит|бежит|поспешил) к (?:автомобилю|машине)'),
+    ('trip', r'(?:спотыкается|споткнулся)(?: о бордюр)?'),
+    ('recover', r'(?:восстанавливает|восстановил|возвращает) равновесие'),
+    ('watch', r'(?:проверяет|сверяется с|смотрит на|взглянул на) час(?:ы|ами)(?:\s*\(?' + CLOCK + r'\)?)?'),
+    ('continue', r'(?:продолжает движение|бежит дальше|продолжает бежать|снова бежит к (?:машине|автомобилю))'),
+    ('approach', r'(?:подходит|подош[её]л|приближается) к (?:нему|ней|[А-ЯЁа-яё]+)'),
+    ('accept', r'(?:принимает|бер[её]т|получает) (?:коробку|посылку)(?: из рук)?'),
+)
+EMOTIONS = {'смущ': 'смущение', 'радост': 'радость', 'груст': 'грусть', 'взволн': 'тревога'}
+DISPLAY = {'door':'Дверь дома', 'car':'Автомобиль', 'watch':'Наручные часы', 'parcel':'Коробка', 'curb':'Бордюр'}
+MIN = {'open_gate':1.6,'cross_out':2.0,'approach_gate':2.4,'knock_gate':1.5,
+       'observe_prop':2.0,'stand':2.2,'run_toward_vehicle':2.5,'trip_on':2.3,
+       'regain_balance':1.5,'observe_time':2.5,'approach_vehicle':4.2,
+       'approach_holder':4.5,'handover_prop':2.2}
+PHYSICAL = {'open_gate':'открывает дверь', 'cross_out':'выходит через проём',
+            'approach_gate':'подходит к двери', 'knock_gate':'стучит в дверь',
+            'observe_prop':'смотрит на коробку', 'stand':'говорит, оставаясь на месте',
+            'run_toward_vehicle':'торопится к автомобилю', 'trip_on':'спотыкается о бордюр',
+            'regain_balance':'восстанавливает равновесие', 'observe_time':'смотрит на часы',
+            'approach_vehicle':'продолжает путь к автомобилю', 'approach_holder':'подходит к человеку с коробкой',
+            'handover_prop':'передаёт коробку другому человеку'}
+
+
+class Unsupported(ValueError):
+    def __init__(self, clause, capability, reason):
+        self.detail = dict(status='unsupported_capability', clause=clause,
+                           missing=capability, reason=reason, equivalent=None)
+        super().__init__(reason)
+
+
+@dataclass
+class Clause:
+    operation: str
+    actor: str
+    text: str
+    quote: str | None = None
+    clock: str | None = None
+
+
+def clauses(description):
+    quotes = []
+    def protect(m):
+        quotes.append(m.group(1))
+        return f'Q{len(quotes)-1}Q'
+    body = re.sub(r'[«"]([^»"]+)[»"]', protect, description.strip())
+    if any(c in body for c in '«»"'):
+        raise Unsupported(description, 'quoted speech', 'Unbalanced speech quotation')
+    names = {}
+    actor = None
+    result = []
+    for part in re.split(r'[.;,!?]+|\s+и\s+', body):
+        part = part.strip()
+        if not part:
+            continue
+        part = re.sub(r'^(?:по дороге|затем|потом|после этого|снова)\s+', '', part, flags=re.I)
+        # Match verb first: an omitted subject inherits the previous actor.
+        match = next(((op, m) for op, pattern in GRAMMAR if (m := re.fullmatch(pattern, part, re.I))), None)
+        if not match:
+            subject = re.match(NAMES + r'\s+', part, re.I)
+            # Do not let an arbitrary lowercase unknown word masquerade as a name.
+            if subject:
+                label = subject.group().strip()
+                common = label.casefold() in {'другой человек','другой мужчина','человек','мужчина','курьер','получатель','герой','он'}
+                if common or label[0].isupper():
+                    rest = part[subject.end():]
+                    match = next(((op,m) for op,pattern in GRAMMAR if (m := re.fullmatch(pattern,rest,re.I))),None)
+                    if match and label.casefold() != 'он':
+                        key = label.casefold()
+                        if key not in names:
+                            names[key] = (f'actor-{len(names)+1}', label)
+                        actor = names[key][0]
+        if not match or not actor:
+            original = re.sub(r'Q(\d+)Q',lambda m:'«'+quotes[int(m[1])]+'»',part)
+            raise Unsupported(original, 'unrecognized_clause', 'No supported complete clause in the offline grammar; no substitution')
+        op,m = match
+        q = m.groupdict().get('quote')
+        result.append(Clause(op,actor,part,quotes[int(q[1:-1])] if q else None,m.groupdict().get('clock')))
+    if not result or len(names)>2:
+        raise Unsupported(description,'actor_layout','One or two named actors required')
+    return result, dict(names.values())
+
+
+def derive_rules(actions,kinds):
+    p = subprocess.run(['node',str(REPO/'scripts/sol11/rules.mjs')],input=json.dumps(dict(actions=actions,kinds=kinds)),
+                       text=True, capture_output=True, check=True, timeout=15)
+    return json.loads(p.stdout)
+
+
+def make_plan(description, seconds=None):
+    rows,names=clauses(description)
+    actors=list(names)
+    lead=actors[0]
+    second=actors[1] if len(actors)==2 else None
+    ops={r.operation for r in rows}
+    props={}
+    if ops & {'exit','knock','open'}: props['door']='door'
+    if ops & {'run','continue'}: props['car']='car'
+    if 'trip' in ops: props['curb']='curb'
+    if 'watch' in ops: props['watch']='watch'
+    if ops & {'look_prop','accept'} or any(re.search(r'коробкой|посылкой',r.text,re.I) for r in rows): props['parcel']='parcel'
+    if len(actors)>1 and 'parcel' not in props:
+        raise Unsupported(description,'two_actor_layout','SOL-08 secondary actor staging requires a calibrated encounter with a parcel')
+    kinds={**dict.fromkeys(actors,'actor'),**props}
+    state={}
+    for a in actors:
+        first=next(r for r in rows if r.actor==a)
+        state[a]=dict(zone='inside' if first.operation in ('open','exit') else 'outside',
+                      posture='standing',activity='idle',balance='stable',attention='none',reaction='none')
+    if 'door' in props: state['door']={'openness':'closed'}
+    if 'car' in props: state['car']={'openness':'closed','power':'off','ignition':'idle'}
+    if 'watch' in props: state['watch']={'clock':next((r.clock for r in rows if r.clock),'09:00'),'wearer':lead}
+    if 'curb' in props: state['curb']={'fixed':'true'}
+    if 'parcel' in props: state['parcel']={'holder':lead,'grip':'held'}
+    plan=[]
+    def add(typ, actor, target=None, receiver=None, spoken=None, source='', emotion='спокойствие'):
+        if (actor not in actors or target is not None and target not in kinds or receiver is not None and receiver not in actors):
+            raise Unsupported(source,typ,'Required actor or object missing')
+        plan.append(dict(actor_id=actor,action_type=typ,target_id=target,receiver_id=receiver,
+                         spoken=spoken,source=source,emotion=emotion))
+    gate_open=False
+    near_gate=set()
+    for r in rows:
+        a,op,source=r.actor,r.operation,r.text
+        emotion=next((v for k,v in EMOTIONS.items() if k in source.casefold()),'спокойствие')
+        if op=='exit':
+            if not gate_open:
+                add('open_gate',a,'door',source=source); gate_open=True
+            add('cross_out',a,'door',source=source)
+        elif op=='knock':
+            if a not in near_gate:
+                add('approach_gate',a,'door',source=source); near_gate.add(a)
+            add('knock_gate',a,'door',source=source)
+        elif op=='open':
+            add('open_gate',a,'door',source=source);gate_open=True
+        elif op=='look_prop':
+            add('observe_prop',a,'parcel',source=source)
+        elif op in ('say','thank'):
+            add('stand',a,spoken=r.quote or 'Спасибо!',source=source,emotion=emotion)
+        elif op=='run':add('run_toward_vehicle' if 'trip' in ops else 'approach_vehicle',a,'car',source=source)
+        elif op=='trip':add('trip_on',a,'curb',source=source)
+        elif op=='recover':add('regain_balance',a,source=source)
+        elif op=='watch':add('observe_time',a,'watch',source=source)
+        elif op=='continue':add('approach_vehicle',a,'car',source=source)
+        elif op=='approach':
+            if a==lead or not second or 'parcel' not in props:
+                raise Unsupported(source,'approach_target','Offline grammar cannot resolve this encounter')
+            add('approach_holder',a,lead,lead,source=source)
+        elif op=='accept':
+            if a!=second:
+                raise Unsupported(source,'handover_prop','Receiving actor must differ from the current holder')
+            add('handover_prop',lead,'parcel',a,source=source)
+    if not 5<=len(plan)<=8:
+        raise Unsupported(description,'scene_count','SOL-07 requires five to eight meaningful fragments; no filler inserted')
+    # One atomic event per fragment. State calculation uses the existing JS rules.
+    for i,a in enumerate(plan):
+        fid=f'f{i+1}'
+        a.update(action_id=f'{fid}-action',source_fragment_id=fid,dependencies=[],required=True,
+                 description=PHYSICAL[a['action_type']])
+    raw=[{k:v for k,v in a.items() if k not in ('spoken','source','emotion')} for a in plan]
+    typed=derive_rules(raw,kinds)
+    def packed():
+        return [{'object_id':oid,'value':channels['clock'] if oid=='watch' else ';'.join(k+'='+v for k,v in channels.items())} for oid,channels in state.items()]
+    loc='location'
+    entity=lambda i,k,n:dict(id=i,kind=k,name=n,identity=n)
+    es=[entity(loc,'location','Двор' if 'door' in props or 'car' in props else 'Улица')]
+    es.extend(entity(a,'actor',name) for a,name in names.items())
+    es.extend(entity(p,'prop',DISPLAY[k]) for p,k in props.items())
+    fragments=[]
+    approved=[]
+    for i,(a,t) in enumerate(zip(plan,typed,strict=True)):
+        fid=a['source_fragment_id']
+        before=packed()
+        for x in t['preconditions']:
+            if state[x['entity_id']].get(x['channel'])!=x['value']:
+                raise Unsupported(a['source'],a['action_type'],'Typed state precondition not satisfied: '+str(x))
+        for x in t['expected_effects']:
+            state[x['entity_id']][x['channel']]=x['value']
+        after=packed()
+        # Stable local metadata comes from the planner, not user-supplied JSON.
+        # The prose after the separator stays readable and links back to input.
+        code=':'.join([a['actor_id'],a['action_type'],a['target_id'] or '-',a['receiver_id'] or '-',a['emotion']])
+        text=code+' | '+names[a['actor_id']]+' '+a['description']
+        phase=PHASES[0 if i==0 else 1 if i==1 else 4 if i==len(plan)-1 else 3 if i==len(plan)-2 else 2]
+        line_text=a['spoken']
+        speaker=a['actor_id']
+        # A silent action story has an opening narrator, not a fictional utterance.
+        if i==0 and not any(x['spoken'] for x in plan):
+            line_text=names[a['actor_id']]+' '+a['description']+'.'
+            speaker='narrator'
+        # Narration explains action; it does not assert an unobserved result.
+        ids=[]
+        if line_text:
+            lid=f'{fid}-line'
+            ids=[lid]
+            approved.append(dict(id=lid,speaker=speaker,text=line_text))
+        # Requested duration scales only scene estimates; compiled minima win.
+        scale=min(1.7,max(.8,(seconds or 18)/18))
+        action_seconds=max(MIN[a['action_type']],round(MIN[a['action_type']]*scale,2),
+                           len(line_text.split())/2.0+.7 if line_text else 0.)
+        fragments.append(dict(id=fid,phase=phase,location=loc,objects=list(state),event=text,
+                              before=before,after=after,facts=[],approved_line_ids=ids,action_seconds=action_seconds))
+    return dict(outline=dict(main_idea=description,entities=es,fragments=fragments),
+                lines=approved,actions=plan,typed=typed,clock=state.get('watch',{}).get('clock'))

@@ -133,8 +133,9 @@ export function createStaging(bundle){
       const feet=board?.feet??walk?.feet??sides.map(s=>({at:stance(anchor,heading,s),plant:'idle:'+s,yaw:heading}));
       const poseAction=macro.find(a=>a.actor===id&&a.type==='pose');
       const watch=poseAction?.to==='look-at-wrist'?windowed(f,poseAction.start,poseAction.start+12,poseAction.end-12,poseAction.end):0;
+      const lookProp=poseAction?.to==='look-at-parcel'?pulse(f,poseAction):0;
       const stumble=stumblePose.lean/.44;
-      const reach=profile&&f>=profile.launch&&f<=profile.settle?1:0;
+      const reach=profile&&!profile.unladen&&f>=profile.launch&&f<=profile.settle?1:0;
       const react=poseAction?.to==='seated-gesture'?pulse(f,poseAction):0;
       const engine=macro.find(a=>a.driver===id&&a.type==='attempt-start');
       const effort=pulse(f,engine);
@@ -196,7 +197,7 @@ export function createStaging(bundle){
       const p={hips,heading,feet,wrists,touch,lean:(walk?.lean??0)*.3,
         leanAngle:-(walk?.lean??0)-stumblePose.lean-effort*.08-react*.06-doorLean,
         twist:(walk?.stride??0)*-.11,roll:(walk?.sway??0)*.035+stumble*.12,
-        torsoDrop:react*.035+relief*.023,reactionWeight:react,headYaw:0,headTilt:-watch*.38-stumble*.16+react*.22+relief*.23,blink,look:watch,
+        torsoDrop:react*.035+relief*.023,reactionWeight:react,headYaw:0,headTilt:-watch*.38-stumble*.16+react*.22+relief*.23-lookProp*.32,blink,look:watch,
         emotion:intensity,facial,grip:[.20,.20],presentWatch:watch,
         stumblePose,boarding:board,seatedKnees:board?{weight:board.kneeSeated,z:[null,1.1],trailUp:board.trailKneeUp,trailPole:.45,trailPoleZ:-.40}:null};
       poses.set(id,p);
@@ -459,7 +460,7 @@ export function createStaging(bundle){
         actorMarker(a);
         for(const [i,t] of p.touch.entries())if(t?.kind==='handle'&&t.weight>.95)
           emit(a,'handle',handPoints(primary,i),[primary.handRoots[i]]);
-      }else if(['exit','enter','approach_gate','approach_car','approach_recipient','stand','recover','carry_run','react','board'].includes(m)){
+      }else if(['exit','enter','approach_gate','approach_car','approach_recipient','stand','recover','carry_run','react','board','run_toward','look_prop','approach_holder'].includes(m)){
         actorMarker(a);
         if(m==='recover'&&catchSequence)emit(a,'recovery-face',primary.faceMarkers);
         if(m==='react'){

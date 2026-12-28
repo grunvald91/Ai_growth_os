@@ -1,5 +1,6 @@
 """Independent scoped SOL-06 checkpoints for sound decisions."""
 from pathlib import Path
+from dataclasses import replace
 
 from app.content.sol06.contracts import ContractViolation
 from app.content.sol06.engine import Orchestrator, Step
@@ -42,8 +43,13 @@ class Domain:
 
 
 class Pipeline:
-    def __init__(self,root,adapter):
-        self.engine=Orchestrator(Path(root)/'sol09-decisions',adapter,ROLES,max_parallel=4,domain=Domain())
+    def __init__(self,root,adapter,*,assignments=None):
+        roles=ROLES
+        if assignments is not None:
+            if set(assignments)!=set(ROLES):
+                raise ValueError('explicit audio model assignment required for all roles')
+            roles={k:replace(v,provider=assignments[k][0],model=assignments[k][1]) for k,v in ROLES.items()}
+        self.engine=Orchestrator(Path(root)/'sol09-decisions',adapter,roles,max_parallel=4,domain=Domain())
 
     async def run(self,*,tenant,project,revision,tasks):
         ids={scope:[] for scope in ('character','object','scene')}

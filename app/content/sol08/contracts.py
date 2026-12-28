@@ -7,7 +7,7 @@ Color = Literal['red','blue','green','brown','gold','grey']
 Capability = Literal['door','car','watch','parcel','curb']
 Motion = Literal['open','exit','close','watch','approach_car','board','start_fail',
                  'react','carry_run','trip','release','catch','recover','approach_recipient','transfer',
-                 'approach_gate','enter','stand','knock']
+                 'approach_gate','enter','stand','knock','run_toward','look_prop','approach_holder']
 
 
 class Environment(Closed):
@@ -34,7 +34,7 @@ class Prop(Closed):
 ActionType = Literal['open_gate','close_gate','cross_out','cross_in','observe_time',
     'approach_vehicle','board_vehicle','failed_ignition','react_failure','run_carrying',
     'trip_on','release_prop','catch_prop','regain_balance','approach_person','handover_prop',
-    'approach_gate','stand','knock_gate','unsupported']
+    'approach_gate','stand','knock_gate','run_toward_vehicle','observe_prop','approach_holder','unsupported']
 Channel = Literal['zone','posture','activity','balance','attention','reaction','openness',
     'power','ignition','holder','grip','clock','wearer','fixed']
 ContactKind = Literal['handle','foot_obstacle','grasp_both','catch_both','shared_grip','seat','ignition','steering','face','knuckle']
@@ -141,7 +141,7 @@ ROLES = {
     'prop_designer': role('prop_designer','prop',Prop,
         'capability instances','Choose the calibrated constructor for this one prop type, its appearance. No code or numerical geometry.',scope='object'),
     'semantic_translator': role('semantic_translator','semantic',Semantic,
-        'fragment entity_ids capabilities','Translate all approved event clauses and before/after state assertions into independent atomic typed actions. Use stable IDs, dependencies, mandatory contacts and typed effects. Represent unsupported clauses explicitly as unsupported; never drop them. State values: zone=inside/outside/near_gate/near_vehicle/in_vehicle/near_recipient; posture=standing/seated; activity=idle/running/tripping/reaching/recovered/holding; balance=stable/unstable; attention=none/time_seen; reaction=none/disappointed; openness=open/closed; power=off/running; ignition=idle/failed; grip=held/in_flight/shared_grip/transferred; holder=actor ID or none; wearer=actor ID; clock=HH:MM; fixed=true. Supply every affected object state in before/after, deduplicate channels. Do not generate animation choices.',scope='scene'),
+        'fragment entity_ids capabilities','Translate all approved event clauses and before/after state assertions into independent atomic typed actions. Use stable IDs, dependencies, mandatory contacts and typed effects. Represent unsupported clauses explicitly as unsupported; never drop them. State values: zone=inside/outside/near_gate/near_vehicle/in_vehicle/near_recipient; posture=standing/seated; activity=idle/running/tripping/reaching/recovered/holding; balance=stable/unstable; attention=none/time_seen/prop_seen; reaction=none/disappointed; openness=open/closed; power=off/running; ignition=idle/failed; grip=held/in_flight/shared_grip/transferred; holder=actor ID or none; wearer=actor ID; clock=HH:MM; fixed=true. Supply every affected object state in before/after, deduplicate channels. Do not generate animation choices.',scope='scene'),
     'semantic_auditor': role('semantic_auditor','semantic_audit',SemanticAudit,
         'fragment entity_ids capabilities semantic','Independently compare the original approved event AND before/after state assertions with the proposed atomic actions. Report every omitted, contradicted or unsupported-but-unrepresented clause. Unsupported actions may be covered if represented explicitly. Do not repair the proposal or choose primitives.',scope='scene'),
     'action_animator': role('action_animator','animation',Animation,

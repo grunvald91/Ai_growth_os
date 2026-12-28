@@ -4,6 +4,7 @@ export const macroFor=Object.freeze({
   approach_vehicle:'approach_car',board_vehicle:'board',failed_ignition:'start_fail',react_failure:'react',
   run_carrying:'carry_run',trip_on:'trip',release_prop:'release',catch_prop:'catch',
   regain_balance:'recover',approach_person:'approach_recipient',handover_prop:'transfer',approach_gate:'approach_gate',stand:'stand',knock_gate:'knock',
+  run_toward_vehicle:'run_toward',observe_prop:'look_prop',approach_holder:'approach_holder',
 });
 const assert=(ok,msg)=>{if(!ok)throw Error(msg);};
 const fact=(entity_id,channel,value)=>({entity_id,channel,value});
@@ -11,7 +12,7 @@ const contact=(kind,actor_id,target_id)=>({kind,actor_id,target_id});
 const dictionaries={
   zone:['inside','outside','near_gate','near_vehicle','in_vehicle','near_recipient'],
   posture:['standing','seated'],activity:['idle','running','tripping','reaching','recovered','holding'],
-  balance:['stable','unstable'],attention:['none','time_seen'],reaction:['none','disappointed'],
+  balance:['stable','unstable'],attention:['none','time_seen','prop_seen'],reaction:['none','disappointed'],
   openness:['open','closed'],power:['off','running'],ignition:['idle','failed'],
   grip:['held','in_flight','shared_grip','transferred'],clock:[],holder:[],wearer:[],fixed:['true'],
 };
@@ -60,6 +61,13 @@ export function actionRule(a,kinds){
       effects=[P('zone',type==='cross_out'?'outside':'inside'),P('activity','idle')];break;
     case 'observe_time':
       is('watch');pre=[O('wearer',A)];effects=[P('attention','time_seen')];break;
+    case 'run_toward_vehicle':
+      is('car');pre=[stand];effects=[P('activity','running')];break;
+    case 'observe_prop':
+      is('parcel');pre=[stand,O('holder',A)];effects=[P('attention','prop_seen')];break;
+    case 'approach_holder':
+      is('actor');assert(T===R&&R!==A,'Invalid destination actor');
+      pre=[stand];effects=[P('zone','near_recipient'),F(R,'zone','near_recipient'),P('activity','idle')];break;
     case 'approach_vehicle':
       is('car');pre=[stand];effects=[P('zone','near_vehicle'),P('activity','idle')];break;
     case 'board_vehicle':
@@ -96,7 +104,7 @@ export function actionRule(a,kinds){
       is('door');pre=[stand,P('zone','outside')];effects=[P('zone','near_gate'),P('activity','idle')];break;
     default:throw Error('Unsupported atomic action '+type);
   }
-  assert(['approach_person','handover_prop'].includes(type)||R===null,'Unexpected receiver');
+  assert(['approach_person','handover_prop','approach_holder'].includes(type)||R===null,'Unexpected receiver');
   return {preconditions:pre,expected_effects:effects,contacts};
 }
 function motionProblems(planned){
