@@ -302,7 +302,7 @@ CLAUDEHUB_REVIEW_RAW_LIMIT = 5_000_000
 REVIEW_COPY_LIMIT = 850_000
 
 
-def _review_copies(images):
+def _review_copies(images, *, max_side=1800, copy_limit=REVIEW_COPY_LIMIT):
     # Provider input only. These copies must never replace storyboard/renderer PNGs.
     from .runtime import ReadinessError
     copies = []
@@ -312,13 +312,13 @@ def _review_copies(images):
                 if original.width * original.height > 32_000_000:
                     raise ReadinessError('visual_review_too_large')
                 image = original.convert('RGBA')
-                image.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
+                image.thumbnail((max_side,max_side), Image.Resampling.LANCZOS)
                 rgb = Image.new('RGB', image.size, 'white')
                 rgb.paste(image, mask=image.getchannel('A'))
                 for quality, subsampling in ((90, 0), (86, 1), (82, 2), (75, 2)):
                     buf = BytesIO()
                     rgb.save(buf, 'JPEG', quality=quality, subsampling=subsampling)
-                    if buf.tell() <= REVIEW_COPY_LIMIT:
+                    if buf.tell() <= copy_limit:
                         copies.append(('image/jpeg', buf.getvalue()))
                         break
                 else:
@@ -426,6 +426,16 @@ class ClaudeHubVisualCritic(ClaudeHubChat, OpenRouterVisualCritic):
         from .runtime import ReadinessError
         if len(json.dumps(payload).encode('utf-8')) > CLAUDEHUB_REVIEW_BODY_LIMIT:
             raise ReadinessError('visual_review_too_large')
+
+
+class CompactClaudeHubVisualCritic(ClaudeHubVisualCritic):
+    """Compact review copies for every protected recovery request, never output art.
+
+    Keep resolution above the final 720x1280 frame where source permits. Avoid
+    multi-megabyte PNG/base64 requests that can time out at the same gateway.
+    """
+    async def review_images(self,images):
+        return await asyncio.to_thread(_review_copies,images,max_side=1600,copy_limit=450_000)
 
 
 class LLMVisualAuthor:

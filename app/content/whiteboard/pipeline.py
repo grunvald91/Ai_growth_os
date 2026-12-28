@@ -453,6 +453,8 @@ class WhiteboardPipeline:
             self._report('visual_review', completed, total)
             repair_job = getattr(self, 'cached_audio_only', False)
             async def review_images():
+                if resilient and getattr(self,'vision_fallback_exhausted',False):
+                    return VisualReview(checked_scenes=[],unavailable_reason='provider_unavailable')
                 if repair_job:
                     return await self.critic.review(storyboard, tuple(originals), **visual_context_kwargs(self.critic, visual_context=visual_context))
                 try:
@@ -626,6 +628,13 @@ class WhiteboardPipeline:
             if resilient and getattr(self,'final_critic',None) is not None:
                 self._report('visual_recheck',completed,total+1)
                 async def recheck_images():
+                    advisory_only=getattr(self,'visual_advisory_only',False)
+                    if advisory_only:
+                        # Only omit a failed advisory review. A known blocking
+                        # issue still requires actual evidence of its repair.
+                        if targets or any(i.eligible and i.severity=='blocking' for i in review.issues):
+                            raise ReadinessError('visual_recheck_blocked')
+                        return VisualReview(checked_scenes=[], unavailable_reason='provider_unavailable')
                     result=await self.final_critic.review(storyboard,tuple(reviewed_images[i] for i in range(len(originals))),
                         **visual_context_kwargs(self.final_critic,visual_context=visual_context))
                     result.check_for(storyboard)
@@ -638,7 +647,10 @@ class WhiteboardPipeline:
                 for issue in problems:
                     self._check_text(issue.evidence); self._check_text(issue.correction)
                 visual_audit['final_review']=checked.model_dump()
-                visual_audit['revised_images_reviewed_again']=True
+                visual_audit['revised_images_reviewed_again']=checked.unavailable_reason is None
+                if checked.unavailable_reason:
+                    visual_audit['final_review_unavailable_reason']=checked.unavailable_reason
+                    visual_audit['warning']='Повторная визуальная проверка не завершена: модели недоступны. Проверьте рисунки перед публикацией.'
                 total+=1; completed+=1
                 if problems:
                     if self.progress:
@@ -680,6 +692,10 @@ class WhiteboardPipeline:
             async def detect_or_split():
                 nonlocal invalid_json_audit
                 try:
+                    if resilient and getattr(self,'visual_advisory_only',False):
+                        plan,invalid_json_audit=complete_diagram_regions(scene,image,None)
+                        invalid_json_audit.update(reason='vision_reserves_unavailable_local_layout',attempted_provider_calls=0)
+                        return plan
                     return await self.regions.detect(scene, image)
                 except ReadinessError as exc:
                     if exc.code != 'call_limit' or not getattr(self, 'cached_audio_only', False):

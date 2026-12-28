@@ -10,6 +10,11 @@ from .runtime import CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE, FISH_SPEE
 
 MAX_RECOVERIES = 50
 MAX_STAGE_RECOVERIES = 4
+MAX_VISION_RECOVERIES = 8
+# Fixed, inexpensive/balanced ClaudeHub vision candidates. Authenticated catalog
+# capability flags decide current eligibility; every real POST is ledgered.
+VISION_MODELS=(CLAUDEHUB_VISION_MODEL,CLAUDEHUB_VISION_RESERVE,
+    'claude-haiku-4.5','gemini-3.7-flash','qwen3-8-flash','grok-4.7','gemini-4-neon')
 MAX_VIDEO_TOKENS = 500_000
 TEXT_STAGES = {'storyboard', 'storyboard_quality', 'science_review', 'science_correction',
                'science_correction_reserve', 'science_corrected_review', 'visual_decision'}
@@ -89,6 +94,63 @@ def key_for(value):
     return f'{stage}:{scene if type(scene) is int else "-"}:{beat if type(beat) is int else "-"}'
 
 
+def vision_candidates(payload,value,role,*,initial=None):
+    """Only same-provider known vision IDs, ordered and excluding actual failures."""
+    key={'initial':'recovery_vision_model','final':'recovery_visual_critic_model','regions':'recovery_regions_model'}[role]
+    failed=set(value.get('recovery_vision_failed_'+role,[])) & set(VISION_MODELS)
+    if role=='final' and value.get('recovery_recheck_switched') and not value.get('recovery_vision_failed_final'):
+        failed|={CLAUDEHUB_VISION_MODEL,CLAUDEHUB_VISION_RESERVE}
+    if role=='initial' and value.get('recovery_vision_reserve') and not value.get('recovery_vision_failed_initial'):
+        failed.add(CLAUDEHUB_VISION_MODEL)
+    if role=='regions' and value.get('recovery_regions_reserve') and not value.get('recovery_vision_failed_regions'):
+        failed.add(CLAUDEHUB_VISION_MODEL)
+    preferred=value.get(key)
+    if preferred not in VISION_MODELS:
+        preferred=(CLAUDEHUB_VISION_RESERVE if initial!=CLAUDEHUB_VISION_RESERVE else CLAUDEHUB_VISION_MODEL) if role=='final' else payload.models.regions
+    pool=list(dict.fromkeys([preferred,*VISION_MODELS]))
+    return [m for m in pool if m in VISION_MODELS and m not in failed]
+
+
+def next_vision(payload,value,role):
+    key={'initial':'recovery_vision_model','final':'recovery_visual_critic_model','regions':'recovery_regions_model'}[role]
+    actual=(value.get('critic_model') if role=='initial' else value.get('regions_model') if role=='regions' else value.get(key))
+    current_key='recovery_vision_failed_'+role
+    failed=list(dict.fromkeys(x for x in value.get(current_key,[]) if x in VISION_MODELS))
+    if role=='final' and value.get('recovery_recheck_switched') and not failed:
+        failed.extend([CLAUDEHUB_VISION_MODEL,CLAUDEHUB_VISION_RESERVE])
+    if role=='initial' and value.get('recovery_vision_reserve') and not failed:
+        failed.append(CLAUDEHUB_VISION_MODEL)
+    if role=='regions' and value.get('recovery_regions_reserve') and not failed:
+        failed.append(CLAUDEHUB_VISION_MODEL)
+    if actual in VISION_MODELS and actual not in failed:
+        failed.append(actual)
+    elif actual is None:
+        guess=vision_candidates(payload,value,role)
+        if guess:failed.append(guess[0])
+    value[current_key]=failed
+    pool=vision_candidates(payload,value,role)
+    if not pool:return None
+    value[key]=pool[0]
+    return pool[0]
+
+
+def safe_advisory_completion(value):
+    """No factual/visual defect may be relabelled as a provider outage.
+
+    An explicitly unavailable independent visual check can be recorded honestly
+    on a draft only when neither review identified a proven blocking defect.
+    Local encoded-media checks are still mandatory.
+    """
+    if value.get('recovery_visual_targets'):
+        return False
+    audit=value.get('visual_review_result')
+    review=audit.get('review') if isinstance(audit,dict) else None
+    if not isinstance(review,dict) or not isinstance(review.get('issues'),list):
+        return False
+    return not any(isinstance(i,dict) and i.get('severity')=='blocking' and i.get('confidence')=='high'
+                   and i.get('category')!='style' for i in review['issues'])
+
+
 def decide(payload, value, code, *, now=None):
     """Return a bounded next action, or None when no useful path remains.
 
@@ -117,7 +179,7 @@ def decide(payload, value, code, *, now=None):
     per_stage = dict(value.get('recovery_by_stage') or {})
     key = key_for(value)
     used = int(per_stage.get(key, 0))
-    if used >= MAX_STAGE_RECOVERIES:
+    if used >= (MAX_VISION_RECOVERIES if stage in {'visual_review','visual_recheck','regions'} else MAX_STAGE_RECOVERIES):
         return None
     author = value.get('active_storyboard_model') or payload.models.storyboard
     author_pool = [payload.models.storyboard, *payload.storyboard_reserves]
@@ -196,22 +258,28 @@ def decide(payload, value, code, *, now=None):
             if nxt and used < 2:
                 value['active_image_model']=nxt
                 plan='visual_repair'
-            elif not value.get('recovery_recheck_switched'):
-                value['recovery_recheck_switched']=True
+            elif next_vision(payload,value,'final'):
                 plan='visual_recheck_only'
             else:
                 return None
-        elif not value.get('recovery_recheck_switched'):
-            value['recovery_recheck_switched']=True
+        elif next_vision(payload,value,'final'):
+            plan='visual_recheck_only'
+        elif not value.get('recovery_visual_advisory_only') and safe_advisory_completion(value):
+            # Both available critic models have failed. A local, explicitly
+            # unverified annotation is useful; another identical paid POST is not.
+            value['recovery_visual_advisory_only']=True
             plan='visual_recheck_only'
         else:
             return None
     elif stage in {'regions','visual_review'}:
-        flag='recovery_regions_reserve' if stage=='regions' else 'recovery_vision_reserve'
-        if value.get(flag):
+        role='regions' if stage=='regions' else 'initial'
+        if next_vision(payload,value,role):
+            plan='vision_reserve'
+        elif role=='initial' and not value.get('recovery_initial_advisory_only'):
+            value['recovery_initial_advisory_only']=True
+            plan='vision_reserve'
+        else:
             return None
-        value[flag] = True
-        plan = 'vision_reserve'
     elif stage == 'rendering':
         plan = 'render_again'
     # Each selected strategy is persisted once, before the next provider call.

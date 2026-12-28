@@ -362,6 +362,9 @@ def job_html(state, product_id, *, error=None):
         science_status=state.get('science_review_result') or {}
         if state.get('recovery_policy_version') and science_status.get('status')=='editorial_fallback':
             body += f'<p class="sg-warning" role="status">{esc(science_status.get("warning","Научное подтверждение неполное."))}</p>'
+        visual_status=state.get('visual_review_result') or {}
+        if state.get('recovery_policy_version') and visual_status.get('final_review_unavailable_reason'):
+            body += f'<p class="sg-warning" role="status">{esc(visual_status.get("warning","Повторная визуальная проверка недоступна. Проверьте рисунки."))}</p>'
         # The actual playable file must be the focal point, not the log or API metadata.
         if state['request'].get('duration_seconds') == 'auto':
             length_label = (f"{state['actual_duration_seconds']:.1f} с · сцен: {state['actual_scene_count']}"

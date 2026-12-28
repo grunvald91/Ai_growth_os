@@ -261,7 +261,8 @@ def safe_error(exc) -> str:
 async def preflight(settings, models: WhiteboardModels, voice: str, *, client=None, claudehub_client=None,
                     skip_speech=False, fish_client=None, speechify_client=None,
                     vision_fallback=False, prefer_vision_reserve=False, storyboard_candidates=(), image_candidates=(),
-                    skip_images=False, skip_vision=False, prefer_regions_reserve=False):
+                    skip_images=False, skip_vision=False, prefer_regions_reserve=False,
+                    vision_candidates=(), recheck_candidates=(), region_candidates=()):
     """Only GETs. Fail before any paid call, using the actual adapter's HTTP client."""
     fish_required = not skip_speech and speech_on_fish(models)
     speechify_required = not skip_speech and speech_on_speechify(models)
@@ -348,6 +349,18 @@ async def preflight(settings, models: WhiteboardModels, voice: str, *, client=No
                 raise ReadinessError('claudehub_storyboard_unavailable')
             selected['storyboard_model'] = author
         primary = models.regions
+        if vision_candidates or recheck_candidates or region_candidates:
+            # Current account's explicit vision flags (and not merely an
+            # attractive model name) select from the reviewed CloudHub chain.
+            vision_ids={item['id'] for item in entries if isinstance(item,dict) and item.get('id') in identifiers
+                        and any(item.get(k) is True for k in ('vision','supports_vision','supports_images'))}
+            for key,chain in (('critic_model',vision_candidates),('recheck_model',recheck_candidates),('regions_model',region_candidates)):
+                if chain:
+                    selected_model=next((m for m in chain if m in vision_ids),None)
+                    if selected_model is None:
+                        raise ReadinessError('claudehub_vision_reserve_unavailable')
+                    selected[key]=selected_model
+            return selected
         if skip_vision or not regions_on_claudehub(models):
             return selected
         allow_reserve = vision_fallback and primary == CLAUDEHUB_VISION_MODEL
