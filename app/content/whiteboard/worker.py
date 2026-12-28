@@ -22,7 +22,7 @@ from .pipeline import WhiteboardPipeline
 from . import recovery_policy as recovery
 from .image_recovery import effective_image_model, image_recovery_enabled
 from .render import MarkerSweepRenderer
-from .review import ClaudeHubVisualCritic, LLMVisualAuthor, OpenRouterVisualCritic
+from .review import ClaudeHubVisualCritic, CompactClaudeHubVisualCritic, LLMVisualAuthor, OpenRouterVisualCritic
 from .science import FactReviewer, requires_science_review
 from .runtime import ReadinessError, SingleCallStoryboardLLM, preflight, regions_on_claudehub, speech_on_fish, safe_error, scoped_settings, storyboard_quality_model, science_recheck_model, science_correction_reserve_model, CLAUDEHUB_IMAGE_MODELS, CLAUDEHUB_VISION_MODEL, CLAUDEHUB_VISION_RESERVE
 
@@ -50,7 +50,8 @@ def build_pipeline(settings, payload, store, *, critic_model=None, science_model
         if requires_science_review(payload.request) else None)
     if regions_on_claudehub(payload.models):
         regions = ClaudeHubRegionProvider(api_key=settings.xai_api_key, base_url=settings.xai_base_url, model=payload.models.regions)
-        critic = ClaudeHubVisualCritic(api_key=settings.xai_api_key, base_url=settings.xai_base_url,
+        critic_type=CompactClaudeHubVisualCritic if recovery.active(payload) else ClaudeHubVisualCritic
+        critic = critic_type(api_key=settings.xai_api_key, base_url=settings.xai_base_url,
                                          model=critic_model or payload.models.regions)
     else:  # jobs approved before the switch keep their own OpenRouter vision model
         regions = OpenRouterRegionProvider(api_key=settings.openrouter_api_key, model=payload.models.regions, proxy_url=settings.whiteboard_proxy_url)
@@ -287,6 +288,7 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                         saved.content=json.dumps(current_value);db.commit()
                 pending_checks=store.readiness_remaining(visual_advisory_only=bool(value.get('recovery_visual_advisory_only')))
             critic_model = execution_models.regions
+            selected_final_critic=None
             if readiness is None:
                 candidates = [payload.models.storyboard, *payload.storyboard_reserves]
                 available_candidates = candidates[candidates.index(active_storyboard):] if payload.storyboard_reserves and (pending_checks['storyboard'] if pending_checks is not None else not storyboard_completed) else ()
@@ -297,7 +299,20 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                     image_candidates = chain[index:]
                     if value.get('last_error')=='claudehub_image_unavailable':
                         image_candidates += chain[:index]
+                vision_options={}
+                if recovery.active(payload) and pending_checks is not None and pending_checks['vision']:
+                    initial=recovery.vision_candidates(payload,value,'initial')
+                    final=recovery.vision_candidates(payload,value,'final',initial=initial[0] if initial else critic_model)
+                    regions=recovery.vision_candidates(payload,value,'regions')
+                    # No new paid critic request for already-completed or explicitly unavailable advisory checkpoints.
+                    if payload.visual_review and not value.get('recovery_initial_advisory_only') and pending_checks['image']:
+                        vision_options['vision_candidates']=initial
+                    if payload.visual_review and not value.get('recovery_visual_advisory_only'):
+                        vision_options['recheck_candidates']=final
+                    if not value.get('recovery_visual_advisory_only'):
+                        vision_options['region_candidates']=regions
                 ready = await preflight(job_settings, execution_models, speech_voice,
+                                        **vision_options,
                                         skip_speech=payload.repair_regenerate_images or (pending_checks is not None and not pending_checks['speech']),
                                         **({'skip_images':not pending_checks['image'],'skip_vision':not pending_checks['vision'],
                                             'prefer_regions_reserve':bool(value.get('recovery_regions_reserve'))} if pending_checks is not None else {}),
@@ -306,6 +321,9 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                                         **({'image_candidates':image_candidates} if image_candidates else {}),
                                         **({'storyboard_candidates': available_candidates} if available_candidates else {}))
                 critic_model = ready.get('critic_model', critic_model)
+                selected_final_critic=ready.get('recheck_model')
+                if selected_final_critic and selected_final_critic not in recovery.VISION_MODELS:
+                    raise ReadinessError('approval_invalid')
                 regions_model = ready.get('regions_model', execution_models.regions)
                 selected_storyboard = ready.get('storyboard_model', active_storyboard)
                 if selected_storyboard != active_storyboard and selected_storyboard not in available_candidates:
@@ -365,16 +383,16 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                 pipeline.science_no_source_fallback_allowed=bool(quality_pool and science_current == quality_pool[-1])
                 pipeline.quality_fallback_allowed=(bool(quality_pool and quality_current == quality_pool[-1])
                     and active_storyboard == ([payload.models.storyboard,*payload.storyboard_reserves][-1]))
-                pipeline.vision_fallback_exhausted=bool(value.get('recovery_vision_reserve'))
+                pipeline.vision_fallback_exhausted=bool(value.get('recovery_initial_advisory_only'))
                 visual_author_pool=list(dict.fromkeys([active_storyboard,*payload.storyboard_reserves]))
                 pipeline.visual_author_fallback_allowed=value.get('recovery_visual_author_model',active_storyboard)==visual_author_pool[-1]
                 pipeline.recovery_visual_targets=value.get('recovery_visual_targets',[])
                 pipeline.visual_advisory_only=bool(value.get('recovery_visual_advisory_only'))
                 if payload.visual_review and not factory:
                     first=critic_model
-                    alternate=CLAUDEHUB_VISION_RESERVE if first != CLAUDEHUB_VISION_RESERVE else CLAUDEHUB_VISION_MODEL
-                    chosen=first if value.get('recovery_recheck_switched') else alternate
-                    pipeline.final_critic=ClaudeHubVisualCritic(api_key=job_settings.xai_api_key,base_url=job_settings.xai_base_url,model=chosen)
+                    options=recovery.vision_candidates(payload,value,'final',initial=first)
+                    chosen=selected_final_critic or (options[0] if options else first)
+                    pipeline.final_critic=CompactClaudeHubVisualCritic(api_key=job_settings.xai_api_key,base_url=job_settings.xai_base_url,model=chosen)
                     with session_factory() as db:
                         current=owner_task(db,product_id,task_id,lock=True)
                         _, saved, _, checked=records(db,current,lock=True)

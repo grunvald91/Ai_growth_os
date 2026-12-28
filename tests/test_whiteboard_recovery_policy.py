@@ -302,10 +302,17 @@ async def test_completed_render_inputs_do_not_require_unavailable_api(environmen
 def test_two_unavailable_critics_allow_only_unverified_local_completion(environment):
     tid=owner_job(environment)
     audit={'review':{'checked_scenes':[0,1,2],'issues':[]}}
-    ok,val=fail(environment,tid,'visual_recheck','provider_server_error',visual_review_result=audit,attempts_started=16)
-    assert ok and val['recovery_recheck_switched']
-    ok,val=fail(environment,tid,'visual_recheck','provider_server_error')
-    assert ok and val['recovery_visual_advisory_only'] and val['recovery_reset']=='visual_recheck_only'
+    ok,val=fail(environment,tid,'visual_recheck','provider_server_error',visual_review_result=audit,attempts_started=16,
+                recovery_recheck_switched=True,recovery_visual_critic_model='grok-4.6')
+    assert ok and val['recovery_visual_critic_model']=='claude-haiku-4.5' and not val.get('recovery_visual_advisory_only')
+    selected=[]
+    for _ in range(7):
+        selected.append(val['recovery_visual_critic_model'])
+        ok,val=fail(environment,tid,'visual_recheck','provider_server_error')
+        assert ok
+        if val.get('recovery_visual_advisory_only'):break
+    assert len(set(selected))==len(selected) and set(selected)==set(recovery.VISION_MODELS)-{'gemini-flash-3.8','grok-4.6'}
+    assert val['recovery_visual_advisory_only'] and val['recovery_reset']=='visual_recheck_only'
     assert val['attempts_started']==16
     assert not recovery.safe_advisory_completion({'recovery_visual_targets':[{'scene_index':0}],'visual_review_result':audit})
     assert not recovery.safe_advisory_completion({'visual_review_result':{'review':{'issues':[{'severity':'blocking','confidence':'high','category':'mechanics'}]}}})
@@ -315,7 +322,7 @@ def test_two_unavailable_critics_allow_only_unverified_local_completion(environm
 
 
 @pytest.mark.asyncio
-async def test_worker_finishes_after_both_optional_final_critics_return_502(environment,monkeypatch):
+async def test_worker_finishes_after_all_optional_final_critics_return_502(environment,monkeypatch):
     from app.content.whiteboard import media_validation
     from app.content.whiteboard.review import VisualReview,VisualDecision
     from app.content.whiteboard.pipeline import WhiteboardPipeline
@@ -355,15 +362,44 @@ async def test_worker_finishes_after_both_optional_final_critics_return_502(envi
         p=WhiteboardPipeline(storyboard=Planner(story(3)),images=Images(),speech=FakeSpeech(),regions=Regions(),
             renderer=FakeRenderer(),sanitizer=PrivacyGateway(),checkpoints=store,visual_review=True,critic=Critic(),visual_author=Author(),max_api_calls=50)
         p.final_critic=FinalCritic();return p
-    for _ in range(3):
+    for _ in range(len(recovery.VISION_MODELS)+2):
         _expire_pause(factory,pid,tid)
         await run_whiteboard_once(factory,settings,factory=make,readiness=ready)
-    status,val=_state(factory,pid,tid)
+        status,val=_state(factory,pid,tid)
+        if status==TaskStatus.COMPLETED:break
     assert status==TaskStatus.COMPLETED,val
-    assert observed=={'images':3,'review':1,'recheck':2,'regions':0}
+    assert observed['images']==3 and observed['review']==1 and observed['recheck']<=len(recovery.VISION_MODELS)+1 and observed['regions']==0
     audit=val['visual_review_result']
     assert audit['final_review_unavailable_reason']=='provider_unavailable' and audit['revised_images_reviewed_again'] is False
     assert val['content_guard_result']['status']=='passed'
     with client() as browser:
         page=browser.get(f'/studio/products/{pid}/whiteboard/{tid}').text
         assert 'Повторная визуальная проверка не завершена' in page
+
+
+@pytest.mark.asyncio
+async def test_vision_catalog_selects_authenticated_available_capable_reserve(environment):
+    from app.content.whiteboard.runtime import scoped_settings
+    _,settings,_,_=environment
+    models=configured_models(settings).model_copy(update={'image':'gpt-image-2.6','regions':'gemini-flash-3.8','speech':'fish/s2.1-pro-free'})
+    settings=scoped_settings(settings.model_copy(update={'xai_base_url':'https://api.claudehub.fun/v1','fish_api_key':'test-key'}),models,'default')
+    entries=[{'id':'gpt-image-2.6','supports_vision':False},{'id':'claude-haiku-4.5','available':False,'vision':True},
+             {'id':'gemini-3.7-flash','vision':False},{'id':'qwen3-8-flash','supports_images':True},{'id':'gemini-flash-3.8','vision':True}]
+    async with httpx.AsyncClient(base_url='https://api.claudehub.fun/v1/',transport=httpx.MockTransport(lambda r:httpx.Response(200,json={'data':entries}))) as media:
+        result=await preflight(settings,models,'default',claudehub_client=media,skip_speech=True,skip_images=True,
+            recheck_candidates=['claude-haiku-4.5','gemini-3.7-flash','qwen3-8-flash'],region_candidates=['gemini-flash-3.8'])
+    assert result['recheck_model']=='qwen3-8-flash' and result['regions_model']=='gemini-flash-3.8'
+
+
+@pytest.mark.asyncio
+async def test_compact_claudehub_review_copies_preserve_source_and_aspect_ratio():
+    import io
+    from PIL import Image,ImageDraw
+    from app.content.whiteboard.review import CompactClaudeHubVisualCritic
+    image=Image.new('RGB',(1024,1792),'white');ImageDraw.Draw(image).text((100,100),'test label',fill='black')
+    buf=io.BytesIO();image.save(buf,'PNG');original=buf.getvalue()
+    model=CompactClaudeHubVisualCritic(api_key='test',base_url='https://api.claudehub.fun/v1',model='claude-haiku-4.5')
+    copies=await model.review_images((original,original,original))
+    assert len(copies)==3 and all(mime=='image/jpeg' and len(data)<=450000 for mime,data in copies)
+    out=Image.open(io.BytesIO(copies[0][1]));assert out.height==1600 and abs(out.width/out.height-1024/1792)<.002
+    assert buf.getvalue()==original

@@ -609,7 +609,9 @@ def vision_fallback_allowed(value, payload):
 
 def actual_vision_model(value, payload, stage):
     key = 'critic_model' if stage == 'visual_review' else 'regions_model'
-    if (vision_fallback_allowed(value, payload) or recovery.active(payload)) and value.get(key) == CLAUDEHUB_VISION_RESERVE:
+    if recovery.active(payload) and value.get(key) in recovery.VISION_MODELS:
+        return value[key]
+    if vision_fallback_allowed(value, payload) and value.get(key) == CLAUDEHUB_VISION_RESERVE:
         return CLAUDEHUB_VISION_RESERVE
     return payload.models.regions
 
@@ -1036,12 +1038,14 @@ class CallLedger:
                         raise ReadinessError('visual_advisory_used')
                 if stage in {'visual_review', 'visual_decision'} and db.scalar(
                     select(func.count()).select_from(AgentRun).where(AgentRun.task_id == task.id,
-                        AgentRun.agent_name == 'whiteboard_' + stage)) >= (2 if recovery.active(payload) else 1):
+                        AgentRun.agent_name == 'whiteboard_' + stage)) >= ((recovery.MAX_VISION_RECOVERIES if stage=='visual_review' else 3) if recovery.active(payload) else 1):
                     raise ReadinessError('visual_advisory_used')
             if stage == 'visual_recheck':
+                if value.get('recovery_visual_critic_model') is not None and value['recovery_visual_critic_model'] not in recovery.VISION_MODELS:
+                    raise ReadinessError('approval_invalid')
                 if not recovery.active(payload) or not payload.visual_review or payload.visual_repair_from is not None:
                     raise ReadinessError('approval_invalid')
-                if db.scalar(select(func.count()).select_from(AgentRun).where(AgentRun.task_id==task.id,AgentRun.agent_name=='whiteboard_visual_recheck'))>=4:
+                if db.scalar(select(func.count()).select_from(AgentRun).where(AgentRun.task_id==task.id,AgentRun.agent_name=='whiteboard_visual_recheck'))>=recovery.MAX_VISION_RECOVERIES:
                     raise ReadinessError('visual_advisory_used')
                 minimum_remaining=1+int(value.get('advisory_media_calls_remaining',3*payload.request.scenes+1))
             if recovery.active(payload):
