@@ -285,7 +285,7 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                             raise ReadinessError('approval_invalid')
                         current_value=json.loads(saved.content);current_value.pop('recovery_reset',None);current_value.pop('resume_requested',None)
                         saved.content=json.dumps(current_value);db.commit()
-                pending_checks=store.readiness_remaining()
+                pending_checks=store.readiness_remaining(visual_advisory_only=bool(value.get('recovery_visual_advisory_only')))
             critic_model = execution_models.regions
             if readiness is None:
                 candidates = [payload.models.storyboard, *payload.storyboard_reserves]
@@ -369,6 +369,7 @@ async def run_whiteboard_once(session_factory, settings, *, factory=None, readin
                 visual_author_pool=list(dict.fromkeys([active_storyboard,*payload.storyboard_reserves]))
                 pipeline.visual_author_fallback_allowed=value.get('recovery_visual_author_model',active_storyboard)==visual_author_pool[-1]
                 pipeline.recovery_visual_targets=value.get('recovery_visual_targets',[])
+                pipeline.visual_advisory_only=bool(value.get('recovery_visual_advisory_only'))
                 if payload.visual_review and not factory:
                     first=critic_model
                     alternate=CLAUDEHUB_VISION_RESERVE if first != CLAUDEHUB_VISION_RESERVE else CLAUDEHUB_VISION_MODEL

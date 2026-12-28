@@ -242,7 +242,7 @@ class CheckpointStore:
             self._invalidate(state,names,'integrity_failed')
             return sorted(names)
 
-    def readiness_remaining(self):
+    def readiness_remaining(self, *, visual_advisory_only=False):
         """Provider checks are needed only for stages not yet checkpointed.
 
         Use after hash verification and recovery invalidation under the job
@@ -262,12 +262,12 @@ class CheckpointStore:
                 imaging=any(not done(f'scene-{i:02}-image') for i in range(len(scenes)))
                 vision=any(not done(f'scene-{i:02}-regions') for i in range(len(scenes)))
                 speech=any(not done(f'scene-{i:02}-beat-{j:02}-speech') for i,s in enumerate(scenes) for j in range(len(s['beats'])))
-                if self.identity.get('visual_review') and not done('visual-recheck'):
+                if self.identity.get('visual_review') and not done('visual-recheck') and not visual_advisory_only:
                     imaging=vision=True
                 from .science import requires_science_review
                 request=WhiteboardRequest.model_validate(self.identity['request'])
                 science=requires_science_review(request) and not (done('science-review') and (not done('science-corrected-storyboard') or done('science-corrected-review')))
-                return {'storyboard':science,'image':imaging,'vision':vision or science,'speech':speech}
+                return {'storyboard':science,'image':imaging,'vision':(vision and not visual_advisory_only) or science,'speech':speech}
             except (ValueError,TypeError,KeyError,CheckpointError):
                 return {'storyboard':True,'image':True,'vision':True,'speech':True}
 

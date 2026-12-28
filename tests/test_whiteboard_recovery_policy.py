@@ -297,3 +297,73 @@ async def test_completed_render_inputs_do_not_require_unavailable_api(environmen
     settings=scoped_settings(settings.model_copy(update={'xai_api_key':None,'fish_api_key':None,'openrouter_api_key':None}),models,'default')
     result=await preflight(settings,models,'default',skip_images=True,skip_vision=True,skip_speech=True)
     assert result['ready']
+
+
+def test_two_unavailable_critics_allow_only_unverified_local_completion(environment):
+    tid=owner_job(environment)
+    audit={'review':{'checked_scenes':[0,1,2],'issues':[]}}
+    ok,val=fail(environment,tid,'visual_recheck','provider_server_error',visual_review_result=audit,attempts_started=16)
+    assert ok and val['recovery_recheck_switched']
+    ok,val=fail(environment,tid,'visual_recheck','provider_server_error')
+    assert ok and val['recovery_visual_advisory_only'] and val['recovery_reset']=='visual_recheck_only'
+    assert val['attempts_started']==16
+    assert not recovery.safe_advisory_completion({'recovery_visual_targets':[{'scene_index':0}],'visual_review_result':audit})
+    assert not recovery.safe_advisory_completion({'visual_review_result':{'review':{'issues':[{'severity':'blocking','confidence':'high','category':'mechanics'}]}}})
+    # A model outage is not a reason to bypass a known blocking defect.
+    val['visual_review_result']={'review':{'issues':[{'severity':'blocking','confidence':'high','category':'mechanics'}]}}
+    assert not recovery.safe_advisory_completion(val)
+
+
+@pytest.mark.asyncio
+async def test_worker_finishes_after_both_optional_final_critics_return_502(environment,monkeypatch):
+    from app.content.whiteboard import media_validation
+    from app.content.whiteboard.review import VisualReview,VisualDecision
+    from app.content.whiteboard.pipeline import WhiteboardPipeline
+    from app.privacy import PrivacyGateway
+    from test_whiteboard_content_guard_integration import story,Planner
+    from test_whiteboard import FakeImages,FakeRegions,FakeSpeech,FakeRenderer
+    factory,settings,pid,_=environment
+    with factory() as db:
+        db.get(Product,pid).slug='servgo';db.commit()
+        req=WhiteboardRequest(product_id=pid,topic='Почему меняется видимый размер предмета?',cta_position='off',
+            voice='eve',duration_seconds=30,scenes=3,science_policy_version=2,content_guard_version=1)
+        models=configured_models(settings).model_copy(update={'image':'gemini-3.1-flash-image','regions':'gemini-flash-3.8'})
+        tid=queue_job(db,req,models,max_api_calls=50,image_provider='claudehub',visual_review=True,
+            storyboard_reserves=['grok-4.7'],recovery_policy_version=1).id
+    approve(environment,tid)
+    observed={'images':0,'review':0,'recheck':0,'regions':0}
+    monkeypatch.setattr(media_validation,'validate_speech_clip',lambda *_:{})
+    monkeypatch.setattr(media_validation,'validate_media_readiness',lambda *_:{'duration_seconds':30})
+    class Critic:
+        async def review(self,*a,**kw):
+            observed['review']+=1
+            return VisualReview(checked_scenes=[0,1,2],issues=[])
+    class FinalCritic:
+        async def review(self,*a,**kw):
+            observed['recheck']+=1
+            r=httpx.Response(502,request=httpx.Request('POST','https://api.claudehub.fun/v1/chat/completions'))
+            raise httpx.HTTPStatusError('gateway',request=r.request,response=r)
+    class Author:
+        async def decide(self,*a,**kw):return VisualDecision(decisions=[])
+    class Images(FakeImages):
+        async def generate(self,*a,**kw):
+            observed['images']+=1;return await super().generate(*a)
+    class Regions(FakeRegions):
+        async def detect(self,*a,**kw):
+            observed['regions']+=1;return await super().detect(*a)
+    def make(settings,payload,store):
+        p=WhiteboardPipeline(storyboard=Planner(story(3)),images=Images(),speech=FakeSpeech(),regions=Regions(),
+            renderer=FakeRenderer(),sanitizer=PrivacyGateway(),checkpoints=store,visual_review=True,critic=Critic(),visual_author=Author(),max_api_calls=50)
+        p.final_critic=FinalCritic();return p
+    for _ in range(3):
+        _expire_pause(factory,pid,tid)
+        await run_whiteboard_once(factory,settings,factory=make,readiness=ready)
+    status,val=_state(factory,pid,tid)
+    assert status==TaskStatus.COMPLETED,val
+    assert observed=={'images':3,'review':1,'recheck':2,'regions':0}
+    audit=val['visual_review_result']
+    assert audit['final_review_unavailable_reason']=='provider_unavailable' and audit['revised_images_reviewed_again'] is False
+    assert val['content_guard_result']['status']=='passed'
+    with client() as browser:
+        page=browser.get(f'/studio/products/{pid}/whiteboard/{tid}').text
+        assert 'Повторная визуальная проверка не завершена' in page

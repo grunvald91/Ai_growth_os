@@ -89,6 +89,23 @@ def key_for(value):
     return f'{stage}:{scene if type(scene) is int else "-"}:{beat if type(beat) is int else "-"}'
 
 
+def safe_advisory_completion(value):
+    """No factual/visual defect may be relabelled as a provider outage.
+
+    An explicitly unavailable independent visual check can be recorded honestly
+    on a draft only when neither review identified a proven blocking defect.
+    Local encoded-media checks are still mandatory.
+    """
+    if value.get('recovery_visual_targets'):
+        return False
+    audit=value.get('visual_review_result')
+    review=audit.get('review') if isinstance(audit,dict) else None
+    if not isinstance(review,dict) or not isinstance(review.get('issues'),list):
+        return False
+    return not any(isinstance(i,dict) and i.get('severity')=='blocking' and i.get('confidence')=='high'
+                   and i.get('category')!='style' for i in review['issues'])
+
+
 def decide(payload, value, code, *, now=None):
     """Return a bounded next action, or None when no useful path remains.
 
@@ -203,6 +220,11 @@ def decide(payload, value, code, *, now=None):
                 return None
         elif not value.get('recovery_recheck_switched'):
             value['recovery_recheck_switched']=True
+            plan='visual_recheck_only'
+        elif not value.get('recovery_visual_advisory_only') and safe_advisory_completion(value):
+            # Both available critic models have failed. A local, explicitly
+            # unverified annotation is useful; another identical paid POST is not.
+            value['recovery_visual_advisory_only']=True
             plan='visual_recheck_only'
         else:
             return None
