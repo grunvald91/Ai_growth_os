@@ -1577,13 +1577,13 @@ def test_owner_default_video_call_limit_covers_bounded_storyboard_reserve(enviro
         assert payload.science_repair==repair
         needed=required_calls(payload.request,visual_review=payload.visual_review,science_repair=payload.science_repair)
         assert needed==(38 if repair else 36)
-        expected={'owner_auto':45,'owner_robust':50,'owner_explicit':45,'other_auto':36,'owner_no_reserve':38,'owner_explicit_tight':36}
+        expected={'owner_auto':70,'owner_robust':70,'owner_explicit':45,'other_auto':36,'owner_no_reserve':70,'owner_explicit_tight':36}
         assert payload.max_api_calls==expected[case]
         assert len(payload.storyboard_reserves)==(0 if case=='owner_no_reserve' else 3)
         approval_html=api.approval_card(api.job_state(db,product.id,task.id),product.id)
         assert ('одна точечная правка' in approval_html)==repair
         html=api.creation_form(product.id,owner_default=product.slug=='servgo')
-        assert ('Автоматически, с резервом сценариста' in html)==(product.slug=='servgo')
+        assert ('Автоматически, с резервом восстановления' in html)==(product.slug=='servgo')
 
 
 def test_owner_topic_quote_and_actual_api_creation_share_auto_limit(environment):
@@ -1592,7 +1592,7 @@ def test_owner_topic_quote_and_actual_api_creation_share_auto_limit(environment)
         db.get(Product,product_id).slug='servgo'
         db.commit()
     with client() as browser:
-        for pid,expected in ((product_id,45),(other_id,36)):
+        for pid,expected in ((product_id,70),(other_id,36)):
             query={'topic':'Почему возникает радуга?', 'duration_seconds':'auto',
                    'science_mode':'scientific','visual_review':'once','max_api_calls':'auto'}
             quote=browser.get(f'/studio/products/{pid}/whiteboard/quote.json',params=query)
@@ -1621,7 +1621,7 @@ def test_owner_topic_click_auto_start_uses_same_reserved_cap(environment, monkey
     with factory() as db:
         task=db.scalar(select(Task).where(Task.product_id==product_id))
         assert task.status==TaskStatus.QUEUED
-        assert records(db,task)[3].max_api_calls==45 and records(db,task)[3].science_repair
+        assert records(db,task)[3].max_api_calls==70 and records(db,task)[3].science_repair
 
 
 @pytest.mark.asyncio
@@ -1639,9 +1639,9 @@ async def test_owner_dispatcher_shared_executor_freezes_same_reserve_cap(environ
                                         science_mode='scientific',visual_review=True))
         assert outcome.ok and outcome.confirmation.paid
         task=owner_task(db,product_id,outcome.task_id)
-        assert records(db,task)[3].max_api_calls==45 and records(db,task)[3].science_repair
+        assert records(db,task)[3].max_api_calls==70 and records(db,task)[3].science_repair
         assert task.status==TaskStatus.WAITING_APPROVAL
-        assert any('45 обращений' in line for line in outcome.confirmation.details)
+        assert any('70 обращений' in line for line in outcome.confirmation.details)
 
 
 @pytest.mark.parametrize('explicit_limit,expected_repair', [(None,True),(36,False)])

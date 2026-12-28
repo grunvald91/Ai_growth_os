@@ -184,7 +184,9 @@ def revised_video(payload, settings, patch, *, owner_workspace=False):
         )
     science_repair = owner_science_repair_fits(request, visual_review=visual,
         owner_workspace=owner_workspace or payload.science_repair, explicit_limit=payload.max_api_calls)
-    return JobRequest.model_validate({**payload.model_dump(), "request": request,
+    from app.content.whiteboard import recovery_policy as recovery
+    reserves=(recovery.speech_options(settings,models.speech)[:2] if recovery.active(payload) and 'profile' in patch else payload.speech_reserves)
+    return JobRequest.model_validate({**payload.model_dump(), 'speech_reserves':reserves, "request": request,
                                      "models": models, "visual_review": visual, "science_repair": science_repair})
 
 

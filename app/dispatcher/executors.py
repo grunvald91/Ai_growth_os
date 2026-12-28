@@ -834,6 +834,8 @@ def whiteboard_confirmation(task_id, state):
                  *([f"Резерв сценариста (при недоступности, в пределах лимита): {', '.join(state['storyboard_reserves'])}."] if state.get("storyboard_reserves") else []),
                  f"Рисунки: {state['models']['image']}.",
                  f"Озвучка: {state['models']['speech']} · {state['request']['voice']}.",
+                 *(["Резерв озвучки: " + ", ".join(x["model"] for x in state["speech_reserves"])] if state.get("speech_reserves") else []),
+                 *(["Все попытки входят в общий предел; автоматические резервы без дополнительных подтверждений."] if state.get("recovery_policy_version") else []),
                  f"Научное подтверждение: {'включено' if state['request'].get('science_mode') == 'scientific' else 'выключено'}.",
                  *(['Если найдены противоречия: одна точечная правка и одна независимая перепроверка.'] if state.get('science_repair_enabled') else []),
                  f"Проверка рисунков: {'да' if state['visual_review_enabled'] else 'нет'}.",

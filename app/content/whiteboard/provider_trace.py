@@ -44,7 +44,23 @@ def _response_evidence(response):
               504: 'gateway_timeout_reported'}.get(status, 'http_error' if status >= 400 else 'response_received')
     ids = {name: value for name in _ID_HEADERS if (value := _safe_id(response.headers.get(name)))}
     evidence = {'http_status': status, 'reason': reason, 'response_ids': ids}
-    if status < 400 or len(response.content) > 16_384:
+    if status < 400:
+        # Only numeric usage from structured responses; image/audio payloads
+        # and arbitrary provider text never enter the trace.
+        if len(response.content) <= 1_000_000 and 'json' in response.headers.get('content-type',''):
+            try:
+                usage = response.json().get('usage',{})
+                if isinstance(usage,dict):
+                    nums = [usage.get('prompt_tokens'),usage.get('completion_tokens')]
+                    total = usage.get('total_tokens')
+                    if type(total) is not int and all(type(n) is int and n >= 0 for n in nums):
+                        total = sum(nums)
+                    if type(total) is int and total >= 0:
+                        evidence['total_tokens']=total
+            except (ValueError,TypeError,AttributeError,RecursionError):
+                pass
+        return evidence
+    if len(response.content) > 16_384:
         return evidence
     try:
         body = response.json()

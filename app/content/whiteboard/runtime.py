@@ -154,6 +154,14 @@ class ReadinessError(RuntimeError):
 
 
 MESSAGES = {
+    'provider_funds_exhausted': 'Провайдер явно подтвердил исчерпание средств. Платные запросы остановлены.',
+    'visual_decision_invalid': 'Автор не смог обработать замечания к рисункам; предусмотрен резерв.',
+    'visual_recheck_blocked': 'Повторная проверка нашла существенный дефект рисунков. Сохранены изображения для адресного исправления.',
+    'visual_review_unavailable': 'Критик рисунков не ответил или вернул некорректный результат.',
+    'image_revision_invalid': 'Модель не вернула пригодный рисунок.',
+    'storyboard_quality_invalid': 'Не получен пригодный ответ редактора сценария.',
+    'token_limit': 'Достигнут защитный предел расхода токенов. Готовые этапы сохранены.',
+    'recovery_exhausted': 'Все доступные способы восстановления этого этапа исчерпаны. Готовые этапы сохранены.',
     'claudehub_storyboard_unavailable': 'Основная и разрешённые резервные модели сценариста временно недоступны. Проверка повторится без платных вызовов.',
     'speechify_unavailable': 'Speechify временно недоступен. Готовые этапы сохранены.',
     'speechify_key_invalid': 'Speechify отклонил API-ключ или доступ.',
@@ -231,6 +239,14 @@ def safe_error(exc) -> str:
             if exc.response.status_code in TRANSIENT_STATUSES:
                 return 'fish_unavailable'
             return 'fish_request_rejected'
+        if host == 'api.claudehub.fun' and exc.response.status_code == 402 and len(exc.response.content) <= 16_384:
+            try:
+                body=exc.response.json(); items=(body, body.get('error',{})) if isinstance(body,dict) else ()
+                codes={item.get(k) for item in items if isinstance(item,dict) for k in ('code','type') if isinstance(item.get(k),str)}
+                if codes & {'insufficient_balance','insufficient_funds','insufficient_credits','balance_exhausted'}:
+                    return 'provider_funds_exhausted'
+            except (ValueError,TypeError):
+                pass
         if host == 'api.claudehub.fun' and exc.response.status_code in (401, 403):
             return 'claudehub_rejected'
         if exc.response.status_code == 403:
@@ -244,13 +260,15 @@ def safe_error(exc) -> str:
 
 async def preflight(settings, models: WhiteboardModels, voice: str, *, client=None, claudehub_client=None,
                     skip_speech=False, fish_client=None, speechify_client=None,
-                    vision_fallback=False, prefer_vision_reserve=False, storyboard_candidates=()):
+                    vision_fallback=False, prefer_vision_reserve=False, storyboard_candidates=(), image_candidates=(),
+                    skip_images=False, skip_vision=False, prefer_regions_reserve=False):
     """Only GETs. Fail before any paid call, using the actual adapter's HTTP client."""
     fish_required = not skip_speech and speech_on_fish(models)
     speechify_required = not skip_speech and speech_on_speechify(models)
-    openrouter_required = (not regions_on_claudehub(models) or models.image not in CLAUDEHUB_IMAGE_MODELS
+    claudehub_required = models.image in CLAUDEHUB_IMAGE_MODELS and (not skip_images or not skip_vision or bool(storyboard_candidates))
+    openrouter_required = ((not skip_vision and not regions_on_claudehub(models)) or (not skip_images and models.image not in CLAUDEHUB_IMAGE_MODELS)
                            or (not skip_speech and not fish_required and not speechify_required))
-    if (not settings.xai_api_key or (fish_required and not settings.fish_api_key)
+    if ((not settings.xai_api_key and (not skip_images or not skip_vision or bool(storyboard_candidates))) or (fish_required and not settings.fish_api_key)
             or (speechify_required and not settings.speechify_api_key)
             or (openrouter_required and not settings.openrouter_api_key)):
         raise ReadinessError('configuration_missing')
@@ -270,9 +288,9 @@ async def preflight(settings, models: WhiteboardModels, voice: str, *, client=No
         if response.status_code != 200:
             raise ReadinessError('openrouter_unavailable' if response.status_code in TRANSIENT_STATUSES else 'openrouter_catalog_error')
         catalogues = [] if skip_speech or fish_required or speechify_required else [('models?output_modalities=speech', models.speech)]
-        if not regions_on_claudehub(models):
+        if not skip_vision and not regions_on_claudehub(models):
             catalogues.append(('models', models.regions))
-        if models.image not in CLAUDEHUB_IMAGE_MODELS:
+        if not skip_images and models.image not in CLAUDEHUB_IMAGE_MODELS:
             catalogues.insert(0, ('images/models', models.image))
         for endpoint, chosen in catalogues:
             result = await client.get(endpoint, headers=headers)
@@ -312,9 +330,16 @@ async def preflight(settings, models: WhiteboardModels, voice: str, *, client=No
                            and item.get('enabled') is not False}
         except (KeyError, ValueError, TypeError):
             raise ReadinessError('claudehub_unavailable') from None
-        if models.image not in identifiers:
-            raise ReadinessError('claudehub_image_unavailable')
         selected = {}
+        if skip_images:
+            pass
+        elif image_candidates:
+            image = next((model for model in image_candidates if model in identifiers and model in CLAUDEHUB_IMAGE_MODELS), None)
+            if image is None:
+                raise ReadinessError('claudehub_image_unavailable')
+            selected['image_model'] = image
+        elif models.image not in identifiers:
+            raise ReadinessError('claudehub_image_unavailable')
         if storyboard_candidates:
             # GET catalogue only. Choose in frozen approval order, never revive
             # an already abandoned model, and never issue a speculative POST.
@@ -323,20 +348,20 @@ async def preflight(settings, models: WhiteboardModels, voice: str, *, client=No
                 raise ReadinessError('claudehub_storyboard_unavailable')
             selected['storyboard_model'] = author
         primary = models.regions
-        if not regions_on_claudehub(models):
+        if skip_vision or not regions_on_claudehub(models):
             return selected
         allow_reserve = vision_fallback and primary == CLAUDEHUB_VISION_MODEL
-        if allow_reserve and (prefer_vision_reserve or primary not in identifiers):
+        if allow_reserve and (prefer_vision_reserve or prefer_regions_reserve or primary not in identifiers):
             if CLAUDEHUB_VISION_RESERVE not in identifiers:
                 raise ReadinessError('claudehub_vision_reserve_unavailable')
             return {**selected, 'critic_model': CLAUDEHUB_VISION_RESERVE,
-                    'regions_model': primary if primary in identifiers else CLAUDEHUB_VISION_RESERVE}
+                    'regions_model': primary if primary in identifiers and not prefer_regions_reserve else CLAUDEHUB_VISION_RESERVE}
         if primary not in identifiers:
             raise ReadinessError('claudehub_vision_unavailable')
         return {**selected, 'critic_model': primary, 'regions_model': primary}
     try:
         selected = {}
-        if models.image in CLAUDEHUB_IMAGE_MODELS:
+        if claudehub_required:
             from urllib.parse import urlsplit
             url = urlsplit(settings.xai_base_url)
             if url.scheme != 'https' or url.hostname != 'api.claudehub.fun' or url.path.rstrip('/') != '/v1' or url.username or url.password or url.query or url.fragment:

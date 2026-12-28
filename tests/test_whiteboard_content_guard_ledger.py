@@ -76,7 +76,7 @@ def test_new_api_and_quote_protect_each_tenant_without_changing_cap(environment)
         db.get(Product,product_id).slug='servgo'
         db.commit()
     with client() as browser:
-        for pid,expected in ((product_id,45),(other_id,36)):
+        for pid,expected in ((product_id,70),(other_id,36)):
             q={'topic':'Почему возникает радуга?', 'duration_seconds':'auto',
                'science_mode':'scientific','visual_review':'once','max_api_calls':'auto'}
             quote=browser.get(f'/studio/products/{pid}/whiteboard/quote.json',params=q)

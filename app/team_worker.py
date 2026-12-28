@@ -473,11 +473,23 @@ async def _dispatcher_recovery_loop(settings):
         await asyncio.sleep(30)
 
 
+async def _whiteboard_recovery_loop(settings):
+    """Recover abandoned locks independently of the generation lane."""
+    from app.content.whiteboard.worker import recover_interrupted_jobs
+    while True:
+        try:
+            await asyncio.to_thread(recover_interrupted_jobs,SessionLocal,settings)
+        except Exception as exc:
+            logging.getLogger(__name__).warning('whiteboard_recovery_tick_failed type=%s',type(exc).__name__)
+        await asyncio.sleep(60)
+
+
 async def main() -> None:
     settings = get_settings()
     calendar_task = asyncio.create_task(_calendar_loop(settings))
     seo_publication_task = asyncio.create_task(_seo_publication_loop(settings))
     comment_tasks = [asyncio.create_task(_dispatcher_recovery_loop(settings)),
+                     asyncio.create_task(_whiteboard_recovery_loop(settings)),
                      asyncio.create_task(_vk_booking_status_loop(settings)),
                      asyncio.create_task(_vk_auto_faq_loop(settings))]
     if settings.seo_servgo_cover_active:

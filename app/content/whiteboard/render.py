@@ -153,9 +153,23 @@ class MarkerSweepRenderer:
             raise ValueError("Invalid renderer resource limits")
         self.size, self.fps, self.timeout = (width, height), fps, timeout
         self.logo_bytes: bytes | None = None
+        self.science_notice: str | None = None
 
     async def render(self, scenes: tuple[WhiteboardSceneAssets, ...], destination: Path, request: WhiteboardRequest) -> float:
         return await asyncio.to_thread(self.render_sync, scenes, destination, request)
+
+    def science_notice_frame(self, artwork):
+        """Show a short factual-status banner, without covering the illustration."""
+        if not self.science_notice:
+            return artwork
+        w,h=artwork.size
+        top=max(18,round(h*.075));content=h-top;scaled=max(1,round(w*content/h))
+        canvas=Image.new('RGB',artwork.size,'white')
+        canvas.paste(artwork.resize((scaled,content),Image.Resampling.BILINEAR),((w-scaled)//2,top))
+        draw=ImageDraw.Draw(canvas);draw.rectangle((0,0,w-1,top-1),fill=(18,35,54))
+        label,font=_fit_label(draw,self.science_notice,round(w*.94),max(10,round(w*.037)))
+        draw.text((w//2,top//2),label,font=font,fill=(244,249,253),anchor='mm')
+        return canvas
 
     def frame(self, image: Image.Image, assets: WhiteboardSceneAssets, durations: tuple[float, ...], elapsed: float, *, opening=False) -> Image.Image:
         boundaries = [0.0]
@@ -344,8 +358,10 @@ class MarkerSweepRenderer:
                     held_scene = -1
                     held_bytes = b""
                     held_logo = False
+                    held_notice = False
                     for index in range(frame_count):
                         elapsed = index / self.fps
+                        show_notice=bool(self.science_notice and elapsed<3)
                         if card_enabled and elapsed >= card_start:
                             process.stdin.write(card_bytes)
                             continue
@@ -357,19 +373,21 @@ class MarkerSweepRenderer:
                         offset = ends[scene_index - 1] if scene_index else 0.0
                         # Even an exceptionally short opening must not bypass frame zero.
                         if index == 0 or (opening_missing and elapsed < opening_end):
-                            process.stdin.write((self._stamp_logo(opening_frame, stamp) if show_logo
-                                                 else opening_frame).tobytes())
+                            frame=self._stamp_logo(opening_frame,stamp) if show_logo else opening_frame
+                            process.stdin.write((self.science_notice_frame(frame) if show_notice else frame).tobytes())
                             continue
                         # Frame sampling can skip the final 15% of a short beat.
                         # Keep one complete frame immediately before each switch.
                         # Do not reveal a future final diagram during a preceding beat.
                         final_beat_start = ends[scene_index] - durations[scene_index][-1]
                         if elapsed >= final_beat_start and elapsed + 1 / self.fps >= ends[scene_index]:
-                            if held_scene != scene_index or held_logo != show_logo:
+                            if held_scene != scene_index or held_logo != show_logo or held_notice != show_notice:
                                 frame = self.complete_frame(images[scene_index], scenes[scene_index])
-                                held_bytes = (self._stamp_logo(frame, stamp) if show_logo else frame).tobytes()
+                                frame=self._stamp_logo(frame,stamp) if show_logo else frame
+                                held_bytes=(self.science_notice_frame(frame) if show_notice else frame).tobytes()
                                 held_scene = scene_index
                                 held_logo = show_logo
+                                held_notice = show_notice
                             process.stdin.write(held_bytes)
                         else:
                             held_bytes = b""
@@ -378,7 +396,8 @@ class MarkerSweepRenderer:
                                                elapsed - offset, opening=scene_index == 0)
                             if scene_index == 0 and elapsed < opening_end:
                                 frame = self.opening_card(frame, scenes[0])
-                            process.stdin.write((self._stamp_logo(frame, stamp) if show_logo else frame).tobytes())
+                            frame=self._stamp_logo(frame,stamp) if show_logo else frame
+                            process.stdin.write((self.science_notice_frame(frame) if show_notice else frame).tobytes())
                     process.stdin.close()
                     if process.wait(timeout=10) != 0:
                         raise RuntimeError("Video encoding failed or timed out")
@@ -405,8 +424,8 @@ class MarkerSweepRenderer:
                 request.logo_position in ("start", "throughout") or
                 (request.logo_position in ("end", "end_card") and not card_enabled and seconds <= 3))
             first = self._stamp_logo(opening_frame, stamp) if logo_at_zero else opening_frame
-            first.save(cover, format="PNG")
-            manifest.write_text(json.dumps({"renderer": self.renderer_id, "completion_policy": self.completion_policy, "opening_policy": "first_beat_visible_from_frame_zero_v1", "opening_fallback": "label_only" if opening_missing else None, **({"duration_mode": "auto", "scene_count": len(scenes)} if request.duration_seconds == "auto" else {}), "product_id": str(request.product_id), "duration_seconds": duration, "narration_seconds": total_samples / SAMPLE_RATE, "width": self.size[0], "height": self.size[1], "fps": self.fps, "beats": timeline, "cta_timing": measured_cta_timing(scenes, timeline, request), **({"logo_position": request.logo_position, "logo_sha256": request.logo_sha256, "logo_end_card": card_enabled} if stamp is not None else {}), "video_sha256": hashlib.sha256(rendered.read_bytes()).hexdigest()}, ensure_ascii=False, indent=2), encoding="utf-8")
+            self.science_notice_frame(first).save(cover, format="PNG")
+            manifest.write_text(json.dumps({"renderer": self.renderer_id, "completion_policy": self.completion_policy, "opening_policy": "first_beat_visible_from_frame_zero_v1", "opening_fallback": "label_only" if opening_missing else None, **({"duration_mode": "auto", "scene_count": len(scenes)} if request.duration_seconds == "auto" else {}), "product_id": str(request.product_id), "duration_seconds": duration, "narration_seconds": total_samples / SAMPLE_RATE, "width": self.size[0], "height": self.size[1], "fps": self.fps, "beats": timeline, "cta_timing": measured_cta_timing(scenes, timeline, request), **({"logo_position": request.logo_position, "logo_sha256": request.logo_sha256, "logo_end_card": card_enabled} if stamp is not None else {}), **({"science_notice":self.science_notice} if self.science_notice else {}), "video_sha256": hashlib.sha256(rendered.read_bytes()).hexdigest()}, ensure_ascii=False, indent=2), encoding="utf-8")
             try:
                 # Same-filesystem hard links publish complete files without overwrite.
                 for source, target in zip((rendered, srt, cover, manifest), targets, strict=True):
