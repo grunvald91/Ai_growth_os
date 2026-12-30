@@ -64,7 +64,8 @@ class ScenarioChoices:
             extra=f['event'].split(' | ',1)[0].split(':')[5:]
             addressee=extra[2] if len(extra)>2 else None
             value=dict(fragment_id=f['id'],lines=[dict(**line,addressee=addressee,
-                kind='narrator' if line['speaker']=='narrator' else 'character',emotion=emotion,intensity=65,
+                kind='narrator' if line['speaker']=='narrator' else 'character',
+                emotion=ctx.get('source_line_directions',{}).get(line['id'],emotion),intensity=65,
                 pace='normal',stress=[],pauses=[],gesture='',listener_reaction='',facts=[],reveals_answer=False)
                 for line in ctx['approved_lines']])
         elif field=='scene':

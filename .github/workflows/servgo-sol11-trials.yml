@@ -6,6 +6,7 @@ on:
       - "scripts/sol11/**"
       - "tests/test_sol11_integration.py"
       - "tests/test_sol11_reaccept.py"
+      - "tests/test_sol11_2.py"
       - ".github/workflows/servgo-sol11-*.yml"
 permissions:
   contents: read
@@ -41,10 +42,14 @@ jobs:
           cp scripts/sol11/model-assignment.example.json "$out/"
           python -m scripts.sol11.reaccept --state "$RUNNER_TEMP/sol11-reaccept-plan" --out "$out/reaccept" | tee "$out/reaccept.log"
           python -m scripts.sol11.trial --state "$RUNNER_TEMP/sol11-plan" --out "$out/trials" --plan-only | tee "$out/planning.log"
+          python -m scripts.sol11.reaccept112 --state "$RUNNER_TEMP/sol112-reaccept" --out "$out/reaccept112" | tee "$out/reaccept112.log"
+          python -m scripts.sol11.live_contract --state "$RUNNER_TEMP/sol112-mock-private" --out "$out/live-contract"
+          python -m scripts.sol11.live_readiness "$out"
+          cp scripts/sol11/SOL-11.2-review.md "$out/"
       - name: Profile tests (all existing gates retained)
         run: |
           out="$RUNNER_TEMP/sol11-audit"
-          python -m pytest -q tests/test_sol11_integration.py tests/test_sol11_reaccept.py tests/test_sol06_orchestrator.py tests/test_sol07_scenario.py tests/test_sol08_staging.py tests/test_sol09_audio.py tests/test_sol10_quality.py | tee "$out/profile.txt"
+          python -m pytest -q tests/test_sol11_integration.py tests/test_sol11_reaccept.py tests/test_sol11_2.py tests/test_sol06_orchestrator.py tests/test_sol07_scenario.py tests/test_sol08_staging.py tests/test_sol09_audio.py tests/test_sol10_quality.py | tee "$out/profile.txt"
           node --test scripts/sol02/tests.mjs scripts/sol04/face-tests.mjs scripts/sol05/cues.test.mjs scripts/sol08/review-camera.test.mjs scripts/sol08/carry-clearance.test.mjs scripts/sol08/watch-state.test.mjs | tee "$out/node.txt"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
@@ -60,7 +65,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [wrong-door, last-second, good-news, wrong-door-1, wrong-door-2, last-second-1, last-second-2, good-news-1, good-news-2, novel, two-clocks]
+        case: [wrong-door, last-second, good-news, wrong-door-1, wrong-door-2, last-second-1, last-second-2, good-news-1, good-news-2, novel, two-clocks, live-contract]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -89,8 +94,11 @@ jobs:
         run: |
           out="$RUNNER_TEMP/sol11-media"
           mkdir -p "$out"
+          git rev-parse HEAD > "$out/source-sha.txt"
           if [[ "$CASE" == two-clocks ]]; then
             python -m scripts.sol11.reaccept --media --state "$RUNNER_TEMP/sol11-private" --out "$out" --model "$RUNNER_TEMP/silero.pt" 2>&1 | tee "$out/build.log"
+          elif [[ "$CASE" == live-contract ]]; then
+            python -m scripts.sol11.live_contract --state "$RUNNER_TEMP/sol112-private" --out "$out" --model "$RUNNER_TEMP/silero.pt" 2>&1 | tee "$out/build.log"
           else
             python -m scripts.sol11.trial --case "$CASE" --state "$RUNNER_TEMP/sol11-private" --out "$out" --model "$RUNNER_TEMP/silero.pt" 2>&1 | tee "$out/build.log"
           fi

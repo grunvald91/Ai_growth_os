@@ -11,10 +11,12 @@ import json
 from pathlib import Path
 import re
 import subprocess
+from .lexical import (SUBJECT_PRONOUNS, OBJECT_PRONOUNS, NEGATIVE, DIRECTIONS,
+                      CONNECTIVE, is_participant_label, name_matches)
 
 REPO = Path(__file__).resolve().parents[3]
 PHASES = ('opening', 'cause', 'development', 'key', 'resolution')
-NAMES = r'(?:другой человек|другой мужчина|человек|мужчина|курьер|получатель|герой|он|[А-ЯЁ][а-яё]{1,30})'
+NAMES = r'(?:другой человек|другой мужчина|[А-ЯЁа-яё]{1,40})'
 CLOCK = r'(?P<clock>(?:[01]\d|2[0-3]):[0-5]\d)'
 # Whole *clause* patterns, never whole descriptions/project identifiers.
 GRAMMAR = (
@@ -22,8 +24,8 @@ GRAMMAR = (
     ('knock', r'(?:стучит|постучал|стучится)(?: (?P<count>\d+|один|два|три|четыре|пять) раз(?:а)?)? в дверь'),
     ('open', r'(?:открывает|открыл)(?: (?:входную )?дверь)?'),
     ('look_prop', r'(?:смотрит|взглянул|глядит|взглядывает) на (?:коробку|посылку)'),
-    ('say', r'(?:(?:смущ[её]нно|радостно|спокойно|грустно|взволнованно) )?(?:говорит|отвечает|сказал|произносит):?\s*(?P<quote>Q\d+Q)'),
-    ('thank', r'(?:(?:радостно|смущ[её]нно|спокойно|грустно) )?(?:благодарит|говорит спасибо)(?: (?P<target>его|ему|её|ее|ей|[А-ЯЁа-яё]+))?'),
+    ('say', r'(?:(?P<direction>смущ[её]нно|радостно|спокойно|грустно|взволнованно) )?(?:говорит|отвечает|сказал|произносит):?\s*(?P<quote>Q\d+Q)'),
+    ('thank', r'(?:(?P<direction>радостно|смущ[её]нно|спокойно|грустно|взволнованно) )?(?:благодарит|говорит спасибо)(?: (?P<target>его|ему|её|ее|ей|[А-ЯЁа-яё]+))?'),
     ('run', r'(?:торопится|спешит|бежит|поспешил) к (?:автомобилю|машине)'),
     ('trip', r'(?:спотыкается|споткнулся)(?: о бордюр)?'),
     ('recover', r'(?:восстанавливает|восстановил|возвращает) равновесие'),
@@ -32,7 +34,6 @@ GRAMMAR = (
     ('approach', r'(?:подходит|подош[её]л|приближается) к (?P<target>[А-ЯЁа-яё]+)'),
     ('accept', r'(?:принимает|бер[её]т|получает) (?:коробку|посылку)(?: из рук)?(?: от (?P<target>[А-ЯЁа-яё]+))?'),
 )
-EMOTIONS = {'смущ': 'смущение', 'радост': 'радость', 'груст': 'грусть', 'взволн': 'тревога'}
 DISPLAY = {'door':'Дверь дома', 'car':'Автомобиль', 'watch':'Наручные часы', 'parcel':'Коробка', 'curb':'Бордюр'}
 MIN = {'open_gate':1.6,'cross_out':2.0,'approach_gate':2.4,'knock_gate':1.5,
        'observe_prop':2.0,'stand':2.2,'run_toward_vehicle':2.5,'trip_on':2.3,
@@ -61,13 +62,14 @@ UNAVAILABLE = (
 )
 
 
-def restricted_detail(clause):
-    if re.search(r'\bне\b',clause,re.I):
+def restricted_detail(clause, author=None):
+    author = clause if author is None else author
+    if NEGATIVE.search(author):
         return dict(status='unsupported_capability',clause=clause,missing='explicit_negation',
                     reason='Negative requirement must not turn into a positive action; no verified negative-action staging',
                     equivalent=None,negated=True)
     return next((dict(status='unsupported_capability',clause=clause,missing=kind,reason=reason,equivalent=None)
-                 for pattern,kind,reason in UNAVAILABLE if re.search(pattern,clause,re.I)),
+                 for pattern,kind,reason in UNAVAILABLE if re.search(pattern,author,re.I)),
                 dict(status='unsupported_capability',clause=clause,missing='unrecognized_clause',
                      reason='No supported complete clause in the offline grammar; no substitution',equivalent=None))
 
@@ -96,53 +98,94 @@ class Clause:
     target: str | None = None
     count: int | None = None
     target_id: str | None = None
+    emotion: str | None = None
+    negated: bool = False
+
+
+def match_action(text):
+    return next(((op,m) for op,pattern in GRAMMAR if (m := re.fullmatch(pattern,text,re.I))),None)
 
 
 def clauses(description):
     quotes = []
     def protect(m):
-        quotes.append(m.group(1))
+        quotes.append((m.group(0),m.group(1) if m.group(1) is not None else m.group(2)))
         return f'Q{len(quotes)-1}Q'
-    body = re.sub(r'[«"]([^»"]+)[»"]', protect, description.strip())
+    quoted=re.compile(r'«([^«»]+)»|"([^"]+)"')
+    if re.search(r'Q\d+Q',quoted.sub('',description)):
+        raise Unsupported(description,'quoted speech','Reserved internal quotation marker')
+    body = quoted.sub(protect,description.strip())
     if any(c in body for c in '«»"'):
         raise Unsupported(description, 'quoted speech', 'Unbalanced speech quotation')
+    def original(part):
+        return re.sub(r'Q(\d+)Q',lambda m:quotes[int(m[1])][0],part)
     names = {}
     actor = None
     result = []
     unsupported=[]
-    for part in re.split(r'[.;,!?]+|\s+и\s+', body):
-        part = part.strip()
-        if not part:
+    parts=re.split(r'([.;,!?]+|\s+и\s+)', body)
+    for index in range(0,len(parts),2):
+        raw=parts[index]
+        raw = raw.strip()
+        if not raw:
             continue
-        part = re.sub(r'^(?:по дороге|затем|потом|после этого|снова)\s+', '', part, flags=re.I)
-        # Match verb first: an omitted subject inherits the previous actor.
-        match = next(((op, m) for op, pattern in GRAMMAR if (m := re.fullmatch(pattern, part, re.I))), None)
+        part = CONNECTIVE.sub('',raw)
+        source = original(raw)
+        # Negative instructions never traverse positive actor/action resolution.
+        # Inspect the actor only to distinguish unknown subject/target from
+        # a known but unsupported negative staging.
+        if NEGATIVE.search(part):
+            prefix=part[:NEGATIVE.search(part).start()].strip()
+            explicit=names.get(prefix.casefold())
+            if not explicit and prefix and is_participant_label(prefix):
+                explicit=(f'actor-{len(names)+1}',prefix)
+            continuation=index>0 and (parts[index-1].strip()=='и' or set(parts[index-1])=={','})
+            ambiguous=(not explicit and (not actor or len(names)>1 and (bool(prefix) or not continuation)
+                                         or bool(prefix) and prefix.casefold() not in SUBJECT_PRONOUNS))
+            if not explicit and len(names)<=1 and re.search(r'\b(?:к|от)\s+(?:нему|ней|него|неё|нее)\b',part,re.I):
+                ambiguous=True
+            detail=restricted_detail(source,part)
+            detail.update(actor=explicit[0] if explicit else actor if not ambiguous else None,
+                          participants=dict(names.values()))
+            if explicit:
+                detail['participants'][explicit[0]]=explicit[1]
+            if ambiguous:
+                detail.update(status='clarification_required',missing='subject_reference',
+                              reason='Negative requirement has no uniquely identified subject or target')
+            unsupported.append(detail)
+            continue
+        match = match_action(part)
         if not match:
             subject = re.match(NAMES + r'\s+', part, re.I)
-            # Do not let an arbitrary lowercase unknown word masquerade as a name.
             if subject:
                 label = subject.group().strip()
-                common = label.casefold() in {'другой человек','другой мужчина','человек','мужчина','курьер','получатель','герой','он'}
-                if common or label[0].isupper():
-                    rest = part[subject.end():]
-                    match = next(((op,m) for op,pattern in GRAMMAR if (m := re.fullmatch(pattern,rest,re.I))),None)
-                    if match and label.casefold() == 'он' and len(names)>1:
-                        raise Clarification(part,'subject_reference','Pronoun has more than one previously introduced actor')
-                    if match and label.casefold() != 'он':
-                        key = label.casefold()
-                        if key not in names:
-                            names[key] = (f'actor-{len(names)+1}', label)
-                        actor = names[key][0]
-        if not match or not actor:
-            original = re.sub(r'Q(\d+)Q',lambda m:'«'+quotes[int(m[1])]+'»',part)
-            unsupported.append(restricted_detail(original))
+                match=match_action(part[subject.end():])
+                if match:
+                    key=label.casefold()
+                    if key in SUBJECT_PRONOUNS:
+                        if not actor or len(names)!=1 or key=='они':
+                            raise Clarification(source,'subject_reference','Pronoun has no unique previously introduced actor')
+                    elif key in names:
+                        actor=names[key][0]
+                    elif is_participant_label(label):
+                        names[key]=(f'actor-{len(names)+1}',label)
+                        actor=names[key][0]
+                    else:
+                        raise Clarification(source,'subject_reference',
+                                            'Subject is not a known participant label or dictionary-confirmed name: '+label)
+        if match and not actor:
+            raise Clarification(source,'subject_reference','No identified subject for the action')
+        if not match:
+            unsupported.append(restricted_detail(source,part))
             continue
         op,m = match
         q = m.groupdict().get('quote')
-        original = re.sub(r'Q(\d+)Q',lambda m:'«'+quotes[int(m[1])]+'»',part)
         number=m.groupdict().get('count')
         count=({'один':1,'два':2,'три':3,'четыре':4,'пять':5}.get(number.casefold()) if not number.isdigit() else int(number)) if number else None
-        result.append(Clause(op,actor,original,quotes[int(q[1:-1])] if q else None,m.groupdict().get('clock'),m.groupdict().get('target'),count))
+        direction=m.groupdict().get('direction')
+        result.append(Clause(op,actor,source,quotes[int(q[1:-1])][1] if q else None,
+                             m.groupdict().get('clock'),m.groupdict().get('target'),count,
+                             emotion=DIRECTIONS.get(direction.casefold()) if direction else None))
     if unsupported:
         exc=Unsupported(description,'unsupported_clauses','One or more clauses cannot be staged')
         exc.details=unsupported
@@ -167,11 +210,11 @@ def clauses(description):
         seen.add(row.actor)
         if not row.target:continue
         label=row.target.casefold()
-        pronouns={'нему','ней','него','нее','неё','его','ему','её','ее','ей'}
+        pronouns=OBJECT_PRONOUNS
         if label in pronouns:
             candidates=seen-{row.actor}
         else:
-            candidates={i for i,n in actors.items() if label in forms(n)}
+            candidates={i for i,n in actors.items() if label in forms(n) or name_matches(n,row.target)}
         if len(candidates)>1 or label in pronouns and not candidates:
             raise Clarification(row.text,'target_reference','Cannot uniquely resolve explicit target '+row.target)
         if not candidates:
@@ -203,7 +246,7 @@ def make_plan(description, seconds=None):
     if ops & {'run','continue'}: props['car']='car'
     if 'trip' in ops: props['curb']='curb'
     if 'watch' in ops: props['watch']='watch'
-    if ops & {'look_prop','accept'} or any(re.search(r'коробкой|посылкой',r.text,re.I) for r in rows): props['parcel']='parcel'
+    if ops & {'look_prop','accept'} or any(r.operation=='exit' and re.search(r'коробкой|посылкой',r.text,re.I) for r in rows): props['parcel']='parcel'
     if len(actors)>1 and 'parcel' not in props:
         raise Unsupported(description,'two_actor_layout','SOL-08 secondary actor staging requires a calibrated encounter with a parcel')
     kinds={**dict.fromkeys(actors,'actor'),**props}
@@ -229,7 +272,7 @@ def make_plan(description, seconds=None):
     holder=lead
     for r in rows:
         a,op,source=r.actor,r.operation,r.text
-        emotion=next((v for k,v in EMOTIONS.items() if k in source.casefold()),'спокойствие')
+        emotion=r.emotion or 'спокойствие'
         if op=='exit':
             if not gate_open:
                 add('open_gate',a,'door',source=source); gate_open=True

@@ -187,6 +187,8 @@ class ScenarioProjection:
                 sequence=[{'id':x['id'],'phase':x['phase'],'event':x['event']} for x in self.doc['outline']['fragments']],
                 approved_lines=[x.model_dump() for x in brief.approved_lines if x.id in f['approved_line_ids']],
                 feedback=self.doc.get('feedback',{}).get(step.item_id,{}).get(step.role,[]))
+            directions=(self.doc.get('capability_catalog') or {}).get('source_line_directions',{})
+            common['source_line_directions']={k:directions[k] for k in f['approved_line_ids'] if k in directions}
         if 'capability_catalog' in cfg.context_fields and self.doc.get('capability_catalog') is not None:
             catalog=self.doc['capability_catalog']
             if self.doc['phase']=='fragments':
@@ -264,6 +266,13 @@ class ScenarioDomain:
             if role.output_field=='event' and not any(x['code']=='duration' for x in context.get('feedback',[])):
                 if result['action_seconds']!=context['fragment']['action_seconds']:
                     raise ContractViolation('invalid_output')
+            if role.output_field=='dialogue' and context.get('source_line_directions'):
+                from app.content.sol09.prosody import approved_emotion
+                lines={l['id']:l for l in result['lines']}
+                for lid,direction in context['source_line_directions'].items():
+                    expected=approved_emotion(direction)
+                    if expected is None or lid not in lines or approved_emotion(lines[lid]['emotion'])!=expected:
+                        raise ContractViolation('scope_mismatch')
             if role.output_field=='review':
                 if any(x['fragment_id']!=step.item_id for x in result['issues']):
                     raise ContractViolation('scope_mismatch')

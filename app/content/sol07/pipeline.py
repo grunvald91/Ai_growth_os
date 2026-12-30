@@ -92,6 +92,10 @@ class ScenarioPipeline:
                         configured[name]=replace(cfg,context_fields=(*cfg.context_fields,'capability_catalog'),
                             version=cfg.version+'-catalog',
                             instruction=cfg.instruction+' Учитывай каталог движка: не изображай неподдерживаемые действия другим действием; не меняй смысл истории.')
+                    elif name=='dialogue_writer' and 'source_line_directions' in self.capability_catalog:
+                        configured[name]=replace(cfg,context_fields=(*cfg.context_fields,'source_line_directions'),
+                            version=cfg.version+'-source-direction',
+                            instruction=cfg.instruction+' Для утверждённой реплики скопируй авторскую эмоцию из source_line_directions; не выводи её из произносимых слов. Интонацию и голос реализует отдельный режиссёр речи SOL-09.')
             return configured
         self._engines={phase:Orchestrator(self.root/('sol07-'+phase),self.adapter,
             scoped_roles(roles),max_parallel=max_parallel,domain=ScenarioDomain())

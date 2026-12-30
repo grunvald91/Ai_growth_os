@@ -3,14 +3,16 @@
   "transport": "app.content.sol06.providers.LiveModelAdapter",
   "configuration_source": "existing SOL07_AUTHOR_MODEL / SOL07_REVIEW_MODEL and protected sol07-live gateway credential",
   "roles": {
-    "scenario_authors": "existing configured author model (app/core/config.py: kimi-2.7)",
-    "scenario_critics": "distinct configured reviewer (app/core/config.py fallback: grok-4.7)",
+    "scenario_authors": "SOL07_AUTHOR_MODEL (actual value unverified)",
+    "scenario_critics": "SOL07_REVIEW_MODEL (actual value unverified; distinct from author)",
     "staging_authors": "configured author model",
     "semantic_auditor": "distinct configured reviewer",
     "audio_roles": "closed SOL-09 assignments prepared, local simulation in regular workflow",
     "speech": "SHA-pinned local Silero Russian voice",
     "asr": "local SOL-10 recognizer if installed",
-    "image_and_audio_critics": "unconfigured; existing SOL-10 semantic callback requires an independently verified media-capable adapter"
+    "image_and_audio_critics": "unconfigured; existing SOL-10 semantic callback requires an independently verified media-capable adapter",
+    "source_analyzer": "SOL07_AUTHOR_MODEL",
+    "source_plan_auditor": "SOL07_REVIEW_MODEL"
   },
   "limits": {
     "max_calls": 100,
@@ -18,9 +20,9 @@
     "role_timeout_seconds": 45,
     "max_output_tokens": 2048,
     "workflow_timeout_minutes": 45,
-    "stop": "cancel workflow or reach persisted request cap",
-    "unknown_transport_outcome": "SOL-06 reconciliation required"
+    "stop": "persistent serialized pre-dispatch reservation, STOP file, owner workflow cancellation or global cap",
+    "unknown_transport_outcome": "persistent stop; reconcile before replay"
   },
-  "planned_trial": "one public novel description, scenario followed by staging only; a 5-fragment fiction with 1 location, 2 actors and 2 prop types has about 65 initial scoped calls; corrections may increase count up to the cap",
+  "planned_trial": "One public fictional text-only trial; five fragments, two actors, three prop types, one location: 66 initial scoped requests; proposed cap 80 including revisions. Measured local mock: 87 requests for seven fragments, zero on replay.",
   "limitations": "No real modality support verification, no real calls made, no token price accounting. Model names are configured defaults, not confirmed current availability."
 }

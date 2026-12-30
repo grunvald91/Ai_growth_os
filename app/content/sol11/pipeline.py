@@ -12,12 +12,13 @@ from app.content.sol06.store import digest, key
 from app.content.checkpoint_io import atomic_write, DirectoryLock
 from app.content.sol07.pipeline import ScenarioPipeline
 from app.content.sol08.pipeline import Pipeline as StagingPipeline
-from .offline import make_plan, Unsupported, REPO
+from .offline import make_plan, Unsupported
 from .roles import ScenarioChoices, StagingChoices
 from .catalog import planning_catalog
 from .intent import audit, blocked
 from .duration import propose, verify_actual
 from .modes import Execution
+from .handoff import assemble_staging
 
 MODE='bounded_offline_grammar_and_simulated_roles'
 
@@ -121,7 +122,11 @@ async def _generate(req,state,out,name,revision,model,plan_only,repair_budget,ex
            'approved_lines':composed['lines'],'cta_position':'end' if req.cta else 'off'}
     if req.cta:
         brief['cta']=req.cta
-    scenario=await ScenarioPipeline(state/'scenario',adapter,assignments=scenario_assignment,capability_catalog=planning_catalog()).run(tenant_id='local-operator',project_id=name,
+    line_ids={l['id'] for l in composed['lines']}
+    directions={a['source_fragment_id']+'-line':a['emotion'] for a in composed['actions']
+                if a['source_fragment_id']+'-line' in line_ids}
+    catalog={**planning_catalog(),'source_line_directions':directions}
+    scenario=await ScenarioPipeline(state/'scenario',adapter,assignments=scenario_assignment,capability_catalog=catalog).run(tenant_id='local-operator',project_id=name,
                                            revision=revision,brief=brief,evidence=[])
     write(out/'scenario.json',scenario)
     if scenario['status']!='complete' or not scenario.get('passport',{}).get('handoff_ready'):
@@ -138,14 +143,9 @@ async def _generate(req,state,out,name,revision,model,plan_only,repair_budget,ex
     meaning=audit(req.description,staging,approved_edit)
     write(out/'meaning.json',meaning)
     if meaning['status']!='fulfilled':
-        return dict(base,status='unresolved',stage='meaning',limitations=meaning['errors'])
+        return dict(base,status=meaning['status'],stage='meaning',limitations=meaning['errors'])
     inputs=out/'inputs'
-    inputs.mkdir(exist_ok=True)
-    planfile=inputs/(name+'-plan.json')
-    bundlefile=inputs/(name+'-base-bundle.json')
-    write(planfile,{k:v for k,v in staging.items() if k!='run'})
-    subprocess.run(['node','scripts/sol11/assemble.mjs',str(planfile),str(bundlefile)],cwd=REPO,check=True,timeout=30)
-    bundle=read(bundlefile)
+    bundle=assemble_staging(staging,meaning,inputs,name)
     if bundle['status']!='assembled':
         return dict(base,status='unsupported_capability' if bundle['status']=='unsupported' else 'review_required',
                     stage='compiler',limitations=bundle.get('unsupported',[]),compiler=bundle)
@@ -158,13 +158,27 @@ async def _generate(req,state,out,name,revision,model,plan_only,repair_budget,ex
         return dict(planned,status='duration_unachievable',stage='duration',duration=duration)
     if plan_only:
         return planned
+    return await deliver_media(state=state,out=out,name=name,inputs=inputs,passport=passport,
+        revision=revision,model=model,music_enabled=req.music,duration=duration,planned=planned,
+        execution=execution,repair_budget=repair_budget,
+        role_logs=dict(scenario_calls=getattr(adapter,'calls',[]),staging_calls=getattr(choices,'calls',[])))
+
+
+async def deliver_media(*,state,out,name,inputs,passport,revision,model,music_enabled,
+                        duration,planned,execution,repair_budget=12,role_logs=None):
+    """Existing local SOL-09 -> SOL-10 path, also exercised by mock live handoff.
+
+    Only private, approved compiled inputs; live media roles are not enabled.
+    """
+    if execution.mode=='live':
+        raise ValueError('live media generation is not authorized by text trial')
     if not model or not Path(model).is_file():
         return dict(planned,status='review_required',stage='audio',limitations=[dict(missing='pinned local Silero weights')])
     from scripts.sol09.demo import build
     media_dir=out/'media'
     try:
         evidence=await build(SimpleNamespace(name=name,inputs=inputs,out=media_dir,state=state/'media',model=Path(model)),
-                             revision=revision,music_enabled=req.music,frame_cache=True,execution=execution)
+                             revision=revision,music_enabled=music_enabled,frame_cache=True,execution=execution)
     except (ValueError,RuntimeError,subprocess.SubprocessError,OSError) as exc:
         return dict(planned,status='review_required',stage='media',error=type(exc).__name__,reason=str(exc)[:500])
     # The final delivered project may be extended by measured WAV scheduling.
@@ -199,8 +213,7 @@ async def _generate(req,state,out,name,revision,model,plan_only,repair_budget,ex
         write(out/'repairs.json',dict(transaction=transaction,rebuild_operations=film.builder.log,
                                      initial=film.assets,final=current))
         replay=await film.inspect(current,transaction['revision'])
-        write(out/'cache.json',dict(scenario_calls=getattr(adapter,'calls',[]),staging_calls=getattr(choices,'calls',[]),media=evidence,
-                                    quality_replay=replay['operations']))
+        write(out/'cache.json',dict(role_logs or {},media=evidence,quality_replay=replay['operations']))
         return dict(planned,actual_duration_seconds=actual_seconds,status=quality['status'] if duration['status']=='achievable' else 'duration_unachievable',stage='quality',mp4='result.mp4',
                     issues=len(quality['issues']),blocking=sum(x['severity'] in ('P0','P1') for x in quality['issues'].values()),missing=quality['missing'],
                     publish_allowed=False,semantic_quality_confirmed=False)

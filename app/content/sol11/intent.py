@@ -5,7 +5,8 @@ action list. It compares approved and proposed contracts, not simulated verdicts
 Unknown language is not asserted to be understood.
 """
 from .offline import clauses, Unsupported
-import re
+from .source_guard import scan, compare
+from .source_roles import project_events
 
 EXPECTED={
     'exit':{'cross_out'}, 'knock':{'knock_gate'}, 'open':{'open_gate'},
@@ -24,7 +25,14 @@ AFTER={'exit':{'clear_threshold'}}
 
 
 def audit(description, staging, line_edit=None):
-    rows,names=clauses(description)
+    try:
+        rows,names=clauses(description)
+    except Unsupported as exc:
+        report=blocked(description,exc.details)
+        # A proposed positive plan for an unstageable requirement is not
+        # a fulfilled source audit, irrespective of how it was composed.
+        report['status']='clarification_required' if report['status']=='clarification_required' else 'unresolved'
+        return report
     p=staging['passport']
     fragments=p['outline']['fragments']
     actual=[]
@@ -46,8 +54,8 @@ def audit(description, staging, line_edit=None):
                    repetitions=(r.count if r.count is not None else 3) if r.operation=='knock' else 1,
                    state_before=None,state_after={'clock':r.clock} if r.clock else None,
                    quote=r.quote or ('Спасибо!' if r.operation=='thank' else None),
-                   emotion='радость' if 'радост' in r.text.casefold() else 'смущение' if 'смущ' in r.text.casefold() else 'грусть' if 'груст' in r.text.casefold() else 'тревога' if 'взволн' in r.text.casefold() else 'спокойствие',
-                   negated=False,events=[],status='unresolved')
+                   emotion=r.emotion or 'спокойствие',
+                   negated=r.negated,events=[],status='unresolved')
         for allowed in (PREPARATION.get(r.operation,set()),):
             if cursor<len(actual) and actual[cursor][1]['action_type'] in allowed:
                 fid,a,_=actual[cursor]
@@ -83,6 +91,7 @@ def audit(description, staging, line_edit=None):
             match=match and (not lines or i==0 and all(l['speaker']=='narrator' for l in lines))
         if not match:
             entry['observed']=a
+            entry['observed_event']=a['action_id']
             ledger.append(entry)
             continue
         entry['state_before']=sem['before']
@@ -100,24 +109,52 @@ def audit(description, staging, line_edit=None):
         seen.append(r.actor)
     if cursor<len(actual):
         errors.append(dict(kind='unapproved_events',ids=[a['action_id'] for _,a,_ in actual[cursor:]]))
+    evidence=compare(description,ledger,**project_events(staging),line_edit=line_edit)
+    errors.extend(evidence['errors'])
+    if any(x['kind']=='raw_source_coverage' for x in evidence['errors']):
+        # Do not let a corrupted parser hide a missing negative requirement
+        # by changing its excerpt. Report the independently observed source.
+        original=blocked(description,[dict(status='unresolved',clause=description,missing='raw_source_coverage')])
+        original.update(observed_requirements=ledger,participants=planned_names,
+                        errors=errors,independent_raw_check=evidence,status='unresolved')
+        return original
+    failed_sources={x.get('source') for x in evidence['errors']}
+    for row in ledger:
+        if row['source'] in failed_sources:
+            row['status']='unresolved'
+        if any(f['source']==row['source'] and f['negated'] for f in evidence['facts']):
+            row['negated']=True
+            row['status']='unresolved'
     return dict(status='fulfilled' if not errors and all(x['status']=='fulfilled' for x in ledger) else 'unresolved',
-                mode='bounded_source_vs_staged_contract',participants=names,requirements=ledger,errors=errors)
+                mode='bounded_source_vs_staged_contract',participants=names,requirements=ledger,errors=errors,
+                independent_raw_check=evidence)
 
 
 def blocked(description, details):
     # Preserve the source in full even when parsing cannot resolve an entity or
     # a clause; incomplete coverage is reported explicitly, never fulfilled.
-    # Quote protection keeps punctuation inside approved speech intact.
-    fragments=re.split(r'[.;,!?]+|\s+и\s+',re.sub(r'[«"]([^»"]+)[»"]',lambda m:m.group(0).replace('.','﹒').replace(',','﹐').replace('!','﹗').replace('?','﹖'),description))
+    try:
+        facts=scan(description)
+        scan_error=None
+    except ValueError as exc:
+        facts=[]
+        scan_error=str(exc)
     requirements=[]
-    for i,fragment in enumerate(fragments):
-        fragment=fragment.strip().translate(str.maketrans('﹒﹐﹗﹖','.,!?'))
-        if not fragment:continue
+    for i,fact in enumerate(facts):
+        fragment=fact['source']
         matched=[d for d in details if d.get('clause') and (d['clause'] in fragment or fragment in d['clause'])]
         d=matched[0] if matched else None
-        requirements.append(dict(id=f'req-{i+1}',source=fragment,actor=None,action=None,object=None,
+        requirements.append(dict(id=f'req-{i+1}',source=fragment,actor=d.get('actor') if d else None,action=None,object=None,
+                                 receiver=None,repetitions=fact['repetitions'][0] if len(fact['repetitions'])==1 else None,
+                                 state_before=None,state_after={'clock':fact['clocks'][0]} if len(fact['clocks'])==1 else None,
+                                 quote=fact['quotes'][0] if len(fact['quotes'])==1 else None,
+                                 emotion=fact['emotions'][0] if len(fact['emotions'])==1 else None,events=[],negated=fact['negated'],
+                                 status=d['status'] if d else 'unsupported_capability' if fact['negated'] else 'unresolved',diagnostic=d))
+    if scan_error:
+        requirements.append(dict(id='req-1',source=description,actor=None,action=None,object=None,
                                  receiver=None,repetitions=None,state_before=None,state_after=None,quote=None,
-                                 emotion=None,events=[],negated=bool(re.search(r'\bне\b',fragment,re.I)),
-                                 status=d['status'] if d else 'unresolved',diagnostic=d))
-    return dict(status=details[0]['status'],source=description,requirements=requirements,
-                unverified_remainder=True,errors=details)
+                                 emotion=None,events=[],negated=None,status='unresolved',diagnostic=scan_error))
+    return dict(status='clarification_required' if any(d['status']=='clarification_required' for d in details) else details[0]['status'],
+                source=description,requirements=requirements,
+                unverified_remainder=True,errors=details,independent_raw_check=dict(status='unresolved',facts=facts,
+                errors=[dict(kind='quoted_source',reason=scan_error)] if scan_error else []))

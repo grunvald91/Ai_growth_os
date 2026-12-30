@@ -65,6 +65,7 @@ def roles():
                             output=c.output_field,output_schema=getattr(c,'response_schema',None),
                             algorithm=c.model,provider=c.provider,stub=c.provider=='stub',
                             live='SOL-06 LiveModelAdapter; role assignments required' if phase.startswith(('SOL-06','SOL-07')) else
+                            'owner-gated text contract; strict local mock bridge exercised' if phase=='SOL-08' else
                             'closed role contract; adapter injection; live assignment not yet validated',
                             scope=c.item_scope,modalities=['text'],retry_policy={'automatic_retries':c.retries,'uncertain_transport':'reconciliation before replay'},timeout=c.timeout_seconds if hasattr(c,'timeout_seconds') else None,
                             limitations='bounded contract; offline role replies are not independent semantic evidence'))
@@ -76,13 +77,13 @@ def roles():
                         stub=True,live='SOL-10 semantic callback; local image/audio transport mock; live media disabled',modalities=media[role],retry_policy={'automatic_retries':0,'uncertain_transport':'reconcile'},
                         limitations='no real semantic verdict in offline run'))
     for name,c in SOURCE_ROLES.items():
-        out.append(dict(stage='SOL-11.1',role=name,purpose=c.instruction,input=list(c.context_fields),output=c.output_field,
+        out.append(dict(stage='SOL-11.2',role=name,purpose=c.instruction,input=list(c.context_fields),output=c.output_field,
                         output_schema=c.response_schema,algorithm='closed SOL-06 source contract',modalities=['text'],
-                        live='owner-gated text trial; unexecuted',retry_policy={'automatic_retries':0,'uncertain_transport':'reconciliation'},
+                        live='owner-gated text trial; local mock only',retry_policy={'automatic_retries':0,'uncertain_transport':'reconciliation'},
                         limitations='contract verification only; independent real semantic quality not established'))
-    out.append(dict(stage='SOL-11.1',role='source_requirements',purpose='Source-to-staged atomic requirement comparison',
+    out.append(dict(stage='SOL-11.2',role='source_requirements',purpose='Source-to-staged atomic requirement comparison',
         input=['verbatim description','typed staged events','approved line revision'],output='meaning.json: statuses and event links',
-        algorithm='bounded offline grammar + independent contract check',modalities=['text'],stub=False,
+        algorithm='bounded offline grammar + raw-source lexical cross-check',modalities=['text'],stub=False,
         live='separate source_analyzer/source_plan_auditor experiment only; deterministic render gate remains active',
         retry_policy={'automatic_retries':0},limitations='unknown wording or ambiguity blocks generation; no arbitrary language claim'))
     return out
