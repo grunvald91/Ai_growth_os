@@ -355,7 +355,8 @@ async def build(args, *, change=None, revision=1, roles_root=None, music_enabled
         picture_files.add(clearance_name)
     render_inputs={'world':bundle['project']['world'],'staging':bundle['project']['staging'],
                    'camera':bundle['project']['camera'],'frames':bundle['project']['frames'],'visual':bundle['visual'],
-                   'measured_dialogue':bundle['measuredDialogue'],'mouths':lips,'renderer':render_version}
+                   'measured_dialogue':bundle['measuredDialogue'],'mouths':lips,'renderer':render_version,
+                   'camera_review_policy':bundle.get('cameraReviewPolicy','accepted-v1')}
     if frame_cache:
         picture_files.add(name+'-frame-cache.json')
         render_inputs['frame_cache']=True

@@ -126,13 +126,12 @@ export function actor(parent, id, {displayTime=null, wardrobe=null, showWatch=tr
     group.visible=true;
     const raised=f.emotion==='surprised'?1:f.emotion==='afraid'?.78:0;
     const fear=f.emotion==='afraid'?1:0;
-    const low=f.emotion==='disappointed'?1:f.emotion==='embarrassed'?.55:0;
-    const smile=f.emotion==='joyful'?1:f.emotion==='embarrassed'?.35:0;
+    const low=f.emotion==='disappointed'?1:0;
     const strength=f.intensity;
     for(let i=0;i<2;i++){
       const side=sides[i];
       const lid=1-.94*f.blink;
-      const baseEyeHeight=.054*(1+strength*(raised*.29-low*.26-smile*.13));
+      const baseEyeHeight=.054*(1+strength*(raised*.29-low*.26));
       const gazeY=f.gaze[1]*(.012+fear*.002)*lid;
       const gazeZ=f.gaze[0]*.013;
       eyes[i].scale.y=baseEyeHeight*lid;
@@ -149,8 +148,7 @@ export function actor(parent, id, {displayTime=null, wardrobe=null, showWatch=tr
     const state=f.lineId===null?'closed':f.mouth;
     const flat=state==='closed', rounded=state==='round';
     const preset={closed:[.078,.005],ajar:[.098,.023],open:[.100,.046],wide:[.117,.067],round:[.068,.060]};
-    const [baseWidth,h]=preset[state]??preset.closed;
-    const w=baseWidth*(1+smile*strength*.35);
+    const [w,h]=preset[state]??preset.closed;
     const height=flat?h:h*(.63+.37*f.strength);
     const y=-.086-(flat?0:height*.24)-low*strength*.003;
     const part=(m,cy,width,tall,show=true)=>{
@@ -163,12 +161,6 @@ export function actor(parent, id, {displayTime=null, wardrobe=null, showWatch=tr
     part(lower,y-height*(rounded?.50:.52),w*(rounded?.64:1.04),flat?.007:.010);
     part(teeth,y+height*.25,w*.72,Math.max(.006,height*.18),!flat&&!rounded);
     part(tongue,y-height*.265,w*(rounded?.48:.61),height*.17,height>.039);
-    if(!talkRig.corners)talkRig.corners=[-1,1].map(side=>box(group,0x875045,.225,-.084,side*.046,.016,.009,.017,{cast:false}));
-    for(const [i,corner] of talkRig.corners.entries()){
-      corner.visible=smile*strength>.05&&!rounded;
-      corner.position.set(.225,y+height*.25+smile*strength*.016,[-1,1][i]*w*.51);
-      corner.rotation.x=[-1,1][i]*smile*strength*.65;
-    }
   }
   function setPose(p){
     pelvis.position.copy(p.hips); pelvis.rotation.y=p.heading;

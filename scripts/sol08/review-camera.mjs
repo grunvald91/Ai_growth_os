@@ -63,10 +63,13 @@ function score(rows,baseline){
  * window uses one camera rule. Boundaries are straight editorial cuts; motion
  * within a take is tested at every output frame.
  */
-export function reviewCamera(frameCount,probe,choices,override){
+export function reviewCamera(frameCount,probe,choices,override,{policy="continuity-v2"}={}){
+  if(!["accepted-v1","continuity-v2"].includes(policy))throw Error("Unknown camera review policy");
+  const continuity=policy==="continuity-v2";
   const baseline=Array.from({length:frameCount},(_,f)=>probe(f));
   const repairs=[];
-  function tryWindow(start,end,group=[]){
+  function tryWindow(start,end,group=[],extend=true){
+    const requestedStart=start,requestedEnd=end;
     // Retain a corrected moving take through the idle tail of that same shot.
     // Probe and validate the added frames too; leaving the old static camera
     // at the motion boundary would introduce an unmotivated jump.
@@ -74,9 +77,9 @@ export function reviewCamera(frameCount,probe,choices,override){
     // the same action and take. Avoid a discontinuous return exactly at the
     // last audible sample; the entire extended interval is scored and checked.
     const first=baseline[start],last=baseline[end-1];
-    while(start>0&&baseline[start-1].shot===first.shot&&
+    while(continuity&&extend&&start>0&&baseline[start-1].shot===first.shot&&
           baseline[start-1].action===first.action&&baseline[start-1].speaker.line===null)start--;
-    while(end<frameCount&&baseline[end].shot===last.shot&&
+    while(continuity&&extend&&end<frameCount&&baseline[end].shot===last.shot&&
           [last.action,'settled'].includes(baseline[end].action)&&baseline[end].speaker.line===null)end++;
     const rows=Array.from({length:end-start},(_,i)=>probe(start+i));
     const anchors=[0,Math.floor((rows.length-1)*.25),Math.floor((rows.length-1)*.5),
@@ -97,9 +100,16 @@ export function reviewCamera(frameCount,probe,choices,override){
       const total=score(samples,initial);
       if(total>high){high=total;best=candidate;}
     }
-    if(!best)return;
+    // A wide take may be impossible when the silent tail contains a
+    // protected physical contact or different camera geometry. Re-evaluate
+    // the original measured interval rather than hiding speech to preserve
+    // a preferred editorial hold. Final full-track acceptance is unchanged.
+    if(!best&&continuity&&extend&&(start!==requestedStart||end!==requestedEnd))
+      return tryWindow(requestedStart,requestedEnd,group,false);
+    if(!best)return false;
     for(let f=start;f<end;f++)override(f,best);
     repairs.push({start,end,framing:best.framing,actors:best.actors,angle:best.angle,distance:best.distance,transition:'cut'});
+    return true;
   }
 
   for(const issue of defects(baseline).filter(x=>x.code!=='speaker_occluded')){
@@ -136,6 +146,11 @@ export function reviewCamera(frameCount,probe,choices,override){
     for(const issue of defects(revised).filter(x=>x.code==='speaker_occluded')){
       const nextLine=baseline.slice(issue.end,end).find(row=>row.speaker.line!==null);
       if(actors.size>1)tryWindow(issue.start,nextLine?.f??end,[issue.actor]);
+      // Even a single speaker can need a distinct take when the wider
+      // reaction/previous action constrains the camera. Do not waive
+      // visibility: retry the exact line and verify the full track.
+      const exact=Array.from({length:issue.end-issue.start},(_,i)=>probe(issue.start+i));
+      if(continuity&&!speechPass(stats(exact,faceVisible)))tryWindow(issue.start,issue.end,[issue.actor],false);
     }
   }
 

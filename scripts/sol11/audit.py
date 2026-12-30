@@ -47,6 +47,7 @@ LIMITATIONS=[
     '24 fps, 720x1280, voxel; other formats and styles return structured unsupported.',
     'Local Russian speech only. ASR depends on preinstalled local weights; no external ASR required for delivery checks.',
     'Emotion presets and facial labels do not establish perceptual emotion; new approximate smile/embarrassment expressions are unverified semantically.',
+    'Persisted SOL-08 bundles replay the accepted v1 camera policy; newly assembled SOL-11 bundles explicitly select continuity-v2. Old projects retain the original renderer and marker policy, with the same SOL-10 gates.',
     'SOL-11 optionally checkpoints exact lossless renderer scene states per frame; geometry and camera are measured again, container is re-encoded. A global visible change can invalidate all frames. Verify measured reuse in revision artifacts. SOL-10 repairs remain scoped; not all issues repairable.',
     'No real image/audio/multimodal model transport wired to SOL-10 in this trial; review_required remains mandatory.',
 ]

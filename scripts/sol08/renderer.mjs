@@ -58,6 +58,12 @@ export function createStaging(bundle){
   let acts=def.staging.actions;
   const calibratedCameras=new Map(),doorStates=new Map(),reviewViews=new Map();
   const cameraReviewEnabled=bundle.reviewCamera===true;
+  // Old serialized projects were approved under the original camera policy.
+  // Its exact behavior is needed by SOL-10 when repairing persisted frames.
+  // New plans explicitly opt into the versioned generalization.
+  const cameraPolicy=bundle.cameraReviewPolicy??'accepted-v1';
+  if(!['accepted-v1','continuity-v2'].includes(cameraPolicy))throw Error('Unknown camera review policy');
+  const currentCameraPolicy=cameraPolicy==='continuity-v2';
   const spokenAt=Array(def.frames).fill(null);
   if(cameraReviewEnabled)for(const row of bundle.measuredDialogue??[]){
     if(row.actor===null)continue;
@@ -94,6 +100,29 @@ export function createStaging(bundle){
   }
   const lead=v.lead;
   const meshes=new Map([...models,...rigs.entries()].map(([id,m])=>[id,m.root??m]));
+  // Extend the existing facial rig only for the new expressive states.
+  // The accepted SOL-03 actor and its geometry stay byte-for-byte unchanged.
+  const expressions=new Map();
+  function express(id,pose,marks){
+    const smile=pose.facial.emotion==='joyful'?1:pose.facial.emotion==='embarrassed'?.35:0;
+    let corners=expressions.get(id);
+    if(smile&&!corners){
+      const head=marks.torsoVolume.parent.children.find(node=>node.isGroup);
+      if(!head)throw Error('Missing actor head group for expression');
+      corners=[-1,1].map(side=>box(head,0x875045,.225,-.084,side*.046,.016,.009,.017,{cast:false}));
+      expressions.set(id,corners);
+    }
+    const strength=smile*pose.facial.intensity;
+    for(const [i,corner] of (corners??[]).entries()){
+      const side=[-1,1][i],mouth=pose.facial.mouth;
+      const widths={closed:.078,ajar:.098,open:.100,wide:.117,round:.068};
+      const heights={closed:.005,ajar:.023,open:.046,wide:.067,round:.060};
+      const height=mouth==='closed'?.005:heights[mouth]*(.63+.37*pose.facial.strength);
+      corner.visible=strength>.05&&mouth!=='round';
+      corner.position.set(.225,-.086+(mouth==='closed'?0:height*.01)+strength*.016,side*widths[mouth]*.51);
+      corner.rotation.x=side*strength*.65;
+    }
+  }
   function setFrame(f,calibration=null){
     const frame=project.frameAt(f),shot=frame.shot;
     const fid=bundle.fragments.find(x=>x.start<=f&&f<x.end)?.fragment_id;
@@ -301,6 +330,7 @@ export function createStaging(bundle){
         p.touch[0]={point,weight:p.reactionWeight,kind:'face'};p.wrists[1]=relative(p.hips,p.heading,.12,.1,.23);
         m=rigs.get(id).setPose(p);
       }
+      express(id,p,m);
       marks.set(id,m);
       physical.push({id,hips:arr(p.hips),feet:m.feet.map((x,i)=>({point:arr(x.at),plant:x.plant,
         sole:+(x.at.y-.107).toFixed(5),knee:m.legJoints[i].kneeDeg,joint:arr(m.legJoints[i].knee),error:m.legJoints[i].error})),
@@ -443,7 +473,8 @@ export function createStaging(bundle){
       return inside;
     }
     const actorMarker=a=>{
-      const who=a.actor??a.driver??v.gateActors?.[a.id]??lead;
+      const who=currentCameraPolicy?(a.actor??a.driver??v.gateActors?.[a.id]??lead):null;
+      if(who===null){emit(a,'actor',[primary.torso,primary.head,p.hips,...primary.feet.map(foot=>foot.at)],[rig.root]);return;}
       const m=marks.get(who),pose=poses.get(who);
       emit(a,'actor',[m.torso,m.head,pose.hips,...m.feet.map(foot=>foot.at)],[rigs.get(who).root]);
     };
@@ -467,9 +498,9 @@ export function createStaging(bundle){
         }
       }else if(m==='open'||m==='close'){
         actorMarker(a);
-        const who=v.gateActors?.[a.id]??a.actor??lead;
-        const opener=marks.get(who);
-        for(const [i,t] of poses.get(who).touch.entries())if(t?.kind==='handle'&&t.weight>.95)
+        const who=currentCameraPolicy?(v.gateActors?.[a.id]??a.actor??lead):null;
+        const opener=who===null?primary:marks.get(who);
+        for(const [i,t] of (who===null?p:poses.get(who)).touch.entries())if(t?.kind==='handle'&&t.weight>.95)
           emit(a,'handle',handPoints(opener,i),[opener.handRoots[i]]);
       }else if(['exit','enter','approach_gate','approach_car','approach_recipient','stand','recover','carry_run','react','board','run_toward','look_prop','approach_holder','clear_threshold','withdraw_gate'].includes(m)){
         actorMarker(a);
@@ -832,6 +863,6 @@ export function createStaging(bundle){
         }
       }
       return options;
-    },(f,view)=>reviewViews.set(f,view)):null;
+    },(f,view)=>reviewViews.set(f,view),{policy:cameraPolicy}):null;
   return {scene,camera,setFrame,project,visibilityReview,carryReview,physicalBundle:bundle};
 }

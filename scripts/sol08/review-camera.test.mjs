@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {reviewCamera} from './review-camera.mjs';
 
-function run(frames, makeSample, choices){
+function run(frames, makeSample, choices, policy){
   const views=new Map();
-  return reviewCamera(frames,(f,c)=>makeSample(f,c??views.get(f)),choices,(f,v)=>views.set(f,v));
+  return reviewCamera(frames,(f,c)=>makeSample(f,c??views.get(f)),choices,(f,v)=>views.set(f,v),policy);
 }
 
 function frame(f,overrides={}){
@@ -65,4 +65,23 @@ test('keeps dialogue framing through silent reaction in the same action and shot
   assert.equal(report.status,'accepted');
   assert.equal(report.repairs[0].start,0);
   assert.equal(report.repairs[0].end,44);
+});
+
+test('single speaker gets a local take if the extended tail cannot show the face and maintain contact',()=>{
+  const report=run(44,(f,c)=>frame(f,{action:f<35?'speaking-pose':'settled',
+    contacts:f>=20?(c?[]:['handle']):[],
+    speaker:{line:f>=8&&f<20?'line-a':null,actor:f>=8&&f<20?'a':null,
+      visible:Boolean(c),height:c?150:0}}),actors=>[{angle:90,actors,framing:'dialogue',distance:2}]);
+  assert.equal(report.status,'accepted');
+  assert.equal(report.speakers[0].visible,12);
+  assert.ok(report.repairs.every(r=>r.end<=20));
+});
+
+test('persisted accepted camera policy replays the original measured interval without taking the idle tail',()=>{
+  const report=run(44,(f,c)=>frame(f,{action:f<35?'speaking-pose':'settled',
+    speaker:{line:f>=8&&f<20?'line-a':null,actor:f>=8&&f<20?'a':null,
+      visible:Boolean(c),height:c?150:0}}),actors=>[{angle:90,actors,framing:'dialogue',distance:2}],{policy:'accepted-v1'});
+  assert.equal(report.status,'accepted');
+  assert.equal(report.repairs[0].start,8);
+  assert.equal(report.repairs[0].end,20);
 });

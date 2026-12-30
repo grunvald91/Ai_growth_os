@@ -12,6 +12,46 @@ from app.content.sol11.pipeline import generate, read, write
 from scripts.sol11.cases import BASE, VARIATIONS, LIMITS, RENDER, request
 
 
+async def repair_delivery(out,state,project,model):
+    # Independent end-to-end fault on a newly generated master. The existing
+    # SOL-10 mutation utility modifies only the encoded audio; neither the
+    # critic nor the repair executor receives the mutation or expected issue.
+    from app.content.sol10.pipeline import Film
+    from scripts.sol10.rebuild import Rebuild
+    from scripts.sol10.endtoend import mutation
+    from app.content.sol10.media import ff
+    from hashlib import sha256
+    folder=out/'delivery-repair'
+    folder.mkdir(exist_ok=True)
+    name='sol11-'+project
+    film=Film(state/'delivery-quality','public-fixture',name).load(read(out/'scenario.json')['passport'],out/'media')
+    film.builder=Rebuild(film,out/'media',model)
+    try:
+        baseline=await film.inspect(film.assets,1)
+        damaged=mutation(film,film.assets,folder,'audio','one')
+        (folder/'altered.mp4').replace(folder/'before.mp4')
+        initial=await film.inspect(damaged,2)
+        transaction,after=await film.repair(damaged,{},2)
+        fixed=json.loads(film.read(transaction['head']))
+        final=film.read(json.loads(film.read(fixed['container']))['sha256'])
+        (folder/'after.mp4').write_bytes(final)
+        for tag in ('before','after'):
+            ff('-i',folder/(tag+'.mp4'),'-vn','-ar','48000',folder/(tag+'.wav'))
+        picture=lambda path:sha256(ff('-i',path,'-map','0:v:0','-c:v','copy','-f','h264','-')).hexdigest()
+        before_picture,after_picture=picture(folder/'before.mp4'),picture(folder/'after.mp4')
+        verify=dict(detected=any(x['category']=='speech_delivery' for x in initial['issues'].values()),
+                    clean_after=after['issues']==baseline['issues'],picture_preserved=before_picture==after_picture,
+                    accepted=any(h['result']=='accepted' for h in transaction['history']),
+                    before_picture=before_picture,after_picture=after_picture,
+                    unchanged_components=sorted(k for k in fixed if fixed[k]==damaged[k]))
+        write(folder/'result.json',dict(verification=verify,before=initial,after=after,transaction=transaction,
+                                        operations=film.builder.log,damaged=damaged,fixed=fixed))
+        assert all(verify[k] for k in ('detected','clean_after','picture_preserved','accepted')),verify
+        return verify
+    finally:
+        film.builder.close()
+
+
 async def run(args):
     args.out.mkdir(parents=True,exist_ok=True)
     (args.out/'source-sha.txt').write_text(subprocess.check_output(['git','rev-parse','HEAD'],text=True))
@@ -57,6 +97,7 @@ os.kill(os.getpid(),signal.SIGKILL)
             assert not journal['media']['mix']['executed']
             assert (out/'result.mp4').read_bytes()==(out/'replay/result.mp4').read_bytes()
             if name=='wrong-door':
+                record['blind_delivery_repair']=await repair_delivery(out,args.state,project,args.model)
                 changed=await generate(dict(req,music=True),state=args.state,out=out/'music-revision',project=project,
                                        model=args.model,revision=2)
                 record['music_revision']=changed
