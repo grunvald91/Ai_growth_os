@@ -415,4 +415,3 @@ class Rebuild:
         except subprocess.SubprocessError as exc:
             raise RuntimeError('media rebuild failed') from exc
         return {k:v for k,v in patch.items() if v!=current[k]}
-

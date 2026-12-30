@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from app.content.sol11.pipeline import generate
+from app.content.sol11.modes import Execution
 
 
 def main():
@@ -23,14 +24,14 @@ def main():
     p.add_argument('--model',type=Path)
     p.add_argument('--replace-line',nargs=2,metavar=('BEFORE','AFTER'))
     p.add_argument('--plan-only',action='store_true')
+    p.add_argument('--executor-mode',choices=['offline','simulated'],default='offline')
     args=p.parse_args()
     req={k:getattr(args,k) for k in ('description','language','seconds','aspect','music','cta','style')}
     if args.replace_line:req['line_edit']={'before':args.replace_line[0],'after':args.replace_line[1]}
     result=asyncio.run(generate(req,state=args.state,out=args.out,project=args.project,
-                               revision=args.revision,model=args.model,plan_only=args.plan_only))
+                               revision=args.revision,model=args.model,plan_only=args.plan_only,execution=Execution(args.executor_mode)))
     print(json.dumps({k:v for k,v in result.items() if k not in ('compiler','limitations')},ensure_ascii=False))
 
 
 if __name__=='__main__':
     main()
-

@@ -61,7 +61,9 @@ class ScenarioChoices:
             value=ctx['beat_plan']
         elif field=='dialogue':
             f=ctx['fragment'];_,_,_,_,emotion,_=parse_event(f['event'])
-            value=dict(fragment_id=f['id'],lines=[dict(**line,addressee=None,
+            extra=f['event'].split(' | ',1)[0].split(':')[5:]
+            addressee=extra[2] if len(extra)>2 else None
+            value=dict(fragment_id=f['id'],lines=[dict(**line,addressee=addressee,
                 kind='narrator' if line['speaker']=='narrator' else 'character',emotion=emotion,intensity=65,
                 pace='normal',stress=[],pauses=[],gesture='',listener_reaction='',facts=[],reveals_answer=False)
                 for line in ctx['approved_lines']])
@@ -115,7 +117,7 @@ class StagingChoices:
                    target_id=t,receiver_id=r,dependencies=[],required=True,description=prose)
             extra=f['event']['action'].split(' | ',1)[0].split(':')[5:]
             if extra:
-                clock,count=extra
+                clock,count=extra[:2]
                 if clock!='-':a['clock_value']=clock[:2]+':'+clock[2:]
                 if count!='-':a['repeat_count']=int(count)
             kinds={**dict.fromkeys(c['entity_ids']['actors'],'actor'),**c['capabilities']}
@@ -154,4 +156,3 @@ class StagingChoices:
         else:
             raise ValueError('Unknown staging role: '+field)
         return result(role,value)
-

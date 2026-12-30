@@ -223,4 +223,3 @@ export function validateSemantic(planned){
   }
   return {initial:Object.fromEntries(initial),snapshots,atoms};
 }
-

@@ -311,4 +311,3 @@ export function assemble(planned){
     motion_hash:hash({world:project.world,staging:project.staging,dialogue:project.dialogue}),
     unsupported:[],manual_interventions:[]};
 }
-

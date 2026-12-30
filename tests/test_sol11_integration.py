@@ -96,4 +96,3 @@ def test_repeat_one_action_preserves_earlier_typed_events():
         'run_toward_vehicle','trip_on','regain_balance','observe_time','observe_time','approach_vehicle']
     assert after['typed'][:4]==before['typed'][:4]
     assert before['clock']==after['clock']
-

@@ -2,6 +2,7 @@ import * as T from 'three';
 import {validatePerformance,sampleFace} from '../sol04/face.mjs';
 import {compileProject} from '../sol02/project.mjs';
 import {actor} from '../sol03/actor.mjs';
+import {installWatchClock} from './watch-state.mjs';
 import {street,townhouse,vehicle,lighting} from '../sol03/sets.mjs';
 import {box,root,from,vec,smooth,worldPoint,orientedBounds} from '../sol03/geometry.mjs';
 import {boarding,gait,hipHeight,sides,stance,relative,progress,windowed} from '../sol03/motion.mjs';
@@ -50,9 +51,16 @@ export function createStaging(bundle){
     models.set(id,g);
   }
   for(const [id,p] of Object.entries(v.actors)){
-    rigs.set(id,actor(scene,id,{displayTime:p.watch,showWatch:Boolean(p.watch),dynamicWatch:!!p.watch&&Object.values(v.actionProperties??{}).some(x=>x.clock_value&&x.clock_value!==p.watch),
+    const rig=actor(scene,id,{displayTime:p.watch,showWatch:Boolean(p.watch),
       wardrobe:{jacket:colors[p.jacket],trousers:colors[p.trousers],hair:p.hair==='brown'?0x584038:0x332b37},
-      badge:p.distinguishing_feature==='badge'}));
+      badge:p.distinguishing_feature==='badge'});
+    if(p.watch)installWatchClock(rig,Object.values(v.actionProperties??{}).some(x=>x.clock_value&&x.clock_value!==p.watch),
+      (parent,material,mark)=>{
+        const horizontal=['a','g','d'].includes(mark.segment);
+        return box(parent,material,mark.point[0],.040,mark.point[2],horizontal?.018:.004,.002,
+          horizontal?.004:.018,{cast:false,receive:false});
+      });
+    rigs.set(id,rig);
   }
   const camera=new T.PerspectiveCamera(54,720/1280,.035,56),ray=new T.Raycaster();
   let acts=def.staging.actions;
@@ -873,4 +881,3 @@ export function createStaging(bundle){
     },(f,view)=>reviewViews.set(f,view),{policy:cameraPolicy}):null;
   return {scene,camera,setFrame,project,visibilityReview,carryReview,physicalBundle:bundle};
 }
-

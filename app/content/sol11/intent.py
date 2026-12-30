@@ -43,19 +43,18 @@ def audit(description, staging, line_edit=None):
     for i,r in enumerate(rows):
         entry=dict(id=f'req-{i+1}',source=r.text,actor=r.actor,action=r.operation,
                    object=r.target_id or OBJECTS.get(r.operation),receiver=r.actor if r.operation=='accept' else r.target_id,
-                   repetitions=(r.count or 3) if r.operation=='knock' else 1,
+                   repetitions=(r.count if r.count is not None else 3) if r.operation=='knock' else 1,
                    state_before=None,state_after={'clock':r.clock} if r.clock else None,
                    quote=r.quote or ('Спасибо!' if r.operation=='thank' else None),
                    emotion='радость' if 'радост' in r.text.casefold() else 'смущение' if 'смущ' in r.text.casefold() else 'грусть' if 'груст' in r.text.casefold() else 'тревога' if 'взволн' in r.text.casefold() else 'спокойствие',
                    negated=False,events=[],status='unresolved')
         for allowed in (PREPARATION.get(r.operation,set()),):
-            while cursor<len(actual) and actual[cursor][1]['action_type'] in allowed:
+            if cursor<len(actual) and actual[cursor][1]['action_type'] in allowed:
                 fid,a,_=actual[cursor]
                 # Auxiliary must act on this exact door and relevant actor.
-                if a['target_id']!='door' or a['actor_id']!=(holder if a['action_type']=='withdraw_gate' else r.actor):
-                    break
-                entry['events'].append(dict(fragment=fid,action=a['action_id'],status='approved_equivalent'))
-                cursor+=1
+                if a['target_id']=='door' and a['actor_id']==(holder if a['action_type']=='withdraw_gate' else r.actor):
+                    entry['events'].append(dict(fragment=fid,action=a['action_id'],status='approved_equivalent'))
+                    cursor+=1
         if cursor>=len(actual):
             ledger.append(entry);continue
         fid,a,sem=actual[cursor]
@@ -76,7 +75,7 @@ def audit(description, staging, line_edit=None):
             if line_edit and line_edit.get('id')==fid+'-line' and expected_text==line_edit['before']:
                 expected_text=line_edit['after']
                 entry['approved_revision']=expected_text
-            match=match and len(lines)==1 and lines[0]['speaker']==r.actor and lines[0]['text']==expected_text and lines[0]['emotion']==entry['emotion']
+            match=match and len(lines)==1 and lines[0]['speaker']==r.actor and lines[0]['text']==expected_text and lines[0]['emotion']==entry['emotion'] and lines[0]['addressee']==(r.target_id if r.operation=='thank' else None)
         else:
             # A generated narrator is permitted only as an explicit equivalent
             # to the opening action, not as invented character dialogue.
@@ -91,11 +90,11 @@ def audit(description, staging, line_edit=None):
         entry['events'].append(dict(fragment=fid,action=a['action_id'],status='fulfilled'))
         cursor+=1
         if r.operation=='accept':holder=r.actor
-        while cursor<len(actual) and actual[cursor][1]['action_type'] in AFTER.get(r.operation,set()):
+        if cursor<len(actual) and actual[cursor][1]['action_type'] in AFTER.get(r.operation,set()):
             fid,b,_=actual[cursor]
-            if b['actor_id']!=r.actor or b['target_id']!='door':break
-            entry['events'].append(dict(fragment=fid,action=b['action_id'],status='approved_equivalent'))
-            cursor+=1
+            if b['actor_id']==r.actor and b['target_id']=='door':
+                entry['events'].append(dict(fragment=fid,action=b['action_id'],status='approved_equivalent'))
+                cursor+=1
         entry['status']='fulfilled'
         ledger.append(entry)
         seen.append(r.actor)

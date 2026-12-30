@@ -80,3 +80,53 @@ def test_media_wire_and_fail_closed():
         Execution('live')
     with pytest.raises(ValueError,match='not enabled'):
         MockMultimodalCritic(httpx.AsyncHTTPTransport(),'mock-multimodal',modalities={'image'})
+
+
+def test_source_extraction_independent_audit_mock(tmp_path):
+    from app.content.sol11.source_roles import SourcePipeline
+    description='Илья смотрит на часы 06:45.'
+    requirement=dict(id='r1',source=description,actor='Илья',action='смотрит',object='часы',receiver=None,
+                     repetitions=1,before=None,after='06:45',quote=None,emotion=None,negated=False,status='unresolved')
+    calls=[]
+    async def simulated(role,payload):
+        calls.append((role.role,role.model))
+        value={'analysis':{'requirements':[requirement]}} if role.role=='source_analyzer' else {
+            'audit':{'requirements':[dict(requirement_id='r1',event_ids=['a1'],status='fulfilled',reason='mock exact match')],
+                     'unapproved_events':[]}}
+        return dict(model=role.model,provider=role.provider,output=json.dumps(value,ensure_ascii=False))
+    assignments={'source_analyzer':('stub','simulated-author'),'source_plan_auditor':('stub','simulated-independent')}
+    runner=SourcePipeline(tmp_path,simulated,assignments)
+    async def run():
+        source=await runner.run('source_analyzer',dict(description=description,catalog={}),
+                                tenant='public-fixture',project='p1',revision=1)
+        assert source['status']=='complete',source
+        args=dict(description=description,analysis=source['results']['source_analyzer']['analysis'],
+                  events=[{'id':'a1'}],entities=[])
+        review=await runner.run('source_plan_auditor',args,tenant='public-fixture',project='p2',revision=1)
+        assert review['status']=='complete',review
+        assert review['results']['source_plan_auditor']['audit']['requirements'][0]['status']=='fulfilled'
+        await runner.run('source_analyzer',dict(description=description,catalog={}),
+                         tenant='public-fixture',project='p1',revision=1)
+        args['events'].append({'id':'unapproved'})
+        rejected=await runner.run('source_plan_auditor',args,tenant='public-fixture',project='p3',revision=1)
+        assert rejected['status']!='complete',rejected
+    asyncio.run(run())
+    assert calls[:2]==[('source_analyzer','simulated-author'),('source_plan_auditor','simulated-independent')]
+    assert sum(role=='source_analyzer' for role,_ in calls)==1
+
+
+def test_explicit_zero_knocks_never_defaults():
+    from app.content.sol11.offline import Unsupported
+    from scripts.sol11.reaccept import DIALOGUE
+    with pytest.raises(Unsupported,match='range'):
+        make_plan(DIALOGUE.replace('стучит','стучит 0 раз'), 'auto')
+
+
+def test_thanks_pronoun_preserved_as_dialogue_recipient(tmp_path):
+    from scripts.sol11.reaccept import PARCEL
+    request=dict(description=PARCEL.replace('благодарит','благодарит его'),seconds='auto')
+    result=asyncio.run(generate(request,state=tmp_path/'s',out=tmp_path/'o',project='p',plan_only=True))
+    assert result['status']=='planned',result
+    p=read(tmp_path/'o/staging.json')['passport']
+    lines=[line for f in p['outline']['fragments'] for line in p['fragments'][f['id']]['dialogue']['lines']]
+    assert lines[-1]['speaker']=='actor-2' and lines[-1]['addressee']=='actor-1'

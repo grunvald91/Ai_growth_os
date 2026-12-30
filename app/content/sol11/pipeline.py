@@ -70,7 +70,10 @@ async def generate(req, *, state, out, project, revision=1, model=None, plan_onl
         raise ValueError('invalid revision')
     # The CLI is for the local operator. Do not mount this directory in a
     # public tenant API: the platform must supply authenticated tenant IDs.
-    state=Path(state).absolute()/digest(['sol11-operator',project])
+    namespace=['sol11-operator',project]
+    if execution.mode!='offline':
+        namespace.extend([execution.mode,execution.assignments])
+    state=Path(state).absolute()/digest(namespace)
     out=Path(out).absolute()
     state.mkdir(parents=True,exist_ok=True)
     out.mkdir(parents=True,exist_ok=True)
@@ -168,7 +171,13 @@ async def _generate(req,state,out,name,revision,model,plan_only,repair_budget,ex
     # Inspect the actual master duration before accepting it for review.
     from app.content.sol10.pipeline import Film
     from scripts.sol10.rebuild import Rebuild
-    film=Film(state/'quality','local-operator',name).load(passport,media_dir)
+    quality_adapter,quality_assignment=execution.select('quality',None)
+    semantic=None
+    if quality_adapter is not None:
+        if not isinstance(quality_assignment,dict) or set(quality_assignment)!={'model'} or not quality_assignment['model']:
+            raise ValueError('simulated quality model assignment required')
+        semantic=('stub',quality_assignment['model'],quality_adapter)
+    film=Film(state/'quality','local-operator',name,semantic=semantic).load(passport,media_dir)
     film.builder=Rebuild(film,media_dir,model)
     try:
         repair_revision=revision*100
@@ -201,4 +210,3 @@ async def _generate(req,state,out,name,revision,model,plan_only,repair_budget,ex
 
 def read_bytes_json(data):
     return json.loads(data)
-

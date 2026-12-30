@@ -109,4 +109,3 @@ if(process.argv[2]){
   const [bundle,trace]=await Promise.all([read(file),read(traces)]);
   await writeFile(out,JSON.stringify(observe(bundle,trace),null,2)+'\n');
 }
-

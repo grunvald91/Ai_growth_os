@@ -12,6 +12,7 @@ from app.content.sol08.contracts import ROLES as R8, Motion, Capability, Color
 from app.content.sol09.contracts import ROLES as R9
 from app.content.sol10.engine import BRIEFS
 from app.content.sol11.catalog import catalog as engine_catalog
+from app.content.sol11.source_roles import ROLES as SOURCE_ROLES
 from scripts.sol04.voice import VOICES
 from app.content.sol09.prosody import EMOTIONS
 
@@ -67,15 +68,22 @@ def roles():
                             'closed role contract; adapter injection; live assignment not yet validated',
                             scope=c.item_scope,modalities=['text'],retry_policy={'automatic_retries':c.retries,'uncertain_transport':'reconciliation before replay'},timeout=c.timeout_seconds if hasattr(c,'timeout_seconds') else None,
                             limitations='bounded contract; offline role replies are not independent semantic evidence'))
+    media={'story':['text','image'],'physics':['text'],'camera':['text','image'],'continuity':['text'],
+           'speech':['text','audio'],'sound':['text','audio'],'av':['text','image','audio'],'pacing':['text','image']}
     for role,desc in BRIEFS.items():
         out.append(dict(stage='SOL-10',role=role,purpose=desc,input='one bounded evidence unit',
                         output='findings',algorithm='local measurements + optional semantic opinions',
-                        stub=True,live='SOL-10 semantic callback; local image/audio transport mock; live media disabled',modalities=['text','image','audio'],retry_policy={'automatic_retries':0,'uncertain_transport':'reconcile'},
+                        stub=True,live='SOL-10 semantic callback; local image/audio transport mock; live media disabled',modalities=media[role],retry_policy={'automatic_retries':0,'uncertain_transport':'reconcile'},
                         limitations='no real semantic verdict in offline run'))
+    for name,c in SOURCE_ROLES.items():
+        out.append(dict(stage='SOL-11.1',role=name,purpose=c.instruction,input=list(c.context_fields),output=c.output_field,
+                        output_schema=c.response_schema,algorithm='closed SOL-06 source contract',modalities=['text'],
+                        live='owner-gated text trial; unexecuted',retry_policy={'automatic_retries':0,'uncertain_transport':'reconciliation'},
+                        limitations='contract verification only; independent real semantic quality not established'))
     out.append(dict(stage='SOL-11.1',role='source_requirements',purpose='Source-to-staged atomic requirement comparison',
         input=['verbatim description','typed staged events','approved line revision'],output='meaning.json: statuses and event links',
         algorithm='bounded offline grammar + independent contract check',modalities=['text'],stub=False,
-        live='not enabled: independent neural source extraction must be separately validated',
+        live='separate source_analyzer/source_plan_auditor experiment only; deterministic render gate remains active',
         retry_policy={'automatic_retries':0},limitations='unknown wording or ambiguity blocks generation; no arbitrary language claim'))
     return out
 
@@ -120,4 +128,3 @@ def audit(out):
 if __name__=='__main__':
     import sys
     audit(Path(sys.argv[1]))
-

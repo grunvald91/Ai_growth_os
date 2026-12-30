@@ -20,7 +20,7 @@ const ff=(tool,args)=>{
   return p.stdout;
 };
 const files=new Map([['/',new URL('./index.html',import.meta.url)]]);
-for(const [dir,names] of [['sol04',['face']],['sol08',['page','renderer','kinematics','review-camera','carry-clearance']],['sol03',['actor','geometry','motion','sets']],['sol02',['project','actions','schema']]])
+for(const [dir,names] of [['sol04',['face']],['sol08',['page','renderer','kinematics','review-camera','carry-clearance','watch-state']],['sol03',['actor','geometry','motion','sets']],['sol02',['project','actions','schema']]])
   for(const name of names)files.set('/'+dir+'/'+name+'.mjs',new URL('../'+dir+'/'+name+'.mjs',import.meta.url));
 for(const file of ['three.module.js','three.core.js'])files.set('/three/'+file,new URL('../sol01/node_modules/three/build/'+file,import.meta.url));
 const bodies=new Map(await Promise.all([...files].map(async([url,path])=>[url,await readFile(path)])));
@@ -443,4 +443,3 @@ try{
   assert.equal(failures.length,0,JSON.stringify(failures));
   }
 }finally{await browser.close();await new Promise(ok=>server.close(ok));await rm(tmp,{recursive:true,force:true});}
-

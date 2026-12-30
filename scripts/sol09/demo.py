@@ -545,4 +545,3 @@ if __name__=='__main__':
         p.add_argument('--'+field,type=Path,required=True)
     p.add_argument('--exercise-cache', action='store_true')
     asyncio.run(acceptance(p.parse_args()))
-

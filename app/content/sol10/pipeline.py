@@ -308,4 +308,3 @@ class Film(Review):
             unit('pacing',(add('approved/intent',intent),add('edit',windows),pix),checks.pacing,
                  lambda p,w,x:dict(intent=p,edits=w,frames=stills(x)))
         return self
-

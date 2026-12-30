@@ -155,4 +155,3 @@ ROLES = {
     'lighting_designer': role('lighting_designer','lighting',Lighting,
         'location light_revision environment','Choose a single coherent lighting scheme for the location, no geometry or timing edits.',scope='scene'),
 }
-

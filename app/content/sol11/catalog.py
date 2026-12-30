@@ -53,4 +53,3 @@ def planning_catalog():
             'actions':{name:{k:row[k] for k in ('objects','preconditions','result')} for name,row in full['actions'].items()},
             'limits':['one or two actors; single calibrated set; no free prop pickup or simultaneous reciprocal approach',
                       'unsupported: flight, underwater, destruction, crowd; never substitute unrelated action']}
-

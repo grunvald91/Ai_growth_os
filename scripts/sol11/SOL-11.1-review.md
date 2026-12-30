@@ -22,8 +22,9 @@ No merge/deploy or new renderer. The original SOL-07/08/09/10 gates stay active.
   separately exercised in auto. No arbitrary natural-language timing claim.
 - Offline uses existing deterministic role implementations; simulated supports
   explicitly supplied scoped adapters. Existing owner-gated text live entry
-  point is separate and disabled. General source neural understanding and live
-  media are not accepted.
+  point is separate and disabled. Experimental closed source analyzer and independent source/plan auditor are wired
+  into the separately owner-gated text experiment using existing SOL-06 checkpoints.
+  General source neural understanding and live media are not accepted.
 - The multimodal mock proves byte-for-byte image and audio transmission through
   the existing LLMService / strict SingleCallStoryboardLLM using local
   httpx.MockTransport. It does not confirm a particular real model modality.
@@ -40,9 +41,9 @@ The existing source-analysis validation remains bounded; no promise of
 unrestricted interpretation.
 
 Suggested hard call ceiling: 80 total, one request, no hidden provider fallback,
-no automatic retry, no music/video generation. Stage 1: scenario and independent
-text critique; stage 2: staging roles and independent semantic auditor only if
-stage 1 passes. Count each attempted dispatch including rejected or uncertain
+no automatic retry, no music/video generation. Stage 1: source extraction followed by scenario and independent
+text critique; stage 2: staging roles and independent source/plan and semantic
+auditors only if stage 1 passes. Count each attempted dispatch including rejected or uncertain
 responses before network delivery, persist the existing Bounded ledger, stop
 when the cap is reached or any uncertain response needs reconciliation.
 No calls to image/audio critics until supported model+endpoint modality is

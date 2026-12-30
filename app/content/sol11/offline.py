@@ -23,7 +23,7 @@ GRAMMAR = (
     ('open', r'(?:открывает|открыл)(?: (?:входную )?дверь)?'),
     ('look_prop', r'(?:смотрит|взглянул|глядит|взглядывает) на (?:коробку|посылку)'),
     ('say', r'(?:(?:смущ[её]нно|радостно|спокойно|грустно|взволнованно) )?(?:говорит|отвечает|сказал|произносит):?\s*(?P<quote>Q\d+Q)'),
-    ('thank', r'(?:(?:радостно|смущ[её]нно|спокойно|грустно) )?(?:благодарит|говорит спасибо)(?: (?:его|ему))?'),
+    ('thank', r'(?:(?:радостно|смущ[её]нно|спокойно|грустно) )?(?:благодарит|говорит спасибо)(?: (?P<target>его|ему|её|ее|ей|[А-ЯЁа-яё]+))?'),
     ('run', r'(?:торопится|спешит|бежит|поспешил) к (?:автомобилю|машине)'),
     ('trip', r'(?:спотыкается|споткнулся)(?: о бордюр)?'),
     ('recover', r'(?:восстанавливает|восстановил|возвращает) равновесие'),
@@ -167,14 +167,15 @@ def clauses(description):
         seen.add(row.actor)
         if not row.target:continue
         label=row.target.casefold()
-        if label in {'нему','ней','него','нее','неё'}:
+        pronouns={'нему','ней','него','нее','неё','его','ему','её','ее','ей'}
+        if label in pronouns:
             candidates=seen-{row.actor}
         else:
             candidates={i for i,n in actors.items() if label in forms(n)}
-        if len(candidates)>1 or label in {'нему','ней','него','нее','неё'} and not candidates:
+        if len(candidates)>1 or label in pronouns and not candidates:
             raise Clarification(row.text,'target_reference','Cannot uniquely resolve explicit target '+row.target)
         if not candidates:
-            exc=Unsupported(row.text,'approach_target' if row.operation=='approach' else 'transfer_source',
+            exc=Unsupported(row.text,{'approach':'approach_target','accept':'transfer_source','thank':'speech_recipient'}[row.operation],
                             'Explicit target is not a calibrated participant: '+row.target)
             exc.detail.update(target=row.target,participants=actors,
                                unresolved_actor_mention=row.target if row.target[0].isupper() else None)
@@ -218,11 +219,11 @@ def make_plan(description, seconds=None):
     if 'curb' in props: state['curb']={'fixed':'true'}
     if 'parcel' in props: state['parcel']={'holder':lead,'grip':'held'}
     plan=[]
-    def add(typ, actor, target=None, receiver=None, spoken=None, source='', emotion='спокойствие', clock_value=None, repeat_count=None):
+    def add(typ, actor, target=None, receiver=None, spoken=None, source='', emotion='спокойствие', clock_value=None, repeat_count=None, speech_target=None):
         if (actor not in actors or target is not None and target not in kinds or receiver is not None and receiver not in actors):
             raise Unsupported(source,typ,'Required actor or object missing')
         plan.append(dict(actor_id=actor,action_type=typ,target_id=target,receiver_id=receiver,
-                         spoken=spoken,source=source,emotion=emotion,clock_value=clock_value,repeat_count=repeat_count))
+                         spoken=spoken,source=source,emotion=emotion,clock_value=clock_value,repeat_count=repeat_count,speech_target=speech_target))
     gate_open=state.get('door',{}).get('openness')=='open'
     near_gate=set()
     holder=lead
@@ -238,7 +239,7 @@ def make_plan(description, seconds=None):
         elif op=='knock':
             if a not in near_gate:
                 add('approach_gate',a,'door',source=source); near_gate.add(a)
-            add('knock_gate',a,'door',source=source,repeat_count=r.count or 3)
+            add('knock_gate',a,'door',source=source,repeat_count=r.count if r.count is not None else 3)
         elif op=='open':
             # Free the sweep area for an outward-opening door while another
             # actor stands there holding a parcel. This is a geometric
@@ -249,7 +250,7 @@ def make_plan(description, seconds=None):
         elif op=='look_prop':
             add('observe_prop',a,'parcel',source=source)
         elif op in ('say','thank'):
-            add('stand',a,spoken=r.quote or 'Спасибо!',source=source,emotion=emotion)
+            add('stand',a,spoken=r.quote or 'Спасибо!',source=source,emotion=emotion,speech_target=r.target_id)
         elif op=='run':add('run_toward_vehicle' if 'trip' in ops else 'approach_vehicle',a,'car',source=source)
         elif op=='trip':add('trip_on',a,'curb',source=source)
         elif op=='recover':add('regain_balance',a,source=source)
@@ -272,7 +273,7 @@ def make_plan(description, seconds=None):
                  description=PHYSICAL[a['action_type']])
     if any(a['repeat_count'] is not None and not 1<=a['repeat_count']<=5 for a in plan):
         raise Unsupported(description,'knock_count','Calibrated range is one to five impacts')
-    raw=[{k:v for k,v in a.items() if k not in ('spoken','source','emotion') and v is not None or k in ('target_id','receiver_id')} for a in plan]
+    raw=[{k:v for k,v in a.items() if k not in ('spoken','source','emotion','speech_target') and v is not None or k in ('target_id','receiver_id')} for a in plan]
     typed=derive_rules(raw,kinds)
     def packed():
         return [{'object_id':oid,'value':channels['clock'] if oid=='watch' else ';'.join(k+'='+v for k,v in channels.items())} for oid,channels in state.items()]
@@ -295,8 +296,9 @@ def make_plan(description, seconds=None):
         # Stable local metadata comes from the planner, not user-supplied JSON.
         # The prose after the separator stays readable and links back to input.
         code=':'.join([a['actor_id'],a['action_type'],a['target_id'] or '-',a['receiver_id'] or '-',a['emotion']])
-        if a['clock_value'] or a['repeat_count'] is not None:
+        if a['clock_value'] or a['repeat_count'] is not None or a['speech_target']:
             code+=':'+ (a['clock_value'].replace(':','') if a['clock_value'] else '-')+':'+str(a['repeat_count'] or '-')
+            if a['speech_target']:code+=':'+a['speech_target']
         text=code+' | '+names[a['actor_id']]+' '+a['description']
         phase=PHASES[0 if i==0 else 1 if i==1 else 4 if i==len(plan)-1 else 3 if i==len(plan)-2 else 2]
         line_text=a['spoken']
@@ -319,4 +321,3 @@ def make_plan(description, seconds=None):
                               before=before,after=after,facts=[],approved_line_ids=ids,action_seconds=action_seconds))
     return dict(outline=dict(main_idea=description,entities=es,fragments=fragments),
                 lines=approved,actions=plan,typed=typed,clock=state.get('watch',{}).get('clock'))
-

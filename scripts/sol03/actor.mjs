@@ -7,7 +7,7 @@ const cloth=0x293d53, boot=0x374850, sole=0xc8b59d, dark=0x211c28;
 const rigUp=vec(0,1,0);
 
 /** Low-poly human with independently articulated shoulders, elbows, wrists, hips, knees and ankles. */
-export function actor(parent, id, {displayTime=null, wardrobe=null, showWatch=true, badge=false, dynamicWatch=false}={}) {
+export function actor(parent, id, {displayTime=null, wardrobe=null, showWatch=true, badge=false}={}) {
   const g=root(parent); g.name=id;
   const jacket=wardrobe?.jacket??0xc44945, cloth=wardrobe?.trousers??0x293d53, hair=wardrobe?.hair??0x332b37;
   const pelvis=root(g), torso=root(g), head=root(torso,.012,.37,0);
@@ -78,14 +78,12 @@ export function actor(parent, id, {displayTime=null, wardrobe=null, showWatch=tr
   const digitMasks=['abcdef','bc','abdeg','abcdg','bcfg','acdfg','acdefg','abc','abcdefg','abcdfg'];
   const segmentGeometry={a:[0,-.024,.018,.004],g:[0,0,.018,.004],d:[0,.024,.018,.004],
     f:[-.011,-.012,.004,.018],b:[.011,-.012,.004,.018],e:[-.011,.012,.004,.018],c:[.011,.012,.004,.018]};
-  const watchMarks=[],segmentMeshes=[];
+  const watchMarks=[];
   if(displayTime)for(const [i,digit] of [...displayTime.replace(':','')].entries()){
     const x=[-.048,-.019,.019,.048][i];
     for(const [segment,[dx,z,w,h]] of Object.entries(segmentGeometry)){
       const on=digitMasks[Number(digit)].includes(segment);
-      const mesh=on||dynamicWatch?box(watchCase,lit,x+dx,.040,z,w,.002,h,{cast:false,receive:false}):null;
-      if(mesh)mesh.visible=on;
-      segmentMeshes.push(mesh);
+      if(on)box(watchCase,lit,x+dx,.040,z,w,.002,h,{cast:false,receive:false});
       watchMarks.push({index:i,segment,on,point:[x+dx,.0411,z]});
     }
   }
@@ -230,15 +228,5 @@ export function actor(parent, id, {displayTime=null, wardrobe=null, showWatch=tr
     return {face:worldPoint(head,.195,.015,0),faceMarkers:[[.228,.033,-.084],[.228,.033,.084],[.226,-.086,0],[.213,.095,-.12],[.213,.095,.12]].map(q=>worldPoint(head,...q)),mouth:worldPoint(head,.237,-.096,0),head:worldPoint(head,0,.01,0),torso:worldPoint(torso,.125,.01,0),watch:watch.position.clone(),hands:handPoints,feet:p.feet,legJoints,
       torsoVolume,armVolumes,palmVolumes:hands.map(x=>x.palm),fingerVolumes:hands.map(x=>x.digits.children),handRoots:hands.map(x=>x.h),shoeRoots:shoes,boardingVolumes:p.boarding?{pelvis:pelvisBox,legs:legJoints.map((j,i)=>[...j.volumes,...shoes[i].children])}:null};
   }
-  function setDisplayTime(value){
-    if(value===displayTime)return;
-    if(!dynamicWatch||!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(value))throw Error('Unapproved watch state');
-    displayTime=value;
-    for(const [index,mark] of watchMarks.entries()){
-      mark.on=digitMasks[Number(value.replace(':','')[mark.index])].includes(mark.segment);
-      segmentMeshes[index].visible=mark.on;
-    }
-  }
-  return {setPose,root:g,watch,watchCase,watchMarks,get displayTime(){return displayTime;},setDisplayTime};
+  return {setPose,root:g,watch,watchCase,watchMarks,displayTime};
 }
-
