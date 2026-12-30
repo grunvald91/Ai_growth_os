@@ -63,6 +63,8 @@ class SemanticAction(Closed):
     dependencies: Annotated[list[Id],Field(max_length=8)]
     required: bool
     description: Text
+    clock_value: Annotated[str, Field(pattern=r'^([01][0-9]|2[0-3]):[0-5][0-9]$')] | None=None
+    repeat_count: Annotated[int, Field(ge=1,le=5)] | None=None
 
 
 class Semantic(Closed):
@@ -153,3 +155,4 @@ ROLES = {
     'lighting_designer': role('lighting_designer','lighting',Lighting,
         'location light_revision environment','Choose a single coherent lighting scheme for the location, no geometry or timing edits.',scope='scene'),
 }
+

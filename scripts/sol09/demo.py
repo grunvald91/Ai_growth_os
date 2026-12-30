@@ -82,20 +82,22 @@ class FixtureRoles:
         return {'model':role.model,'provider':role.provider,'output':json.dumps({kind:value},ensure_ascii=False)}
 
 
-async def decide(root,name,phase,tasks,revision=1):
-    adapter=FixtureRoles()
-    runner=Pipeline(root,adapter)
+async def decide(root,name,phase,tasks,revision=1,execution=None):
+    adapter,assignments=execution.select('audio',FixtureRoles()) if execution else (FixtureRoles(),None)
+    runner=Pipeline(root,adapter,assignments=assignments)
     args=dict(tenant='public-fixture',project=name+'-'+phase,revision=revision,tasks=tasks)
     first=await runner.run(**args)
     if first['status']!='complete':
         raise ValueError(f'Role phase {phase} failed: {first["steps"]}')
-    initial=adapter.calls[:]
-    adapter=FixtureRoles()
-    replay=await Pipeline(root,adapter).run(**args)
-    if adapter.calls or replay['results']!=first['results']:
+    initial=getattr(adapter,'calls',[])[:]
+    adapter,assignments=execution.select('audio',FixtureRoles()) if execution else (FixtureRoles(),None)
+    before=len(getattr(adapter,'calls',[]))
+    replay=await Pipeline(root,adapter,assignments=assignments).run(**args)
+    reopened=getattr(adapter,'calls',[])[before:]
+    if reopened or replay['results']!=first['results']:
         raise ValueError('Role replay called provider or changed results')
     return {k:next(iter(v.values())) for k,v in first['results'].items()},{
-        'provider':'synthetic_fixture','phase':phase,'initial_calls':initial,'reopened_calls':adapter.calls}
+        'provider':'synthetic_fixture','phase':phase,'initial_calls':initial,'reopened_calls':reopened}
 
 
 def approved_lines(passport):
@@ -196,7 +198,7 @@ def validate_sync(out,events,trace,bundle,manifest):
             'maximum_offset_ms':max((abs(x['onsetOffsetMs']) for x in sync['cues'] if x['id'] in matched),default=0)}
 
 
-async def edit_timing(root,name,out,bundle,measure,performance,observations,revision):
+async def edit_timing(root,name,out,bundle,measure,performance,observations,revision,execution=None):
     cues=bundle['timing']['cues']
     by_id={s['id']:s for s in bundle['project']['dialogue']['speech']}
     tasks=[]
@@ -233,14 +235,14 @@ async def edit_timing(root,name,out,bundle,measure,performance,observations,revi
                           'settled_terminal':settled and i==len(bundle['fragments'])-1,
                           'camera':[s for s in bundle['project']['camera']['shots'] if s['id']=='shot-'+fid]},
             'speech':local,'protected':contact+bundle['timing']['protected_intervals']}))
-    decisions,journal=await decide(root,name,'edit',tasks,revision)
+    decisions,journal=await decide(root,name,'edit',tasks,revision,execution)
     final_key='edit-'+bundle['fragments'][-1]['fragment_id']
     path=out/'edit-timing.json'
     write_json(path,{'anchors':anchors,'terminalPolicy':decisions[final_key]['policy'],'decisions':decisions})
     return path,journal,tasks
 
 
-async def build(args, *, change=None, revision=1, roles_root=None, music_enabled=True, frame_cache=False):
+async def build(args, *, change=None, revision=1, roles_root=None, music_enabled=True, frame_cache=False,execution=None):
     started=time.perf_counter()
     name,inbox,out,root=args.name,args.inputs,args.out,args.state
     roles_root=roles_root or root
@@ -264,7 +266,7 @@ async def build(args, *, change=None, revision=1, roles_root=None, music_enabled
             voice='ru_roman'
         cast_tasks.append(('voice-'+actor,'voice_casting_director',actor,
                            {'speaker':actor,'character':speaker['kind'],'available':sorted(VOICES),'preference':voice}))
-    cast,cast_log=await decide(roles_root,name,'cast',cast_tasks,revision)
+    cast,cast_log=await decide(roles_root,name,'cast',cast_tasks,revision,execution)
     if len({v['voice'] for v in cast.values()})!=len(cast):
         raise ValueError('Distinct available cast required for controls')
     scene_by_line={c['line_id']:c for c in bundle['timing']['cues']}
@@ -284,7 +286,7 @@ async def build(args, *, change=None, revision=1, roles_root=None, music_enabled
         elif change=='cta-duration' and ident=='line-cta':
             context['preference']='weary'
         perf_tasks.append(('line-'+ident,'speech_performance_director',ident,context))
-    performance,perf_log=await decide(roles_root,name,'speech',perf_tasks,revision)
+    performance,perf_log=await decide(roles_root,name,'speech',perf_tasks,revision,execution)
     cache=SpeechCache(root/'pcm',args.model,'public-fixture',name)
     async def get_line(cue,checkpoint):
         ident=cue['id']
@@ -327,7 +329,7 @@ async def build(args, *, change=None, revision=1, roles_root=None, music_enabled
         return required_probe
     preflight=media.materialize('preflight',probe_inputs,probe_dir,required_probe,probe_stage)
     bundle=read(probe_dir/physical_name)
-    edit_file,edit_log,_=await edit_timing(roles_root,name,out,bundle,measure,performance,read(probe_events),revision)
+    edit_file,edit_log,_=await edit_timing(roles_root,name,out,bundle,measure,performance,read(probe_events),revision,execution)
     run('node','scripts/sol09/retime.mjs',probe_dir/physical_name,planfile,measurements,measured,edit_file)
     bundle=read(measured)
     if bundle.get('status')=='timing_conflict':
@@ -396,7 +398,7 @@ async def build(args, *, change=None, revision=1, roles_root=None, music_enabled
         music[0][3]['preference']='quiet' if music[0][3]['catalog'][0]=='music' else 'light'
         if music[0][3]['preference']=='light':
             music[0][3]['catalog'].reverse()
-    decisions,mix_log=await decide(roles_root,name,'mix',actions+ambience+(music if music_enabled else []),revision)
+    decisions,mix_log=await decide(roles_root,name,'mix',actions+ambience+(music if music_enabled else []),revision,execution)
     # A standard no-music alternative and identical replay read the already
     # materialized PCM/events. They are data projections, not new tasks.
     mixout=out/'final'
@@ -543,3 +545,4 @@ if __name__=='__main__':
         p.add_argument('--'+field,type=Path,required=True)
     p.add_argument('--exercise-cache', action='store_true')
     asyncio.run(acceptance(p.parse_args()))
+

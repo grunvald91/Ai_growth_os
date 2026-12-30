@@ -22,7 +22,7 @@ def parent(payload, field):
 
 def parse_event(event):
     code,prose=event.split(' | ',1)
-    actor,typ,target,receiver,emotion=code.split(':')
+    actor,typ,target,receiver,emotion=code.split(':')[:5]
     return actor,typ,None if target=='-' else target,None if receiver=='-' else receiver,emotion,prose
 
 
@@ -113,6 +113,11 @@ class StagingChoices:
             f=c['fragment'];actor,typ,t,r,_,prose=parse_event(f['event']['action'])
             a=dict(action_id=f['id']+'-action',source_fragment_id=f['id'],actor_id=actor,action_type=typ,
                    target_id=t,receiver_id=r,dependencies=[],required=True,description=prose)
+            extra=f['event']['action'].split(' | ',1)[0].split(':')[5:]
+            if extra:
+                clock,count=extra
+                if clock!='-':a['clock_value']=clock[:2]+':'+clock[2:]
+                if count!='-':a['repeat_count']=int(count)
             kinds={**dict.fromkeys(c['entity_ids']['actors'],'actor'),**c['capabilities']}
             value_action=derive_rules([a],kinds)[0];value_action.pop('motion')
             value=dict(before=atoms(f['event']['before'],c['entity_ids']['actors'][0]),after=atoms(f['event']['after'],c['entity_ids']['actors'][0]),actions=[value_action])
@@ -149,3 +154,4 @@ class StagingChoices:
         else:
             raise ValueError('Unknown staging role: '+field)
         return result(role,value)
+

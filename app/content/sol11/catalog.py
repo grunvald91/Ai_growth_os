@@ -10,7 +10,7 @@ ACTIONS={
  'close_gate':('door/car','open; calibrated stance','closed','handle, latch'),
  'cross_out':('door','inside; open passage','outside','steps'),
  'cross_in':('door','near gate; open','inside','steps'),
- 'observe_time':('watch','watch worn by actor','time seen','none'),
+ 'observe_time':('watch','watch worn by actor','time seen; approved clock update persists from event','none'),
  'approach_vehicle':('car','standing; calibrated path','near vehicle','steps'),
  'board_vehicle':('car','near car; open door','seated','seat, cloth'),
  'failed_ignition':('car','seated; power off','power off','key, starter'),
@@ -24,7 +24,7 @@ ACTIONS={
  'handover_prop':('parcel, actor','near recipient; held','recipient holds','transfer'),
  'approach_gate':('door','outside; standing','near gate','steps'),
  'stand':('none','standing','idle / speech','speech if approved'),
- 'knock_gate':('door','near closed gate','knock','three knuckle impacts'),
+ 'knock_gate':('door','near closed gate','knock','one to five approved, measured knuckle impacts; default three'),
  'run_toward_vehicle':('car','standing','running toward vehicle','steps, cloth'),
  'observe_prop':('parcel','held by actor','attention to parcel','none'),
  'withdraw_gate':('door','near gate; standing','outside sweep zone','steps'),
@@ -53,3 +53,4 @@ def planning_catalog():
             'actions':{name:{k:row[k] for k in ('objects','preconditions','result')} for name,row in full['actions'].items()},
             'limits':['one or two actors; single calibrated set; no free prop pickup or simultaneous reciprocal approach',
                       'unsupported: flight, underwater, destruction, crowd; never substitute unrelated action']}
+

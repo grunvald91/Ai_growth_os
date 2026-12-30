@@ -170,6 +170,8 @@ def story(plan,rows,pixels):
     if any(a.get('to')=='look-at-wrist' for a in plan['actions']) and not any(r['watch_readout'] for r in rows):
         yield issue('unreadable_time',rows[0]['f'],times,'no readout','camera_director')
     for r in rows:
+        if times and 'watch_state' in r and r['watch_state'] not in times:
+            yield issue('clock_state',r['f'],times,r['watch_state'],'prop_designer')
         if times and r['watch_readout'] and r['watch_readout'] not in times:
             yield issue('clock',r['f'],times,r['watch_readout'],'prop_designer')
         for obj in set(event['objects'])-set(r['objects']):
@@ -311,3 +313,4 @@ def pacing(intent,windows,pixels):
             still = still+1 if p['delta']<.1 else 0
             if still==48:
                 yield issue('static',intent['start']+i,'visible progress',still,'editor','P3')
+

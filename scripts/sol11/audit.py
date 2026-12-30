@@ -49,7 +49,7 @@ LIMITATIONS=[
     'Emotion presets and facial labels do not establish perceptual emotion; new approximate smile/embarrassment expressions are unverified semantically.',
     'Persisted SOL-08 bundles replay the accepted v1 camera policy; newly assembled SOL-11 bundles explicitly select continuity-v2. Old projects retain the original renderer and marker policy, with the same SOL-10 gates.',
     'SOL-11 optionally checkpoints exact lossless renderer scene states per frame; geometry and camera are measured again, container is re-encoded. A global visible change can invalidate all frames. Verify measured reuse in revision artifacts. SOL-10 repairs remain scoped; not all issues repairable.',
-    'No real image/audio/multimodal model transport wired to SOL-10 in this trial; review_required remains mandatory.',
+    'Image/audio content-block transport is exercised over the existing strict single-call provider with local MockTransport only; no real media model is verified; review_required remains mandatory.',
 ]
 
 
@@ -65,13 +65,18 @@ def roles():
                             algorithm=c.model,provider=c.provider,stub=c.provider=='stub',
                             live='SOL-06 LiveModelAdapter; role assignments required' if phase.startswith(('SOL-06','SOL-07')) else
                             'closed role contract; adapter injection; live assignment not yet validated',
-                            scope=c.item_scope,timeout=c.timeout_seconds if hasattr(c,'timeout_seconds') else None,
+                            scope=c.item_scope,modalities=['text'],retry_policy={'automatic_retries':c.retries,'uncertain_transport':'reconciliation before replay'},timeout=c.timeout_seconds if hasattr(c,'timeout_seconds') else None,
                             limitations='bounded contract; offline role replies are not independent semantic evidence'))
     for role,desc in BRIEFS.items():
         out.append(dict(stage='SOL-10',role=role,purpose=desc,input='one bounded evidence unit',
                         output='findings',algorithm='local measurements + optional semantic opinions',
-                        stub=True,live='semantic callback interface; media transport not available in SOL-11',
+                        stub=True,live='SOL-10 semantic callback; local image/audio transport mock; live media disabled',modalities=['text','image','audio'],retry_policy={'automatic_retries':0,'uncertain_transport':'reconcile'},
                         limitations='no real semantic verdict in offline run'))
+    out.append(dict(stage='SOL-11.1',role='source_requirements',purpose='Source-to-staged atomic requirement comparison',
+        input=['verbatim description','typed staged events','approved line revision'],output='meaning.json: statuses and event links',
+        algorithm='bounded offline grammar + independent contract check',modalities=['text'],stub=False,
+        live='not enabled: independent neural source extraction must be separately validated',
+        retry_policy={'automatic_retries':0},limitations='unknown wording or ambiguity blocks generation; no arbitrary language claim'))
     return out
 
 
@@ -115,3 +120,4 @@ def audit(out):
 if __name__=='__main__':
     import sys
     audit(Path(sys.argv[1]))
+

@@ -142,6 +142,7 @@ class Rebuild:
                 rows[t['f']-self.bounds[s][0]]=[t['f'],t['mouths']]
             else:
                 row.update(select(t,'objects actions parcel watch_readout'))
+                if 'watch_state' in t:row['watch_state']=t['watch_state']
         self.log.append(dict(method=method,start=lo,end_exclusive=hi,
              component_only=True,staged_picture=current['media/staged_visual/'+s],actual_picture=current['media/video/'+s],
              picture_verified=not picture_findings,dependent_picture_findings=len(picture_findings)))
@@ -249,6 +250,7 @@ class Rebuild:
             motion[i].update(select(t,'physical parcel parcelProbe boardingProbe objects'))
             view[i].update(select(t['camera'],'review position collision fov'))
             events[i].update(select(t,'objects actions parcel watch_readout'))
+            if 'watch_state' in t:events[i]['watch_state']=t['watch_state']
             if method=='detail_insert' and (not t['camera']['review']['visible'] or bool(t['watch_readout'])!=(t['f'] in hold)):
                 raise ValueError('lost dial witness')
         for field,data in [('view',view),('events',events),('motion',motion),('mouths',mouths)]:
@@ -413,3 +415,4 @@ class Rebuild:
         except subprocess.SubprocessError as exc:
             raise RuntimeError('media rebuild failed') from exc
         return {k:v for k,v in patch.items() if v!=current[k]}
+

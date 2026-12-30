@@ -263,8 +263,13 @@ try{
       if(!passed)blocking.push('discontinuous release or free flight '+a.id);
     }
     const watchId=Object.keys(base.visual.props).find(x=>base.visual.props[x].kind==='watch');
-    const watchReadout=watchId?{expected:base.semantic.initial[watchId+'|clock'],samples:trace.filter(t=>t.watch_readout!==null).map(t=>t.watch_readout)}:null;
-    if(watchReadout&&(!watchReadout.samples.length||watchReadout.samples.some(x=>x!==watchReadout.expected)))blocking.push('watch readout differs from typed state');
+    const watchReadout=watchId?{expected:base.semantic.initial[watchId+'|clock'],samples:trace.filter(t=>t.watch_readout!==null).map(t=>t.watch_readout),
+      mismatches:trace.filter(t=>{
+        const f=base.fragments.find(x=>x.start<=t.f&&t.f<x.end);
+        const expected=f?base.semantic.snapshots[f.fragment_id].after[watchId+'|clock']:base.semantic.initial[watchId+'|clock'];
+        return t.watch_state!==expected||(t.watch_readout!==null&&t.watch_readout!==expected);
+      }).map(t=>t.f)}:null;
+    if(watchReadout&&(!watchReadout.samples.length||watchReadout.mismatches.length))blocking.push('watch readout differs from typed state');
     const intervalsOf=(rows,test)=>{
       const intervals=[];
       for(const row of rows.filter(test)){
@@ -438,3 +443,4 @@ try{
   assert.equal(failures.length,0,JSON.stringify(failures));
   }
 }finally{await browser.close();await new Promise(ok=>server.close(ok));await rm(tmp,{recursive:true,force:true});}
+

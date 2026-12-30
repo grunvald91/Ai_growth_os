@@ -52,6 +52,8 @@ export function actionRule(a,kinds){
   const C=(kind,id=A)=>contact(kind,id,T);
   let pre=[],effects=[],contacts=[];
   const stand=P('posture','standing');
+  assert(a.clock_value==null||type==='observe_time'&&/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(a.clock_value),'Invalid clock update');
+  assert(a.repeat_count==null||type==='knock_gate'&&Number.isInteger(a.repeat_count)&&a.repeat_count>=1&&a.repeat_count<=5,'Invalid repeat count');
   switch(type){
     case 'open_gate':case 'close_gate':
       is('door','car');pre=[O('openness',type==='open_gate'?'closed':'open')];
@@ -60,7 +62,7 @@ export function actionRule(a,kinds){
       is('door');pre=[stand,O('openness','open'),P('zone',type==='cross_out'?'inside':'near_gate')];
       effects=[P('zone',type==='cross_out'?'outside':'inside'),P('activity','idle')];break;
     case 'observe_time':
-      is('watch');pre=[O('wearer',A)];effects=[P('attention','time_seen')];break;
+      is('watch');pre=[O('wearer',A)];effects=[P('attention','time_seen'),...(a.clock_value==null?[]:[O('clock',a.clock_value)])];break;
     case 'run_toward_vehicle':
       is('car');pre=[stand];effects=[P('activity','running')];break;
     case 'observe_prop':
@@ -221,3 +223,4 @@ export function validateSemantic(planned){
   }
   return {initial:Object.fromEntries(initial),snapshots,atoms};
 }
+

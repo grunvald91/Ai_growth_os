@@ -11,12 +11,20 @@ from scripts.sol11.cases import BASE, VARIATIONS, LIMITS, RENDER, request
 @pytest.mark.parametrize('name',RENDER)
 def test_new_descriptions_pass_existing_compiler(name,tmp_path):
     r=asyncio.run(generate(request(name),state=tmp_path/'state',out=tmp_path/'out',project='opaque',plan_only=True))
+    req=request(name)
+    if r['status']=='duration_unachievable':
+        assert r['duration']['estimated_deviation']>.10 or r['duration'].get('actual_deviation',0)>.10
+        req=dict(req,seconds='auto')
+        r=asyncio.run(generate(req,state=tmp_path/'state',out=tmp_path/'out',project='opaque-auto',plan_only=True))
+        project='opaque-auto'
+    else:
+        project='opaque'
     assert r['status']=='planned',r
     assert not r['publish_allowed'] and not r['semantic_quality_confirmed'] and r['real_model_calls']==0
-    replay=asyncio.run(generate(request(name),state=tmp_path/'state',out=tmp_path/'repeat',project='opaque',plan_only=True))
+    replay=asyncio.run(generate(req,state=tmp_path/'state',out=tmp_path/'repeat',project=project,plan_only=True))
     assert replay['role_calls']==0
-    assert json.loads((tmp_path/'out/inputs/sol11-opaque-base-bundle.json').read_text())==json.loads(
-        (tmp_path/'repeat/inputs/sol11-opaque-base-bundle.json').read_text())
+    assert json.loads((tmp_path/f'out/inputs/sol11-{project}-base-bundle.json').read_text())==json.loads(
+        (tmp_path/f'repeat/inputs/sol11-{project}-base-bundle.json').read_text())
 
 
 @pytest.mark.parametrize('name',['forgotten','meeting',*LIMITS])
@@ -88,3 +96,4 @@ def test_repeat_one_action_preserves_earlier_typed_events():
         'run_toward_vehicle','trip_on','regain_balance','observe_time','observe_time','approach_vehicle']
     assert after['typed'][:4]==before['typed'][:4]
     assert before['clock']==after['clock']
+

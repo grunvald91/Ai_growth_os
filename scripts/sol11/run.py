@@ -11,7 +11,7 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument('--description',required=True)
     p.add_argument('--language',default='ru')
-    p.add_argument('--seconds',type=int,default=18)
+    p.add_argument('--seconds',type=lambda x: 'auto' if x=='auto' else int(x),default=18)
     p.add_argument('--aspect',default='9:16')
     p.add_argument('--music',action='store_true')
     p.add_argument('--cta',default='')
@@ -33,3 +33,4 @@ def main():
 
 if __name__=='__main__':
     main()
+

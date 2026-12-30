@@ -63,6 +63,9 @@ async def run(args):
         project='trial-'+str(list(dict.fromkeys([*BASE,*VARIATIONS,*LIMITS])).index(name)+1)
         out=args.out/name
         recovered=None
+        requested_result=await generate(req,state=args.state,out=out/'requested-duration',project=project+'-requested',plan_only=True)
+        if requested_result['status']=='duration_unachievable' and name in RENDER:
+            req=dict(req,seconds='auto')
         if not args.plan_only:
             # Kill a separate process at a durable assembly checkpoint, then
             # resume the identical scoped request in this process.
@@ -80,7 +83,7 @@ os.kill(os.getpid(),signal.SIGKILL)
             assert recovered['status']=='planned'
         result=await generate(req,state=args.state,out=out,project=project,model=args.model,plan_only=args.plan_only)
         print(name,result['status'],result.get('stage'),result.get('limitations'),result.get('reason'),flush=True)
-        record=dict(case=name,**result)
+        record=dict(case=name,original_request=request(name),requested_result=requested_result,effective_request=req,**result)
         if recovered:
             record['recovery']=dict(exit='SIGKILL after durable assembly',checkpoint=recovered,resume_role_calls=result['role_calls'])
             assert result['role_calls']==0
@@ -126,7 +129,7 @@ os.kill(os.getpid(),signal.SIGKILL)
                 # Change one approved action detail (watch readout), leaving
                 # all other clauses intact. Record actual invalidations.
                 edited=req['description'].replace('проверяет часы','проверяет часы 08:15')
-                action_rev=await generate(dict(req,description=edited),state=args.state,out=out/'action-revision',
+                action_rev=await generate(dict(req,description=edited,seconds='auto'),state=args.state,out=out/'action-revision',
                                           project=project,model=args.model,revision=2)
                 record['action_revision']=action_rev
                 if action_rev.get('mp4'):
@@ -142,7 +145,7 @@ os.kill(os.getpid(),signal.SIGKILL)
                 # actual reuse from an accepted revision, not just duplicate
                 # frames in a new render.
                 repeated=edited.replace('проверяет часы 08:15','проверяет часы 08:15, затем проверяет часы 08:15')
-                repeat_rev=await generate(dict(req,description=repeated),state=args.state,out=out/'repeat-action-revision',
+                repeat_rev=await generate(dict(req,description=repeated,seconds='auto'),state=args.state,out=out/'repeat-action-revision',
                                           project=project,model=args.model,revision=3)
                 record['repeat_action_revision']=repeat_rev
                 if repeat_rev.get('mp4'):
@@ -175,3 +178,4 @@ if __name__=='__main__':
     p.add_argument('--model',type=Path)
     p.add_argument('--plan-only',action='store_true')
     asyncio.run(run(p.parse_args()))
+

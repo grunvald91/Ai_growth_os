@@ -50,7 +50,7 @@ export function createStaging(bundle){
     models.set(id,g);
   }
   for(const [id,p] of Object.entries(v.actors)){
-    rigs.set(id,actor(scene,id,{displayTime:p.watch,showWatch:Boolean(p.watch),
+    rigs.set(id,actor(scene,id,{displayTime:p.watch,showWatch:Boolean(p.watch),dynamicWatch:!!p.watch&&Object.values(v.actionProperties??{}).some(x=>x.clock_value&&x.clock_value!==p.watch),
       wardrobe:{jacket:colors[p.jacket],trousers:colors[p.trousers],hair:p.hair==='brown'?0x584038:0x332b37},
       badge:p.distinguishing_feature==='badge'}));
   }
@@ -146,6 +146,11 @@ export function createStaging(bundle){
       if(bundle.captureAudio)audioGates[id]={angle:g.panel.node.rotation.y,kind:g.kind};
     }
     for(const [id,rig] of rigs){
+      if(v.actors[id].watch){
+        // Replay by frame, not by call order: seeking/backward/cache probes are deterministic.
+        const updated=acts.findLast(a=>a.actor===id&&a.start<=f&&v.actionProperties?.[a.id]?.clock_value);
+        rig.setDisplayTime(updated?v.actionProperties[updated.id].clock_value:v.actors[id].watch);
+      }
       const state=frame.objects[id],anchor=from(state.position);
       const lastDoorStep=acts.findLast(a=>a.actor===id&&a.end<=f&&v.doorSteps?.[a.id]);
       const heading0=v.doorSteps?.[lastDoorStep?.id]?.endHeading??(v.actors[id].facing===-1?Math.PI:0);
@@ -303,8 +308,9 @@ export function createStaging(bundle){
       const phase=progress(f,knock);
       const holding=parcelInfo?.holder===knock.actor;
       const travel=holding?.10:0;
-      const u=(phase-travel)/(1-2*travel)*3;
-      const beat=Math.max(0,Math.min(3-1e-8,u))%1;
+      const repeats=v.actionProperties?.[knock.id]?.repeat_count??3;
+      const u=(phase-travel)/(1-2*travel)*repeats;
+      const beat=Math.max(0,Math.min(repeats-1e-8,u))%1;
       const weight=smooth(beat/.32)*(1-smooth((beat-.55)/.36));
       const point=g.panel.point(holding?[.055,1.47,.93]:[.055,1.31,.73]);
       if(holding){
@@ -757,6 +763,7 @@ export function createStaging(bundle){
     }:null;
     return {f,fragment:fid,...(lookAct?{prop_attention:attention}:{}),...(bundle.captureAudio?{audioGates,mouths:Object.fromEntries([...poses].map(([id,p])=>[id,{mouth:p.facial.mouth,lineId:p.facial.lineId}]))}:{}),doors:Object.fromEntries(doorStates),physical,parcel:parcelInfo,parcelProbe,toeDistance,boardingProbe,objects:frame.objects,actions:frame.actions,keyEvents,
       watch_readout:watchAct&&p.presentWatch>.98?rig.displayTime:null,
+      ...(watchId?{watch_state:rigs.get(registry.get(watchId).actor)?.displayTime??rigs.get(lead).displayTime}:{}),
       camera:{position:arr(eye),target:arr(target),fov,shot_id:shotId,scale,composition,visibility:keyEvents,collision:cameraCollision,
         ...(review?{review}:{} )}};
   }
@@ -866,3 +873,4 @@ export function createStaging(bundle){
     },(f,view)=>reviewViews.set(f,view),{policy:cameraPolicy}):null;
   return {scene,camera,setFrame,project,visibilityReview,carryReview,physicalBundle:bundle};
 }
+

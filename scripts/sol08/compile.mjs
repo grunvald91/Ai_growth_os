@@ -105,7 +105,8 @@ export function assemble(planned){
         if(choice.motion==='exit')actorZone='outside';
       }
       const closingFromInside=c=>innerClosures.has(c.action_id);
-      const duration=c=>closingFromInside(c)?132:min[c.motion];
+      const atomFor=c=>semantic.atoms[f.id].find(a=>a.action_id===c.action_id);
+      const duration=c=>closingFromInside(c)?132:c.motion==='knock'?Math.max(min.knock,((atomFor(c).repeat_count??3)-3)*14+min.knock):min[c.motion];
       const start=cursor,needed=choices.reduce((n,x)=>n+duration(x),0);
       const starts=new Map(at);
       // A free flight is physical time, not padded to a preliminary speech-free slot.
@@ -128,7 +129,11 @@ export function assemble(planned){
             move(a,b,c.actor===lead?pos(doorX+.70,0,-1):pos(doorX+.60,0,-1.34),'walk',door);break;
           case 'enter':typeFor(props,c.target,'door');assert(houseOpen,'closed door');move(a,b,pos(doorX-.53,0,-1),'walk',door);break;
           case 'approach_gate':typeFor(props,c.target,'door');move(a,b,pos(doorX+(parcel?.66:.70),0,parcel?-.82:-1));break;
-          case 'knock':typeFor(props,c.target,'door');emit('knock',a,b,{actor:c.actor,gate:door});break;
+          case 'knock':{
+            typeFor(props,c.target,'door');
+            const id=emit('knock',a,b,{actor:c.actor,gate:door});
+            if(atomFor(c).repeat_count!=null)(visual.actionProperties??={})[id]={repeat_count:atomFor(c).repeat_count};
+            break;}
           case 'close':{
             assert(c.target===door||c.target===car,'invalid gate');
             const g=c.target===door?door:gate;
@@ -144,7 +149,11 @@ export function assemble(planned){
               visual.doorSteps[retreat]={startHeading:0,endHeading:0,facing:0};
             }else emit('set-gate',a,b,{gate:g,to:'closed'});
             if(g===door)houseOpen=false;else carOpen=false;break;}
-          case 'watch':typeFor(props,c.target,'watch');emit('pose',a,b,{actor:lead,to:'look-at-wrist'});break;
+          case 'watch':{
+            typeFor(props,c.target,'watch');
+            const id=emit('pose',a,b,{actor:c.actor,to:'look-at-wrist'});
+            if(atomFor(c).clock_value!=null)(visual.actionProperties??={})[id]={clock_value:atomFor(c).clock_value};
+            break;}
           case 'withdraw_gate':{
             typeFor(props,c.target,'door');
             const away=move(a,b,pos(doorX+1.85,0,-1));
@@ -302,3 +311,4 @@ export function assemble(planned){
     motion_hash:hash({world:project.world,staging:project.staging,dialogue:project.dialogue}),
     unsupported:[],manual_interventions:[]};
 }
+
