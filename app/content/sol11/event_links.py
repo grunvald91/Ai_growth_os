@@ -33,7 +33,8 @@ RECEIVE={'принимать','принять','брать','взять','пол
 GIVE={'передавать','передать','отдавать','отдать','give'}
 OBJECT_WORDS={'door':{'дверь'},'parcel':{'коробка','посылка'},'watch':{'часы'},'car':{'автомобиль','машина'},'curb':{'бордюр'}}
 MOTION={'cross_out','cross_in','approach_gate','approach_person','approach_holder','approach_vehicle','run_toward_vehicle','run_carrying','withdraw_gate','clear_threshold'}
-PARALLEL=re.compile(r'\b(?:одновременно|параллельно|пока|на ходу|в то же время)\b',re.I)
+OVERLAP_CUE = re.compile(r'\b(?:одновременно|параллельно|на ходу|в то же время)\b', re.I)
+WHILE_CUE = re.compile(r'^пока\b(?!\s+что\b)', re.I)
 ORDER=re.compile(r'\b(?:затем|потом|после|прежде|сначала|поэтому|в ответ|вследствие|из-за|перед тем)\b',re.I)
 
 
@@ -72,7 +73,37 @@ def interval(event):
 
 
 def overlap(a,b):
-    return a[0]<b[1] and b[0]<a[1]
+    return max(a[0], b[0]) < min(a[1], b[1])
+
+
+def required_overlap_pairs(requirements, authors):
+    """Bind explicit cues to adjacent source requirements before looking at timing.
+
+    A cue in a continuation refers to the previous clause. A leading cue at
+    the start of the description, or a sentence-opening «пока», introduces the
+    following clause in the same sentence. Unlinked clauses retain their place.
+    """
+    pairs = set()
+    for i, requirement in enumerate(requirements):
+        rid = requirement['id']
+        author = authors.get(rid, '')
+        while_cue = WHILE_CUE.match(author)
+        if not (OVERLAP_CUE.search(author) or while_cue):
+            continue
+        previous = requirements[i - 1] if i else None
+        starts_sentence = (not previous or re.search(r'[.!?;]\s*$', previous['source'])
+                           or re.match(r'^\s*[.!?;]', requirement['source']))
+        forward = not previous or starts_sentence and while_cue
+        if forward:
+            following = requirements[i + 1] if i + 1 < len(requirements) else None
+            if (not following or re.search(r'[.!?;]\s*$', requirement['source'])
+                    or re.match(r'^\s*[.!?;]', following['source'])):
+                pairs.add((None, rid))
+            else:
+                pairs.add((rid, following['id']))
+        else:
+            pairs.add((previous['id'], rid))
+    return pairs
 
 
 def check_links(description,analysis,coverage,events,entities):
@@ -101,12 +132,14 @@ def check_links(description,analysis,coverage,events,entities):
     extra=coverage.get('unapproved_events',[])
     if extra:err('unapproved_events',events=extra)
     cursor=0
+    authors = {}
     for req in reqs:
         rid=req['id']; row=reviews.get(rid,{}); ids=row.get('event_ids',[])
         start=description.find(req['source'],cursor)
         if start<0 or re.search(r'\w',description[cursor:start]):err('raw_source_coverage',rid);continue
         cursor=start+len(req['source'])
         facts=scan(req['source']); author=' '.join(f['author'] for f in facts); words=lemmas(author)
+        authors[rid] = author
         label=lemmas(req['action']); actor=resolve(req['actor'],names)
         # One typed, identifiable principal action or one exact scheduled line.
         if row.get('status') not in ('fulfilled','approved_equivalent') or req['status']!='unresolved' or req['negated']:
@@ -211,17 +244,37 @@ def check_links(description,analysis,coverage,events,entities):
     if all_lines-set(line_owners):err('unaccounted_speech',lines=sorted(all_lines-set(line_owners)))
     for lid,claims in line_owners.items():
         if len(claims)!=1:err('incompatible_line_reuse',line=lid,requirements=claims)
-    parallel=[]
+    parallel = []
+    required_pairs = required_overlap_pairs(reqs, authors)
+    by_requirement = {link['requirement']: link for link in journal}
+    for first_id, second_id in sorted(required_pairs, key=lambda pair: (pair[0] or '', pair[1])):
+        first = by_requirement.get(first_id)
+        second = by_requirement.get(second_id)
+        first_interval = interval(first) if first is not None else None
+        second_interval = interval(second) if second is not None else None
+        if first_interval is None or second_interval is None or not overlap(first_interval, second_interval):
+            err('required_overlap_missing', second_id, predecessor=first_id,
+                first=list(first_interval) if first_interval is not None else None,
+                second=list(second_interval) if second_interval is not None else None)
+
     # All pairs (not just neighbours) protect transitive source chronology.
-    for i,left in enumerate(journal):
+    for i, left in enumerate(journal):
         for right in journal[i+1:]:
-            if left['end']<=right['start']:continue
-            same=left['event']==right['event']; modes={left['mode'],right['mode']}
-            shared=same and modes=={'giver','receiver'} and left['action']=='handover_prop'
-            concurrent=overlap(interval(left),interval(right)) and (
-                'speech' in modes and len(modes)==2 and (left['action'] in MOTION or right['action'] in MOTION)) and (
-                PARALLEL.search(right['author']) or PARALLEL.search(left['author']) or same and re.match(r'^\s*и\b',right['source'],re.I))
-            if (shared or concurrent) and not ORDER.search(right['author']) and left['event'] not in right['dependencies']:
-                parallel.append(dict(first=left['requirement'],second=right['requirement'],kind='shared_transfer' if shared else 'parallel_speech_motion'));continue
-            err('chronology_violation',right['requirement'],predecessor=left['requirement'],first=[left['start'],left['end']],second=[right['start'],right['end']])
+            if left['end'] <= right['start']:
+                continue
+            pair = (left['requirement'], right['requirement'])
+            required = pair in required_pairs
+            same = left['event'] == right['event']
+            modes = {left['mode'], right['mode']}
+            shared = same and modes == {'giver', 'receiver'} and left['action'] == 'handover_prop'
+            speech_motion = ('speech' in modes and len(modes) == 2
+                             and (left['action'] in MOTION or right['action'] in MOTION))
+            optional = speech_motion and same and re.match(r'^\s*и\b', right['source'], re.I)
+            allowed = (shared or required or optional) and overlap(interval(left), interval(right))
+            if allowed and not ORDER.search(right['author']) and left['event'] not in right['dependencies']:
+                kind = 'shared_transfer' if shared else 'parallel_speech_motion' if speech_motion else 'required_overlap'
+                parallel.append(dict(first=pair[0], second=pair[1], kind=kind, required=required))
+                continue
+            err('chronology_violation', right['requirement'], predecessor=left['requirement'],
+                first=list(interval(left)), second=list(interval(right)))
     return dict(status='unresolved' if errors else 'fulfilled',errors=errors,links=journal,parallel=parallel)
