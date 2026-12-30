@@ -45,6 +45,28 @@ def lemmas(text):
     return result
 
 
+def named_destination(author, names, actor):
+    # The calibrated approach-to-person primitives require a literal recipient.
+    # Check the words following the directional preposition against existing IDs.
+    words = re.findall(r'[^\W\d_]+', author.casefold())
+    matches = []
+    for index, word in enumerate(words):
+        if word != 'к' and word != 'ко':
+            continue
+        for oid, name in names.items():
+            tokens = name.casefold().split()
+            actual = words[index+1:index+1+len(tokens)]
+            if oid != actor and len(tokens) == len(actual) and all(
+                lemmas(expected) & lemmas(found) or name_matches(expected.capitalize(), found)
+                for expected, found in zip(tokens, actual)
+            ):
+                matches.append((len(tokens), oid))
+    if not matches:
+        return set()
+    length = max(size for size, _ in matches)
+    return {oid for size, oid in matches if size == length}
+
+
 def interval(event):
     return event['start'],event['end']
 
@@ -92,6 +114,10 @@ def check_links(description,analysis,coverage,events,entities):
         if len(set(ids))!=len(ids) or not ids or not set(ids)<=set(lookup):err('invalid_event_link',rid,events=ids);continue
         if len(actor)!=1:err('unresolved_actor',rid);continue
         aid=next(iter(actor)); linked=[lookup[i] for i in ids]; candidates=[]
+        if re.match(r'^\s*и\b', req['source'], re.I) and not any(f['subject'] for f in facts):
+            if journal and journal[-1]['actor'] != aid:
+                err('implicit_actor_changed', rid, expected=journal[-1]['actor'], actual=aid)
+        destinations = named_destination(author, names, aid)
         speech=bool(req['quote'] is not None and words&SPEAK and label&SPEAK)
         perspective='receiver' if words&RECEIVE and not words&GIVE else 'giver'
         targets={kind for kind,ws in OBJECT_WORDS.items() if words&ws}
@@ -117,7 +143,7 @@ def check_links(description,analysis,coverage,events,entities):
             if typ=='approach_vehicle' and not targets and not (
                 words&{'продолжать'} and any(kinds.get(x['target'])=='car' for x in journal)
             ):continue
-            if typ in {'approach_person','approach_holder'} and target not in specified and not any(name_matches(names.get(target,''),w) for f in facts for w in f['named_mentions']):continue
+            if typ in {'approach_person','approach_holder'} and destinations != {target}:continue
             if typ in {'open_gate','close_gate'} and not targets and not specified and sum(v in ('door','car') for v in kinds.values())!=1:continue
             if specified and target not in specified and not (typ=='handover_prop' and specified=={a['actor_id']} and perspective=='receiver'):continue
             if recipient and rec not in recipient:continue

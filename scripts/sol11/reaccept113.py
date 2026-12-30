@@ -21,6 +21,8 @@ CASES = {
     'changed-actor': 'principal_action_mismatch',
     'changed-object': 'principal_action_mismatch',
     'changed-state': 'state_mismatch',
+    'fabricated-destination': 'principal_action_mismatch',
+    'implicit-speaker-changed': 'implicit_actor_changed',
     'unrecognised-action': 'principal_action_mismatch',
     'parallel-motion-and-speech': None,
     'shared-transfer': None,
@@ -59,8 +61,14 @@ def documents(case):
     plan = read(FIXTURES / 'typed-plan.json')
     reqs = read(FIXTURES / 'source-analysis.json')['requirements']
     claims = read(FIXTURES / 'source-critic.json')['requirements']
-    if case in ('shared-transfer', 'transfer-ordered'):
+    if case in ('shared-transfer', 'transfer-ordered', 'fabricated-destination'):
         plan, reqs, claims = transfer_case(case == 'transfer-ordered')
+        if case == 'fabricated-destination':
+            reqs[1]['source'] = ' Другой человек подходит к дереву.'
+    elif case == 'implicit-speaker-changed':
+        reqs[2]['actor'] = 'Курьер'
+        line = plan['passport']['fragments']['f5']['dialogue']['lines'][0]
+        line['speaker'] = 'actor-1'
     elif case in ('physical-order', 'look-before-knock', 'speech-order', 'cause-effect'):
         requested = {
             'physical-order': [(1, 'Человек открывает дверь.'), (0, ' Курьер стучит в дверь.'),
