@@ -256,6 +256,10 @@ export function assemble(planned){
       checkedFragment=fs.find(x=>x.id===f.fragment_id);
       const expected=semantic.snapshots[f.fragment_id].after;
       const actual=f.end===cursor?compiled.terminalState():compiled.frameAt(f.end).objects;
+      // Only the explicit approach-holder primitive establishes a reciprocal
+      // near-recipient state. It must prove real separation in both axes.
+      // All inherited primitives keep their accepted zone validation.
+      const reciprocal=actions.some(a=>a.end<=f.end&&links[a.id]?.macro==='approach_holder');
       for(const atom of semantic.atoms[f.fragment_id])assert(Object.values(links).some(x=>x.action_id===atom.action_id),'Uncompiled atom '+atom.action_id);
       // At a shared boundary the next interval can already have started. The
       // previous atom's terminal sample is checked via its action boundary.
@@ -286,7 +290,9 @@ export function assemble(planned){
             value==='near_gate'?door&&Math.abs(x-doorX)<=1&&Math.abs(z+1)<=.5:
             value==='near_vehicle'?car&&Math.abs(x-carX)<=.7&&Math.abs(z+1.2)<=.5:
             value==='in_vehicle'?Boolean(o.seat):
-            value==='near_recipient'?recipient&&(id===recipient || (door?Math.abs(x-actual[recipient].position[0])<=1.0:Math.abs(x-receiverX)<=1.0)):false;
+            value==='near_recipient'?recipient&&(reciprocal?
+              Math.hypot(x-actual[id===recipient?lead:recipient].position[0],z-actual[id===recipient?lead:recipient].position[2])<=1.0:
+              Math.abs(x-(door?actual[recipient].position[0]:receiverX))<=1.0):false;
           assert(ok,'Physical zone contradiction '+k);
         }
       }

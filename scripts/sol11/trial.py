@@ -137,6 +137,23 @@ os.kill(os.getpid(),signal.SIGKILL)
                                                                  verified=stats['validated_reuse'],from_prior=len(stats['from_prior']),
                                                                 verified_prior=stats['validated_prior'])
 
+                # Change the number of one isolated physical action, retaining
+                # the same watch geometry and all earlier actions. Require
+                # actual reuse from an accepted revision, not just duplicate
+                # frames in a new render.
+                repeated=edited.replace('проверяет часы 08:15','проверяет часы 08:15, затем проверяет часы 08:15')
+                repeat_rev=await generate(dict(req,description=repeated),state=args.state,out=out/'repeat-action-revision',
+                                          project=project,model=args.model,revision=3)
+                record['repeat_action_revision']=repeat_rev
+                if repeat_rev.get('mp4'):
+                    plan=read(out/'repeat-action-revision/composed-plan.json')
+                    assert sum(a['action_type']=='observe_time' for a in plan['actions'])==2
+                    stats=read(out/'repeat-action-revision/media'/('sol11-'+project+'-frame-cache.json'))
+                    record['repeat_action_picture_scope']=dict(rendered=len(stats['rendered']),reused=len(stats['reused']),
+                                                               verified=stats['validated_reuse'],from_prior=len(stats['from_prior']),
+                                                               verified_prior=stats['validated_prior'])
+                    assert stats['from_prior'] and stats['validated_prior']
+
         results.append(record)
         write(args.out/'trials.json',results)
     if args.plan_only:
@@ -147,7 +164,7 @@ os.kill(os.getpid(),signal.SIGKILL)
         # A master with unresolved deterministic blocking issues is not a pass.
         assert all(r.get('blocking')==0 for r in results),results
         assert all(r.get(k,{'blocking':0}).get('blocking')==0 for r in results
-                   for k in ('music_revision','speech_revision','action_revision')),results
+                   for k in ('music_revision','speech_revision','action_revision','repeat_action_revision')),results
 
 
 if __name__=='__main__':

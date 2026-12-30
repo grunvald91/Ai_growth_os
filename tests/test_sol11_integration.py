@@ -78,3 +78,13 @@ def test_held_prop_attention_requires_visible_object():
     for row in rows:
         row['prop_attention']['visible']=True
     assert not list(story(plan,rows,[]))
+
+
+def test_repeat_one_action_preserves_earlier_typed_events():
+    req=request('last-second')
+    before=make_plan(req['description'])
+    after=make_plan(req['description'].replace('проверяет часы','проверяет часы, затем проверяет часы'))
+    assert [a['action_type'] for a in after['actions']]==[
+        'run_toward_vehicle','trip_on','regain_balance','observe_time','observe_time','approach_vehicle']
+    assert after['typed'][:4]==before['typed'][:4]
+    assert before['clock']==after['clock']
