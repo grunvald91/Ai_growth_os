@@ -1,0 +1,47 @@
+{
+  "requirements": [
+    {
+      "requirement_id": "r1",
+      "event_ids": [
+        "f1-action",
+        "f2-action"
+      ],
+      "status": "fulfilled",
+      "reason": "Public mock role response; not independent semantic evidence"
+    },
+    {
+      "requirement_id": "r2",
+      "event_ids": [
+        "f3-action",
+        "f4-action"
+      ],
+      "status": "fulfilled",
+      "reason": "Public mock role response; not independent semantic evidence"
+    },
+    {
+      "requirement_id": "r3",
+      "event_ids": [
+        "f5-action"
+      ],
+      "status": "fulfilled",
+      "reason": "Public mock role response; not independent semantic evidence"
+    },
+    {
+      "requirement_id": "r4",
+      "event_ids": [
+        "f6-action"
+      ],
+      "status": "fulfilled",
+      "reason": "Public mock role response; not independent semantic evidence"
+    },
+    {
+      "requirement_id": "r5",
+      "event_ids": [
+        "f7-action"
+      ],
+      "status": "fulfilled",
+      "reason": "Public mock role response; not independent semantic evidence"
+    }
+  ],
+  "unapproved_events": []
+}

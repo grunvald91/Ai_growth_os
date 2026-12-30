@@ -71,7 +71,7 @@ def scan(description):
     return rows
 
 
-def evidence_errors(fact, entry, entities, events, line_edit=None):
+def evidence_errors(fact, entry, entities, events, line_edit=None, *, handover_perspective="receiver"):
     """Compare lexical anchors against one requirement AND its linked events."""
     errors=[]
     def check(ok,kind,expected,actual):
@@ -121,7 +121,7 @@ def evidence_errors(fact, entry, entities, events, line_edit=None):
     if fact['subject']:
         candidates=matching(fact['subject'])
         row_actor=entry.get('actor')
-        actual={a.get('receiver_id') if a.get('action_type')=='handover_prop' else a.get('actor_id')
+        actual={a.get('receiver_id') if a.get('action_type')=='handover_prop' and handover_perspective=='receiver' else a.get('actor_id')
                 for a in actions}
         check(len(candidates)==1 and (row_actor in candidates or
               any(name_matches(names[k],row_actor or '') for k in candidates)) and bool(candidates&actual),

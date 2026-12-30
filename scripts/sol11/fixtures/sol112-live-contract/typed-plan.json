@@ -1,0 +1,3956 @@
+{
+  "status": "planned",
+  "unsupported": [],
+  "passport": {
+    "schema": "servgo-sol07-scenario-v2",
+    "topic": "Курьер стучит в дверь. Человек открывает и говорит: «Понятно». Курьер смотрит на коробку и спокойно отвечает: «Мне грустно».",
+    "genre": "fiction",
+    "main_idea": "Курьер стучит в дверь. Человек открывает и говорит: «Понятно». Курьер смотрит на коробку и спокойно отвечает: «Мне грустно».",
+    "sources": [],
+    "research": {
+      "status": "skipped"
+    },
+    "fact_checks": {},
+    "evidence_warnings": [],
+    "outline": {
+      "main_idea": "Курьер стучит в дверь. Человек открывает и говорит: «Понятно». Курьер смотрит на коробку и спокойно отвечает: «Мне грустно».",
+      "entities": [
+        {
+          "id": "location",
+          "kind": "location",
+          "name": "Двор",
+          "identity": "Двор"
+        },
+        {
+          "id": "actor-1",
+          "kind": "actor",
+          "name": "Курьер",
+          "identity": "Курьер"
+        },
+        {
+          "id": "actor-2",
+          "kind": "actor",
+          "name": "Человек",
+          "identity": "Человек"
+        },
+        {
+          "id": "door",
+          "kind": "prop",
+          "name": "Дверь дома",
+          "identity": "Дверь дома"
+        },
+        {
+          "id": "parcel",
+          "kind": "prop",
+          "name": "Коробка",
+          "identity": "Коробка"
+        }
+      ],
+      "fragments": [
+        {
+          "id": "f1",
+          "phase": "opening",
+          "location": "location",
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "event": "actor-1:approach_gate:door:-:спокойствие | Курьер подходит к двери",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=near_gate;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "facts": [],
+          "approved_line_ids": [],
+          "action_seconds": 2.82
+        },
+        {
+          "id": "f2",
+          "phase": "cause",
+          "location": "location",
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "event": "actor-1:knock_gate:door:-:спокойствие:-:3 | Курьер стучит в дверь",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=near_gate;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=near_gate;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "facts": [],
+          "approved_line_ids": [],
+          "action_seconds": 2.291
+        },
+        {
+          "id": "f3",
+          "phase": "development",
+          "location": "location",
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "event": "actor-1:withdraw_gate:door:-:спокойствие | Курьер освобождает зону открывания двери",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=near_gate;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "facts": [],
+          "approved_line_ids": [],
+          "action_seconds": 2.938
+        },
+        {
+          "id": "f4",
+          "phase": "development",
+          "location": "location",
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "event": "actor-2:open_gate:door:-:спокойствие | Человек открывает дверь",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "facts": [],
+          "approved_line_ids": [],
+          "action_seconds": 1.88
+        },
+        {
+          "id": "f5",
+          "phase": "development",
+          "location": "location",
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "event": "actor-2:stand:-:-:спокойствие | Человек говорит, оставаясь на месте",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "facts": [],
+          "approved_line_ids": [
+            "source-line-1"
+          ],
+          "action_seconds": 3.035
+        },
+        {
+          "id": "f6",
+          "phase": "key",
+          "location": "location",
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "event": "actor-1:observe_prop:parcel:-:спокойствие | Курьер смотрит на коробку",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=prop_seen;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "facts": [],
+          "approved_line_ids": [],
+          "action_seconds": 2.8
+        },
+        {
+          "id": "f7",
+          "phase": "resolution",
+          "location": "location",
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "event": "actor-1:stand:-:-:спокойствие | Курьер говорит, оставаясь на месте",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=prop_seen;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=prop_seen;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "facts": [],
+          "approved_line_ids": [
+            "source-line-2"
+          ],
+          "action_seconds": 3.035
+        }
+      ]
+    },
+    "initial_outline": {
+      "main_idea": "Курьер стучит в дверь. Человек открывает и говорит: «Понятно». Курьер смотрит на коробку и спокойно отвечает: «Мне грустно».",
+      "entities": [
+        {
+          "id": "location",
+          "kind": "location",
+          "name": "Двор",
+          "identity": "Двор"
+        },
+        {
+          "id": "actor-1",
+          "kind": "actor",
+          "name": "Курьер",
+          "identity": "Курьер"
+        },
+        {
+          "id": "actor-2",
+          "kind": "actor",
+          "name": "Человек",
+          "identity": "Человек"
+        },
+        {
+          "id": "door",
+          "kind": "prop",
+          "name": "Дверь дома",
+          "identity": "Дверь дома"
+        },
+        {
+          "id": "parcel",
+          "kind": "prop",
+          "name": "Коробка",
+          "identity": "Коробка"
+        }
+      ],
+      "fragments": [
+        {
+          "id": "f1",
+          "phase": "opening",
+          "location": "location",
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "event": "actor-1:approach_gate:door:-:спокойствие | Курьер подходит к двери",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=near_gate;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "facts": [],
+          "approved_line_ids": [],
+          "action_seconds": 2.82
+        },
+        {
+          "id": "f2",
+          "phase": "cause",
+          "location": "location",
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "event": "actor-1:knock_gate:door:-:спокойствие:-:3 | Курьер стучит в дверь",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=near_gate;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=near_gate;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "facts": [],
+          "approved_line_ids": [],
+          "action_seconds": 2.291
+        },
+        {
+          "id": "f3",
+          "phase": "development",
+          "location": "location",
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "event": "actor-1:withdraw_gate:door:-:спокойствие | Курьер освобождает зону открывания двери",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=near_gate;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "facts": [],
+          "approved_line_ids": [],
+          "action_seconds": 2.938
+        },
+        {
+          "id": "f4",
+          "phase": "development",
+          "location": "location",
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "event": "actor-2:open_gate:door:-:спокойствие | Человек открывает дверь",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "facts": [],
+          "approved_line_ids": [],
+          "action_seconds": 1.88
+        },
+        {
+          "id": "f5",
+          "phase": "development",
+          "location": "location",
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "event": "actor-2:stand:-:-:спокойствие | Человек говорит, оставаясь на месте",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "facts": [],
+          "approved_line_ids": [
+            "source-line-1"
+          ],
+          "action_seconds": 3.035
+        },
+        {
+          "id": "f6",
+          "phase": "key",
+          "location": "location",
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "event": "actor-1:observe_prop:parcel:-:спокойствие | Курьер смотрит на коробку",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=prop_seen;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "facts": [],
+          "approved_line_ids": [],
+          "action_seconds": 2.8
+        },
+        {
+          "id": "f7",
+          "phase": "resolution",
+          "location": "location",
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "event": "actor-1:stand:-:-:спокойствие | Курьер говорит, оставаясь на месте",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=prop_seen;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=prop_seen;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "facts": [],
+          "approved_line_ids": [
+            "source-line-2"
+          ],
+          "action_seconds": 3.035
+        }
+      ]
+    },
+    "dramaturgy": {
+      "beats": [
+        {
+          "fragment_id": "f1",
+          "role": "HOOK",
+          "first_second": "Курьер подходит к двери",
+          "open_question": "",
+          "tension": "Курьер подходит к двери",
+          "payoff": "Курьер подходит к двери",
+          "reveals_answer": false
+        },
+        {
+          "fragment_id": "f2",
+          "role": "CLUE",
+          "first_second": "",
+          "open_question": "",
+          "tension": "Курьер стучит в дверь",
+          "payoff": "Курьер стучит в дверь",
+          "reveals_answer": false
+        },
+        {
+          "fragment_id": "f3",
+          "role": "TENSION",
+          "first_second": "",
+          "open_question": "",
+          "tension": "Курьер освобождает зону открывания двери",
+          "payoff": "Курьер освобождает зону открывания двери",
+          "reveals_answer": false
+        },
+        {
+          "fragment_id": "f4",
+          "role": "TENSION",
+          "first_second": "",
+          "open_question": "",
+          "tension": "Человек открывает дверь",
+          "payoff": "Человек открывает дверь",
+          "reveals_answer": false
+        },
+        {
+          "fragment_id": "f5",
+          "role": "TENSION",
+          "first_second": "",
+          "open_question": "",
+          "tension": "Человек говорит, оставаясь на месте",
+          "payoff": "Человек говорит, оставаясь на месте",
+          "reveals_answer": false
+        },
+        {
+          "fragment_id": "f6",
+          "role": "REVEAL",
+          "first_second": "",
+          "open_question": "",
+          "tension": "Курьер смотрит на коробку",
+          "payoff": "Курьер смотрит на коробку",
+          "reveals_answer": true
+        },
+        {
+          "fragment_id": "f7",
+          "role": "PAYOFF",
+          "first_second": "",
+          "open_question": "",
+          "tension": "Курьер говорит, оставаясь на месте",
+          "payoff": "Курьер говорит, оставаясь на месте",
+          "reveals_answer": false
+        }
+      ]
+    },
+    "topic_review": {
+      "verdict": "matching",
+      "explanation": "Offline grammar coverage; semantic model not executed.",
+      "functions": [
+        {
+          "fragment_id": "f1",
+          "function": "intrigue",
+          "advances": true,
+          "gain": "Курьер подходит к двери"
+        },
+        {
+          "fragment_id": "f2",
+          "function": "observation",
+          "advances": true,
+          "gain": "Курьер стучит в дверь"
+        },
+        {
+          "fragment_id": "f3",
+          "function": "development",
+          "advances": true,
+          "gain": "Курьер освобождает зону открывания двери"
+        },
+        {
+          "fragment_id": "f4",
+          "function": "development",
+          "advances": true,
+          "gain": "Человек открывает дверь"
+        },
+        {
+          "fragment_id": "f5",
+          "function": "development",
+          "advances": true,
+          "gain": "Человек говорит, оставаясь на месте"
+        },
+        {
+          "fragment_id": "f6",
+          "function": "climax",
+          "advances": true,
+          "gain": "Курьер смотрит на коробку"
+        },
+        {
+          "fragment_id": "f7",
+          "function": "resolution",
+          "advances": true,
+          "gain": "Курьер говорит, оставаясь на месте"
+        }
+      ],
+      "causal_demonstration": true,
+      "issues": []
+    },
+    "boundary_reviews": [
+      {
+        "left_id": "f1",
+        "right_id": "f2",
+        "verdict": "consistent",
+        "explanation": "Deterministic state boundary comparison.",
+        "issues": []
+      },
+      {
+        "left_id": "f2",
+        "right_id": "f3",
+        "verdict": "consistent",
+        "explanation": "Deterministic state boundary comparison.",
+        "issues": []
+      },
+      {
+        "left_id": "f3",
+        "right_id": "f4",
+        "verdict": "consistent",
+        "explanation": "Deterministic state boundary comparison.",
+        "issues": []
+      },
+      {
+        "left_id": "f4",
+        "right_id": "f5",
+        "verdict": "consistent",
+        "explanation": "Deterministic state boundary comparison.",
+        "issues": []
+      },
+      {
+        "left_id": "f5",
+        "right_id": "f6",
+        "verdict": "consistent",
+        "explanation": "Deterministic state boundary comparison.",
+        "issues": []
+      },
+      {
+        "left_id": "f6",
+        "right_id": "f7",
+        "verdict": "consistent",
+        "explanation": "Deterministic state boundary comparison.",
+        "issues": []
+      }
+    ],
+    "state_changes": {
+      "f1": [
+        {
+          "object_id": "actor-1",
+          "from": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none",
+          "to": "zone=near_gate;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+        }
+      ],
+      "f2": [],
+      "f3": [
+        {
+          "object_id": "actor-1",
+          "from": "zone=near_gate;posture=standing;activity=idle;balance=stable;attention=none;reaction=none",
+          "to": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+        }
+      ],
+      "f4": [
+        {
+          "object_id": "door",
+          "from": "openness=closed",
+          "to": "openness=open"
+        }
+      ],
+      "f5": [],
+      "f6": [
+        {
+          "object_id": "actor-1",
+          "from": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none",
+          "to": "zone=outside;posture=standing;activity=idle;balance=stable;attention=prop_seen;reaction=none"
+        }
+      ],
+      "f7": []
+    },
+    "cta_audit": {
+      "mode": "off"
+    },
+    "fragments": {
+      "f1": {
+        "event": {
+          "fragment_id": "f1",
+          "cause": "Предшествующее состояние",
+          "action": "actor-1:approach_gate:door:-:спокойствие | Курьер подходит к двери",
+          "result": "Курьер подходит к двери",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=near_gate;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "facts": [],
+          "action_seconds": 2.82
+        },
+        "beat": {
+          "fragment_id": "f1",
+          "role": "HOOK",
+          "first_second": "Курьер подходит к двери",
+          "open_question": "",
+          "tension": "Курьер подходит к двери",
+          "payoff": "Курьер подходит к двери",
+          "reveals_answer": false
+        },
+        "dialogue": {
+          "fragment_id": "f1",
+          "lines": []
+        },
+        "scene": {
+          "fragment_id": "f1",
+          "scene_id": "f1",
+          "speech_ids": [],
+          "location": "location",
+          "participants": [
+            "actor-1",
+            "actor-2"
+          ],
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "action": "actor-1:approach_gate:door:-:спокойствие | Курьер подходит к двери",
+          "result": "Курьер подходит к двери",
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=near_gate;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "reaction": "спокойствие",
+          "seconds": 2.82,
+          "sound_events": []
+        },
+        "review": {
+          "fragment_id": "f1",
+          "issues": [],
+          "speech_checks": []
+        }
+      },
+      "f2": {
+        "event": {
+          "fragment_id": "f2",
+          "cause": "Предшествующее состояние",
+          "action": "actor-1:knock_gate:door:-:спокойствие:-:3 | Курьер стучит в дверь",
+          "result": "Курьер стучит в дверь",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=near_gate;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=near_gate;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "facts": [],
+          "action_seconds": 2.291
+        },
+        "beat": {
+          "fragment_id": "f2",
+          "role": "CLUE",
+          "first_second": "",
+          "open_question": "",
+          "tension": "Курьер стучит в дверь",
+          "payoff": "Курьер стучит в дверь",
+          "reveals_answer": false
+        },
+        "dialogue": {
+          "fragment_id": "f2",
+          "lines": []
+        },
+        "scene": {
+          "fragment_id": "f2",
+          "scene_id": "f2",
+          "speech_ids": [],
+          "location": "location",
+          "participants": [
+            "actor-1",
+            "actor-2"
+          ],
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=near_gate;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "action": "actor-1:knock_gate:door:-:спокойствие:-:3 | Курьер стучит в дверь",
+          "result": "Курьер стучит в дверь",
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=near_gate;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "reaction": "спокойствие",
+          "seconds": 2.291,
+          "sound_events": []
+        },
+        "review": {
+          "fragment_id": "f2",
+          "issues": [],
+          "speech_checks": []
+        }
+      },
+      "f3": {
+        "event": {
+          "fragment_id": "f3",
+          "cause": "Предшествующее состояние",
+          "action": "actor-1:withdraw_gate:door:-:спокойствие | Курьер освобождает зону открывания двери",
+          "result": "Курьер освобождает зону открывания двери",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=near_gate;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "facts": [],
+          "action_seconds": 2.938
+        },
+        "beat": {
+          "fragment_id": "f3",
+          "role": "TENSION",
+          "first_second": "",
+          "open_question": "",
+          "tension": "Курьер освобождает зону открывания двери",
+          "payoff": "Курьер освобождает зону открывания двери",
+          "reveals_answer": false
+        },
+        "dialogue": {
+          "fragment_id": "f3",
+          "lines": []
+        },
+        "scene": {
+          "fragment_id": "f3",
+          "scene_id": "f3",
+          "speech_ids": [],
+          "location": "location",
+          "participants": [
+            "actor-1",
+            "actor-2"
+          ],
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=near_gate;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "action": "actor-1:withdraw_gate:door:-:спокойствие | Курьер освобождает зону открывания двери",
+          "result": "Курьер освобождает зону открывания двери",
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "reaction": "спокойствие",
+          "seconds": 2.938,
+          "sound_events": []
+        },
+        "review": {
+          "fragment_id": "f3",
+          "issues": [],
+          "speech_checks": []
+        }
+      },
+      "f4": {
+        "event": {
+          "fragment_id": "f4",
+          "cause": "Предшествующее состояние",
+          "action": "actor-2:open_gate:door:-:спокойствие | Человек открывает дверь",
+          "result": "Человек открывает дверь",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "facts": [],
+          "action_seconds": 1.88
+        },
+        "beat": {
+          "fragment_id": "f4",
+          "role": "TENSION",
+          "first_second": "",
+          "open_question": "",
+          "tension": "Человек открывает дверь",
+          "payoff": "Человек открывает дверь",
+          "reveals_answer": false
+        },
+        "dialogue": {
+          "fragment_id": "f4",
+          "lines": []
+        },
+        "scene": {
+          "fragment_id": "f4",
+          "scene_id": "f4",
+          "speech_ids": [],
+          "location": "location",
+          "participants": [
+            "actor-1",
+            "actor-2"
+          ],
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=closed"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "action": "actor-2:open_gate:door:-:спокойствие | Человек открывает дверь",
+          "result": "Человек открывает дверь",
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "reaction": "спокойствие",
+          "seconds": 1.88,
+          "sound_events": []
+        },
+        "review": {
+          "fragment_id": "f4",
+          "issues": [],
+          "speech_checks": []
+        }
+      },
+      "f5": {
+        "event": {
+          "fragment_id": "f5",
+          "cause": "Предшествующее состояние",
+          "action": "actor-2:stand:-:-:спокойствие | Человек говорит, оставаясь на месте",
+          "result": "Человек говорит, оставаясь на месте",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "facts": [],
+          "action_seconds": 3.035
+        },
+        "beat": {
+          "fragment_id": "f5",
+          "role": "TENSION",
+          "first_second": "",
+          "open_question": "",
+          "tension": "Человек говорит, оставаясь на месте",
+          "payoff": "Человек говорит, оставаясь на месте",
+          "reveals_answer": false
+        },
+        "dialogue": {
+          "fragment_id": "f5",
+          "lines": [
+            {
+              "id": "source-line-1",
+              "speaker": "actor-2",
+              "addressee": null,
+              "kind": "character",
+              "text": "Понятно",
+              "emotion": "спокойствие",
+              "intensity": 65,
+              "pace": "normal",
+              "stress": [],
+              "pauses": [],
+              "gesture": "",
+              "listener_reaction": "",
+              "facts": [],
+              "reveals_answer": false
+            }
+          ]
+        },
+        "scene": {
+          "fragment_id": "f5",
+          "scene_id": "f5",
+          "speech_ids": [
+            "source-line-1"
+          ],
+          "location": "location",
+          "participants": [
+            "actor-1",
+            "actor-2"
+          ],
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "action": "actor-2:stand:-:-:спокойствие | Человек говорит, оставаясь на месте",
+          "result": "Человек говорит, оставаясь на месте",
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "reaction": "спокойствие",
+          "seconds": 3.035,
+          "sound_events": []
+        },
+        "review": {
+          "fragment_id": "f5",
+          "issues": [],
+          "speech_checks": []
+        }
+      },
+      "f6": {
+        "event": {
+          "fragment_id": "f6",
+          "cause": "Предшествующее состояние",
+          "action": "actor-1:observe_prop:parcel:-:спокойствие | Курьер смотрит на коробку",
+          "result": "Курьер смотрит на коробку",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=prop_seen;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "facts": [],
+          "action_seconds": 2.8
+        },
+        "beat": {
+          "fragment_id": "f6",
+          "role": "REVEAL",
+          "first_second": "",
+          "open_question": "",
+          "tension": "Курьер смотрит на коробку",
+          "payoff": "Курьер смотрит на коробку",
+          "reveals_answer": true
+        },
+        "dialogue": {
+          "fragment_id": "f6",
+          "lines": []
+        },
+        "scene": {
+          "fragment_id": "f6",
+          "scene_id": "f6",
+          "speech_ids": [],
+          "location": "location",
+          "participants": [
+            "actor-1",
+            "actor-2"
+          ],
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "action": "actor-1:observe_prop:parcel:-:спокойствие | Курьер смотрит на коробку",
+          "result": "Курьер смотрит на коробку",
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=prop_seen;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "reaction": "спокойствие",
+          "seconds": 2.8,
+          "sound_events": []
+        },
+        "review": {
+          "fragment_id": "f6",
+          "issues": [],
+          "speech_checks": []
+        }
+      },
+      "f7": {
+        "event": {
+          "fragment_id": "f7",
+          "cause": "Предшествующее состояние",
+          "action": "actor-1:stand:-:-:спокойствие | Курьер говорит, оставаясь на месте",
+          "result": "Курьер говорит, оставаясь на месте",
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=prop_seen;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=prop_seen;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "facts": [],
+          "action_seconds": 3.035
+        },
+        "beat": {
+          "fragment_id": "f7",
+          "role": "PAYOFF",
+          "first_second": "",
+          "open_question": "",
+          "tension": "Курьер говорит, оставаясь на месте",
+          "payoff": "Курьер говорит, оставаясь на месте",
+          "reveals_answer": false
+        },
+        "dialogue": {
+          "fragment_id": "f7",
+          "lines": [
+            {
+              "id": "source-line-2",
+              "speaker": "actor-1",
+              "addressee": null,
+              "kind": "character",
+              "text": "Мне грустно",
+              "emotion": "спокойствие",
+              "intensity": 65,
+              "pace": "normal",
+              "stress": [],
+              "pauses": [],
+              "gesture": "",
+              "listener_reaction": "",
+              "facts": [],
+              "reveals_answer": false
+            }
+          ]
+        },
+        "scene": {
+          "fragment_id": "f7",
+          "scene_id": "f7",
+          "speech_ids": [
+            "source-line-2"
+          ],
+          "location": "location",
+          "participants": [
+            "actor-1",
+            "actor-2"
+          ],
+          "objects": [
+            "actor-1",
+            "actor-2",
+            "door",
+            "parcel"
+          ],
+          "before": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=prop_seen;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "action": "actor-1:stand:-:-:спокойствие | Курьер говорит, оставаясь на месте",
+          "result": "Курьер говорит, оставаясь на месте",
+          "after": [
+            {
+              "object_id": "actor-1",
+              "value": "zone=outside;posture=standing;activity=idle;balance=stable;attention=prop_seen;reaction=none"
+            },
+            {
+              "object_id": "actor-2",
+              "value": "zone=inside;posture=standing;activity=idle;balance=stable;attention=none;reaction=none"
+            },
+            {
+              "object_id": "door",
+              "value": "openness=open"
+            },
+            {
+              "object_id": "parcel",
+              "value": "holder=actor-1;grip=held"
+            }
+          ],
+          "reaction": "спокойствие",
+          "seconds": 3.035,
+          "sound_events": []
+        },
+        "review": {
+          "fragment_id": "f7",
+          "issues": [],
+          "speech_checks": []
+        }
+      }
+    },
+    "objects": [
+      {
+        "id": "location",
+        "kind": "location",
+        "name": "Двор",
+        "identity": "Двор"
+      },
+      {
+        "id": "actor-1",
+        "kind": "actor",
+        "name": "Курьер",
+        "identity": "Курьер"
+      },
+      {
+        "id": "actor-2",
+        "kind": "actor",
+        "name": "Человек",
+        "identity": "Человек"
+      },
+      {
+        "id": "door",
+        "kind": "prop",
+        "name": "Дверь дома",
+        "identity": "Дверь дома"
+      },
+      {
+        "id": "parcel",
+        "kind": "prop",
+        "name": "Коробка",
+        "identity": "Коробка"
+      }
+    ],
+    "timeline": [
+      {
+        "fragment_id": "f1",
+        "scene_id": "f1",
+        "seconds": 2.82,
+        "plan_action_seconds": 2.82,
+        "action_seconds": 2.82,
+        "director_seconds": 2.82,
+        "speech_seconds": 0,
+        "pause_seconds": 0.0,
+        "kind": "scene",
+        "start": 0,
+        "end": 2.82
+      },
+      {
+        "fragment_id": "f2",
+        "scene_id": "f2",
+        "seconds": 2.29,
+        "plan_action_seconds": 2.291,
+        "action_seconds": 2.291,
+        "director_seconds": 2.291,
+        "speech_seconds": 0,
+        "pause_seconds": 0.0,
+        "kind": "scene",
+        "start": 2.82,
+        "end": 5.11
+      },
+      {
+        "fragment_id": "f3",
+        "scene_id": "f3",
+        "seconds": 2.94,
+        "plan_action_seconds": 2.938,
+        "action_seconds": 2.938,
+        "director_seconds": 2.938,
+        "speech_seconds": 0,
+        "pause_seconds": 0.0,
+        "kind": "scene",
+        "start": 5.11,
+        "end": 8.05
+      },
+      {
+        "fragment_id": "f4",
+        "scene_id": "f4",
+        "seconds": 1.88,
+        "plan_action_seconds": 1.88,
+        "action_seconds": 1.88,
+        "director_seconds": 1.88,
+        "speech_seconds": 0,
+        "pause_seconds": 0.0,
+        "kind": "scene",
+        "start": 8.05,
+        "end": 9.93
+      },
+      {
+        "fragment_id": "f5",
+        "scene_id": "f5",
+        "seconds": 3.04,
+        "plan_action_seconds": 3.035,
+        "action_seconds": 3.035,
+        "director_seconds": 3.035,
+        "speech_seconds": 0.4,
+        "pause_seconds": 0.0,
+        "kind": "scene",
+        "start": 9.93,
+        "end": 12.97
+      },
+      {
+        "fragment_id": "f6",
+        "scene_id": "f6",
+        "seconds": 2.8,
+        "plan_action_seconds": 2.8,
+        "action_seconds": 2.8,
+        "director_seconds": 2.8,
+        "speech_seconds": 0,
+        "pause_seconds": 0.0,
+        "kind": "scene",
+        "start": 12.97,
+        "end": 15.77
+      },
+      {
+        "fragment_id": "f7",
+        "scene_id": "f7",
+        "seconds": 3.04,
+        "plan_action_seconds": 3.035,
+        "action_seconds": 3.035,
+        "director_seconds": 3.035,
+        "speech_seconds": 0.8,
+        "pause_seconds": 0.0,
+        "kind": "scene",
+        "start": 15.77,
+        "end": 18.81
+      }
+    ],
+    "speech_action": [
+      {
+        "fragment_id": "f1",
+        "scene_id": "f1",
+        "seconds": 2.82,
+        "plan_action_seconds": 2.82,
+        "action_seconds": 2.82,
+        "director_seconds": 2.82,
+        "speech_seconds": 0,
+        "pause_seconds": 0.0,
+        "kind": "scene",
+        "start": 0,
+        "end": 2.82,
+        "speech": [],
+        "action": "actor-1:approach_gate:door:-:спокойствие | Курьер подходит к двери",
+        "result": "Курьер подходит к двери"
+      },
+      {
+        "fragment_id": "f2",
+        "scene_id": "f2",
+        "seconds": 2.29,
+        "plan_action_seconds": 2.291,
+        "action_seconds": 2.291,
+        "director_seconds": 2.291,
+        "speech_seconds": 0,
+        "pause_seconds": 0.0,
+        "kind": "scene",
+        "start": 2.82,
+        "end": 5.11,
+        "speech": [],
+        "action": "actor-1:knock_gate:door:-:спокойствие:-:3 | Курьер стучит в дверь",
+        "result": "Курьер стучит в дверь"
+      },
+      {
+        "fragment_id": "f3",
+        "scene_id": "f3",
+        "seconds": 2.94,
+        "plan_action_seconds": 2.938,
+        "action_seconds": 2.938,
+        "director_seconds": 2.938,
+        "speech_seconds": 0,
+        "pause_seconds": 0.0,
+        "kind": "scene",
+        "start": 5.11,
+        "end": 8.05,
+        "speech": [],
+        "action": "actor-1:withdraw_gate:door:-:спокойствие | Курьер освобождает зону открывания двери",
+        "result": "Курьер освобождает зону открывания двери"
+      },
+      {
+        "fragment_id": "f4",
+        "scene_id": "f4",
+        "seconds": 1.88,
+        "plan_action_seconds": 1.88,
+        "action_seconds": 1.88,
+        "director_seconds": 1.88,
+        "speech_seconds": 0,
+        "pause_seconds": 0.0,
+        "kind": "scene",
+        "start": 8.05,
+        "end": 9.93,
+        "speech": [],
+        "action": "actor-2:open_gate:door:-:спокойствие | Человек открывает дверь",
+        "result": "Человек открывает дверь"
+      },
+      {
+        "fragment_id": "f5",
+        "scene_id": "f5",
+        "seconds": 3.04,
+        "plan_action_seconds": 3.035,
+        "action_seconds": 3.035,
+        "director_seconds": 3.035,
+        "speech_seconds": 0.4,
+        "pause_seconds": 0.0,
+        "kind": "scene",
+        "start": 9.93,
+        "end": 12.97,
+        "speech": [
+          {
+            "id": "source-line-1",
+            "speaker": "actor-2",
+            "addressee": null,
+            "kind": "character",
+            "text": "Понятно",
+            "emotion": "спокойствие",
+            "intensity": 65,
+            "pace": "normal",
+            "stress": [],
+            "pauses": [],
+            "gesture": "",
+            "listener_reaction": "",
+            "facts": [],
+            "reveals_answer": false
+          }
+        ],
+        "action": "actor-2:stand:-:-:спокойствие | Человек говорит, оставаясь на месте",
+        "result": "Человек говорит, оставаясь на месте"
+      },
+      {
+        "fragment_id": "f6",
+        "scene_id": "f6",
+        "seconds": 2.8,
+        "plan_action_seconds": 2.8,
+        "action_seconds": 2.8,
+        "director_seconds": 2.8,
+        "speech_seconds": 0,
+        "pause_seconds": 0.0,
+        "kind": "scene",
+        "start": 12.97,
+        "end": 15.77,
+        "speech": [],
+        "action": "actor-1:observe_prop:parcel:-:спокойствие | Курьер смотрит на коробку",
+        "result": "Курьер смотрит на коробку"
+      },
+      {
+        "fragment_id": "f7",
+        "scene_id": "f7",
+        "seconds": 3.04,
+        "plan_action_seconds": 3.035,
+        "action_seconds": 3.035,
+        "director_seconds": 3.035,
+        "speech_seconds": 0.8,
+        "pause_seconds": 0.0,
+        "kind": "scene",
+        "start": 15.77,
+        "end": 18.81,
+        "speech": [
+          {
+            "id": "source-line-2",
+            "speaker": "actor-1",
+            "addressee": null,
+            "kind": "character",
+            "text": "Мне грустно",
+            "emotion": "спокойствие",
+            "intensity": 65,
+            "pace": "normal",
+            "stress": [],
+            "pauses": [],
+            "gesture": "",
+            "listener_reaction": "",
+            "facts": [],
+            "reveals_answer": false
+          }
+        ],
+        "action": "actor-1:stand:-:-:спокойствие | Курьер говорит, оставаясь на месте",
+        "result": "Курьер говорит, оставаясь на месте"
+      }
+    ],
+    "voiceover_text": "Понятно\nМне грустно",
+    "narrator_text": "",
+    "character_lines": [
+      {
+        "id": "source-line-1",
+        "speaker": "actor-2",
+        "addressee": null,
+        "kind": "character",
+        "text": "Понятно",
+        "emotion": "спокойствие",
+        "intensity": 65,
+        "pace": "normal",
+        "stress": [],
+        "pauses": [],
+        "gesture": "",
+        "listener_reaction": "",
+        "facts": [],
+        "reveals_answer": false
+      },
+      {
+        "id": "source-line-2",
+        "speaker": "actor-1",
+        "addressee": null,
+        "kind": "character",
+        "text": "Мне грустно",
+        "emotion": "спокойствие",
+        "intensity": 65,
+        "pace": "normal",
+        "stress": [],
+        "pauses": [],
+        "gesture": "",
+        "listener_reaction": "",
+        "facts": [],
+        "reveals_answer": false
+      }
+    ],
+    "duration_mode": "auto",
+    "estimated_seconds": 18.81,
+    "timing_status": "preliminary_sol09_pending",
+    "duration_fit": "content_driven",
+    "issues": [],
+    "corrections": [],
+    "handoff_ready": true,
+    "target": "SOL-08 (semantic requirements only; SOL-02 geometry not compiled)"
+  },
+  "roles": {
+    "character.actor-1": {
+      "rig": "sol03_voxel",
+      "jacket": "gold",
+      "trousers": "grey",
+      "hair": "brown",
+      "distinguishing_feature": "plain"
+    },
+    "character.actor-2": {
+      "rig": "sol03_voxel",
+      "jacket": "blue",
+      "trousers": "grey",
+      "hair": "brown",
+      "distinguishing_feature": "plain"
+    },
+    "prop.door": {
+      "kind": "door",
+      "color": "brown",
+      "profile": "standard"
+    },
+    "prop.parcel": {
+      "kind": "parcel",
+      "color": "brown",
+      "profile": "standard"
+    },
+    "environment.location": {
+      "kind": "yard",
+      "spacing": "standard",
+      "palette": "warm",
+      "zones": [
+        "entry",
+        "path",
+        "interaction",
+        "exit"
+      ]
+    },
+    "semantic.f1": {
+      "before": [
+        {
+          "entity_id": "actor-1",
+          "channel": "zone",
+          "value": "outside"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "zone",
+          "value": "inside"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "door",
+          "channel": "openness",
+          "value": "closed"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "holder",
+          "value": "actor-1"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "grip",
+          "value": "held"
+        }
+      ],
+      "after": [
+        {
+          "entity_id": "actor-1",
+          "channel": "zone",
+          "value": "near_gate"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "zone",
+          "value": "inside"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "door",
+          "channel": "openness",
+          "value": "closed"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "holder",
+          "value": "actor-1"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "grip",
+          "value": "held"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "f1-action",
+          "source_fragment_id": "f1",
+          "actor_id": "actor-1",
+          "action_type": "approach_gate",
+          "target_id": "door",
+          "receiver_id": null,
+          "preconditions": [
+            {
+              "entity_id": "actor-1",
+              "channel": "posture",
+              "value": "standing"
+            },
+            {
+              "entity_id": "actor-1",
+              "channel": "zone",
+              "value": "outside"
+            }
+          ],
+          "expected_effects": [
+            {
+              "entity_id": "actor-1",
+              "channel": "zone",
+              "value": "near_gate"
+            },
+            {
+              "entity_id": "actor-1",
+              "channel": "activity",
+              "value": "idle"
+            }
+          ],
+          "contacts": [],
+          "dependencies": [],
+          "required": true,
+          "description": "Курьер подходит к двери",
+          "clock_value": null,
+          "repeat_count": null
+        }
+      ]
+    },
+    "semantic.f2": {
+      "before": [
+        {
+          "entity_id": "actor-1",
+          "channel": "zone",
+          "value": "near_gate"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "zone",
+          "value": "inside"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "door",
+          "channel": "openness",
+          "value": "closed"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "holder",
+          "value": "actor-1"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "grip",
+          "value": "held"
+        }
+      ],
+      "after": [
+        {
+          "entity_id": "actor-1",
+          "channel": "zone",
+          "value": "near_gate"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "zone",
+          "value": "inside"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "door",
+          "channel": "openness",
+          "value": "closed"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "holder",
+          "value": "actor-1"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "grip",
+          "value": "held"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "f2-action",
+          "source_fragment_id": "f2",
+          "actor_id": "actor-1",
+          "action_type": "knock_gate",
+          "target_id": "door",
+          "receiver_id": null,
+          "preconditions": [
+            {
+              "entity_id": "actor-1",
+              "channel": "posture",
+              "value": "standing"
+            },
+            {
+              "entity_id": "actor-1",
+              "channel": "zone",
+              "value": "near_gate"
+            },
+            {
+              "entity_id": "door",
+              "channel": "openness",
+              "value": "closed"
+            }
+          ],
+          "expected_effects": [],
+          "contacts": [
+            {
+              "kind": "knuckle",
+              "actor_id": "actor-1",
+              "target_id": "door"
+            }
+          ],
+          "dependencies": [],
+          "required": true,
+          "description": "Курьер стучит в дверь",
+          "clock_value": null,
+          "repeat_count": 3
+        }
+      ]
+    },
+    "semantic.f3": {
+      "before": [
+        {
+          "entity_id": "actor-1",
+          "channel": "zone",
+          "value": "near_gate"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "zone",
+          "value": "inside"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "door",
+          "channel": "openness",
+          "value": "closed"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "holder",
+          "value": "actor-1"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "grip",
+          "value": "held"
+        }
+      ],
+      "after": [
+        {
+          "entity_id": "actor-1",
+          "channel": "zone",
+          "value": "outside"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "zone",
+          "value": "inside"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "door",
+          "channel": "openness",
+          "value": "closed"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "holder",
+          "value": "actor-1"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "grip",
+          "value": "held"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "f3-action",
+          "source_fragment_id": "f3",
+          "actor_id": "actor-1",
+          "action_type": "withdraw_gate",
+          "target_id": "door",
+          "receiver_id": null,
+          "preconditions": [
+            {
+              "entity_id": "actor-1",
+              "channel": "posture",
+              "value": "standing"
+            },
+            {
+              "entity_id": "actor-1",
+              "channel": "zone",
+              "value": "near_gate"
+            }
+          ],
+          "expected_effects": [
+            {
+              "entity_id": "actor-1",
+              "channel": "zone",
+              "value": "outside"
+            },
+            {
+              "entity_id": "actor-1",
+              "channel": "activity",
+              "value": "idle"
+            }
+          ],
+          "contacts": [],
+          "dependencies": [],
+          "required": true,
+          "description": "Курьер освобождает зону открывания двери",
+          "clock_value": null,
+          "repeat_count": null
+        }
+      ]
+    },
+    "semantic.f4": {
+      "before": [
+        {
+          "entity_id": "actor-1",
+          "channel": "zone",
+          "value": "outside"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "zone",
+          "value": "inside"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "door",
+          "channel": "openness",
+          "value": "closed"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "holder",
+          "value": "actor-1"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "grip",
+          "value": "held"
+        }
+      ],
+      "after": [
+        {
+          "entity_id": "actor-1",
+          "channel": "zone",
+          "value": "outside"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "zone",
+          "value": "inside"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "door",
+          "channel": "openness",
+          "value": "open"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "holder",
+          "value": "actor-1"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "grip",
+          "value": "held"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "f4-action",
+          "source_fragment_id": "f4",
+          "actor_id": "actor-2",
+          "action_type": "open_gate",
+          "target_id": "door",
+          "receiver_id": null,
+          "preconditions": [
+            {
+              "entity_id": "door",
+              "channel": "openness",
+              "value": "closed"
+            }
+          ],
+          "expected_effects": [
+            {
+              "entity_id": "door",
+              "channel": "openness",
+              "value": "open"
+            }
+          ],
+          "contacts": [
+            {
+              "kind": "handle",
+              "actor_id": "actor-2",
+              "target_id": "door"
+            }
+          ],
+          "dependencies": [],
+          "required": true,
+          "description": "Человек открывает дверь",
+          "clock_value": null,
+          "repeat_count": null
+        }
+      ]
+    },
+    "semantic.f5": {
+      "before": [
+        {
+          "entity_id": "actor-1",
+          "channel": "zone",
+          "value": "outside"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "zone",
+          "value": "inside"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "door",
+          "channel": "openness",
+          "value": "open"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "holder",
+          "value": "actor-1"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "grip",
+          "value": "held"
+        }
+      ],
+      "after": [
+        {
+          "entity_id": "actor-1",
+          "channel": "zone",
+          "value": "outside"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "zone",
+          "value": "inside"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "door",
+          "channel": "openness",
+          "value": "open"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "holder",
+          "value": "actor-1"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "grip",
+          "value": "held"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "f5-action",
+          "source_fragment_id": "f5",
+          "actor_id": "actor-2",
+          "action_type": "stand",
+          "target_id": null,
+          "receiver_id": null,
+          "preconditions": [
+            {
+              "entity_id": "actor-2",
+              "channel": "posture",
+              "value": "standing"
+            }
+          ],
+          "expected_effects": [
+            {
+              "entity_id": "actor-2",
+              "channel": "activity",
+              "value": "idle"
+            }
+          ],
+          "contacts": [],
+          "dependencies": [],
+          "required": true,
+          "description": "Человек говорит, оставаясь на месте",
+          "clock_value": null,
+          "repeat_count": null
+        }
+      ]
+    },
+    "semantic.f6": {
+      "before": [
+        {
+          "entity_id": "actor-1",
+          "channel": "zone",
+          "value": "outside"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "zone",
+          "value": "inside"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "door",
+          "channel": "openness",
+          "value": "open"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "holder",
+          "value": "actor-1"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "grip",
+          "value": "held"
+        }
+      ],
+      "after": [
+        {
+          "entity_id": "actor-1",
+          "channel": "zone",
+          "value": "outside"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "attention",
+          "value": "prop_seen"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "zone",
+          "value": "inside"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "door",
+          "channel": "openness",
+          "value": "open"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "holder",
+          "value": "actor-1"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "grip",
+          "value": "held"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "f6-action",
+          "source_fragment_id": "f6",
+          "actor_id": "actor-1",
+          "action_type": "observe_prop",
+          "target_id": "parcel",
+          "receiver_id": null,
+          "preconditions": [
+            {
+              "entity_id": "actor-1",
+              "channel": "posture",
+              "value": "standing"
+            },
+            {
+              "entity_id": "parcel",
+              "channel": "holder",
+              "value": "actor-1"
+            }
+          ],
+          "expected_effects": [
+            {
+              "entity_id": "actor-1",
+              "channel": "attention",
+              "value": "prop_seen"
+            }
+          ],
+          "contacts": [],
+          "dependencies": [],
+          "required": true,
+          "description": "Курьер смотрит на коробку",
+          "clock_value": null,
+          "repeat_count": null
+        }
+      ]
+    },
+    "semantic.f7": {
+      "before": [
+        {
+          "entity_id": "actor-1",
+          "channel": "zone",
+          "value": "outside"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "attention",
+          "value": "prop_seen"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "zone",
+          "value": "inside"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "door",
+          "channel": "openness",
+          "value": "open"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "holder",
+          "value": "actor-1"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "grip",
+          "value": "held"
+        }
+      ],
+      "after": [
+        {
+          "entity_id": "actor-1",
+          "channel": "zone",
+          "value": "outside"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "attention",
+          "value": "prop_seen"
+        },
+        {
+          "entity_id": "actor-1",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "zone",
+          "value": "inside"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "posture",
+          "value": "standing"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "activity",
+          "value": "idle"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "balance",
+          "value": "stable"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "attention",
+          "value": "none"
+        },
+        {
+          "entity_id": "actor-2",
+          "channel": "reaction",
+          "value": "none"
+        },
+        {
+          "entity_id": "door",
+          "channel": "openness",
+          "value": "open"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "holder",
+          "value": "actor-1"
+        },
+        {
+          "entity_id": "parcel",
+          "channel": "grip",
+          "value": "held"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "f7-action",
+          "source_fragment_id": "f7",
+          "actor_id": "actor-1",
+          "action_type": "stand",
+          "target_id": null,
+          "receiver_id": null,
+          "preconditions": [
+            {
+              "entity_id": "actor-1",
+              "channel": "posture",
+              "value": "standing"
+            }
+          ],
+          "expected_effects": [
+            {
+              "entity_id": "actor-1",
+              "channel": "activity",
+              "value": "idle"
+            }
+          ],
+          "contacts": [],
+          "dependencies": [],
+          "required": true,
+          "description": "Курьер говорит, оставаясь на месте",
+          "clock_value": null,
+          "repeat_count": null
+        }
+      ]
+    },
+    "light.location": {
+      "time": "morning",
+      "mood": "warm",
+      "key": "left",
+      "fill": "soft"
+    },
+    "semantic-audit.f1": {
+      "complete": true,
+      "covered_action_ids": [
+        "f1-action"
+      ],
+      "omissions": []
+    },
+    "semantic-audit.f2": {
+      "complete": true,
+      "covered_action_ids": [
+        "f2-action"
+      ],
+      "omissions": []
+    },
+    "semantic-audit.f3": {
+      "complete": true,
+      "covered_action_ids": [
+        "f3-action"
+      ],
+      "omissions": []
+    },
+    "semantic-audit.f4": {
+      "complete": true,
+      "covered_action_ids": [
+        "f4-action"
+      ],
+      "omissions": []
+    },
+    "semantic-audit.f5": {
+      "complete": true,
+      "covered_action_ids": [
+        "f5-action"
+      ],
+      "omissions": []
+    },
+    "semantic-audit.f6": {
+      "complete": true,
+      "covered_action_ids": [
+        "f6-action"
+      ],
+      "omissions": []
+    },
+    "semantic-audit.f7": {
+      "complete": true,
+      "covered_action_ids": [
+        "f7-action"
+      ],
+      "omissions": []
+    },
+    "action.f1": {
+      "steps": [
+        {
+          "action_id": "f1-action",
+          "motion": "approach_gate",
+          "actor": "actor-1",
+          "target": "door",
+          "receiver": null
+        }
+      ],
+      "unsupported": null
+    },
+    "action.f2": {
+      "steps": [
+        {
+          "action_id": "f2-action",
+          "motion": "knock",
+          "actor": "actor-1",
+          "target": "door",
+          "receiver": null
+        }
+      ],
+      "unsupported": null
+    },
+    "action.f3": {
+      "steps": [
+        {
+          "action_id": "f3-action",
+          "motion": "withdraw_gate",
+          "actor": "actor-1",
+          "target": "door",
+          "receiver": null
+        }
+      ],
+      "unsupported": null
+    },
+    "action.f4": {
+      "steps": [
+        {
+          "action_id": "f4-action",
+          "motion": "open",
+          "actor": "actor-2",
+          "target": "door",
+          "receiver": null
+        }
+      ],
+      "unsupported": null
+    },
+    "action.f5": {
+      "steps": [
+        {
+          "action_id": "f5-action",
+          "motion": "stand",
+          "actor": "actor-2",
+          "target": null,
+          "receiver": null
+        }
+      ],
+      "unsupported": null
+    },
+    "action.f6": {
+      "steps": [
+        {
+          "action_id": "f6-action",
+          "motion": "look_prop",
+          "actor": "actor-1",
+          "target": "parcel",
+          "receiver": null
+        }
+      ],
+      "unsupported": null
+    },
+    "action.f7": {
+      "steps": [
+        {
+          "action_id": "f7-action",
+          "motion": "stand",
+          "actor": "actor-1",
+          "target": null,
+          "receiver": null
+        }
+      ],
+      "unsupported": null
+    },
+    "face.f1": {
+      "actors": [
+        {
+          "actor": "actor-1",
+          "emotion": "neutral",
+          "gaze": "interaction",
+          "blink": "normal",
+          "onset": "throughout"
+        },
+        {
+          "actor": "actor-2",
+          "emotion": "neutral",
+          "gaze": "interaction",
+          "blink": "normal",
+          "onset": "throughout"
+        }
+      ]
+    },
+    "camera.f1": {
+      "subject": "actor-1",
+      "scale": "medium",
+      "angle": "three_quarter",
+      "movement": "follow"
+    },
+    "face.f2": {
+      "actors": [
+        {
+          "actor": "actor-1",
+          "emotion": "neutral",
+          "gaze": "interaction",
+          "blink": "normal",
+          "onset": "throughout"
+        },
+        {
+          "actor": "actor-2",
+          "emotion": "neutral",
+          "gaze": "interaction",
+          "blink": "normal",
+          "onset": "throughout"
+        }
+      ]
+    },
+    "camera.f2": {
+      "subject": "actor-1",
+      "scale": "medium",
+      "angle": "three_quarter",
+      "movement": "follow"
+    },
+    "face.f3": {
+      "actors": [
+        {
+          "actor": "actor-1",
+          "emotion": "neutral",
+          "gaze": "interaction",
+          "blink": "normal",
+          "onset": "throughout"
+        },
+        {
+          "actor": "actor-2",
+          "emotion": "neutral",
+          "gaze": "interaction",
+          "blink": "normal",
+          "onset": "throughout"
+        }
+      ]
+    },
+    "camera.f3": {
+      "subject": "actor-1",
+      "scale": "medium",
+      "angle": "three_quarter",
+      "movement": "follow"
+    },
+    "face.f4": {
+      "actors": [
+        {
+          "actor": "actor-1",
+          "emotion": "neutral",
+          "gaze": "interaction",
+          "blink": "normal",
+          "onset": "throughout"
+        },
+        {
+          "actor": "actor-2",
+          "emotion": "neutral",
+          "gaze": "interaction",
+          "blink": "normal",
+          "onset": "throughout"
+        }
+      ]
+    },
+    "camera.f4": {
+      "subject": "actor-2",
+      "scale": "medium",
+      "angle": "three_quarter",
+      "movement": "follow"
+    },
+    "face.f5": {
+      "actors": [
+        {
+          "actor": "actor-1",
+          "emotion": "neutral",
+          "gaze": "interaction",
+          "blink": "normal",
+          "onset": "throughout"
+        },
+        {
+          "actor": "actor-2",
+          "emotion": "neutral",
+          "gaze": "interaction",
+          "blink": "normal",
+          "onset": "throughout"
+        }
+      ]
+    },
+    "camera.f5": {
+      "subject": "actor-2",
+      "scale": "medium",
+      "angle": "three_quarter",
+      "movement": "follow"
+    },
+    "face.f6": {
+      "actors": [
+        {
+          "actor": "actor-1",
+          "emotion": "neutral",
+          "gaze": "down",
+          "blink": "normal",
+          "onset": "throughout"
+        },
+        {
+          "actor": "actor-2",
+          "emotion": "neutral",
+          "gaze": "interaction",
+          "blink": "normal",
+          "onset": "throughout"
+        }
+      ]
+    },
+    "camera.f6": {
+      "subject": "actor-1",
+      "scale": "medium",
+      "angle": "three_quarter",
+      "movement": "follow"
+    },
+    "face.f7": {
+      "actors": [
+        {
+          "actor": "actor-1",
+          "emotion": "neutral",
+          "gaze": "interaction",
+          "blink": "normal",
+          "onset": "throughout"
+        },
+        {
+          "actor": "actor-2",
+          "emotion": "neutral",
+          "gaze": "interaction",
+          "blink": "normal",
+          "onset": "throughout"
+        }
+      ]
+    },
+    "camera.f7": {
+      "subject": "actor-1",
+      "scale": "medium",
+      "angle": "three_quarter",
+      "movement": "follow"
+    }
+  },
+  "props": {
+    "door": "door",
+    "parcel": "parcel"
+  },
+  "source_digest": "bd4ca06bea3c1931f179603f57832d0419049670980aabc71174ae34b69a8f9d",
+  "preliminary_timing": {
+    "version": 1,
+    "estimate_source": "sol07.speech_seconds",
+    "lines": {
+      "source-line-1": 0.4,
+      "source-line-2": 0.8
+    },
+    "ctas": []
+  }
+}

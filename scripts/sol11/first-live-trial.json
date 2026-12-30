@@ -1,0 +1,30 @@
+{
+  "description": "Илья смотрит на часы 08:15. Затем спешит к автомобилю, спотыкается, восстанавливает равновесие и спокойно говорит: «Успел».",
+  "fragments": 5,
+  "actors": 1,
+  "locations": 1,
+  "location": "двор",
+  "actions": [
+    "observe_time",
+    "run_toward_vehicle",
+    "trip_on",
+    "regain_balance",
+    "stand"
+  ],
+  "prop_types": [
+    "watch",
+    "car",
+    "curb"
+  ],
+  "author_candidate": "kimi-2.7",
+  "reviewer_candidate": "grok-4.7",
+  "author_variable": "SOL07_AUTHOR_MODEL",
+  "reviewer_variable": "SOL07_REVIEW_MODEL",
+  "candidate_availability": "unverified",
+  "estimated_requests": 65,
+  "max_calls": 80,
+  "auto_increase": false,
+  "publish_allowed": false,
+  "workflow": ".github/workflows/servgo-sol11-live.yml",
+  "owner_permission": "ALLOW_PAID_SOL11_TEXT_TRIAL"
+}

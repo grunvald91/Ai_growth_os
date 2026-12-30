@@ -15,7 +15,7 @@
     "source_plan_auditor": "SOL07_REVIEW_MODEL"
   },
   "limits": {
-    "max_calls": 100,
+    "max_calls": 80,
     "transport_retries": 0,
     "role_timeout_seconds": 45,
     "max_output_tokens": 2048,
@@ -23,6 +23,6 @@
     "stop": "persistent serialized pre-dispatch reservation, STOP file, owner workflow cancellation or global cap",
     "unknown_transport_outcome": "persistent stop; reconcile before replay"
   },
-  "planned_trial": "One public fictional text-only trial; five fragments, two actors, three prop types, one location: 66 initial scoped requests; proposed cap 80 including revisions. Measured local mock: 87 requests for seven fragments, zero on replay.",
+  "planned_trial": "One public fictional text-only trial; five fragments, one actor, three prop types, one location. See first-live-trial.json. Local mock: 65 requests for the proposal. A separate cap test stops at 80, with zero requests on replay.",
   "limitations": "No real modality support verification, no real calls made, no token price accounting. Model names are configured defaults, not confirmed current availability."
 }

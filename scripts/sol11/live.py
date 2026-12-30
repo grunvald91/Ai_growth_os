@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -100,6 +101,8 @@ def bind_approved_quotes(analysis):
 async def run_text_trial(description,*,state,out,transport,author,reviewer,max_calls,simulated=False):
     """The CLI supplies an authorized strict adapter; tests supply the same
     adapter through local HTTP MockTransport. State is PRIVATE, out is status-only."""
+    if not simulated and (type(max_calls) is not int or not 1<=max_calls<=80):
+        raise ValueError('live trial cap must be between 1 and 80 requests')
     state=Path(state);out=Path(out)
     state.mkdir(parents=True,exist_ok=True)
     out.mkdir(parents=True,exist_ok=True)
@@ -108,7 +111,7 @@ async def run_text_trial(description,*,state,out,transport,author,reviewer,max_c
     mode='mock_text_models' if simulated else 'real_text_models'
     with DirectoryLock(state/'trial.lock'):
         adapter=Bounded(transport,state/'requests.json',max_calls,
-                        digest(['sol11.2-text-v1',brief,assignments,max_calls,mode]))
+                        digest(['sol11.3-text-v1',brief,assignments,max_calls,mode]))
         execution=Execution('simulated' if simulated else 'live',owner_approved=not simulated,
                             adapters={k:adapter for k in assignments},assignments=assignments)
         source_adapter,source_models=execution.select('analysis',None)
@@ -172,7 +175,12 @@ async def run_text_trial(description,*,state,out,transport,author,reviewer,max_c
         result.update(stage='staging',staging_status=staging['status'])
         if staging['status']!='planned':
             return finish()
-        verified=await source.run('source_plan_auditor',dict(description=description,analysis=analysis,**project_events(staging)),
+        try:
+            projection=project_events(staging,timed=True)
+        except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
+            result.update(status='unresolved',reason='typed_preview_rejected')
+            return finish()
+        verified=await source.run('source_plan_auditor',dict(description=description,analysis=analysis,**projection),
             tenant='public-fixture',project='sol11-live-audit',revision=1)
         result.update(stage='source_audit',independent_source_audit=verified['status'])
         if verified['status']!='complete':
@@ -205,7 +213,7 @@ async def main(args):
         raise SystemExit('Separate owner authorization required')
     author=os.getenv('SOL07_AUTHOR_MODEL','')
     reviewer=os.getenv('SOL07_REVIEW_MODEL','')
-    if not valid_model(author) or not valid_model(reviewer) or author==reviewer or not 1<=args.max_calls<=100:
+    if not valid_model(author) or not valid_model(reviewer) or author==reviewer or not 1<=args.max_calls<=80:
         raise SystemExit('Distinct existing gateway models and bounded call count required')
     transport=LiveModelAdapter(SimpleNamespace(xai_base_url=GATEWAY,xai_api_key=os.getenv('SOL07_TEST_KEY','')),
                               allowed_models=[author,reviewer],max_output_tokens=2048)

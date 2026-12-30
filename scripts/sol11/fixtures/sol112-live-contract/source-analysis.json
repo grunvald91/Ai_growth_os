@@ -1,0 +1,79 @@
+{
+  "requirements": [
+    {
+      "id": "r1",
+      "source": "Курьер стучит в дверь",
+      "actor": "Курьер",
+      "action": "knock",
+      "object": null,
+      "receiver": null,
+      "repetitions": null,
+      "before": null,
+      "after": null,
+      "quote": null,
+      "emotion": null,
+      "negated": false,
+      "status": "unresolved"
+    },
+    {
+      "id": "r2",
+      "source": ". Человек открывает",
+      "actor": "Человек",
+      "action": "open",
+      "object": null,
+      "receiver": null,
+      "repetitions": null,
+      "before": null,
+      "after": null,
+      "quote": null,
+      "emotion": null,
+      "negated": false,
+      "status": "unresolved"
+    },
+    {
+      "id": "r3",
+      "source": " и говорит: «Понятно»",
+      "actor": "Человек",
+      "action": "say",
+      "object": null,
+      "receiver": null,
+      "repetitions": null,
+      "before": null,
+      "after": null,
+      "quote": "Понятно",
+      "emotion": null,
+      "negated": false,
+      "status": "unresolved"
+    },
+    {
+      "id": "r4",
+      "source": ". Курьер смотрит на коробку",
+      "actor": "Курьер",
+      "action": "look_prop",
+      "object": null,
+      "receiver": null,
+      "repetitions": null,
+      "before": null,
+      "after": null,
+      "quote": null,
+      "emotion": null,
+      "negated": false,
+      "status": "unresolved"
+    },
+    {
+      "id": "r5",
+      "source": " и спокойно отвечает: «Мне грустно».",
+      "actor": "Курьер",
+      "action": "say",
+      "object": null,
+      "receiver": null,
+      "repetitions": null,
+      "before": null,
+      "after": null,
+      "quote": "Мне грустно",
+      "emotion": "спокойствие",
+      "negated": false,
+      "status": "unresolved"
+    }
+  ]
+}

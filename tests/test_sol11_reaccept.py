@@ -101,7 +101,10 @@ def test_source_extraction_independent_audit_mock(tmp_path):
                                 tenant='public-fixture',project='p1',revision=1)
         assert source['status']=='complete',source
         args=dict(description=description,analysis=source['results']['source_analyzer']['analysis'],
-                  events=[{'id':'a1'}],entities=[])
+                  events=[dict(id='a1',start=0,end=48,action=dict(action_id='a1',action_type='observe_time',actor_id='actor-1',target_id='watch',receiver_id=None,clock_value='06:45',dependencies=[]),
+                      state_before=[dict(entity_id='watch',channel='clock',value='06:45')],
+                      state_after=[dict(entity_id='watch',channel='clock',value='06:45')],lines=[])],
+                  entities=[dict(id='actor-1',name='Илья',kind='actor'),dict(id='watch',name='Часы',kind='prop',capability='watch')])
         review=await runner.run('source_plan_auditor',args,tenant='public-fixture',project='p2',revision=1)
         assert review['status']=='complete',review
         assert review['results']['source_plan_auditor']['audit']['requirements'][0]['status']=='fulfilled'

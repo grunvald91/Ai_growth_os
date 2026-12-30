@@ -27,3 +27,14 @@ def assemble_staging(staging,review,inputs,name):
     subprocess.run(['node','scripts/sol11/assemble.mjs',str(planfile),str(bundlefile)],
                    cwd=REPO,check=True,timeout=30)
     return json.loads(bundlefile.read_bytes())
+
+
+def preview_staging(staging):
+    """Compile privately for evidence only; no output, rendering or publish path."""
+    validate_handoff(staging['passport'])
+    completed=subprocess.run(['node','--input-type=module','-e',
+        "import {assemble} from './scripts/sol08/compile.mjs'; import {readFileSync} from 'node:fs'; process.stdout.write(JSON.stringify(assemble(JSON.parse(readFileSync(0,'utf8')))));"],
+        input=json.dumps({k:v for k,v in staging.items() if k!='run'},ensure_ascii=False),
+        cwd=REPO,text=True,capture_output=True,timeout=30)
+    if completed.returncode:raise ValueError('typed preview compiler failed')
+    return json.loads(completed.stdout)
