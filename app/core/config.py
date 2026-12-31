@@ -197,7 +197,8 @@ class Settings(BaseSettings):
     viral_research_timeout_seconds: float = 20.0
 
     # Voice module (dictation: speech recognition + correction by meaning). Keys stay on the server.
-    # Speech recognition goes through OpenRouter (OPENROUTER_API_KEY and, from this server, WHITEBOARD_PROXY_URL).
+    # TinyASR takes priority; OpenRouter remains the configured fallback.
+    voice_tinyasr_enabled: bool = True
     voice_stt_base_url: str = "https://openrouter.ai/api/v1"
     voice_stt_model: str = "openai/whisper-large-v3"
     # Fast Claude-class model through the same gateway as every other model call.
