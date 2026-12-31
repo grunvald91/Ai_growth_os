@@ -17,7 +17,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh api "repos/$GITHUB_REPOSITORY/environments/sol07-live" > "$RUNNER_TEMP/sol11-environment.json"; then
-            exit 1
-          fi
-          jq -c '{exists:(.name == "sol07-live"), uses_branch_policy:(.deployment_branch_policy != null), protection_types:[.protection_rules[].type]}' "$RUNNER_TEMP/sol11-environment.json"
+          set -o pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/environments?per_page=100" |
+            jq -sc '[.[].environments[]] | {total:length, sol07_live_present:any(.name == "sol07-live"), sol_environments:[.[] | select(.name | test("^sol[-0-9]"; "i")) | {name, protection_types:[.protection_rules[].type]}]}'
