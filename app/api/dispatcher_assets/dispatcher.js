@@ -2560,12 +2560,12 @@
       try { recorder.start(1000); }
       catch (error) { recorder = null; releaseStream(); hideLive(); setVoiceState('idle'); showNote('Не получилось включить запись.', true); return; }
       recordStarted = Date.now();
-        window.ServGoTinyASR.start(stream);
       if (intent && typeof intent.pressedAt === 'number') {
         try { performance.measure('servgo:voice-startup', { start: intent.pressedAt, end: performance.now() }); }
         catch (ignored) {}
       }
       if (voiceHoldEnabled && window.VoiceGlow) window.VoiceGlow.start(stream);
+      window.ServGoTinyASR.start(stream, voiceHoldEnabled ? window.VoiceGlow?.audioContext?.() : null);
       recordingId += 1; lastLive = '';
       showLive(voiceHoldEnabled ? (['whiteboard','motion_lite'].includes(recordingCreateFormat)
         ? 'Говорите · отпустите, чтобы добавить тему' : 'Говорите · отпустите, чтобы отправить') : 'Слушаю…', '', false);
