@@ -378,6 +378,8 @@ def run_fixture(db_path):
                 assert not voice_calls, 'cancelled hold uploaded audio'
                 pointer('pointerdown',13)
                 page.wait_for_function("() => window.__mockMicStarts===2 && document.querySelector('#dp-form').classList.contains('voice-recording')")
+                # A mocked spoken command must meet the real 300ms minimum audio duration.
+                page.wait_for_timeout(400)
                 pointer('pointerup',13)
                 page.wait_for_function("() => document.querySelector('#dp-form').classList.contains('voice-processing')")
                 assert page.locator('#dp-voice-overlay').evaluate("e=>e.classList.contains('rec')")
