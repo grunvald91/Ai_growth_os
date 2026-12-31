@@ -283,14 +283,17 @@ class Orchestrator:
             store.save(state, trim_journal=True)
             return row
 
-        async def bounded_call(role,payload):
-            remain=deadline-time.monotonic()
-            if remain<=0:
+        async def bounded_call(role,payload,reserve):
+            now=time.monotonic()
+            if now>=deadline:
                 raise RuntimeLimit()
             if store.cancelled(revision):
                 raise RunCancelled()
-            sub=asyncio.create_task(self.adapter(role,payload))
-            until=min(deadline,time.monotonic()+role.timeout_seconds)
+            # A routed adapter bounds each model attempt separately. The
+            # orchestrator still owns the deadline and cancels the entire call.
+            until=min(deadline,now+role.timeout_seconds*(2 if reserve else 1))
+            request = self.adapter(role,payload,deadline=until) if reserve else self.adapter(role,payload)
+            sub=asyncio.create_task(request)
             try:
                 while not sub.done():
                     if store.cancelled(revision):
@@ -400,7 +403,7 @@ class Orchestrator:
                     retry=role.provider=='stub'
                     error=None;tokens=None;outcome='confirmed_error';defer=False
                     try:
-                        reply=await bounded_call(role,payload)
+                        reply=await bounded_call(role,payload,reserve)
                         if type(reply) is not dict or reply.get('provider')!=role.provider or reply.get('model') not in allowed_models:
                             error='model_identity_mismatch';retry=False
                         else:

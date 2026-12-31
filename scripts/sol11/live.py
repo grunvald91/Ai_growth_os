@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import replace
 import os
 import subprocess
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -48,7 +49,7 @@ class Bounded:
     def ledger(self):
         return read(self.path) if self.path.is_file() else dict(identity=self.identity,requests=[])
 
-    async def __call__(self, role, payload):
+    async def __call__(self, role, payload, *, deadline=None):
         async with self.lock:
             ledger=self.ledger()
             if ledger['identity']!=self.identity:
@@ -69,6 +70,8 @@ class Bounded:
             if already_switched:
                 routes = (reserve,)
             for model in routes:
+                if deadline is not None and time.monotonic()>=deadline:
+                    raise LiveProviderError('technical_limit',sent=False)
                 if (self.path.parent/'STOP').exists():
                     raise LiveProviderError('owner_stop',sent=False)
                 if len(ledger['requests'])>=self.limit:
@@ -77,15 +80,22 @@ class Bounded:
                 ledger['requests'].append(slot)
                 write(self.path,ledger)
                 active_role = role if model == primary else replace(role, model=model)
+                attempt_timer = asyncio.timeout(role.timeout_seconds if reserve else None)
                 try:
-                    reply=await self.adapter(active_role,payload)
+                    if deadline is not None and time.monotonic()>=deadline:
+                        raise LiveProviderError('technical_limit',sent=False)
+                    async with attempt_timer:
+                        reply=await self.adapter(active_role,payload)
+                    if attempt_timer.expired():
+                        raise TimeoutError()
                 except BaseException as exc:
                     known=getattr(exc,'sent',None) is False or getattr(exc,'confirmed_error',None) is True
                     slot['state']='confirmed_error' if known else 'uncertain'
                     diagnostic = exc.diagnostic if isinstance(exc, LiveProviderError) else {}
                     if diagnostic:
                         slot['provider_diagnostic'] = diagnostic
-                    if (model == primary and reserve and len(ledger['requests']) < self.limit
+                    if (model == primary and reserve and not attempt_timer.expired()
+                            and len(ledger['requests']) < self.limit
                             and diagnostic.get('http_status') in GATEWAY_FAILOVER_STATUSES):
                         slot['fallback_to'] = reserve
                         write(self.path,ledger)

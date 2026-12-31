@@ -10,11 +10,12 @@ import httpx
 import pytest
 
 from app.content.sol11 import intent
+from app.content.sol11.catalog import planning_catalog
 from app.content.sol11.offline import clauses
 from app.content.sol11.pipeline import generate,read,write
-from app.content.sol11.source_roles import validate_source_anchors
+from app.content.sol11.source_roles import SourcePipeline, validate_source_anchors
 from app.content.sol06.contracts import ContractViolation
-from app.content.sol06.providers import GATEWAY, LiveModelAdapter, LiveProviderError
+from app.content.sol06.providers import GATEWAY, PROVIDER, LiveModelAdapter, LiveProviderError
 from scripts.sol11.reaccept import DIALOGUE,CLOCKS
 from scripts.sol11.reaccept112 import CASES,validate_case
 from scripts.sol11.live_contract import AUTHOR, DESCRIPTION, REVIEWER, LocalProvider, run_fixture
@@ -217,6 +218,58 @@ def test_trial_stops_at_limit_unapproved_failure_or_failed_reserve(tmp_path, max
 def test_reserves_cannot_share_a_model_between_author_and_reviewer():
     with pytest.raises(ValueError, match='distinct approved models'):
         trial_reserves(AUTHOR, REVIEWER, {AUTHOR: REVIEWER})
+
+
+@pytest.mark.parametrize(('deadline', 'primary_stalls', 'error'), [
+    (2.5, False, None),
+    (0.95, False, 'technical_limit'),
+    (2.5, True, 'timeout'),
+])
+def test_source_model_attempt_timeouts_and_run_deadline(tmp_path, deadline, primary_stalls, error):
+    reserve = 'mock-reserve-author'
+    provider = LocalProvider(DESCRIPTION, author=reserve)
+    calls = []
+
+    async def gateway(request):
+        used = json.loads(request.content)['model']
+        calls.append(used)
+        if used == AUTHOR and primary_stalls:
+            await asyncio.Event().wait()
+        # Either request fits its 1s timeout, but both exceed 1s together.
+        await asyncio.sleep(.60)
+        if used == AUTHOR:
+            return httpx.Response(502)
+        return await provider(request)
+
+    async def invoke():
+        async with httpx.AsyncClient(base_url=GATEWAY, transport=httpx.MockTransport(gateway)) as client:
+            transport = LiveModelAdapter(
+                SimpleNamespace(xai_base_url=GATEWAY, xai_api_key='public-local-mock'),
+                allowed_models=[AUTHOR, reserve], client=client,
+            )
+            ledger = Bounded(transport, tmp_path/'ledger.json', 80, 'trial', {AUTHOR: reserve})
+            pipeline = SourcePipeline(tmp_path/'source', ledger, {
+                'source_analyzer': (PROVIDER, AUTHOR), 'source_plan_auditor': (PROVIDER, REVIEWER),
+            })
+            pipeline.engine.run_timeout = deadline
+            analyzer = pipeline.engine.roles['source_analyzer']
+            pipeline.engine.roles['source_analyzer'] = replace(analyzer, timeout_seconds=1)
+            result = await pipeline.run(
+                'source_analyzer', {'description': DESCRIPTION, 'catalog': planning_catalog()},
+                tenant='test', project='project', revision=1,
+            )
+            return result, ledger.ledger()['requests']
+
+    result, attempts = asyncio.run(invoke())
+    assert calls == ([AUTHOR] if primary_stalls else [AUTHOR, reserve])
+    assert [entry['model'] for entry in attempts] == calls
+    step = result['steps']['source_analyzer']
+    if error is None:
+        assert result['status'] == 'complete' and step['model'] == reserve
+        assert attempts[-1]['state'] == 'returned'
+    else:
+        assert result['status'] == 'partial' and step['error'] == error
+        assert attempts[-1]['state'] == 'uncertain'
 
 
 def test_persisted_cap_manual_stop_and_interruption(tmp_path):
