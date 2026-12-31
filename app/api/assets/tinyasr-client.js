@@ -46,16 +46,18 @@
     return ready;
   }
   async function pcm16(blob) {
-    const Audio = root.AudioContext || root.webkitAudioContext;
-    if (!Audio) throw new Error('Audio decoder unavailable');
-    const ctx = new Audio();
-    let buffer;
-    try { buffer = await ctx.decodeAudioData(await blob.arrayBuffer()); } finally { await ctx.close(); }
+    // Offline decoding resamples to the recognizer rate without creating or
+    // resuming a second live AudioContext (which can fail on mobile).
+    const decoder = new root.OfflineAudioContext(1,1,16000);
+    const buffer = await decoder.decodeAudioData(await blob.arrayBuffer());
     if (!Number.isFinite(buffer.duration) || buffer.duration > 300) throw new Error('Recording is too long');
-    const frames = Math.max(1, Math.ceil(buffer.duration*16000));
-    const off = new root.OfflineAudioContext(1,frames,16000);
-    const src = off.createBufferSource(); src.buffer=buffer; src.connect(off.destination); src.start();
-    return (await off.startRendering()).getChannelData(0);
+    if (buffer.numberOfChannels === 1) return buffer.getChannelData(0);
+    const mono = new Float32Array(buffer.length);
+    for (let ch=0;ch<buffer.numberOfChannels;ch++) {
+      const samples=buffer.getChannelData(ch);
+      for (let i=0;i<mono.length;i++) mono[i]+=samples[i]/buffer.numberOfChannels;
+    }
+    return mono;
   }
   async function recognize(blob, signal) {
     if (active) await active.catch(()=>{});
@@ -80,27 +82,35 @@
     if (!c) return;
     c.processor.onaudioprocess = null;
     for(const node of [c.source,c.processor,c.silent]) { try { node.disconnect(); } catch (_) {} }
-    c.ctx.close().catch(()=>{});
+    if (c.ownsContext) c.ctx.close().catch(()=>{});
   }
-  function start(stream) {
+  function start(stream, sharedContext) {
     stop();
     if (!supported() || root.navigator?.connection?.saveData) return;
     ensure().catch(()=>{});
-    let ctx;
+    let ctx, source, processor, silent;
+    const ownsContext = !sharedContext;
     try {
       const Audio = root.AudioContext || root.webkitAudioContext;
-      ctx = new Audio();
-      const source = ctx.createMediaStreamSource(stream), processor = ctx.createScriptProcessor(4096,1,1);
-      const silent=ctx.createGain(); silent.gain.value=0;
-      const c={ctx,source,processor,silent,chunks:[],length:0}; capture=c;
+      ctx = sharedContext || new Audio();
+      source = ctx.createMediaStreamSource(stream);
+      processor = ctx.createScriptProcessor(4096,1,1);
+      silent=ctx.createGain(); silent.gain.value=0;
+      const c={ctx,ownsContext,source,processor,silent,chunks:[],length:0}; capture=c;
       processor.onaudioprocess = ev => {
         if (capture!==c || c.length > ctx.sampleRate*30) return;
         const chunk = new Float32Array(ev.inputBuffer.getChannelData(0));
         c.chunks.push(chunk); c.length += chunk.length;
       };
       source.connect(processor); processor.connect(silent); silent.connect(ctx.destination);
-      ctx.resume().catch(()=>{});
-    } catch (_) { if (!capture && ctx) ctx.close().catch(()=>{}); stop(); }
+      if (ownsContext && ctx.state === 'suspended') ctx.resume().catch(()=>{});
+    } catch (_) {
+      if (capture) stop();
+      else {
+        for (const node of [source,processor,silent]) { try { node?.disconnect(); } catch (_) {} }
+        if (ownsContext && ctx) ctx.close().catch(()=>{});
+      }
+    }
   }
   async function livePCM(c) {
     if (!c || !c.length || c.length > c.ctx.sampleRate*30) return null;
