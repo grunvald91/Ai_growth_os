@@ -167,6 +167,8 @@ def run_fixture(db_path):
                         content_type='application/json',
                         body=json.dumps({'detail':'Временная ошибка' } if len(dispatch_calls)==1
                                         else {'messages':[{'id':'voice-reply-'+str(len(dispatch_calls)), 'seq':len(dispatch_calls)+1, 'role':'assistant', 'text':'Команда принята', 'blocks':[{'type':'text','text':'Команда принята'}]}],'hints':[]}))
+                # Exercise the existing fallback UI without downloading model assets on this mocked recorder.
+                page.route('**/studio/voice/tinyasr/**', lambda route: route.fulfill(status=503))
                 page.route('**/studio/voice/dictate',mock_voice)
                 page.route('**/studio/products/*/dispatch/messages',mock_dispatch)
                 page.set_viewport_size({'width':390,'height':844})
