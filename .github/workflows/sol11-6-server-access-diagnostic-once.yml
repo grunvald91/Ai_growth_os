@@ -1,0 +1,19 @@
+name: SOL-11.6 server access policy
+on:
+  push:
+    branches: [codex/diagnostic-sol11-6-gate]
+    paths: [.github/workflows/sol11-6-server-access-diagnostic-once.yml]
+permissions:
+  actions: read
+jobs:
+  policy:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-22.04
+    timeout-minutes: 3
+    steps:
+      - name: Verify the existing GitHub environment and branch policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/environments/production" --jq '{existing:true, protected_branches:(.deployment_branch_policy.protected_branches // false), custom_branch_policies:(.deployment_branch_policy.custom_branch_policies // false), required_review:(any(.protection_rules[]?; .type == "required_reviewers"))}'
