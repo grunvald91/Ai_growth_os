@@ -81,3 +81,11 @@ test('preview reuses the already armed audio context without owning or resuming 
   // Let the background initialization resolve before exiting the test.
   await api.dictate('/studio/voice/dictate',recording(),{});
 });
+
+test('a sub-300ms recording is discarded without uploading audio or downloading a model',async()=>{
+  const {api,calls,fetches}=harness();
+  const form=recording(); form.set('duration_ms','160');
+  const r=await api.dictate('/studio/voice/dictate',form,{});
+  assert.equal(r.empty,true); assert.equal(r.empty_reason,'too_short');
+  assert.equal(calls.length,0); assert.equal(fetches.length,0);
+});
