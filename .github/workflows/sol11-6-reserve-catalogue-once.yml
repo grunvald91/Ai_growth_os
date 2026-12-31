@@ -1,0 +1,50 @@
+name: SOL-11.6 approved model catalogue check
+on:
+  push:
+    branches: [codex/diagnostic-sol11-6-gate]
+    paths: [.github/workflows/sol11-6-reserve-catalogue-once.yml]
+permissions:
+  contents: read
+jobs:
+  catalogue:
+    if: github.repository == 'grunvald91/Ai_growth_os' && github.actor == github.repository_owner
+    environment: production
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Check approved IDs against the server catalogue
+        env:
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          HOST: ${{ vars.DEPLOY_HOST || '155.212.162.47' }}
+          HOST_FP: uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          sudo apt-get -y -qq install sshpass >/dev/null
+          ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > "$RUNNER_TEMP/hostkeys"
+          while IFS= read -r line; do
+            printf '%s\n' "$line" > "$RUNNER_TEMP/onekey"
+            if ssh-keygen -lf "$RUNNER_TEMP/onekey" 2>/dev/null | grep -Fq "SHA256:$HOST_FP "; then
+              printf '%s\n' "$line" >> "$RUNNER_TEMP/known-hosts"
+            fi
+          done < "$RUNNER_TEMP/hostkeys"
+          test -s "$RUNNER_TEMP/known-hosts"
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/known-hosts" \
+            -o ConnectTimeout=20 "root@$HOST" 'docker exec -i ai-growth-os-api-1 python -' <<'PY'
+          import asyncio
+          import json
+          from urllib.parse import urlsplit
+          from app.core.config import get_settings
+          from app.llm.model_catalog import list_gateway_models
+
+          try:
+              settings = get_settings()
+              url = urlsplit(settings.xai_base_url)
+              if url.scheme != "https" or url.netloc != "api.claudehub.fun" or url.path.rstrip("/") != "/v1" or url.query or url.fragment:
+                  raise ValueError("unapproved endpoint")
+              models = set(asyncio.run(list_gateway_models(base_url=settings.xai_base_url, api_key=settings.xai_api_key)))
+          except Exception:
+              raise SystemExit("catalogue_check_failed") from None
+          expected = ("kimi-2.7", "kimi-k3", "grok-4.7", "claude-sonnet-5-5")
+          print("SOL11_CATALOGUE " + json.dumps({model: model in models for model in expected}, sort_keys=True))
+          PY
