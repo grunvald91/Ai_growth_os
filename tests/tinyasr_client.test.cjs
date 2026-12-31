@@ -12,10 +12,10 @@ function harness({failAsset=false, failCleanup=false, saveData=false, text='Пр
     terminate(){}
   }
   class Audio {
-    async decodeAudioData(){return {duration:1};}
     async close(){}
   }
   class Offline {
+    async decodeAudioData(){return {duration:1,numberOfChannels:1,getChannelData:()=>new Float32Array(16000)};}
     createBufferSource(){return {connect(){},start(){}};}
     async startRendering(){return {getChannelData:()=>new Float32Array(16000)};}
   }
@@ -64,4 +64,20 @@ test('empty local result and preview do not upload',async()=>{
   const {api,calls}=harness({text:''});
   await api.preview(recording(),{});const r=await api.dictate('/studio/voice/dictate',recording(),{});
   assert.equal(r.empty,true);assert.equal(calls.length,0);
+});
+
+test('preview reuses the already armed audio context without owning or resuming it',async()=>{
+  const {api}=harness();
+  let closes=0,resumes=0,disconnects=0;
+  const node=()=>({connect(){},disconnect(){disconnects++;}});
+  const shared={state:'running',sampleRate:48000,
+    createMediaStreamSource:node,createScriptProcessor:node,
+    createGain:()=>({...node(),gain:{value:1}}),
+    close(){closes++;return Promise.resolve();},
+    resume(){resumes++;return Promise.resolve();}
+  };
+  api.start({},shared);api.stop();
+  assert.equal(closes,0);assert.equal(resumes,0);assert.equal(disconnects,3);
+  // Let the background initialization resolve before exiting the test.
+  await api.dictate('/studio/voice/dictate',recording(),{});
 });
