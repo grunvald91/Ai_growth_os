@@ -1,0 +1,12 @@
+{
+  "commit": "56d2e1f4dc13feedae4f917ec2b5ddf328ccdb36",
+  "run": 52757008051,
+  "artifact": 18243767683,
+  "request": "Курьер стучит в дверь. Человек открывает и говорит: «Понятно». Курьер смотрит на коробку и спокойно отвечает: «Мне грустно».",
+  "sha256": {
+    "typed-plan.json": "9aaf1eccbde0e8349c09ee3ecc91bd0d6178ee95cf5b6c3e691e7c8bee4c46b4",
+    "source-critic.json": "695914aaa8451e41bddf4114e2fda6a22f2283335c7d5f388efb32106322a4e4",
+    "source-analysis.json": "806ad68fb846a8bbd4d879b9106d9c7df047790cfdd87af206c716b20930278f",
+    "transfer-plan.json": "2008d9cca77167463eeecf9d1cc9ac210afcf1ea5dfe3bf24b4d16a8359adb4d"
+  }
+}

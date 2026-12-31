@@ -1,6 +1,6 @@
 import {choice, id, point, requireThat} from './schema.mjs';
 
-export const groundPoses = ['stand', 'look-at-wrist', 'gesture', 'stumble', 'reach'];
+export const groundPoses = ['stand', 'look-at-wrist', 'look-at-parcel', 'gesture', 'stumble', 'reach'];
 export const seatedPoses = ['sit', 'seated-gesture'];
 const read = (object, channel) => ({object, channel, write: false});
 const write = (object, channel) => ({object, channel, write: true});

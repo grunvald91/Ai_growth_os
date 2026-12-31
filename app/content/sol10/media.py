@@ -97,6 +97,15 @@ def speech(plan,line,raw,*,equivalent=False):
         yield report('voice',plan['voice'],[line['voice'],sha])
     if line['text']!=plan['text']:
         yield report('script_text',plan['text'],line['text'])
+    # Verify the approved direction against the specialized SOL-09 decision,
+    # not sentiment words inside the spoken text. This is a contract check,
+    # not a claim that the acoustic emotion was recognized.
+    from app.content.sol09.prosody import approved_emotion
+    expected=approved_emotion(plan.get('emotion') or '')
+    if expected is not None and (line.get('emotion')!=expected
+            or approved_emotion(line.get('requestedEmotion') or '')!=expected):
+        yield report('emotion_direction',expected,
+                     {'directed':line.get('emotion'),'requested':line.get('requestedEmotion')})
     if len(x)<line['audibleEndSample']-line['startSample'] or rms(x)<.0001:
         yield report('clipped',line['audibleEndSample']-line['startSample'],len(x))
     if sha!=plan['sha256'] and not equivalent:

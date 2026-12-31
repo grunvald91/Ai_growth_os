@@ -1,0 +1,54 @@
+name: ServGo SOL-11 owner-authorized text-model trial
+on:
+  workflow_dispatch:
+    inputs:
+      permission:
+        description: Explicit separate authorization (ALLOW_PAID_SOL11_TEXT_TRIAL)
+        required: true
+        type: string
+      description:
+        description: New public fictional description (no personal or customer data)
+        required: true
+        type: string
+      max_calls:
+        required: true
+        type: number
+        default: 80
+permissions:
+  contents: read
+concurrency:
+  group: sol11-owner-live
+  cancel-in-progress: false
+jobs:
+  text-trial:
+    if: github.actor == github.repository_owner && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && vars.SOL11_LIVE_ENABLED == 'true' && inputs.permission == 'ALLOW_PAID_SOL11_TEXT_TRIAL'
+    environment: sol07-live
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22.16.0"
+      - run: python -m pip install -e .
+      - name: Bounded real text roles only (no deployment)
+        env:
+          SOL11_OWNER_APPROVAL: ${{ inputs.permission }}
+          SOL07_TEST_KEY: ${{ secrets.SOL07_TEST_CLAUDEHUB_KEY }}
+          SOL07_AUTHOR_MODEL: ${{ vars.SOL07_AUTHOR_MODEL }}
+          SOL07_REVIEW_MODEL: ${{ vars.SOL07_REVIEW_MODEL }}
+          DESCRIPTION: ${{ inputs.description }}
+          MAX_CALLS: ${{ inputs.max_calls }}
+        run: |
+          python -m scripts.sol11.live --description "$DESCRIPTION" --max-calls "$MAX_CALLS" --state "$RUNNER_TEMP/sol11-live-private" --out "$RUNNER_TEMP/sol11-live-status"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: sol11-live-status
+          path: ${{ runner.temp }}/sol11-live-status
+          if-no-files-found: warn

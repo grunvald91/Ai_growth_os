@@ -69,7 +69,7 @@ def collect_rows(run,outline):
 
 
 class ScenarioPipeline:
-    def __init__(self,root,adapter,*,assignments=None,max_parallel=3,evidence_loader=collect_evidence):
+    def __init__(self,root,adapter,*,assignments=None,max_parallel=3,evidence_loader=collect_evidence,capability_catalog=None):
         self.root=Path(root)
         self.adapter=adapter
         self.assignments=dict(assignments or {})
@@ -83,8 +83,22 @@ class ScenarioPipeline:
                 raise ValueError('independent critic model required')
         self.evidence_loader=evidence_loader
         self.max_parallel=max_parallel
+        self.capability_catalog=capability_catalog
+        def scoped_roles(roles):
+            configured=role_set(roles,self.assignments)
+            if self.capability_catalog is not None:
+                for name,cfg in configured.items():
+                    if name in ('screenwriter','director'):
+                        configured[name]=replace(cfg,context_fields=(*cfg.context_fields,'capability_catalog'),
+                            version=cfg.version+'-catalog',
+                            instruction=cfg.instruction+' Учитывай каталог движка: не изображай неподдерживаемые действия другим действием; не меняй смысл истории.')
+                    elif name=='dialogue_writer' and 'source_line_directions' in self.capability_catalog:
+                        configured[name]=replace(cfg,context_fields=(*cfg.context_fields,'source_line_directions'),
+                            version=cfg.version+'-source-direction',
+                            instruction=cfg.instruction+' Для утверждённой реплики скопируй авторскую эмоцию из source_line_directions; не выводи её из произносимых слов. Интонацию и голос реализует отдельный режиссёр речи SOL-09.')
+            return configured
         self._engines={phase:Orchestrator(self.root/('sol07-'+phase),self.adapter,
-            role_set(roles,self.assignments),max_parallel=max_parallel,domain=ScenarioDomain())
+            scoped_roles(roles),max_parallel=max_parallel,domain=ScenarioDomain())
             for phase,roles in (('research',{'researcher':PLAN_ROLES['researcher']}),('facts',FACT_ROLES),
                                 ('plan',PLAN_ROLES),('fragments',LOCAL_ROLES),('audit',AUDIT_ROLES),('cta',CTA_ROLES))}
 
@@ -167,6 +181,7 @@ class ScenarioPipeline:
         # Excluded claims are retained for audit only, not supplied to the creative team.
         usable={**research,'facts':list(supported(research).values())} if research else None
         plan_doc={'phase':'plan','brief':data,'evidence':sources,'research':usable}
+        if self.capability_catalog is not None:plan_doc['capability_catalog']=self.capability_catalog
         plan=[Step('screenwriter','screenwriter',project),
               Step('dramaturge','dramaturge',project,('screenwriter',))]
         planned=await self.engine('plan',PLAN_ROLES).run(**ident,revision=revision,passport=plan_doc,steps=plan,inputs={})
@@ -177,6 +192,7 @@ class ScenarioPipeline:
         outline=unwrap(planned,'screenwriter')
         dramaturgy=unwrap(planned,'dramaturge')
         base_doc={'phase':'fragments','brief':data,'outline':outline,'dramaturgy':dramaturgy,'research':usable}
+        if self.capability_catalog is not None:base_doc['capability_catalog']=self.capability_catalog
         # Round revisions reserve exactly 3 ordinary SOL-06 revisions per user edit.
         # The saved snapshot is the repair ledger, so a process restart never replays
         # an already completed round or forgets its previous feedback.

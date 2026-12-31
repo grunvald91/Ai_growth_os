@@ -2,6 +2,7 @@ import * as T from 'three';
 import {validatePerformance,sampleFace} from '../sol04/face.mjs';
 import {compileProject} from '../sol02/project.mjs';
 import {actor} from '../sol03/actor.mjs';
+import {installWatchClock} from './watch-state.mjs';
 import {street,townhouse,vehicle,lighting} from '../sol03/sets.mjs';
 import {box,root,from,vec,smooth,worldPoint,orientedBounds} from '../sol03/geometry.mjs';
 import {boarding,gait,hipHeight,sides,stance,relative,progress,windowed} from '../sol03/motion.mjs';
@@ -50,14 +51,27 @@ export function createStaging(bundle){
     models.set(id,g);
   }
   for(const [id,p] of Object.entries(v.actors)){
-    rigs.set(id,actor(scene,id,{displayTime:p.watch,showWatch:Boolean(p.watch),
+    const rig=actor(scene,id,{displayTime:p.watch,showWatch:Boolean(p.watch),
       wardrobe:{jacket:colors[p.jacket],trousers:colors[p.trousers],hair:p.hair==='brown'?0x584038:0x332b37},
-      badge:p.distinguishing_feature==='badge'}));
+      badge:p.distinguishing_feature==='badge'});
+    if(p.watch)installWatchClock(rig,Object.values(v.actionProperties??{}).some(x=>x.clock_value&&x.clock_value!==p.watch),
+      (parent,material,mark)=>{
+        const horizontal=['a','g','d'].includes(mark.segment);
+        return box(parent,material,mark.point[0],.040,mark.point[2],horizontal?.018:.004,.002,
+          horizontal?.004:.018,{cast:false,receive:false});
+      });
+    rigs.set(id,rig);
   }
   const camera=new T.PerspectiveCamera(54,720/1280,.035,56),ray=new T.Raycaster();
   let acts=def.staging.actions;
   const calibratedCameras=new Map(),doorStates=new Map(),reviewViews=new Map();
   const cameraReviewEnabled=bundle.reviewCamera===true;
+  // Old serialized projects were approved under the original camera policy.
+  // Its exact behavior is needed by SOL-10 when repairing persisted frames.
+  // New plans explicitly opt into the versioned generalization.
+  const cameraPolicy=bundle.cameraReviewPolicy??'accepted-v1';
+  if(!['accepted-v1','continuity-v2'].includes(cameraPolicy))throw Error('Unknown camera review policy');
+  const currentCameraPolicy=cameraPolicy==='continuity-v2';
   const spokenAt=Array(def.frames).fill(null);
   if(cameraReviewEnabled)for(const row of bundle.measuredDialogue??[]){
     if(row.actor===null)continue;
@@ -94,6 +108,29 @@ export function createStaging(bundle){
   }
   const lead=v.lead;
   const meshes=new Map([...models,...rigs.entries()].map(([id,m])=>[id,m.root??m]));
+  // Extend the existing facial rig only for the new expressive states.
+  // The accepted SOL-03 actor and its geometry stay byte-for-byte unchanged.
+  const expressions=new Map();
+  function express(id,pose,marks){
+    const smile=pose.facial.emotion==='joyful'?1:pose.facial.emotion==='embarrassed'?.35:0;
+    let corners=expressions.get(id);
+    if(smile&&!corners){
+      const head=marks.torsoVolume.parent.children.find(node=>node.isGroup);
+      if(!head)throw Error('Missing actor head group for expression');
+      corners=[-1,1].map(side=>box(head,0x875045,.225,-.084,side*.046,.016,.009,.017,{cast:false}));
+      expressions.set(id,corners);
+    }
+    const strength=smile*pose.facial.intensity;
+    for(const [i,corner] of (corners??[]).entries()){
+      const side=[-1,1][i],mouth=pose.facial.mouth;
+      const widths={closed:.078,ajar:.098,open:.100,wide:.117,round:.068};
+      const heights={closed:.005,ajar:.023,open:.046,wide:.067,round:.060};
+      const height=mouth==='closed'?.005:heights[mouth]*(.63+.37*pose.facial.strength);
+      corner.visible=strength>.05&&mouth!=='round';
+      corner.position.set(.225,-.086+(mouth==='closed'?0:height*.01)+strength*.016,side*widths[mouth]*.51);
+      corner.rotation.x=side*strength*.65;
+    }
+  }
   function setFrame(f,calibration=null){
     const frame=project.frameAt(f),shot=frame.shot;
     const fid=bundle.fragments.find(x=>x.start<=f&&f<x.end)?.fragment_id;
@@ -117,6 +154,11 @@ export function createStaging(bundle){
       if(bundle.captureAudio)audioGates[id]={angle:g.panel.node.rotation.y,kind:g.kind};
     }
     for(const [id,rig] of rigs){
+      if(v.actors[id].watch){
+        // Replay by frame, not by call order: seeking/backward/cache probes are deterministic.
+        const updated=acts.findLast(a=>a.actor===id&&a.start<=f&&v.actionProperties?.[a.id]?.clock_value);
+        rig.setDisplayTime(updated?v.actionProperties[updated.id].clock_value:v.actors[id].watch);
+      }
       const state=frame.objects[id],anchor=from(state.position);
       const lastDoorStep=acts.findLast(a=>a.actor===id&&a.end<=f&&v.doorSteps?.[a.id]);
       const heading0=v.doorSteps?.[lastDoorStep?.id]?.endHeading??(v.actors[id].facing===-1?Math.PI:0);
@@ -133,8 +175,9 @@ export function createStaging(bundle){
       const feet=board?.feet??walk?.feet??sides.map(s=>({at:stance(anchor,heading,s),plant:'idle:'+s,yaw:heading}));
       const poseAction=macro.find(a=>a.actor===id&&a.type==='pose');
       const watch=poseAction?.to==='look-at-wrist'?windowed(f,poseAction.start,poseAction.start+12,poseAction.end-12,poseAction.end):0;
+      const lookProp=poseAction?.to==='look-at-parcel'?pulse(f,poseAction):0;
       const stumble=stumblePose.lean/.44;
-      const reach=profile&&f>=profile.launch&&f<=profile.settle?1:0;
+      const reach=profile&&!profile.unladen&&f>=profile.launch&&f<=profile.settle?1:0;
       const react=poseAction?.to==='seated-gesture'?pulse(f,poseAction):0;
       const engine=macro.find(a=>a.driver===id&&a.type==='attempt-start');
       const effort=pulse(f,engine);
@@ -196,7 +239,7 @@ export function createStaging(bundle){
       const p={hips,heading,feet,wrists,touch,lean:(walk?.lean??0)*.3,
         leanAngle:-(walk?.lean??0)-stumblePose.lean-effort*.08-react*.06-doorLean,
         twist:(walk?.stride??0)*-.11,roll:(walk?.sway??0)*.035+stumble*.12,
-        torsoDrop:react*.035+relief*.023,reactionWeight:react,headYaw:0,headTilt:-watch*.38-stumble*.16+react*.22+relief*.23,blink,look:watch,
+        torsoDrop:react*.035+relief*.023,reactionWeight:react,headYaw:0,headTilt:-watch*.38-stumble*.16+react*.22+relief*.23-lookProp*.64,blink,look:watch,
         emotion:intensity,facial,grip:[.20,.20],presentWatch:watch,
         stumblePose,boarding:board,seatedKnees:board?{weight:board.kneeSeated,z:[null,1.1],trailUp:board.trailKneeUp,trailPole:.45,trailPoleZ:-.40}:null};
       poses.set(id,p);
@@ -273,8 +316,9 @@ export function createStaging(bundle){
       const phase=progress(f,knock);
       const holding=parcelInfo?.holder===knock.actor;
       const travel=holding?.10:0;
-      const u=(phase-travel)/(1-2*travel)*3;
-      const beat=Math.max(0,Math.min(3-1e-8,u))%1;
+      const repeats=v.actionProperties?.[knock.id]?.repeat_count??3;
+      const u=(phase-travel)/(1-2*travel)*repeats;
+      const beat=Math.max(0,Math.min(repeats-1e-8,u))%1;
       const weight=smooth(beat/.32)*(1-smooth((beat-.55)/.36));
       const point=g.panel.point(holding?[.055,1.47,.93]:[.055,1.31,.73]);
       if(holding){
@@ -300,6 +344,7 @@ export function createStaging(bundle){
         p.touch[0]={point,weight:p.reactionWeight,kind:'face'};p.wrists[1]=relative(p.hips,p.heading,.12,.1,.23);
         m=rigs.get(id).setPose(p);
       }
+      express(id,p,m);
       marks.set(id,m);
       physical.push({id,hips:arr(p.hips),feet:m.feet.map((x,i)=>({point:arr(x.at),plant:x.plant,
         sole:+(x.at.y-.107).toFixed(5),knee:m.legJoints[i].kneeDeg,joint:arr(m.legJoints[i].knee),error:m.legJoints[i].error})),
@@ -339,6 +384,7 @@ export function createStaging(bundle){
     const curbId=Object.keys(v.props).find(x=>v.props[x].kind==='curb');
     const target=primary.torso.clone(), eye=from(shot.cameraPosition);
     const watchAct=macro.find(a=>a.type==='pose'&&a.to==='look-at-wrist');
+    const lookAct=macro.find(a=>a.type==='pose'&&a.to==='look-at-parcel');
     const gateAct=macro.find(a=>a.type==='set-gate'),passAct=macro.find(a=>a.type==='pass');
     const boardAct=macro.find(a=>a.type==='board'),engineAct=macro.find(a=>a.type==='attempt-start');
     const transfer=macro.find(a=>a.type==='parcel-transfer');
@@ -371,6 +417,11 @@ export function createStaging(bundle){
       if(inside)eye.copy(dp).add(vec(-1.22, .89, 1.38*shoulder));
       else eye.copy(dp).add(vec(2.1*shoulder,1.12,1.34));
       fov=inside?82:65;
+    }else if(lookAct&&parcelInfo){
+      const looker=marks.get(lookAct.actor),heading=poses.get(lookAct.actor).heading;
+      target.copy(looker.head).lerp(from(parcelInfo.center),.55);
+      eye.copy(target).add(vec(Math.cos(heading)*1.12,1.05,2.4));
+      fov=56;
     }else if(transfer&&parcelInfo){
       target.copy(from(parcelInfo.center)).add(vec(0,.15,0));
       eye.copy(target).add(vec(.20,2.0,2.8*shoulder));fov=59;
@@ -435,8 +486,12 @@ export function createStaging(bundle){
       });
       return inside;
     }
-    const actorMarker=a=>emit(a,'actor',[primary.torso,primary.head,p.hips,
-      ...primary.feet.map(foot=>foot.at)],[rig.root]);
+    const actorMarker=a=>{
+      const who=currentCameraPolicy?(a.actor??a.driver??v.gateActors?.[a.id]??lead):null;
+      if(who===null){emit(a,'actor',[primary.torso,primary.head,p.hips,...primary.feet.map(foot=>foot.at)],[rig.root]);return;}
+      const m=marks.get(who),pose=poses.get(who);
+      emit(a,'actor',[m.torso,m.head,pose.hips,...m.feet.map(foot=>foot.at)],[rigs.get(who).root]);
+    };
     const anatomy=[
       {marker:'head',points:[primary.head,primary.head.clone().add(vec(0,.27,0))],ignore:[rig.root]},
       {marker:'face',points:primary.faceMarkers,ignore:[]},
@@ -457,11 +512,14 @@ export function createStaging(bundle){
         }
       }else if(m==='open'||m==='close'){
         actorMarker(a);
-        for(const [i,t] of p.touch.entries())if(t?.kind==='handle'&&t.weight>.95)
-          emit(a,'handle',handPoints(primary,i),[primary.handRoots[i]]);
-      }else if(['exit','enter','approach_gate','approach_car','approach_recipient','stand','recover','carry_run','react','board'].includes(m)){
+        const who=currentCameraPolicy?(v.gateActors?.[a.id]??a.actor??lead):null;
+        const opener=who===null?primary:marks.get(who);
+        for(const [i,t] of (who===null?p:poses.get(who)).touch.entries())if(t?.kind==='handle'&&t.weight>.95)
+          emit(a,'handle',handPoints(opener,i),[opener.handRoots[i]]);
+      }else if(['exit','enter','approach_gate','approach_car','approach_recipient','stand','recover','carry_run','react','board','run_toward','look_prop','approach_holder','clear_threshold','withdraw_gate'].includes(m)){
         actorMarker(a);
         if(m==='recover'&&catchSequence)emit(a,'recovery-face',primary.faceMarkers);
+        if(m==='look_prop'&&parcelInfo)emit(a,'parcel',boxCorners(from(parcelInfo.center),parcelInfo.yaw,registry.get(parcelInfo.id).size),[models.get(parcelInfo.id)]);
         if(m==='react'){
           emit(a,'face',primary.faceMarkers);
           for(const [i,t] of p.touch.entries())if(t?.kind==='face'&&t.weight>.95)emit(a,'facepalm',handPoints(primary,i),[primary.handRoots[i]]);
@@ -685,7 +743,11 @@ export function createStaging(bundle){
       const resolved=dominant===undefined||transfer&&parcelInfo?.grip==='transferred';
       const speakingSubject=speaker.visible&&(resolved||speaker.actor===actionActor);
       const closingPortrait=resolved&&reviewed?.actors.some(id=>faceView(id).visible);
-      const witness=hasBody?'actor':detail?'interaction':showsLeaf?'door_leaf':
+      // An observable gaze toward a held prop needs both an actor and the
+      // actual prop. Seeing only the back of the actor is not a witness.
+      const attentionVisible=lookAct&&hasBody&&focused.some(m=>m.marker==='parcel'&&m.clear&&m.inFrame);
+      const witness=lookAct?(attentionVisible?'interaction':null):
+        hasBody?'actor':detail?'interaction':showsLeaf?'door_leaf':
         speakingSubject||closingPortrait?'portrait':null;
       review={f,...(detailCut?{purpose:'prop_insert'}:{}),action:bundle.links[dominant?.id]?.action_id??'settled',shot:shotId,
         visible:witness!==null,witness,collision:cameraCollision,kind:dominant?.type??'settled',
@@ -701,8 +763,15 @@ export function createStaging(bundle){
       legs:leadMarks.boardingVolumes.legs.map(parts=>parts.map(orientedBounds)),
       solids:vehicle.boardingSolids.map(({name,kind,mesh})=>({name,kind,...orientedBounds(mesh)}))
     }:null;
-    return {f,fragment:fid,...(bundle.captureAudio?{audioGates,mouths:Object.fromEntries([...poses].map(([id,p])=>[id,{mouth:p.facial.mouth,lineId:p.facial.lineId}]))}:{}),doors:Object.fromEntries(doorStates),physical,parcel:parcelInfo,parcelProbe,toeDistance,boardingProbe,objects:frame.objects,actions:frame.actions,keyEvents,
+    const lookMarks=lookAct&&marks.get(lookAct.actor);
+    const attention=lookMarks&&parcelInfo?{
+      actor:lookAct.actor,prop:parcelInfo.id,holder:parcelInfo.holder,
+      angle_degrees:+(lookMarks.face.clone().sub(lookMarks.head).angleTo(from(parcelInfo.center).sub(lookMarks.head))*180/Math.PI).toFixed(3),
+      visible:keyEvents.some(x=>x.action_id===bundle.links[lookAct.id]?.action_id&&x.marker==='parcel'&&x.clear&&x.inFrame)
+    }:null;
+    return {f,fragment:fid,...(lookAct?{prop_attention:attention}:{}),...(bundle.captureAudio?{audioGates,mouths:Object.fromEntries([...poses].map(([id,p])=>[id,{mouth:p.facial.mouth,lineId:p.facial.lineId}]))}:{}),doors:Object.fromEntries(doorStates),physical,parcel:parcelInfo,parcelProbe,toeDistance,boardingProbe,objects:frame.objects,actions:frame.actions,keyEvents,
       watch_readout:watchAct&&p.presentWatch>.98?rig.displayTime:null,
+      ...(watchId?{watch_state:rigs.get(registry.get(watchId).actor)?.displayTime??rigs.get(lead).displayTime}:{}),
       camera:{position:arr(eye),target:arr(target),fov,shot_id:shotId,scale,composition,visibility:keyEvents,collision:cameraCollision,
         ...(review?{review}:{} )}};
   }
@@ -809,6 +878,6 @@ export function createStaging(bundle){
         }
       }
       return options;
-    },(f,view)=>reviewViews.set(f,view)):null;
+    },(f,view)=>reviewViews.set(f,view),{policy:cameraPolicy}):null;
   return {scene,camera,setFrame,project,visibilityReview,carryReview,physicalBundle:bundle};
 }

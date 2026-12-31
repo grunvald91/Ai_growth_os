@@ -7,7 +7,7 @@ from app.content.sol07.contracts import Closed, ScenarioRole
 
 VoiceId = Literal['ru_zhadyra', 'ru_dmitriy', 'ru_igor', 'ru_roman', 'ru_ramilia']
 Emotion = Literal['neutral', 'joyful', 'surprised', 'afraid', 'anxious', 'determined',
-                  'relieved', 'disappointed', 'irritated', 'tired', 'sad']
+                  'relieved', 'disappointed', 'irritated', 'tired', 'sad', 'embarrassed']
 Gain = Annotated[float, Field(ge=.15, le=1)]
 Frame = Annotated[int, Field(ge=0, le=1440)]
 Key = Annotated[str, Field(min_length=1, max_length=80)]
@@ -19,7 +19,7 @@ class Voice(Closed):
     character: Literal['warm', 'direct', 'calm']
     pace: Literal['slow', 'normal', 'fast']
     pronunciation: Literal['ru-standard']
-    emotions: Annotated[list[Emotion], Field(min_length=1, max_length=11)]
+    emotions: Annotated[list[Emotion], Field(min_length=1, max_length=12)]
 
 
 class Performance(Closed):

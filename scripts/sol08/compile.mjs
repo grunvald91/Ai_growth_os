@@ -45,9 +45,9 @@ export function assemble(planned){
   const lead=firstSteps[0]?.actor;
   const recipient=actorIds.find(x=>x!==lead);
   const compact=env.spacing==='compact';
-  const carX=compact?2.8:3.4, doorX=-3.4, curbX=2.19, receiverX=5.1;
+  const carX=car&&curb?5.7:compact?2.8:3.4, doorX=-3.4, curbX=2.19, receiverX=5.1;
   if(!lead||!actorIds.includes(lead))return fail(fs[0],'No lead actor');
-  if((car||door)&&env.kind!=='yard'||!door&&(parcel||curb)&&env.kind!=='street')return fail(fs[0],'Incompatible calibrated environment');
+  if((car||door)&&env.kind!=='yard'||!door&&!car&&(parcel||curb)&&env.kind!=='street')return fail(fs[0],'Incompatible calibrated environment');
   if(actorIds.length>(parcel?2:1)||actorIds.length<1)return fail(fs[0],'Unsupported actor layout');
   visual.lead=lead;
   const gate=car?car+'-door':null, seat=car?car+'-seat':null;
@@ -58,6 +58,7 @@ export function assemble(planned){
     const start=zone==='inside'&&door?pos(doorX-.53,0,-1):
       zone==='near_gate'&&door?pos(doorX+.70,0,-1):
       zone==='near_recipient'?pos(receiverX):
+      id===recipient&&zone==='outside'&&door?pos(doorX+4.0,0,-1):
       zone==='outside'&&door?pos(doorX+2.7,0,-1):pos(-.65);
     if(!['inside','outside','near_gate','near_recipient'].includes(zone)||typed(id,'posture')!=='standing')return fail(fs[0],'Unsupported initial placement or posture for '+id);
     at.set(id,start);
@@ -86,13 +87,13 @@ export function assemble(planned){
     actions.push({id,type,start,end,...fields});links[id]={fragment_id:fid,macro,action_id:atom};return id;
   };
   const min={open:36,exit:44,enter:44,approach_gate:52,close:32,watch:52,approach_car:96,board:60,start_fail:56,react:40,
-    carry_run:56,trip:52,release:7,catch:8,recover:32,approach_recipient:132,transfer:42,stand:24,knock:32};
+    carry_run:56,trip:52,release:7,catch:8,recover:32,approach_recipient:132,transfer:42,stand:24,knock:32,run_toward:56,look_prop:40,approach_holder:96,clear_threshold:44,withdraw_gate:56};
   let cursor=0;
   let ownership=parcel?typed(parcel,'holder'):null,houseOpen=door&&typed(door,'openness')==='open',carOpen=car&&typed(car,'openness')==='open',boarded=false,failed=false,flight=false,trip=false;
   for(const t of p.timeline){
     if(t.kind==='cta')continue;
     const f=fs.find(x=>x.id===t.fragment_id),row=p.fragments[f.id],choices=roles['action.'+f.id].steps;
-    if(choices.some(x=>x.actor!==lead&&(!door||!['open','close','exit','stand'].includes(x.motion))))
+    if(choices.some(x=>x.actor!==lead&&(!door||!['open','close','exit','stand','approach_holder'].includes(x.motion))))
       return fail(f,'Unsupported secondary actor motion');
     let actionId=null;
     try{
@@ -104,7 +105,8 @@ export function assemble(planned){
         if(choice.motion==='exit')actorZone='outside';
       }
       const closingFromInside=c=>innerClosures.has(c.action_id);
-      const duration=c=>closingFromInside(c)?132:min[c.motion];
+      const atomFor=c=>semantic.atoms[f.id].find(a=>a.action_id===c.action_id);
+      const duration=c=>closingFromInside(c)?132:c.motion==='knock'?Math.max(min.knock,((atomFor(c).repeat_count??3)-3)*14+min.knock):min[c.motion];
       const start=cursor,needed=choices.reduce((n,x)=>n+duration(x),0);
       const starts=new Map(at);
       // A free flight is physical time, not padded to a preliminary speech-free slot.
@@ -127,7 +129,11 @@ export function assemble(planned){
             move(a,b,c.actor===lead?pos(doorX+.70,0,-1):pos(doorX+.60,0,-1.34),'walk',door);break;
           case 'enter':typeFor(props,c.target,'door');assert(houseOpen,'closed door');move(a,b,pos(doorX-.53,0,-1),'walk',door);break;
           case 'approach_gate':typeFor(props,c.target,'door');move(a,b,pos(doorX+(parcel?.66:.70),0,parcel?-.82:-1));break;
-          case 'knock':typeFor(props,c.target,'door');emit('knock',a,b,{actor:c.actor,gate:door});break;
+          case 'knock':{
+            typeFor(props,c.target,'door');
+            const id=emit('knock',a,b,{actor:c.actor,gate:door});
+            if(atomFor(c).repeat_count!=null)(visual.actionProperties??={})[id]={repeat_count:atomFor(c).repeat_count};
+            break;}
           case 'close':{
             assert(c.target===door||c.target===car,'invalid gate');
             const g=c.target===door?door:gate;
@@ -143,8 +149,33 @@ export function assemble(planned){
               visual.doorSteps[retreat]={startHeading:0,endHeading:0,facing:0};
             }else emit('set-gate',a,b,{gate:g,to:'closed'});
             if(g===door)houseOpen=false;else carOpen=false;break;}
-          case 'watch':typeFor(props,c.target,'watch');emit('pose',a,b,{actor:lead,to:'look-at-wrist'});break;
-          case 'approach_car':typeFor(props,c.target,'car');move(a,b,pos(carX+.15,0,-1.2),'run');break;
+          case 'watch':{
+            typeFor(props,c.target,'watch');
+            const id=emit('pose',a,b,{actor:c.actor,to:'look-at-wrist'});
+            if(atomFor(c).clock_value!=null)(visual.actionProperties??={})[id]={clock_value:atomFor(c).clock_value};
+            break;}
+          case 'withdraw_gate':{
+            typeFor(props,c.target,'door');
+            const away=move(a,b,pos(doorX+1.85,0,-1));
+            const facing=visual.actors[c.actor].facing===-1?Math.PI:0;
+            visual.doorSteps[away]={startHeading:facing,endHeading:facing,facing};break;}
+          case 'clear_threshold':typeFor(props,c.target,'door');
+            move(a,b,pos(doorX+1.6,0,-1));break;
+          case 'run_toward':typeFor(props,c.target,'car');move(a,b,pos(.65),'run');break;
+          case 'look_prop':typeFor(props,c.target,'parcel');assert(ownership===c.actor,'prop is not held');
+            emit('pose',a,b,{actor:c.actor,to:'look-at-parcel'});break;
+          case 'approach_holder':{
+            assert(c.actor===recipient&&c.receiver===lead&&ownership===lead,'Expected approach to the current holder');
+            const to=at.get(lead);
+            move(a,b,pos(to[0]+.86,0,to[2]));break;}
+          case 'approach_car':typeFor(props,c.target,'car');
+            if(curb&&at.get(c.actor)[0]<curbX){
+              // Clear the obstacle laterally before continuing toward the car.
+              const cut=a+Math.floor((b-a)*.35);
+              move(a,cut,pos(at.get(c.actor)[0],0,-1.2),'walk');
+              move(cut,b,pos(carX+.15,0,-1.2),'run');
+            }else move(a,b,pos(carX+.15,0,-1.2),'run');
+            break;
           case 'board':typeFor(props,c.target,'car');assert(carOpen,'board closed gate');
             emit('board',a,b,{actor:lead,seat});at.set(lead,pos(carX+.15,0,-.45));boarded=true;break;
           case 'start_fail':typeFor(props,c.target,'car');assert(boarded,'not seated');
@@ -205,6 +236,16 @@ export function assemble(planned){
     caught.settle_to=heldAt(profile.anchor,profile.heading,stumbleSample(caught.end,profile));
     visual.stumbles.push(profile);
   }
+  for(const a of actions.filter(x=>x.type==='pose'&&x.to==='stumble')){
+    if(visual.stumbles.some(x=>x.start===a.start))continue;
+    const recover=actions.find(x=>x.actor===a.actor&&x.type==='pose'&&x.to==='stand'&&x.start===a.end);
+    const move=actions.findLast(x=>x.actor===a.actor&&x.type==='move'&&x.end===a.start);
+    if(!recover||!move)return fail(fs[0],'Unpaired stumble/recovery');
+    const launch=a.start+Math.max(1,Math.floor((a.end-a.start)*.5));
+    const impact=Math.max(launch+1,a.end-1);
+    visual.stumbles.push({actor:a.actor,prop:null,start:a.start,shotStart:Math.max(move.start,move.end-18),
+      launch,impact,settle:a.end,end:recover.end,anchor:move.to,heading:0,unladen:true});
+  }
   // The SOL-02 clock is half-open; show a genuine post-action hold. Never
   // pretend the exclusive terminal boundary itself was a rendered frame.
   const fps=24,finalHold=12;
@@ -224,6 +265,10 @@ export function assemble(planned){
       checkedFragment=fs.find(x=>x.id===f.fragment_id);
       const expected=semantic.snapshots[f.fragment_id].after;
       const actual=f.end===cursor?compiled.terminalState():compiled.frameAt(f.end).objects;
+      // Only the explicit approach-holder primitive establishes a reciprocal
+      // near-recipient state. It must prove real separation in both axes.
+      // All inherited primitives keep their accepted zone validation.
+      const reciprocal=actions.some(a=>a.end<=f.end&&links[a.id]?.macro==='approach_holder');
       for(const atom of semantic.atoms[f.fragment_id])assert(Object.values(links).some(x=>x.action_id===atom.action_id),'Uncompiled atom '+atom.action_id);
       // At a shared boundary the next interval can already have started. The
       // previous atom's terminal sample is checked via its action boundary.
@@ -254,7 +299,9 @@ export function assemble(planned){
             value==='near_gate'?door&&Math.abs(x-doorX)<=1&&Math.abs(z+1)<=.5:
             value==='near_vehicle'?car&&Math.abs(x-carX)<=.7&&Math.abs(z+1.2)<=.5:
             value==='in_vehicle'?Boolean(o.seat):
-            value==='near_recipient'?recipient&&Math.abs(x-(door?actual[recipient].position[0]:receiverX))<=1.0:false;
+            value==='near_recipient'?recipient&&(reciprocal?
+              Math.hypot(x-actual[id===recipient?lead:recipient].position[0],z-actual[id===recipient?lead:recipient].position[2])<=1.0:
+              Math.abs(x-(door?actual[recipient].position[0]:receiverX))<=1.0):false;
           assert(ok,'Physical zone contradiction '+k);
         }
       }

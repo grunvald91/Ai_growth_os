@@ -70,7 +70,7 @@ export function observe(bundle,trace){
         }
         previous=hit;
       }
-      assert.equal(contacts,3,'Expected three distinct knuckle impacts');
+      assert.equal(contacts,atom?.repeat_count??3,'Expected approved distinct knuckle impacts');
     }else if(a.type==='parcel-release'||a.type==='parcel-catch'||a.type==='parcel-transfer'){
       const [grip,kind]=a.type==='parcel-release'?['in_flight','parcel-rustle']:
         a.type==='parcel-catch'?['held','parcel-catch']:['shared_grip','parcel-transfer'];

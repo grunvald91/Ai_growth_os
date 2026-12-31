@@ -24,6 +24,8 @@ def edges(frame,visual):
                    for field,v in x.items() if field not in ('facing',)})
     if frame['parcel']:
         result['holder'] = frame['parcel']['holder']
+    if 'watch_state' in frame:
+        result['watch.clock']=frame['watch_state']
     result['time'] = {k:v['light']['time'] for k,v in visual['locations'].items()}
     return result
 
@@ -234,8 +236,8 @@ class Film(Review):
                  add('prior',geometry(trace[start-1]) if start else None),certificate),checks.physics,
                  lambda motion,*_: [r['physical'] for r in motion[:12]])
             plan = dict(event=source['event'],dialogue=source['dialogue'],actions=actions)
-            unit('story',(add('approved/story',plan),add('events',[select(r,'f actions watch_readout objects parcel')
-                 for r in rows]),pix),checks.story,lambda p,r,x:dict(scene=p,frames=stills(x),
+            unit('story',(add('approved/story',plan),add('events',[dict(select(r,'f actions watch_readout objects parcel'),
+                      **({k:r[k] for k in ('prop_attention','watch_state') if k in r})) for r in rows]),pix),checks.story,lambda p,r,x:dict(scene=p,frames=stills(x),
                  actual=[r[0],r[len(r)//2],r[-1]]))
             views = add('view',[dict(f=r['f'],insert=any(a.get('to')=='look-at-wrist'
                 and a['id'] in r['actions'] for a in actions),readout=r['watch_readout'],
@@ -264,6 +266,10 @@ class Film(Review):
                 before = edges(trace[start-1],bundle['visual'])
                 after = edges(rows[0],bundle['visual'])
                 changes = dict(source.get('approved_changes',{}))
+                approved_clock=[x['value'] for x in source['event']['after'] if x['object_id']=='watch']
+                if approved_clock and source['event']['before']!=source['event']['after']:
+                    old_clock=[x['value'] for x in source['event']['before'] if x['object_id']=='watch']
+                    if old_clock!=approved_clock:changes['watch.clock']=approved_clock
                 for a in project['staging']['actions']:
                     if a['end']==start and a['type']=='set-gate':
                         changes[a['gate']+'.openness'] = [a['to']]

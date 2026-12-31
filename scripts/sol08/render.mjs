@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {boxSeparation} from '../sol03/checks.mjs';
 import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
-import {readFile,writeFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
+import {readFile,writeFile,mkdir,mkdtemp,rm,rename,readdir,stat,utimes} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
@@ -20,7 +20,7 @@ const ff=(tool,args)=>{
   return p.stdout;
 };
 const files=new Map([['/',new URL('./index.html',import.meta.url)]]);
-for(const [dir,names] of [['sol04',['face']],['sol08',['page','renderer','kinematics','review-camera','carry-clearance']],['sol03',['actor','geometry','motion','sets']],['sol02',['project','actions','schema']]])
+for(const [dir,names] of [['sol04',['face']],['sol08',['page','renderer','kinematics','review-camera','carry-clearance','watch-state']],['sol03',['actor','geometry','motion','sets']],['sol02',['project','actions','schema']]])
   for(const name of names)files.set('/'+dir+'/'+name+'.mjs',new URL('../'+dir+'/'+name+'.mjs',import.meta.url));
 for(const file of ['three.module.js','three.core.js'])files.set('/three/'+file,new URL('../sol01/node_modules/three/build/'+file,import.meta.url));
 const bodies=new Map(await Promise.all([...files].map(async([url,path])=>[url,await readFile(path)])));
@@ -67,6 +67,16 @@ try{
       }));
     }
     const dir=join(tmp,name);await mkdir(dir);
+    // Opt-in to SOL-11's private, same-project lossless PNG checkpoint store.
+    // The full geometry and camera visibility are still measured every time.
+    const reuse=encodeVideo&&single&&process.argv.includes('--frame-cache');
+    const frameCache=reuse?resolve(process.argv[process.argv.indexOf('--frame-cache')+1]):null;
+    const frameStats={rendered:[],reused:[],from_prior:[],validated_reuse:[],validated_prior:[],sha256:{}};
+    const implementationKey=reuse?digest(Buffer.concat([...bodies.values(),Buffer.from(browser.version()),
+      Buffer.from(await page.evaluate(()=>window.glInfo))])):null;
+    if(reuse)await mkdir(frameCache,{recursive:true});
+    const priorKeys=reuse?new Set(await readdir(frameCache)):null;
+
     const start=performance.now(),trace=[],keySamples={};
     const keys=new Set(base.fragments.flatMap(x=>[x.start,Math.floor((x.start+x.end)/2),x.end-1]));
     for(const a of base.project.staging.actions)keys.add(Math.floor((a.start+a.end)/2));
@@ -82,12 +92,58 @@ try{
     for(let f=0;f<n;f++){
       if(!encodeVideo)trace.push(await page.evaluate(f=>window.traceFrame(f),f));
       else{
-        const sample=await page.evaluate(f=>window.renderFrame(f),f);
-        const png=Buffer.from(sample.png,'base64');trace.push(sample.trace);
+        let sample,png;
+        if(reuse){
+          const finger=await page.evaluate(f=>window.fingerprintFrame(f),f);
+          const key=digest(Buffer.from(implementationKey+finger.key));
+          const path=join(frameCache,key+'.png'),receipt=path+'.sha256';
+          try{
+            const candidate=await readFile(path);
+            if(digest(candidate)===await readFile(receipt,'utf8')){
+              // Independently rerender one reused frame per picture revision.
+              // A mismatch fails closed instead of silently reusing stale pixels.
+              const fromPrior=priorKeys.has(key+'.png');
+              if(frameStats.validated_reuse.length===0||fromPrior&&frameStats.validated_prior.length===0){
+                const fresh=await page.evaluate(f=>window.renderFrame(f),f);
+                if(!candidate.equals(Buffer.from(fresh.png,'base64')))
+                  throw new Error('Frame cache verification mismatch');
+                frameStats.validated_reuse.push(f);
+                if(fromPrior)frameStats.validated_prior.push(f);
+              }
+              png=candidate;sample=finger;frameStats.reused.push(f);
+              if(fromPrior)frameStats.from_prior.push(f);
+              await utimes(path,new Date(),new Date());
+            }
+          }catch(e){if(e.code!=='ENOENT')throw e;}
+          if(!png){
+            sample=await page.evaluate(f=>window.renderFrame(f),f);
+            png=Buffer.from(sample.png,'base64');
+            const pending=path+'.pending';
+            await writeFile(pending,png);await rename(pending,path);
+            await writeFile(receipt,digest(png));frameStats.rendered.push(f);
+          }
+          frameStats.sha256[f]=digest(png);
+        }else{
+          sample=await page.evaluate(f=>window.renderFrame(f),f);
+          png=Buffer.from(sample.png,'base64');
+        }
+        trace.push(sample.trace);
         await writeFile(join(dir,'f-'+String(f).padStart(4,'0')+'.png'),png);
         if(keys.has(f))keySamples[f]=digest(png);
       }
       if(f%120===119)console.log(name+' '+(f+1)+'/'+n);
+    }
+    if(reuse){
+      await write(name+'-frame-cache.json',frameStats);
+      // Bound private storage without discarding the current materialization.
+      const files=(await readdir(frameCache)).filter(x=>/^[0-9a-f]{64}\.png$/.test(x));
+      if(files.length>2000){
+        const age=await Promise.all(files.map(async file=>[file,(await stat(join(frameCache,file))).mtimeMs]));
+        age.sort((a,b)=>a[1]-b[1]);
+        for(const [file] of age.slice(0,age.length-2000)){
+          await rm(join(frameCache,file),{force:true});await rm(join(frameCache,file+'.sha256'),{force:true});
+        }
+      }
     }
     let probe=null;
     if(encodeVideo){
@@ -207,8 +263,13 @@ try{
       if(!passed)blocking.push('discontinuous release or free flight '+a.id);
     }
     const watchId=Object.keys(base.visual.props).find(x=>base.visual.props[x].kind==='watch');
-    const watchReadout=watchId?{expected:base.semantic.initial[watchId+'|clock'],samples:trace.filter(t=>t.watch_readout!==null).map(t=>t.watch_readout)}:null;
-    if(watchReadout&&(!watchReadout.samples.length||watchReadout.samples.some(x=>x!==watchReadout.expected)))blocking.push('watch readout differs from typed state');
+    const watchReadout=watchId?{expected:base.semantic.initial[watchId+'|clock'],samples:trace.filter(t=>t.watch_readout!==null).map(t=>t.watch_readout),
+      mismatches:trace.filter(t=>{
+        const f=base.fragments.find(x=>x.start<=t.f&&t.f<x.end);
+        const expected=f?base.semantic.snapshots[f.fragment_id].after[watchId+'|clock']:base.semantic.initial[watchId+'|clock'];
+        return t.watch_state!==expected||(t.watch_readout!==null&&t.watch_readout!==expected);
+      }).map(t=>t.f)}:null;
+    if(watchReadout&&(!watchReadout.samples.length||watchReadout.mismatches.length))blocking.push('watch readout differs from typed state');
     const intervalsOf=(rows,test)=>{
       const intervals=[];
       for(const row of rows.filter(test)){

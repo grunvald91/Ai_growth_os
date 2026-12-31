@@ -82,20 +82,22 @@ class FixtureRoles:
         return {'model':role.model,'provider':role.provider,'output':json.dumps({kind:value},ensure_ascii=False)}
 
 
-async def decide(root,name,phase,tasks,revision=1):
-    adapter=FixtureRoles()
-    runner=Pipeline(root,adapter)
+async def decide(root,name,phase,tasks,revision=1,execution=None):
+    adapter,assignments=execution.select('audio',FixtureRoles()) if execution else (FixtureRoles(),None)
+    runner=Pipeline(root,adapter,assignments=assignments)
     args=dict(tenant='public-fixture',project=name+'-'+phase,revision=revision,tasks=tasks)
     first=await runner.run(**args)
     if first['status']!='complete':
         raise ValueError(f'Role phase {phase} failed: {first["steps"]}')
-    initial=adapter.calls[:]
-    adapter=FixtureRoles()
-    replay=await Pipeline(root,adapter).run(**args)
-    if adapter.calls or replay['results']!=first['results']:
+    initial=getattr(adapter,'calls',[])[:]
+    adapter,assignments=execution.select('audio',FixtureRoles()) if execution else (FixtureRoles(),None)
+    before=len(getattr(adapter,'calls',[]))
+    replay=await Pipeline(root,adapter,assignments=assignments).run(**args)
+    reopened=getattr(adapter,'calls',[])[before:]
+    if reopened or replay['results']!=first['results']:
         raise ValueError('Role replay called provider or changed results')
     return {k:next(iter(v.values())) for k,v in first['results'].items()},{
-        'provider':'synthetic_fixture','phase':phase,'initial_calls':initial,'reopened_calls':adapter.calls}
+        'provider':'synthetic_fixture','phase':phase,'initial_calls':initial,'reopened_calls':reopened}
 
 
 def approved_lines(passport):
@@ -196,7 +198,7 @@ def validate_sync(out,events,trace,bundle,manifest):
             'maximum_offset_ms':max((abs(x['onsetOffsetMs']) for x in sync['cues'] if x['id'] in matched),default=0)}
 
 
-async def edit_timing(root,name,out,bundle,measure,performance,observations,revision):
+async def edit_timing(root,name,out,bundle,measure,performance,observations,revision,execution=None):
     cues=bundle['timing']['cues']
     by_id={s['id']:s for s in bundle['project']['dialogue']['speech']}
     tasks=[]
@@ -233,14 +235,14 @@ async def edit_timing(root,name,out,bundle,measure,performance,observations,revi
                           'settled_terminal':settled and i==len(bundle['fragments'])-1,
                           'camera':[s for s in bundle['project']['camera']['shots'] if s['id']=='shot-'+fid]},
             'speech':local,'protected':contact+bundle['timing']['protected_intervals']}))
-    decisions,journal=await decide(root,name,'edit',tasks,revision)
+    decisions,journal=await decide(root,name,'edit',tasks,revision,execution)
     final_key='edit-'+bundle['fragments'][-1]['fragment_id']
     path=out/'edit-timing.json'
     write_json(path,{'anchors':anchors,'terminalPolicy':decisions[final_key]['policy'],'decisions':decisions})
     return path,journal,tasks
 
 
-async def build(args, *, change=None, revision=1, roles_root=None):
+async def build(args, *, change=None, revision=1, roles_root=None, music_enabled=True, frame_cache=False,execution=None):
     started=time.perf_counter()
     name,inbox,out,root=args.name,args.inputs,args.out,args.state
     roles_root=roles_root or root
@@ -264,7 +266,7 @@ async def build(args, *, change=None, revision=1, roles_root=None):
             voice='ru_roman'
         cast_tasks.append(('voice-'+actor,'voice_casting_director',actor,
                            {'speaker':actor,'character':speaker['kind'],'available':sorted(VOICES),'preference':voice}))
-    cast,cast_log=await decide(roles_root,name,'cast',cast_tasks,revision)
+    cast,cast_log=await decide(roles_root,name,'cast',cast_tasks,revision,execution)
     if len({v['voice'] for v in cast.values()})!=len(cast):
         raise ValueError('Distinct available cast required for controls')
     scene_by_line={c['line_id']:c for c in bundle['timing']['cues']}
@@ -284,7 +286,7 @@ async def build(args, *, change=None, revision=1, roles_root=None):
         elif change=='cta-duration' and ident=='line-cta':
             context['preference']='weary'
         perf_tasks.append(('line-'+ident,'speech_performance_director',ident,context))
-    performance,perf_log=await decide(roles_root,name,'speech',perf_tasks,revision)
+    performance,perf_log=await decide(roles_root,name,'speech',perf_tasks,revision,execution)
     cache=SpeechCache(root/'pcm',args.model,'public-fixture',name)
     async def get_line(cue,checkpoint):
         ident=cue['id']
@@ -327,7 +329,7 @@ async def build(args, *, change=None, revision=1, roles_root=None):
         return required_probe
     preflight=media.materialize('preflight',probe_inputs,probe_dir,required_probe,probe_stage)
     bundle=read(probe_dir/physical_name)
-    edit_file,edit_log,_=await edit_timing(roles_root,name,out,bundle,measure,performance,read(probe_events),revision)
+    edit_file,edit_log,_=await edit_timing(roles_root,name,out,bundle,measure,performance,read(probe_events),revision,execution)
     run('node','scripts/sol09/retime.mjs',probe_dir/physical_name,planfile,measurements,measured,edit_file)
     bundle=read(measured)
     if bundle.get('status')=='timing_conflict':
@@ -355,9 +357,14 @@ async def build(args, *, change=None, revision=1, roles_root=None):
         picture_files.add(clearance_name)
     render_inputs={'world':bundle['project']['world'],'staging':bundle['project']['staging'],
                    'camera':bundle['project']['camera'],'frames':bundle['project']['frames'],'visual':bundle['visual'],
-                   'measured_dialogue':bundle['measuredDialogue'],'mouths':lips,'renderer':render_version}
+                   'measured_dialogue':bundle['measuredDialogue'],'mouths':lips,'renderer':render_version,
+                   'camera_review_policy':bundle.get('cameraReviewPolicy','accepted-v1')}
+    if frame_cache:
+        picture_files.add(name+'-frame-cache.json')
+        render_inputs['frame_cache']=True
     def picture_stage():
-        run('node','scripts/sol08/render.mjs',out,'--project',name)
+        extra=['--frame-cache',str(media.scope/'lossless-frames')] if frame_cache else []
+        run('node','scripts/sol08/render.mjs',out,'--project',name,*extra)
         return picture_files
     picture_receipt=media.materialize('picture',render_inputs,out,picture_files,picture_stage)
     tracefile=out/trace_name
@@ -391,7 +398,7 @@ async def build(args, *, change=None, revision=1, roles_root=None):
         music[0][3]['preference']='quiet' if music[0][3]['catalog'][0]=='music' else 'light'
         if music[0][3]['preference']=='light':
             music[0][3]['catalog'].reverse()
-    decisions,mix_log=await decide(roles_root,name,'mix',actions+ambience+music,revision)
+    decisions,mix_log=await decide(roles_root,name,'mix',actions+ambience+(music if music_enabled else []),revision,execution)
     # A standard no-music alternative and identical replay read the already
     # materialized PCM/events. They are data projections, not new tasks.
     mixout=out/'final'
@@ -404,14 +411,14 @@ async def build(args, *, change=None, revision=1, roles_root=None):
     for e in phys['events']:
         choice=decisions[labels[e['id']]]
         cues.append({**e,'gain':choice['gain'],'asset':choice['asset'],'variant':choice['variant']})
-    score=decisions['score']
+    score=decisions.get('score',{'silence':'never','accent':'none','gain':0.,'theme':'music','mood':'quiet'})
     motor=[e for e in phys['events'] if e['kind']=='starter']
     start=0
     score_anchors=[]
     for e in motor if score['silence']=='during_ignition' else ():
         if e['frame']>start:score_anchors.append((start,e['frame']))
         start=e['endFrame']
-    if start<phys['frames']:score_anchors.append((start,phys['frames']))
+    if music_enabled and start<phys['frames']:score_anchors.append((start,phys['frames']))
     for i,(begin,end) in enumerate(score_anchors):
         cues.append(dict(id=f'score-{i}',kind='score-bed',frame=begin,endFrame=end,gain=score['gain']))
     accents=[]
@@ -423,7 +430,8 @@ async def build(args, *, change=None, revision=1, roles_root=None):
                                 end_frame=min(phys['frames'],e['frame']+21)))
     mixer=dict(version=1,fps=phys['fps'],frames=phys['frames'],listenerFrames=phys['listenerFrames'],cues=cues,
                ambienceGains={z:decisions['ambience-'+z]['gain'] for z in zones},
-               ambienceSeed=sol05.seed('sol09.1:'+name),ambienceExterior=exterior,musicAsset=score['theme'])
+               ambienceSeed=sol05.seed('sol09.1:'+name),ambienceExterior=exterior,musicAsset=score['theme'],
+               **({'musicEnabled':False} if not music_enabled else {}))
     settings={'music':{'music':{'urgency':1.,'light':.87,'relief':.74,'quiet':.60}[score['mood']]}}
     write_json(out/'mix-input.json',mixer)
     write_json(out/'mix-settings.json',settings)
@@ -435,7 +443,7 @@ async def build(args, *, change=None, revision=1, roles_root=None):
     # Synthesis reporting can differ on a cache hit, but PCM and actual timing
     # completely determine the mix.
     def mix_stage():
-        sol05.work(out,out/'mix-input.json',mixout,out/'mix-settings.json',target_lufs=-15)
+        sol05.work(out,out/'mix-input.json',mixout,out/'mix-settings.json',target_lufs=-15,music_enabled=music_enabled)
         return {p.name for p in mixout.iterdir() if p.is_file()}
     mix_required={'ServGo-SOL-05.mp4','ServGo-SOL-05-no-music.mp4','mix-full.wav','mix-no-music.wav',
                   'speech.wav','music.wav','actions.wav','atmosphere.wav','synchronization.json',
@@ -455,7 +463,7 @@ async def build(args, *, change=None, revision=1, roles_root=None):
     if name.startswith('courier') and any(e['kind']=='parcel-drop' for e in phys['events']):
         raise ValueError('A captured parcel does not hit the ground')
     ambient_assets=read(mixout/'ambience-profile.json')['assets']
-    id_tags={x['asset'] for x in cues if 'asset' in x}|set(ambient_assets)|{score['theme']}|{x['kind'] for x in cues if x['kind']=='comic-sting'}
+    id_tags={x['asset'] for x in cues if 'asset' in x}|set(ambient_assets)|({score['theme']} if music_enabled else set())|{x['kind'] for x in cues if x['kind']=='comic-sting'}
     speech_cues=[]
     for r in manifest['lines']:
         cue=scene_by_line[r['lineId']]
@@ -481,7 +489,7 @@ async def build(args, *, change=None, revision=1, roles_root=None):
                     'action_id':atom['action_id'] if atom else None}})
     audio=AudioPlan(project_id=name,revision=1,fps=phys['fps'],duration_frames=phys['frames'],
         voice_profiles=cast,speech_cues=speech_cues,action_sound_cues=effects,atmosphere_cues=weather,
-        music_cues=music_cues+accents,acoustic_transitions=transitions,mix_settings={'music_enabled':True},
+        music_cues=music_cues+accents,acoustic_transitions=transitions,mix_settings={'music_enabled':music_enabled},
         synchronization_links=[x['link'] for x in [*speech_cues,*effects,*weather,*music_cues,*accents]],
         asset_references=catalog(mixout,id_tags,manifest['lines']),
         diagnostics=['Local Silero preset prosody; semantic emotion labels are direction, not acoustic validation.',

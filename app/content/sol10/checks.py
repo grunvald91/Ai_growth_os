@@ -148,6 +148,13 @@ def story(plan,rows,pixels):
                 obj = r['objects'].get(car,{})
                 if obj.get('power') not in ('off','starting') or obj.get('position')!=rows[0]['objects'][car]['position']:
                     yield issue('ignition',r['f'],'off, stationary',obj,action=a['id'])
+        if a['type']=='pose' and a.get('to')=='look-at-parcel':
+            active=[r.get('prop_attention') for r in rows if a['id'] in r['actions']]
+            readable=[x for x in active if x and x['actor']==a['actor'] and x['holder']==a['actor']
+                      and x['angle_degrees']<=36 and x['visible']]
+            if len(readable)<max(6,len(active)//3):
+                yield issue('prop_attention',a['start'],{'visible_aligned_frames':max(6,len(active)//3)},
+                            {'visible_aligned_frames':len(readable)},'action_animator',action=a['id'])
         if a['type']=='parcel-transfer' and (rows[-1]['parcel'] or {}).get('holder')!=a['receiver']:
             yield issue('handoff',rows[-1]['f'],a['receiver'],rows[-1]['parcel'],action=a['id'])
     times = [s['value'] for s in event['after'] if re.fullmatch(r'\d\d:\d\d',s['value'])]
@@ -163,6 +170,8 @@ def story(plan,rows,pixels):
     if any(a.get('to')=='look-at-wrist' for a in plan['actions']) and not any(r['watch_readout'] for r in rows):
         yield issue('unreadable_time',rows[0]['f'],times,'no readout','camera_director')
     for r in rows:
+        if times and 'watch_state' in r and r['watch_state'] not in times:
+            yield issue('clock_state',r['f'],times,r['watch_state'],'prop_designer')
         if times and r['watch_readout'] and r['watch_readout'] not in times:
             yield issue('clock',r['f'],times,r['watch_readout'],'prop_designer')
         for obj in set(event['objects'])-set(r['objects']):

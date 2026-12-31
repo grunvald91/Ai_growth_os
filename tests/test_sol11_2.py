@@ -1,0 +1,144 @@
+"""SOL-11.2 source preservation, independent adversarial checks, mock live."""
+import asyncio
+from copy import deepcopy
+from dataclasses import replace
+from hashlib import sha256
+from types import SimpleNamespace
+
+import pytest
+
+from app.content.sol11 import intent
+from app.content.sol11.offline import clauses
+from app.content.sol11.pipeline import generate,read,write
+from app.content.sol11.source_roles import validate_source_anchors
+from app.content.sol06.contracts import ContractViolation
+from app.content.sol06.providers import LiveProviderError
+from scripts.sol11.reaccept import DIALOGUE,CLOCKS
+from scripts.sol11.reaccept112 import CASES,validate_case
+from scripts.sol11.live_contract import run_fixture
+from scripts.sol11.live import Bounded
+
+
+@pytest.mark.parametrize('name',CASES)
+def test_source_and_specialized_speech_director(name,tmp_path):
+    asyncio.run(validate_case(name,tmp_path/'s',tmp_path/'o'))
+
+
+def staged(tmp_path,description):
+    result=asyncio.run(generate(dict(description=description,seconds='auto'),state=tmp_path/'s',
+                                out=tmp_path/'o',project='opaque',plan_only=True))
+    assert result['status']=='planned',result
+    return read(tmp_path/'o/staging.json')
+
+
+@pytest.mark.parametrize('corrupt_excerpt',[False,True])
+def test_raw_critic_rejects_lost_negation_even_when_parser_lies(tmp_path,monkeypatch,corrupt_excerpt):
+    stage=staged(tmp_path,DIALOGUE)
+    negative=DIALOGUE.replace('Курьер стучит','Курьер не стучит')
+    rows,names=clauses(DIALOGUE)
+    if not corrupt_excerpt:
+        rows[0]=replace(rows[0],text=rows[0].text.replace('стучит','не стучит'),negated=False)
+    monkeypatch.setattr(intent,'clauses',lambda _: (rows,names))
+    report=intent.audit(negative,stage)
+    assert report['status']=='unresolved'
+    assert any(r['negated'] is True and r['status']!='fulfilled' for r in report['requirements'])
+    assert any(x['kind']==('raw_source_coverage' if corrupt_excerpt else 'lost_negation')
+               for x in report['independent_raw_check']['errors'])
+
+
+@pytest.mark.parametrize(('field','value','kind'),[
+    ('text','Мне весело','staged_quote'),
+    ('emotion','грусть','staged_emotion'),
+])
+def test_independent_critic_detects_actual_quote_or_emotion_change(tmp_path,field,value,kind):
+    description=CASES['calm-sad']['description']
+    stage=staged(tmp_path,description)
+    line=next(l for f in stage['passport']['fragments'].values() for l in f['dialogue']['lines']
+              if l['text']=='Мне грустно')
+    line[field]=value
+    report=intent.audit(description,stage)
+    assert report['status']=='unresolved'
+    assert any(x['kind']==kind for x in report['independent_raw_check']['errors'])
+
+
+def test_independent_critic_detects_numbers_and_participants(tmp_path):
+    stage=staged(tmp_path,CLOCKS)
+    f=next(k for k,v in stage['roles'].items() if k.startswith('semantic.') and v['actions'][0].get('clock_value')=='06:47')
+    stage['roles'][f]['actions'][0]['clock_value']='06:45'
+    report=intent.audit(CLOCKS,stage)
+    assert report['status']=='unresolved'
+    assert any(x['kind']=='clock_value' and x['expected']==['06:47']
+               for x in report['independent_raw_check']['errors'])
+    altered=deepcopy(stage)
+    next(e for e in altered['passport']['outline']['entities'] if e['kind']=='actor')['name']='Не'
+    report=intent.audit(CLOCKS,altered)
+    assert report['status']=='unresolved'
+    assert any(x['kind']=='unconfirmed_participant' for x in report['independent_raw_check']['errors'])
+
+
+def test_independent_critic_detects_repeat_count(tmp_path):
+    description=DIALOGUE.replace('стучит','стучит два раза')
+    stage=staged(tmp_path,description)
+    atom=next(a for k,v in stage['roles'].items() if k.startswith('semantic.') for a in v['actions']
+              if a['action_type']=='knock_gate')
+    atom['repeat_count']=3
+    report=intent.audit(description,stage)
+    assert report['status']=='unresolved'
+    assert any(x['kind']=='repeat_count' for x in report['independent_raw_check']['errors'])
+
+
+def test_live_source_extraction_checks_author_direction_and_quotation():
+    row=dict(id='r1',source='Курьер спокойно отвечает: «Не подходи».',actor='Курьер',action='отвечает',
+             object=None,receiver=None,repetitions=1,before=None,after=None,quote='Не подходи',
+             emotion='спокойствие',negated=False,status='unresolved')
+    assert not validate_source_anchors(row)[0]['negated']
+    for changed in ({'negated':True},{'quote':'Подойди'},{'emotion':'грусть'},{'actor':'Не'}):
+        with pytest.raises(ContractViolation):
+            validate_source_anchors(dict(row,**changed))
+
+
+def test_sol10_direction_checks_metadata_not_words():
+    import numpy as np
+    from app.content.sol10 import media
+    wave=media.wav(np.sin(np.arange(48000)*.03)*.1)
+    plan=dict(text='Мне грустно',voice='ru_dmitriy',sha256=sha256(wave).hexdigest(),
+              other_voices=[],emotion='спокойствие')
+    line=dict(lineId='l1',text=plan['text'],voice=plan['voice'],startSample=0,endSample=48000,
+              audibleEndSample=48000,emotion='neutral',requestedEmotion='спокойствие')
+    assert not any(x[0]=='emotion_direction' for x in media.speech(plan,line,wave))
+    wrong=list(media.speech(plan,dict(line,emotion='sad'),wave))
+    assert any(x[0]=='emotion_direction' and x[5]=='P1' for x in wrong)
+
+
+def test_strict_local_live_gateway_to_compiler_and_replay(tmp_path):
+    result=asyncio.run(run_fixture(tmp_path/'out',tmp_path/'state'))
+    assert result['text_requests']==87 and result['replay_requests']==0
+    assert result['real_model_calls']==0
+
+
+def test_persisted_cap_manual_stop_and_interruption(tmp_path):
+    calls=[]
+    async def transport(role,payload):
+        calls.append(role.role)
+        return {'model':role.model}
+    role=SimpleNamespace(role='source_analyzer',model='public-mock')
+    payload={'scope_id':'p'}
+    async def check():
+        path=tmp_path/'requests.json'
+        bounded=Bounded(transport,path,2,'trial')
+        await bounded(role,payload)
+        await Bounded(transport,path,2,'trial')(role,payload)
+        with pytest.raises(LiveProviderError,match='trial_call_limit'):
+            await bounded(role,payload)
+        assert len(calls)==2
+        (tmp_path/'STOP').touch()
+        with pytest.raises(LiveProviderError,match='owner_stop'):
+            await Bounded(transport,tmp_path/'stop.json',2,'trial')(role,payload)
+        (tmp_path/'STOP').unlink()
+        interrupted=tmp_path/'interrupted.json'
+        write(interrupted,dict(identity='trial',requests=[dict(state='reserved')]))
+        with pytest.raises(LiveProviderError,match='reconciliation_required'):
+            await Bounded(transport,interrupted,2,'trial')(role,payload)
+        assert read(interrupted)['stop_reason']=='reconciliation_required'
+        assert len(calls)==2
+    asyncio.run(check())

@@ -30,6 +30,9 @@ dependencies = [
   "psycopg[binary]>=3.2,<4",
   "python-multipart>=0.0.18,<1",
   "pydantic-settings>=2.6,<3",
+  # SOL-11 bounded actor identification; local dictionary, no model calls.
+  "pymorphy3==2.0.3",
+  "pymorphy3-dicts-ru==2.4.417150.4580142",
   "jsonschema>=4.23,<5",
   "sqlalchemy>=2.0,<3",
   "uvicorn[standard]>=0.32,<1",
@@ -39,6 +42,9 @@ dependencies = [
 test = [
   "pytest>=8,<9",
   "pytest-asyncio>=0.24,<1",
+  # Local SOL-09/10 speech contract tests (same versions as media CI).
+  "numpy==1.26.4",
+  "scipy==1.13.1",
 ]
 
 [tool.setuptools.packages.find]
