@@ -15,7 +15,8 @@ from app.voice.cleanup import clean_text, replacements
 from app.voice.dictionary import load_dictionary, recognizer_prompt, select_for_text
 from app.voice.models import VoiceUsage
 from app.voice.silence import precheck_audio, speech_text
-from app.voice.stt import STTError, STTProvider
+from app.voice.stt import STTError, STTProvider, Transcript
+from app.voice.tinyasr_assets import MODEL_NAME
 from app.voice.usage import estimate_cost
 
 
@@ -65,6 +66,23 @@ class VoiceService:
         if duration is not None and duration > settings.voice_max_audio_seconds:
             return self._finish(account, project, "too_long", transcript, stt_ms, empty_reason="too_long",
                                 detail=f"{int(duration)}s")
+        return await self._correct(transcript, account=account, project=project, context=context, stt_ms=stt_ms)
+
+    async def dictate_local_text(self, text: str, *, account: str, project: str | None,
+                                 context: list[str], duration_ms: int) -> DictationResult:
+        settings = self._settings
+        if duration_ms > settings.voice_max_audio_seconds * 1000:
+            return self._finish(account, project, "too_long", None, None, empty_reason="too_long")
+        if duration_ms < settings.voice_min_audio_ms:
+            return self._finish(account, project, "empty", None, None, empty_reason="too_short")
+        transcript = Transcript(text=text, duration_seconds=duration_ms / 1000, model=MODEL_NAME, cost_usd=0)
+        return await self._correct(transcript, account=account, project=project, context=context, stt_ms=None)
+
+    async def _correct(self, transcript: Transcript, *, account: str, project: str | None,
+                       context: list[str], stt_ms: int | None) -> DictationResult:
+        settings = self._settings
+        context = [line.strip() for line in context if line and line.strip()]
+        terms = load_dictionary(Path(settings.products_root), project)
         raw = speech_text(transcript)
         if not raw:
             return self._finish(account, project, "empty", transcript, stt_ms, empty_reason="silence")

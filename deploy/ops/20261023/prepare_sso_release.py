@@ -41,7 +41,7 @@ POSTGRES = "ai-growth-os-postgres-1"
 BACKUPS = HOME.parent / "backups"
 # Only explicitly reviewed dependencies may extend the immutable base image.
 BOOKING_MCP_INSTALL = frozenset({"mcp==2.3.0", "httpx2>=2,<3", "PyJWT>=2.10,<3"})
-ALLOWED_INSTALL = BOOKING_MCP_INSTALL | {"fonttools[woff]>=4.60,<5"}
+ALLOWED_INSTALL = BOOKING_MCP_INSTALL | {"fonttools[woff]>=4.60,<5", "wasmtime==39.0.0"}
 
 
 def run(args, **kw):

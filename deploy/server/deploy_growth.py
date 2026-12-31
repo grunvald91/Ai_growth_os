@@ -161,6 +161,39 @@ def base_facts(base_image: str, source: Path) -> dict:
          "-c", BASE_FACTS], input=pyproject.read_text(), capture_output=True, text=True, check=True).stdout)
 
 
+def prepare_tinyasr_image(image: str) -> None:
+    """Warm the immutable model into the not-yet-promoted image.
+
+    No production environment, accounts, database, or external ASR keys are
+    passed to the container. A corrupt/unavailable asset or failed inference
+    aborts before compose_up, preserving the previous release.
+    """
+    name = "growth-tinyasr-prepare"
+    smoke = (
+        "from app.voice.tinyasr import _Recognizer; "
+        "r=_Recognizer(); assert not r.recognize(bytes(64000*3), 'ru'); "
+        "print('TINYASR_PREPARED_ZERO_STT_COST')"
+    )
+    subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+    try:
+        # The checkout's reviewed model loader verifies the exact asset hashes.
+        run(["docker", "create", "--name", name, image, "python", "-c", smoke],
+            stdout=subprocess.DEVNULL)
+        run(["docker", "start", "-a", name], timeout=240)
+        state = cap(["docker", "inspect", "-f", "{{.State.ExitCode}}", name]).strip()
+        if state != "0":
+            raise RuntimeError("TinyASR preparation failed")
+        # Only this new image is replaced; the current running tag is untouched.
+        run(["docker", "commit", "--change",
+             'CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]',
+             name, image], stdout=subprocess.DEVNULL)
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+    # Prove the assets really are in the new image, not a transient download.
+    run(["docker", "run", "--rm", "--network", "none", "--entrypoint", "python",
+         image, "-c", smoke], timeout=60)
+
+
 def build(base_image: str, source: Path, image: str) -> None:
     name = "growth-deploy-build"
     subprocess.run(["docker", "rm", "-f", name], capture_output=True)
@@ -174,6 +207,8 @@ def build(base_image: str, source: Path, image: str) -> None:
             stdout=subprocess.DEVNULL)
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+    if (source / "app" / "voice" / "tinyasr_assets.py").is_file():
+        prepare_tinyasr_image(image)
     # Offline import check: no network, no database writes.
     run(["docker", "run", "--rm", "--network", "none", "--entrypoint", "python", image, "-c",
          "import app.main, app.team_worker, app.telegram_control_bot"], stdout=subprocess.DEVNULL)

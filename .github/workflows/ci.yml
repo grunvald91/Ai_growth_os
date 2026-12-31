@@ -41,6 +41,15 @@ jobs:
       - name: Tests
         if: steps.scope.outputs.growth_changed == 'true'
         run: python -m pytest -q
+      - name: TinyASR local runtime (Russian audio, no paid calls)
+        if: steps.scope.outputs.growth_changed == 'true'
+        run: |
+          if git diff --name-only HEAD^ HEAD | grep -Eq '(^app/voice/|^app/api/voice.py$|tinyasr|^pyproject.toml$)'; then
+            node --test tests/tinyasr_client.test.cjs
+            python scripts/check_tinyasr_runtime.py
+          else
+            echo "TinyASR sources unchanged"
+          fi
       - name: Check AI Chat JavaScript syntax
         if: steps.scope.outputs.growth_changed == 'true'
         run: node --check app/api/ai_chat_assets/ai-chat.js

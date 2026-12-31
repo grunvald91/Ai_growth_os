@@ -2341,6 +2341,7 @@
     }
 
     function releaseStream() {
+    window.ServGoTinyASR.stop();
       if (recordTimer) {
         clearInterval(recordTimer);
         recordTimer = null;
@@ -2381,7 +2382,7 @@
       if (VOICE_PROJECT) fd.append("project", VOICE_PROJECT);
       const controller = new AbortController();
       previewAbort = controller;
-      window.ServGoNetwork.writeJson(VOICE_PREVIEW_URL, {
+      window.ServGoTinyASR.preview(fd, {
         method: "POST", headers: { Accept: "application/json" },
         body: fd, signal: controller.signal, timeoutMs: 15000,
       })
@@ -2496,6 +2497,7 @@
           catch (_) {}
         }
         if (window.VoiceGlow) window.VoiceGlow.start(stream);
+        window.ServGoTinyASR.start(stream, window.VoiceGlow?.audioContext?.());
         recordingId += 1;
         lastLive = "";
         showLive("Говорите · отпустите, чтобы отправить", "", false);
@@ -2564,7 +2566,7 @@
 
       const epoch = voiceEpoch;
       let dispatchedVoice = false;
-      window.ServGoNetwork.writeJson(VOICE_URL, {
+      window.ServGoTinyASR.dictate(VOICE_URL, fd, {
         method: "POST", headers: { Accept: "application/json" },
         body: fd, timeoutMs: 120000,
       })

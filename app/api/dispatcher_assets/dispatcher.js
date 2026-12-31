@@ -2466,6 +2466,7 @@
   }
 
   function releaseStream() {
+    window.ServGoTinyASR.stop();
     if (recordTimer) { clearInterval(recordTimer); recordTimer = null; }
     if (recordStream) { recordStream.getTracks().forEach(function (t) { t.stop(); }); recordStream = null; }
   }
@@ -2505,7 +2506,7 @@
     if (voiceProject) form.append('project', voiceProject);
     var controller = new AbortController();
     previewAbort = controller;
-    window.ServGoNetwork.writeJson(previewUrl, { method: 'POST', headers: { 'Accept': 'application/json' },
+    window.ServGoTinyASR.preview(form, { method: 'POST', headers: { 'Accept': 'application/json' },
                         body: form, signal: controller.signal, timeoutMs: 15000 })
       .then(function (data) {
         if (id !== recordingId || !recorder) return;
@@ -2564,6 +2565,7 @@
         catch (ignored) {}
       }
       if (voiceHoldEnabled && window.VoiceGlow) window.VoiceGlow.start(stream);
+      window.ServGoTinyASR.start(stream, voiceHoldEnabled ? window.VoiceGlow?.audioContext?.() : null);
       recordingId += 1; lastLive = '';
       showLive(voiceHoldEnabled ? (['whiteboard','motion_lite'].includes(recordingCreateFormat)
         ? 'Говорите · отпустите, чтобы добавить тему' : 'Говорите · отпустите, чтобы отправить') : 'Слушаю…', '', false);
@@ -2621,7 +2623,7 @@
     form.append('duration_ms', String(millis));
     form.append('context', JSON.stringify(recentLines()));
     if (voiceProject) form.append('project', voiceProject);
-    window.ServGoNetwork.writeJson(voiceUrl, { method: 'POST', headers: { 'Accept': 'application/json' },
+    window.ServGoTinyASR.dictate(voiceUrl, form, { method: 'POST', headers: { 'Accept': 'application/json' },
       body: form, timeoutMs: 120000 })
       .then(function (data) {
         hideLive();

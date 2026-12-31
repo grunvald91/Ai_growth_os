@@ -727,6 +727,13 @@
       "url": "declared"
     },
     {
+      "source": "app/api/voice.py",
+      "path": "/studio/voice/tinyasr/{revision}/{name}",
+      "category": "protected-resource",
+      "access": "review-role-and-tenant",
+      "url": "declared"
+    },
+    {
       "source": "app/api/ai_chat.py",
       "path": "/studio/chat",
       "category": "ai-chat",

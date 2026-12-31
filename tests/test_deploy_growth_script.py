@@ -254,3 +254,26 @@ def test_booking_mcp_key_provisioning_refuses_readable_secret_files(tmp_path):
     handoff.chmod(0o400)
     with pytest.raises(ValueError, match="handoff permissions"):
         deploy_growth.provision_booking_mcp_keys(env, handoff)
+
+
+def test_tinyasr_prepares_new_image_and_rechecks_without_network(monkeypatch):
+    commands = []
+    monkeypatch.setattr(deploy_growth, "run", lambda args, **kw: commands.append(args))
+    monkeypatch.setattr(deploy_growth, "cap", lambda args: "0")
+    monkeypatch.setattr(deploy_growth.subprocess, "run", lambda args, **kw: None)
+    deploy_growth.prepare_tinyasr_image("servgo-growth:new")
+    assert commands[0][:4] == ["docker", "create", "--name", "growth-tinyasr-prepare"]
+    assert commands[1] == ["docker", "start", "-a", "growth-tinyasr-prepare"]
+    assert commands[2][:2] == ["docker", "commit"]
+    assert "--network" in commands[3] and "none" in commands[3]
+    assert all(".env" not in " ".join(c) for c in commands)
+
+
+def test_tinyasr_failed_preflight_cannot_commit_image(monkeypatch):
+    commands = []
+    monkeypatch.setattr(deploy_growth, "run", lambda args, **kw: commands.append(args))
+    monkeypatch.setattr(deploy_growth, "cap", lambda args: "1")
+    monkeypatch.setattr(deploy_growth.subprocess, "run", lambda args, **kw: None)
+    with pytest.raises(RuntimeError, match="TinyASR preparation failed"):
+        deploy_growth.prepare_tinyasr_image("servgo-growth:new")
+    assert not any(c[:2] == ["docker", "commit"] for c in commands)
