@@ -205,10 +205,14 @@ def verify_live_handoff(description,analysis,coverage,staging):
 
 
 class SourcePipeline:
-    def __init__(self,root,adapter,assignments):
+    def __init__(self,root,adapter,assignments,*,analysis_timeout=None):
         if set(assignments)!=set(ROLES) or assignments['source_analyzer'][1]==assignments['source_plan_auditor'][1]:
             raise ValueError('distinct explicit source analyzer and auditor assignments required')
         roles={k:replace(v,provider=assignments[k][0],model=assignments[k][1]) for k,v in ROLES.items()}
+        if analysis_timeout is not None:
+            if type(analysis_timeout) is not int or not 1 <= analysis_timeout <= 120:
+                raise ValueError('source analysis timeout must be between 1 and 120 seconds')
+            roles['source_analyzer'] = replace(roles['source_analyzer'], timeout_seconds=analysis_timeout)
         self.engine=Orchestrator(root,adapter,roles,max_parallel=1,domain=Domain())
 
     async def run(self,role,doc,*,tenant,project,revision):

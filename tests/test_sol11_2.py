@@ -135,11 +135,13 @@ def test_trial_report_keeps_gateway_status_and_stops_after_first_attempt(tmp_pat
             return await run_text_trial(
                 'Илья смотрит на часы 08:15.', state=tmp_path/'state', out=tmp_path/'out',
                 transport=transport, author='sample-a', reviewer='sample-b', max_calls=80,
+                source_analysis_timeout=120,
             )
 
     asyncio.run(invoke())
     report_file = tmp_path/'out'/'live-status.json'
     result = read(report_file)
+    assert result['source_analysis_timeout_seconds'] == 120
     assert result['provider_diagnostic'] == {'http_status': 503}
     assert result['stop_reason'] == 'reconciliation_required'
     assert result['calls'] == len(calls) == 1
@@ -280,10 +282,8 @@ def test_source_model_attempt_timeouts_and_run_deadline(tmp_path, deadline, prim
             ledger = Bounded(transport, tmp_path/'ledger.json', 80, 'trial', {AUTHOR: reserve})
             pipeline = SourcePipeline(tmp_path/'source', ledger, {
                 'source_analyzer': (PROVIDER, AUTHOR), 'source_plan_auditor': (PROVIDER, REVIEWER),
-            })
+            }, analysis_timeout=1)
             pipeline.engine.run_timeout = deadline
-            analyzer = pipeline.engine.roles['source_analyzer']
-            pipeline.engine.roles['source_analyzer'] = replace(analyzer, timeout_seconds=1)
             result = await pipeline.run(
                 'source_analyzer', {'description': DESCRIPTION, 'catalog': planning_catalog()},
                 tenant='test', project='project', revision=1,
@@ -300,6 +300,17 @@ def test_source_model_attempt_timeouts_and_run_deadline(tmp_path, deadline, prim
     else:
         assert result['status'] == 'partial' and step['error'] == error
         assert attempts[-1]['state'] == 'uncertain'
+
+
+def test_source_analysis_timeout_override_preserves_auditor_limit(tmp_path):
+    assignments = {'source_analyzer': (PROVIDER, AUTHOR), 'source_plan_auditor': (PROVIDER, REVIEWER)}
+    original = SourcePipeline(tmp_path/'default', None, assignments).engine.roles
+    extended = SourcePipeline(tmp_path/'extended', None, assignments, analysis_timeout=120).engine.roles
+    assert original['source_analyzer'].timeout_seconds == 60
+    assert extended['source_analyzer'].timeout_seconds == 120
+    assert extended['source_plan_auditor'] == original['source_plan_auditor']
+    with pytest.raises(ValueError, match='source analysis timeout'):
+        SourcePipeline(tmp_path/'too-long', None, assignments, analysis_timeout=121)
 
 
 def test_persisted_cap_manual_stop_and_interruption(tmp_path):

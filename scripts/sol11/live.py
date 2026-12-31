@@ -164,7 +164,8 @@ def json_errors_by_role(state, assignments):
     return {role: sorted(reasons) for role, reasons in sorted(findings.items())}
 
 
-async def run_text_trial(description,*,state,out,transport,author,reviewer,max_calls,simulated=False,model_reserves=None):
+async def run_text_trial(description,*,state,out,transport,author,reviewer,max_calls,simulated=False,
+                          model_reserves=None,source_analysis_timeout=None):
     """The CLI supplies an authorized strict adapter; tests supply the same
     adapter through local HTTP MockTransport. State is PRIVATE, out is status-only."""
     if not simulated and (type(max_calls) is not int or not 1<=max_calls<=80):
@@ -180,14 +181,18 @@ async def run_text_trial(description,*,state,out,transport,author,reviewer,max_c
         identity = ['sol11.3-text-v1', brief, assignments, max_calls, mode]
         if reserves:
             identity.append(reserves)
+        if source_analysis_timeout is not None:
+            identity.append({'source_analysis_timeout_seconds': source_analysis_timeout})
         adapter=Bounded(transport,state/'requests.json',max_calls,digest(identity),reserves)
         execution=Execution('simulated' if simulated else 'live',owner_approved=not simulated,
                             adapters={k:adapter for k in assignments},assignments=assignments)
         source_adapter,source_models=execution.select('analysis',None)
-        source=SourcePipeline(state/'source',source_adapter,source_models)
+        source=SourcePipeline(state/'source',source_adapter,source_models,analysis_timeout=source_analysis_timeout)
         catalog=planning_catalog()
         result=dict(mode=mode,stage='source_analysis',status='review_required',max_calls=max_calls,
                     assignments=assignments,semantic_media='not_run',publish_allowed=False)
+        if source_analysis_timeout is not None:
+            result['source_analysis_timeout_seconds'] = source_analysis_timeout
         def finish():
             ledger=adapter.ledger()
             result['calls']=len(ledger['requests'])
@@ -307,13 +312,15 @@ async def main(args):
     transport=LiveModelAdapter(SimpleNamespace(xai_base_url=GATEWAY,xai_api_key=os.getenv('SOL07_TEST_KEY','')),
                               allowed_models=[author,reviewer,*reserves.values()],max_output_tokens=2048)
     await run_text_trial(args.description,state=args.state,out=args.out,transport=transport,
-                         author=author,reviewer=reviewer,max_calls=args.max_calls,model_reserves=reserves)
+                         author=author,reviewer=reviewer,max_calls=args.max_calls,model_reserves=reserves,
+                         source_analysis_timeout=args.source_analysis_timeout)
 
 
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     p.add_argument('--description',required=True)
     p.add_argument('--max-calls',type=int,required=True)
+    p.add_argument('--source-analysis-timeout', type=int, help='First analysis request timeout in seconds (1–120)')
     p.add_argument('--state',type=Path,required=True)
     p.add_argument('--out',type=Path,required=True)
     asyncio.run(main(p.parse_args()))
