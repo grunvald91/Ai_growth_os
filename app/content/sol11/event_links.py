@@ -76,31 +76,50 @@ def overlap(a,b):
     return max(a[0], b[0]) < min(a[1], b[1])
 
 
-def required_overlap_pairs(requirements, authors):
-    """Bind explicit cues to adjacent source requirements before looking at timing.
+def sentence_break(left, separator, right):
+    """The source slice boundary may leave punctuation outside both clauses."""
+    return bool(re.search(r'[.!?;]\s*$', left) or re.search(r'[.!?;]', separator)
+                or re.match(r'^\s*[.!?;]', right))
 
-    A cue in a continuation refers to the previous clause. A leading cue at
-    the start of the description, or a sentence-opening «пока», introduces the
-    following clause in the same sentence. Unlinked clauses retain their place.
-    """
+
+def joined_by_and(left, right):
+    # The analyzer may attach the conjunction to either source slice.
+    return bool(re.search(r'\bи\s*$', left, re.I) or re.match(r'^\s*,?\s*и\b', right, re.I))
+
+
+def required_overlap_pairs(requirements, authors, separators):
+    """Resolve the scope of existing overlap cues from source order and punctuation."""
     pairs = set()
     for i, requirement in enumerate(requirements):
         rid = requirement['id']
+        source = requirement['source']
         author = authors.get(rid, '')
+        cue = OVERLAP_CUE.search(author)
         while_cue = WHILE_CUE.match(author)
-        if not (OVERLAP_CUE.search(author) or while_cue):
+        if not (cue or while_cue):
             continue
+
         previous = requirements[i - 1] if i else None
-        starts_sentence = (not previous or re.search(r'[.!?;]\s*$', previous['source'])
-                           or re.match(r'^\s*[.!?;]', requirement['source']))
-        forward = not previous or starts_sentence and while_cue
+        following = requirements[i + 1] if i + 1 < len(requirements) else None
+        starts_sentence = previous is None or sentence_break(
+            previous['source'], separators.get(rid, ''), source
+        )
+        same_sentence_next = following is not None and not sentence_break(
+            source, separators.get(following['id'], ''), following['source']
+        )
+        coordinated_before = not starts_sentence and joined_by_and(previous['source'], source)
+        coordinated_after = same_sentence_next and joined_by_and(source, following['source'])
+
+        # X одновременно ... и Y scopes forward. X и одновременно Y scopes
+        # backward, even when a third action follows another conjunction.
+        opens_coordination = cue and coordinated_after and not coordinated_before
+        forward = previous is None or (starts_sentence and while_cue) or opens_coordination
         if forward:
-            following = requirements[i + 1] if i + 1 < len(requirements) else None
-            if (not following or re.search(r'[.!?;]\s*$', requirement['source'])
-                    or re.match(r'^\s*[.!?;]', following['source'])):
-                pairs.add((None, rid))
-            else:
-                pairs.add((rid, following['id']))
+            pairs.add((rid, following['id']) if same_sentence_next else (None, rid))
+        elif starts_sentence and cue and cue.start() != 0:
+            # An inline cue with no partner cannot borrow the previous
+            # sentence. A leading «Одновременно ...» can explicitly do so.
+            pairs.add((None, rid))
         else:
             pairs.add((previous['id'], rid))
     return pairs
@@ -133,10 +152,12 @@ def check_links(description,analysis,coverage,events,entities):
     if extra:err('unapproved_events',events=extra)
     cursor=0
     authors = {}
+    separators = {}
     for req in reqs:
         rid=req['id']; row=reviews.get(rid,{}); ids=row.get('event_ids',[])
         start=description.find(req['source'],cursor)
         if start<0 or re.search(r'\w',description[cursor:start]):err('raw_source_coverage',rid);continue
+        separators[rid] = description[cursor:start]
         cursor=start+len(req['source'])
         facts=scan(req['source']); author=' '.join(f['author'] for f in facts); words=lemmas(author)
         authors[rid] = author
@@ -245,7 +266,7 @@ def check_links(description,analysis,coverage,events,entities):
     for lid,claims in line_owners.items():
         if len(claims)!=1:err('incompatible_line_reuse',line=lid,requirements=claims)
     parallel = []
-    required_pairs = required_overlap_pairs(reqs, authors)
+    required_pairs = required_overlap_pairs(reqs, authors, separators)
     by_requirement = {link['requirement']: link for link in journal}
     for first_id, second_id in sorted(required_pairs, key=lambda pair: (pair[0] or '', pair[1])):
         first = by_requirement.get(first_id)
