@@ -32,7 +32,7 @@ from app.voice.dictionary import SLUG
 
 router = APIRouter(dependencies=[Depends(require_studio_auth), Depends(require_studio_csrf)])
 ASSETS = Path(__file__).parent / "dispatcher_assets"
-ASSET_VERSION = "47"
+ASSET_VERSION = "48"
 MAX_BODY_BYTES = 1_000_000  # same guard as the Studio forms
 
 
@@ -313,6 +313,7 @@ def dispatcher_review_css():
 @router.get("/studio/assets/dispatcher.js")
 def dispatcher_js():
     return Response((ASSETS.parent / "assets" / "studio-network.js").read_text(encoding="utf-8") + "\n" +
+        (ASSETS.parent / "assets" / "tinyasr-client.js").read_text(encoding="utf-8") + "\n" +
                     (ASSETS / "dispatcher.js").read_text(encoding="utf-8"), media_type="application/javascript",
                     headers={"Cache-Control": "no-cache"})
 
