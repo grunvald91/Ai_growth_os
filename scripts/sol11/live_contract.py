@@ -31,8 +31,10 @@ REVIEWER='mock-public-independent-reviewer'
 
 
 class LocalProvider:
-    def __init__(self,description):
+    def __init__(self,description,*,author=AUTHOR,review_model=REVIEWER):
         self.description=description
+        self.author=author
+        self.review_model=review_model
         self.plan=make_plan(description,'auto')
         self.duration=propose(self.plan,'auto')
         rows,names=clauses(description)
@@ -72,7 +74,7 @@ class LocalProvider:
         field=next(iter(wire['response_format']['json_schema']['schema']['properties']))
         cfg=self.roles[field]
         reviewer=field=='audit' or cfg.role=='semantic_auditor' or cfg.role in CHECKERS
-        assert wire['model']==(REVIEWER if reviewer else AUTHOR)
+        assert wire['model']==(self.review_model if reviewer else self.author)
         self.calls.append(dict(role=cfg.role,field=field,model=wire['model'],scope=payload['scope_id']))
         if field=='analysis':
             assert payload['context']['description']==self.description

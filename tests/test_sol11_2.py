@@ -3,6 +3,7 @@ import asyncio
 from copy import deepcopy
 from dataclasses import replace
 from hashlib import sha256
+import json
 from types import SimpleNamespace
 
 import httpx
@@ -16,8 +17,8 @@ from app.content.sol06.contracts import ContractViolation
 from app.content.sol06.providers import GATEWAY, LiveModelAdapter, LiveProviderError
 from scripts.sol11.reaccept import DIALOGUE,CLOCKS
 from scripts.sol11.reaccept112 import CASES,validate_case
-from scripts.sol11.live_contract import run_fixture
-from scripts.sol11.live import Bounded, run_text_trial
+from scripts.sol11.live_contract import AUTHOR, DESCRIPTION, REVIEWER, LocalProvider, run_fixture
+from scripts.sol11.live import Bounded, run_text_trial, trial_reserves
 
 
 @pytest.mark.parametrize('name',CASES)
@@ -142,6 +143,80 @@ def test_trial_report_keeps_gateway_status_and_stops_after_first_attempt(tmp_pat
     assert result['stop_reason'] == 'reconciliation_required'
     assert result['calls'] == len(calls) == 1
     assert 'mock-only' not in report_file.read_text()
+
+
+def test_trial_switches_each_role_group_once_and_reaches_compiler(tmp_path):
+    reserves = {AUTHOR: 'mock-reserve-author', REVIEWER: 'mock-reserve-reviewer'}
+    models = [AUTHOR, REVIEWER, *reserves.values()]
+    provider = LocalProvider(DESCRIPTION, author=reserves[AUTHOR], review_model=reserves[REVIEWER])
+    wire_models = []
+
+    async def gateway(request):
+        used = json.loads(request.content)['model']
+        wire_models.append(used)
+        if used in reserves:
+            return httpx.Response(502)
+        return await provider(request)
+
+    async def invoke():
+        async with httpx.AsyncClient(base_url=GATEWAY, transport=httpx.MockTransport(gateway)) as client:
+            transport = LiveModelAdapter(
+                SimpleNamespace(xai_base_url=GATEWAY, xai_api_key='public-local-mock'),
+                allowed_models=models, client=client, max_output_tokens=2048,
+            )
+            args = dict(state=tmp_path/'state', out=tmp_path/'out', transport=transport,
+                        author=AUTHOR, reviewer=REVIEWER, max_calls=100, simulated=True,
+                        model_reserves=reserves)
+            result = await run_text_trial(DESCRIPTION, **args)
+            replay = await run_text_trial(DESCRIPTION, **args)
+            assert replay == result
+            return result
+
+    result = asyncio.run(invoke())
+    assert result['stage'] == 'assembled' and result['source_contract_covered']
+    assert result['calls'] == len(wire_models) == 89
+    assert wire_models[:2] == [AUTHOR, reserves[AUTHOR]]
+    for primary, reserve in reserves.items():
+        assert wire_models.count(primary) == 1
+        assert any(row['from_model'] == primary and row['to_model'] == reserve and row['http_status'] == 502
+                   for row in result['fallbacks'])
+    assert result['models_confirmed_by_response'] == sorted(reserves.values())
+
+
+@pytest.mark.parametrize(('max_calls', 'http_status', 'expected_calls'), [
+    (1, 502, 1), (80, 502, 2), (80, 429, 1), (80, 401, 1), (80, None, 1),
+])
+def test_trial_stops_at_limit_unapproved_failure_or_failed_reserve(tmp_path, max_calls, http_status, expected_calls):
+    calls = []
+
+    def gateway(request):
+        calls.append(json.loads(request.content)['model'])
+        if http_status is None:
+            raise httpx.ReadTimeout('mock timeout', request=request)
+        return httpx.Response(http_status)
+
+    async def invoke():
+        async with httpx.AsyncClient(base_url=GATEWAY, transport=httpx.MockTransport(gateway)) as client:
+            transport = LiveModelAdapter(
+                SimpleNamespace(xai_base_url=GATEWAY, xai_api_key='public-local-mock'),
+                allowed_models=[AUTHOR, REVIEWER, 'mock-reserve-author'], client=client,
+            )
+            return await run_text_trial(
+                'Илья смотрит на часы 08:15.', state=tmp_path/'state', out=tmp_path/'out',
+                transport=transport, author=AUTHOR, reviewer=REVIEWER, max_calls=max_calls,
+                model_reserves={AUTHOR: 'mock-reserve-author'},
+            )
+
+    result = asyncio.run(invoke())
+    assert result['calls'] == expected_calls
+    expected_models = [AUTHOR, 'mock-reserve-author'][:expected_calls]
+    assert calls == expected_models and len(result['fallbacks']) == expected_calls - 1
+    assert result['stage'] == 'source_analysis'
+
+
+def test_reserves_cannot_share_a_model_between_author_and_reviewer():
+    with pytest.raises(ValueError, match='distinct approved models'):
+        trial_reserves(AUTHOR, REVIEWER, {AUTHOR: REVIEWER})
 
 
 def test_persisted_cap_manual_stop_and_interruption(tmp_path):

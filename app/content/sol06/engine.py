@@ -273,9 +273,9 @@ class Orchestrator:
         digests={}
         in_flight=0
 
-        def write_event(step,role,status,*,attempt=0,reason=None,seconds=0,tokens=None,cache_key=None,operation_id=None,payload_hash=None,outcome=None):
+        def write_event(step,role,status,*,attempt=0,reason=None,seconds=0,tokens=None,cache_key=None,operation_id=None,payload_hash=None,outcome=None,model=None):
             row=dict(run_id=serial,tenant_id=tenant,project_id=project,revision=revision,
-                     step=step.id,role=role.role,item_id=step.item_id,provider=role.provider,model=role.model,
+                     step=step.id,role=role.role,item_id=step.item_id,provider=role.provider,model=model or role.model,
                      instruction_version=role.version,dependencies=list(step.depends_on),input_hash=cache_key,
                      attempt=attempt,status=status,seconds=round(seconds,6),error=reason,tokens=tokens,
                      operation_id=operation_id,payload_hash=payload_hash,outcome=outcome)
@@ -319,6 +319,8 @@ class Orchestrator:
         async def perform(s):
             nonlocal in_flight
             role=self.roles[s.role]
+            reserve = getattr(self.adapter, 'model_reserves', {}).get(role.model)
+            allowed_models = (role.model, reserve) if reserve else (role.model,)
             address=addresses[s.id]
             visible=[d for d in s.depends_on if self.roles[plan[d].role].output_field in role.context_fields]
             req={'scope_id':s.item_id,'context':contexts[s.id],
@@ -327,7 +329,10 @@ class Orchestrator:
             if len(encode(req))>46_000:
                 return write_event(s,role,'failed',reason='context_too_large')
             fingerprints={d:digests[d] for d in s.depends_on}
-            request_hash=digest([role.version,role.instruction,role.model,role.provider,role.response_schema,req])
+            request_identity = [role.version, role.instruction, role.model, role.provider, role.response_schema, req]
+            if reserve:
+                request_identity.append(reserve)
+            request_hash=digest(request_identity)
             operation_id=digest([address,request_hash])
             cache_key=digest(['sol06-cache-v2',operation_id,fingerprints])
             def event(status, **fields):
@@ -340,7 +345,7 @@ class Orchestrator:
                 return value if checked is None else checked
             hit=state['cache'].get(cache_key)
             if hit is not None:
-                if digest(hit['value'])!=hit['result_hash']:
+                if digest(hit['value'])!=hit['result_hash'] or hit.get('model', role.model) not in allowed_models:
                     return event('failed',reason='corrupt_cache')
                 try:
                     value=accept(hit['value'])
@@ -349,7 +354,7 @@ class Orchestrator:
                 results[s.id]=value;digests[s.id]=cache_key
                 hit['touched']=revision
                 state['heads'][address]=cache_key
-                return event('cached',outcome='succeeded')
+                return event('cached',outcome='succeeded',model=hit.get('model'))
             if address in state['legacy_guards']:
                 return event('blocked',reason='legacy_operation_requires_reconciliation')
             checkpoint=state['operations'].get(operation_id,{'attempt':0,'state':'new',
@@ -396,7 +401,7 @@ class Orchestrator:
                     error=None;tokens=None;outcome='confirmed_error';defer=False
                     try:
                         reply=await bounded_call(role,payload)
-                        if type(reply) is not dict or (reply.get('provider'),reply.get('model'))!=(role.provider,role.model):
+                        if type(reply) is not dict or reply.get('provider')!=role.provider or reply.get('model') not in allowed_models:
                             error='model_identity_mismatch';retry=False
                         else:
                             tokens=_token_counts(reply.get('tokens'))
@@ -446,11 +451,11 @@ class Orchestrator:
                             return event('cancelled',attempt=attempt,reason='cancelled',outcome='succeeded',seconds=dt)
                         state['cache'][cache_key]={'value':value,'result_hash':digest(value),'step':s.id,
                             'owner':role.output_field,'role':role.role,'item':s.item_id,'instruction_version':role.version,
-                            'provider':role.provider,'model':role.model,'revision':revision,'dependencies':fingerprints}
+                            'provider':role.provider,'model':reply['model'],'revision':revision,'dependencies':fingerprints}
                         state['heads'][address]=cache_key
                         del state['operations'][operation_id]
                         results[s.id]=value;digests[s.id]=cache_key
-                        return event('complete',attempt=attempt,seconds=dt,tokens=tokens,payload_hash=payload_hash,outcome='succeeded')
+                        return event('complete',attempt=attempt,seconds=dt,tokens=tokens,payload_hash=payload_hash,outcome='succeeded',model=reply['model'])
                     if defer and attempt<max_attempts:
                         next_state='unavailable'
                     elif retry and attempt<max_attempts:

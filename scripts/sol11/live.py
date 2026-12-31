@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from dataclasses import replace
 import os
 import subprocess
 from pathlib import Path
@@ -24,16 +25,24 @@ from app.content.checkpoint_io import DirectoryLock
 from app.content.sol06.store import digest
 
 
+DEFAULT_MODEL_RESERVES = {
+    'kimi-2.7': 'kimi-k3',
+    'grok-4.7': 'claude-sonnet-5-5',
+}
+GATEWAY_FAILOVER_STATUSES = {502, 503, 504}
+
+
 class Bounded:
     """Persist attempted dispatches before sending. Serial transport makes the
     stop/cap global across source, scenario, staging, and critic roles."""
-    def __init__(self, adapter, path, limit, identity):
+    def __init__(self, adapter, path, limit, identity, model_reserves=None):
         self.adapter=adapter
         self.path=Path(path)
         if type(limit) is not int or not 1<=limit<=100:
             raise ValueError('invalid trial call limit')
         self.limit=limit
         self.identity=identity
+        self.model_reserves = dict(model_reserves or {})
         self.lock=asyncio.Lock()
 
     def ledger(self):
@@ -50,26 +59,43 @@ class Bounded:
                 ledger['stop_reason']=ledger.get('stop_reason') or 'reconciliation_required'
                 write(self.path,ledger)
                 raise LiveProviderError('reconciliation_required',sent=False)
-            if len(ledger['requests'])>=self.limit:
-                raise LiveProviderError('trial_call_limit',sent=False)
-            slot=dict(role=role.role,scope=payload['scope_id'],model=role.model,state='reserved')
-            ledger['requests'].append(slot)
-            write(self.path,ledger)
-            try:
-                reply=await self.adapter(role,payload)
-            except BaseException as exc:
-                known=getattr(exc,'sent',None) is False or getattr(exc,'confirmed_error',None) is True
-                slot['state']='confirmed_error' if known else 'uncertain'
-                if isinstance(exc, LiveProviderError) and exc.diagnostic:
-                    slot['provider_diagnostic'] = exc.diagnostic
-                # Stop the trial instead of dispatching more requests while an
-                # operator must reconcile an unknown or rejected outcome.
-                ledger['stop_reason']='provider_error' if known else 'reconciliation_required'
+            primary = role.model
+            reserve = self.model_reserves.get(primary)
+            already_switched = reserve and any(
+                row['model'] == primary and row.get('fallback_to') == reserve
+                for row in ledger['requests']
+            )
+            routes = (primary, reserve) if reserve else (primary,)
+            if already_switched:
+                routes = (reserve,)
+            for model in routes:
+                if (self.path.parent/'STOP').exists():
+                    raise LiveProviderError('owner_stop',sent=False)
+                if len(ledger['requests'])>=self.limit:
+                    raise LiveProviderError('trial_call_limit',sent=False)
+                slot=dict(role=role.role,scope=payload['scope_id'],model=model,state='reserved')
+                ledger['requests'].append(slot)
                 write(self.path,ledger)
-                raise
-            slot['state']='returned'
-            write(self.path,ledger)
-            return reply
+                active_role = role if model == primary else replace(role, model=model)
+                try:
+                    reply=await self.adapter(active_role,payload)
+                except BaseException as exc:
+                    known=getattr(exc,'sent',None) is False or getattr(exc,'confirmed_error',None) is True
+                    slot['state']='confirmed_error' if known else 'uncertain'
+                    diagnostic = exc.diagnostic if isinstance(exc, LiveProviderError) else {}
+                    if diagnostic:
+                        slot['provider_diagnostic'] = diagnostic
+                    if (model == primary and reserve and len(ledger['requests']) < self.limit
+                            and diagnostic.get('http_status') in GATEWAY_FAILOVER_STATUSES):
+                        slot['fallback_to'] = reserve
+                        write(self.path,ledger)
+                        continue
+                    ledger['stop_reason']='provider_error' if known else 'reconciliation_required'
+                    write(self.path,ledger)
+                    raise
+                slot['state']='returned'
+                write(self.path,ledger)
+                return reply
 
 
 def text_assignments(author,reviewer):
@@ -102,7 +128,16 @@ def bind_approved_quotes(analysis):
     return lines,list(actors.values()),directions
 
 
-async def run_text_trial(description,*,state,out,transport,author,reviewer,max_calls,simulated=False):
+def trial_reserves(author, reviewer, model_reserves):
+    reserves = dict(model_reserves or {})
+    models = [author, reviewer, *reserves.values()]
+    if reserves and (not set(reserves) <= {author, reviewer} or not all(valid_model(m) for m in models)
+                     or len({m.casefold() for m in models}) != len(models)):
+        raise ValueError('Author and reviewer routes must use distinct approved models')
+    return reserves
+
+
+async def run_text_trial(description,*,state,out,transport,author,reviewer,max_calls,simulated=False,model_reserves=None):
     """The CLI supplies an authorized strict adapter; tests supply the same
     adapter through local HTTP MockTransport. State is PRIVATE, out is status-only."""
     if not simulated and (type(max_calls) is not int or not 1<=max_calls<=80):
@@ -111,11 +146,14 @@ async def run_text_trial(description,*,state,out,transport,author,reviewer,max_c
     state.mkdir(parents=True,exist_ok=True)
     out.mkdir(parents=True,exist_ok=True)
     assignments=text_assignments(author,reviewer)
+    reserves = trial_reserves(author, reviewer, model_reserves)
     brief={'topic':description,'genre':'fiction','duration':'auto'}
     mode='mock_text_models' if simulated else 'real_text_models'
     with DirectoryLock(state/'trial.lock'):
-        adapter=Bounded(transport,state/'requests.json',max_calls,
-                        digest(['sol11.3-text-v1',brief,assignments,max_calls,mode]))
+        identity = ['sol11.3-text-v1', brief, assignments, max_calls, mode]
+        if reserves:
+            identity.append(reserves)
+        adapter=Bounded(transport,state/'requests.json',max_calls,digest(identity),reserves)
         execution=Execution('simulated' if simulated else 'live',owner_approved=not simulated,
                             adapters={k:adapter for k in assignments},assignments=assignments)
         source_adapter,source_models=execution.select('analysis',None)
@@ -126,6 +164,15 @@ async def run_text_trial(description,*,state,out,transport,author,reviewer,max_c
         def finish():
             ledger=adapter.ledger()
             result['calls']=len(ledger['requests'])
+            if reserves:
+                result['fallbacks'] = [
+                    {'role': slot['role'], 'from_model': slot['model'], 'to_model': slot['fallback_to'],
+                     **safe_provider_diagnostic(slot.get('provider_diagnostic'))}
+                    for slot in ledger['requests'] if 'fallback_to' in slot
+                ]
+                result['models_confirmed_by_response'] = sorted({
+                    slot['model'] for slot in ledger['requests'] if slot['state'] == 'returned'
+                })
             if ledger['requests']:
                 diagnostic = safe_provider_diagnostic(ledger['requests'][-1].get('provider_diagnostic'))
                 if diagnostic:
@@ -223,10 +270,13 @@ async def main(args):
     reviewer=os.getenv('SOL07_REVIEW_MODEL','')
     if not valid_model(author) or not valid_model(reviewer) or author==reviewer or not 1<=args.max_calls<=80:
         raise SystemExit('Distinct existing gateway models and bounded call count required')
+    reserves = trial_reserves(author, reviewer, {
+        model: DEFAULT_MODEL_RESERVES[model] for model in (author, reviewer) if model in DEFAULT_MODEL_RESERVES
+    })
     transport=LiveModelAdapter(SimpleNamespace(xai_base_url=GATEWAY,xai_api_key=os.getenv('SOL07_TEST_KEY','')),
-                              allowed_models=[author,reviewer],max_output_tokens=2048)
+                              allowed_models=[author,reviewer,*reserves.values()],max_output_tokens=2048)
     await run_text_trial(args.description,state=args.state,out=args.out,transport=transport,
-                         author=author,reviewer=reviewer,max_calls=args.max_calls)
+                         author=author,reviewer=reviewer,max_calls=args.max_calls,model_reserves=reserves)
 
 
 if __name__=='__main__':
