@@ -567,3 +567,62 @@ async def test_recognizer_sends_the_bare_audio_type():
 
     await recognizer(handler).transcribe(b"abc", filename="a.webm", content_type="audio/webm;codecs=opus")
     assert b"Content-Type: audio/webm\r\n" in seen["body"] and b"codecs" not in seen["body"]
+
+
+def test_local_text_uses_shared_correction_without_stt_or_audio_cost(env):
+    llm, provider = llm_with(reply("<text>Проверь VIN.</text>"))
+    fake = FakeSTT(transcript("never use"))
+    client = api_client(env, stt=fake, llm=llm)
+    response = client.post("/studio/voice/local-text", data={
+        "raw_text": "проверь вин", "project": "sto", "duration_ms": "2000",
+    })
+    assert response.status_code == 200 and response.json()["text"] == "Проверь VIN."
+    assert not fake.calls and len(provider.requests) == 1
+    db, _ = env
+    usage = db.scalar(select(VoiceUsage))
+    assert usage.stt_model == "tinyasr-en-ru-uk"
+    assert usage.estimated_cost_usd == estimate_cost(env[1], audio_seconds=2, input_tokens=100,
+                                                     output_tokens=20, stt_cost_usd=0)
+
+
+def test_local_text_validates_and_filters_silence_without_paid_recognition(env):
+    llm, provider = llm_with(reply("<text>never</text>"))
+    fake = FakeSTT(transcript("never"))
+    client = api_client(env, stt=fake, llm=llm)
+    endpoint = "/studio/voice/local-text"
+    assert client.post(endpoint, data={"raw_text": "текст", "duration_ms": "-1"}).status_code == 422
+    assert client.post(endpoint, data={"raw_text": "текст", "duration_ms": "500", "project": "../x"}).status_code == 422
+    assert client.post(endpoint, data={"raw_text": "Спасибо за просмотр", "duration_ms": "2000"}).json()["empty"]
+    assert client.post(endpoint, data={"raw_text": "текст", "duration_ms": "301000"}).json()["empty_reason"] == "too_long"
+    assert not fake.calls and not provider.requests
+
+
+def test_tinyasr_asset_allowlist_and_disable(env):
+    from app.voice.tinyasr_assets import REVISION
+    client = api_client(env, stt=None, llm=None)
+    base = f"/studio/voice/tinyasr/{REVISION}/"
+    assert client.get(base + "unknown").status_code == 404
+    response = client.get(base + "worker.js")
+    assert response.status_code == 200 and "no-cache" in response.headers["cache-control"]
+    assert "tinyasr_file_new" in response.text
+    env[1].voice_tinyasr_enabled = False
+    assert client.get(base + "worker.js").status_code == 404
+    assert client.post("/studio/voice/local-text", data={"raw_text": "test", "duration_ms": "1000"}).status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_tinyasr_provider_returns_local_result_and_cloud_only_on_failure(monkeypatch):
+    from app.voice import tinyasr
+    cloud = FakeSTT(transcript("cloud"))
+    local = Transcript("local", duration_seconds=1, model="tinyasr-en-ru-uk", cost_usd=0)
+    monkeypatch.setattr(tinyasr, "_local", lambda *args: local)
+    adapter = tinyasr.TinyASRSTT(cloud)
+    assert await adapter.transcribe(b"audio", filename="a.wav", content_type="audio/wav") == local
+    assert not cloud.calls
+    def fail(*args):
+        raise STTError("local unavailable")
+    monkeypatch.setattr(tinyasr, "_local", fail)
+    assert (await adapter.transcribe(b"audio", filename="a.wav", content_type="audio/wav")).text == "cloud"
+    assert len(cloud.calls) == 1
+    with pytest.raises(STTError):
+        await tinyasr.TinyASRSTT(None).transcribe(b"audio", filename="a.wav", content_type="audio/wav")
