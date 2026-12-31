@@ -15,14 +15,36 @@ from app.privacy import PrivacyGateway
 GATEWAY='https://api.claudehub.fun/v1'
 PROVIDER='claudehub'
 MODEL=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:/-]{0,119}\Z')
+HTTPX_ERROR_TYPES = (
+    httpx.ConnectTimeout, httpx.ReadTimeout, httpx.WriteTimeout, httpx.PoolTimeout,
+    httpx.ConnectError, httpx.ReadError, httpx.WriteError, httpx.ProxyError,
+    httpx.ProtocolError, httpx.DecodingError, httpx.TimeoutException, httpx.HTTPError,
+)
+DIAGNOSTIC_ERROR_TYPES = frozenset(cls.__name__ for cls in HTTPX_ERROR_TYPES) | {
+    'invalid_json', 'invalid_response',
+}
+
+
+def safe_provider_diagnostic(value):
+    """Keep only an HTTP status or an allowlisted failure type."""
+    if not isinstance(value, dict):
+        return {}
+    status = value.get('http_status')
+    if type(status) is int and 100 <= status <= 599:
+        return {'http_status': status}
+    error_type = value.get('error_type')
+    if isinstance(error_type, str) and error_type in DIAGNOSTIC_ERROR_TYPES:
+        return {'error_type': error_type}
+    return {}
 
 
 class LiveProviderError(RuntimeError):
     retryable=False
-    def __init__(self,code,*,sent,confirmed_error=False):
+    def __init__(self,code,*,sent,confirmed_error=False,http_status=None,error_type=None):
         super().__init__(code)
         self.code,self.sent=code,sent
         self.confirmed_error=confirmed_error
+        self.diagnostic = safe_provider_diagnostic({'http_status': http_status, 'error_type': error_type})
 
 
 def valid_model(value):
@@ -83,9 +105,13 @@ class LiveModelAdapter:
         except httpx.HTTPStatusError as e:
             rejected=e.response.status_code in {400,401,403,404,405,413,415,422}
             raise LiveProviderError('live_provider_rejected' if rejected else 'live_provider_outcome_unknown',
-                                    sent=True,confirmed_error=rejected) from None
-        except (httpx.HTTPError,ValueError,TypeError,AttributeError,KeyError,IndexError,RecursionError):
-            raise LiveProviderError('live_provider_outcome_unknown',sent=True) from None
+                                    sent=True,confirmed_error=rejected,http_status=e.response.status_code) from None
+        except httpx.HTTPError as e:
+            error_type = next(cls.__name__ for cls in HTTPX_ERROR_TYPES if isinstance(e, cls))
+            raise LiveProviderError('live_provider_outcome_unknown',sent=True,error_type=error_type) from None
+        except (ValueError,TypeError,AttributeError,KeyError,IndexError,RecursionError) as e:
+            error_type = 'invalid_json' if isinstance(e, json.JSONDecodeError) else 'invalid_response'
+            raise LiveProviderError('live_provider_outcome_unknown',sent=True,error_type=error_type) from None
         if reply.model!=role.model or reply.tool_calls:
             raise LiveProviderError('strict_model_identity_unconfirmed',sent=True,confirmed_error=True)
         if not 1<=len(reply.content.encode())<=12_000:

@@ -64,8 +64,36 @@ def test_transport_does_not_retry(status):
             await a(role(),{})
         assert err.value.sent and not err.value.retryable
         assert err.value.confirmed_error is (status==422)
+        assert err.value.diagnostic == {'http_status': status}
     _,calls=run(lambda _:httpx.Response(status,json={'error':'temporary or ceiling'}),invoke)
     assert len(calls)==1
+
+
+@pytest.mark.parametrize(('handler', 'error_type'), [
+    (lambda _: httpx.Response(200, text='unreadable private fixture'), 'invalid_json'),
+    (lambda _: httpx.Response(200, json={'model': 'sample-a'}), 'invalid_response'),
+])
+def test_invalid_gateway_response_diagnostic(handler, error_type):
+    async def invoke(a):
+        with pytest.raises(LiveProviderError, match='live_provider_outcome_unknown') as err:
+            await a(role(), {})
+        assert err.value.diagnostic == {'error_type': error_type}
+    _, calls = run(handler, invoke)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize('error_class', [httpx.ConnectError, httpx.ReadTimeout])
+def test_transport_diagnostic_does_not_export_exception_text(error_class):
+    def handler(req):
+        raise error_class('mock-only credential in raw exception', request=req)
+
+    async def invoke(a):
+        with pytest.raises(LiveProviderError, match='live_provider_outcome_unknown') as err:
+            await a(role(), {})
+        assert err.value.diagnostic == {'error_type': error_class.__name__}
+        assert 'mock-only' not in str(err.value)
+    _, calls = run(handler, invoke)
+    assert len(calls) == 1
 
 
 def test_bad_configuration_and_missing_usage():
