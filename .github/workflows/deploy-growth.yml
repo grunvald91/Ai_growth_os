@@ -125,7 +125,8 @@ jobs:
         run: |
           set -euo pipefail
           added="$(git diff --name-only --diff-filter=A HEAD^ HEAD)"
-          if printf '%s\n' "$added" | grep -Eq '^alembic/versions/[0-9]{4}_[A-Za-z0-9_]+[.]py$'; then
+          if printf '%s\n' "$added" | grep -Eq '^alembic/versions/[0-9]{4}_[A-Za-z0-9_]+[.]py$' || \
+             git diff HEAD^ HEAD -- pyproject.toml | grep -Fq '+  "wasmtime==39.0.0",'; then
             echo "prepare=true" >> "$GITHUB_OUTPUT"
           else
             echo "prepare=false" >> "$GITHUB_OUTPUT"
