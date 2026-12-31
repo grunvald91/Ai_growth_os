@@ -5,6 +5,7 @@ from dataclasses import replace
 from hashlib import sha256
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from app.content.sol11 import intent
@@ -12,11 +13,11 @@ from app.content.sol11.offline import clauses
 from app.content.sol11.pipeline import generate,read,write
 from app.content.sol11.source_roles import validate_source_anchors
 from app.content.sol06.contracts import ContractViolation
-from app.content.sol06.providers import LiveProviderError
+from app.content.sol06.providers import GATEWAY, LiveModelAdapter, LiveProviderError
 from scripts.sol11.reaccept import DIALOGUE,CLOCKS
 from scripts.sol11.reaccept112 import CASES,validate_case
 from scripts.sol11.live_contract import run_fixture
-from scripts.sol11.live import Bounded
+from scripts.sol11.live import Bounded, run_text_trial
 
 
 @pytest.mark.parametrize('name',CASES)
@@ -114,6 +115,33 @@ def test_strict_local_live_gateway_to_compiler_and_replay(tmp_path):
     result=asyncio.run(run_fixture(tmp_path/'out',tmp_path/'state'))
     assert result['text_requests']==87 and result['replay_requests']==0
     assert result['real_model_calls']==0
+
+
+def test_trial_report_keeps_gateway_status_and_stops_after_first_attempt(tmp_path):
+    calls = []
+
+    def reject(request):
+        calls.append(request)
+        return httpx.Response(503, text='mock-only private gateway body')
+
+    async def invoke():
+        async with httpx.AsyncClient(base_url=GATEWAY, transport=httpx.MockTransport(reject)) as client:
+            transport = LiveModelAdapter(
+                SimpleNamespace(xai_base_url=GATEWAY, xai_api_key='mock-only credential'),
+                allowed_models=['sample-a', 'sample-b'], client=client,
+            )
+            return await run_text_trial(
+                'Илья смотрит на часы 08:15.', state=tmp_path/'state', out=tmp_path/'out',
+                transport=transport, author='sample-a', reviewer='sample-b', max_calls=80,
+            )
+
+    asyncio.run(invoke())
+    report_file = tmp_path/'out'/'live-status.json'
+    result = read(report_file)
+    assert result['provider_diagnostic'] == {'http_status': 503}
+    assert result['stop_reason'] == 'reconciliation_required'
+    assert result['calls'] == len(calls) == 1
+    assert 'mock-only' not in report_file.read_text()
 
 
 def test_persisted_cap_manual_stop_and_interruption(tmp_path):

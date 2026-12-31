@@ -8,7 +8,9 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
-from app.content.sol06.providers import GATEWAY, PROVIDER, LiveModelAdapter, valid_model, LiveProviderError
+from app.content.sol06.providers import (
+    GATEWAY, PROVIDER, LiveModelAdapter, LiveProviderError, safe_provider_diagnostic, valid_model,
+)
 from app.content.sol07.pipeline import ALL_ROLES, CHECKERS, ScenarioPipeline
 from app.content.sol08.contracts import ROLES
 from app.content.sol08.pipeline import Pipeline
@@ -58,6 +60,8 @@ class Bounded:
             except BaseException as exc:
                 known=getattr(exc,'sent',None) is False or getattr(exc,'confirmed_error',None) is True
                 slot['state']='confirmed_error' if known else 'uncertain'
+                if isinstance(exc, LiveProviderError) and exc.diagnostic:
+                    slot['provider_diagnostic'] = exc.diagnostic
                 # Stop the trial instead of dispatching more requests while an
                 # operator must reconcile an unknown or rejected outcome.
                 ledger['stop_reason']='provider_error' if known else 'reconciliation_required'
@@ -122,6 +126,10 @@ async def run_text_trial(description,*,state,out,transport,author,reviewer,max_c
         def finish():
             ledger=adapter.ledger()
             result['calls']=len(ledger['requests'])
+            if ledger['requests']:
+                diagnostic = safe_provider_diagnostic(ledger['requests'][-1].get('provider_diagnostic'))
+                if diagnostic:
+                    result['provider_diagnostic'] = diagnostic
             result['stop_reason']=ledger.get('stop_reason') or ('owner_stop' if (state/'STOP').exists() else
                 'trial_call_limit' if result['calls']>=max_calls else None)
             write(out/'live-status.json',result)
