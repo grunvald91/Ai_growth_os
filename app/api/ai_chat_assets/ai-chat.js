@@ -2341,6 +2341,7 @@
     }
 
     function releaseStream() {
+    window.ServGoTinyASR.stop();
       if (recordTimer) {
         clearInterval(recordTimer);
         recordTimer = null;
@@ -2381,7 +2382,7 @@
       if (VOICE_PROJECT) fd.append("project", VOICE_PROJECT);
       const controller = new AbortController();
       previewAbort = controller;
-      window.ServGoNetwork.writeJson(VOICE_PREVIEW_URL, {
+      window.ServGoTinyASR.preview(fd, {
         method: "POST", headers: { Accept: "application/json" },
         body: fd, signal: controller.signal, timeoutMs: 15000,
       })
@@ -2491,6 +2492,7 @@
           return;
         }
         recordStarted = Date.now();
+        window.ServGoTinyASR.start(stream);
         if (intent && typeof intent.pressedAt === "number") {
           try { performance.measure("servgo:voice-startup", { start: intent.pressedAt, end: performance.now() }); }
           catch (_) {}
@@ -2564,7 +2566,7 @@
 
       const epoch = voiceEpoch;
       let dispatchedVoice = false;
-      window.ServGoNetwork.writeJson(VOICE_URL, {
+      window.ServGoTinyASR.dictate(VOICE_URL, fd, {
         method: "POST", headers: { Accept: "application/json" },
         body: fd, timeoutMs: 120000,
       })
