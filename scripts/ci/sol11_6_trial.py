@@ -219,6 +219,9 @@ def report(root, models):
         result["scenario_locations"] = len({row["location"] for row in outline["fragments"]})
     if internal:
         result["stage"] = code(internal["stage"], STAGES)
+        timeout = internal.get("source_analysis_timeout_seconds")
+        if type(timeout) is int and 1 <= timeout <= 120:
+            result["source_analysis_timeout_seconds"] = timeout
         for field in ("status", "source_analysis_status", "scenario_status", "staging_status",
                       "independent_source_audit", "compiler_status"):
             if field in internal:
