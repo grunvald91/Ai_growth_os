@@ -221,6 +221,7 @@
   }
   window.VoiceGlow = {
     start: start, recognize: recognize, hide: hide,
-    arm: arm, connecting: connecting, setKnobX: setKnobX
+    arm: arm, connecting: connecting, setKnobX: setKnobX,
+    audioContext: function () { return audioContext; }
   };
 })();
