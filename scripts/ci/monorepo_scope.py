@@ -37,6 +37,8 @@ RELEASE_GATE_FILES = {
     ".github/workflows/whiteboard-legacy-corrected-recovery.yml",
     "scripts/operations/whiteboard_two_owner_resume.py",
     "scripts/operations/growth_rotate_provider_key.py",
+    ".github/workflows/servgo-sol11-live.yml",
+    "scripts/ci/sol11_6_trial.py",
     "scripts/ci/monorepo_scope.py",
 }
 
@@ -85,6 +87,10 @@ def self_test() -> None:
         ([".github/workflows/whiteboard-legacy-science-recover.yml", "scripts/ci/monorepo_scope.py"], (False, False)),
         ([".github/workflows/whiteboard-legacy-science-repair.yml", "scripts/ci/monorepo_scope.py"], (False, False)),
         ([".github/workflows/whiteboard-legacy-corrected-recovery.yml", "scripts/ci/monorepo_scope.py"], (False, False)),
+        ([".github/workflows/servgo-sol11-live.yml", "scripts/ci/sol11_6_trial.py",
+          "scripts/ci/monorepo_scope.py"], (False, False)),
+        ([".github/workflows/servgo-sol11-live.yml", "scripts/ci/sol11_6_trial.py",
+          "app/main.py"], (True, False)),
         ([".github/workflows/unrelated.yml"], (True, False)),
         (["scripts/operations/whiteboard_legacy_reserve.py"], (True, False)),
         (["scripts/operations/unrelated.py"], (True, False)),
