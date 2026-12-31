@@ -16,7 +16,7 @@ from app.content.whiteboard.image_models import image_model_options
 
 
 ASSETS = Path(__file__).parent / 'assets'
-DISPATCHER_ASSET_VERSION = 'decorative-links-20261217-r14-video-cards-soft-p2-review'
+DISPATCHER_ASSET_VERSION = 'decorative-links-20261217-r15-tinyasr'
 DISPATCHER_ASSET_URL = f'/studio/assets/dispatcher.js?v={DISPATCHER_ASSET_VERSION}'
 
 
