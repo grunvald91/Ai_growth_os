@@ -146,6 +146,36 @@ def test_trial_report_keeps_gateway_status_and_stops_after_first_attempt(tmp_pat
     assert 'mock-only' not in report_file.read_text()
 
 
+def test_trial_report_keeps_json_reason_without_provider_output(tmp_path):
+    calls = []
+
+    def gateway(request):
+        calls.append(request)
+        return httpx.Response(200, json={
+            'model': AUTHOR, 'choices': [{
+                'finish_reason': 'stop', 'message': {'content': '```json\n{"mock-only":1}\n```'},
+            }],
+        })
+
+    async def invoke():
+        async with httpx.AsyncClient(base_url=GATEWAY, transport=httpx.MockTransport(gateway)) as client:
+            transport = LiveModelAdapter(
+                SimpleNamespace(xai_base_url=GATEWAY, xai_api_key='public-local-mock'),
+                allowed_models=[AUTHOR, REVIEWER], client=client,
+            )
+            return await run_text_trial(
+                'Илья смотрит на часы 08:15.', state=tmp_path/'state', out=tmp_path/'out',
+                transport=transport, author=AUTHOR, reviewer=REVIEWER, max_calls=80,
+            )
+
+    result = asyncio.run(invoke())
+    report_file = tmp_path/'out'/'live-status.json'
+    assert result['calls'] == len(calls) == 1
+    assert result['source_analysis_status'] == 'partial'
+    assert read(report_file)['json_errors_by_role'] == {'source_analyzer': ['markdown_fence']}
+    assert 'mock-only' not in report_file.read_text()
+
+
 def test_trial_switches_each_role_group_once_and_reaches_compiler(tmp_path):
     reserves = {AUTHOR: 'mock-reserve-author', REVIEWER: 'mock-reserve-reviewer'}
     models = [AUTHOR, REVIEWER, *reserves.values()]

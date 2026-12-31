@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+from app.content.sol06.engine import JSON_ERROR_CODES
 from app.content.sol06.providers import (
     GATEWAY, PROVIDER, LiveModelAdapter, LiveProviderError, safe_provider_diagnostic, valid_model,
 )
@@ -147,6 +148,22 @@ def trial_reserves(author, reviewer, model_reserves):
     return reserves
 
 
+def json_errors_by_role(state, assignments):
+    models = {role: set() for phase in assignments.values() for role in phase}
+    for phase in assignments.values():
+        for role, (_, model) in phase.items():
+            models[role].add(model)
+    findings = {}
+    for path in state.rglob('sol06-manifest.json'):
+        for row in read(path).get('journal', []):
+            role = row.get('role')
+            reason = row.get('json_error')
+            if (row.get('error') == 'invalid_json' and isinstance(reason, str) and reason in JSON_ERROR_CODES
+                    and row.get('model') in models.get(role, ())):
+                findings.setdefault(role, set()).add(reason)
+    return {role: sorted(reasons) for role, reasons in sorted(findings.items())}
+
+
 async def run_text_trial(description,*,state,out,transport,author,reviewer,max_calls,simulated=False,model_reserves=None):
     """The CLI supplies an authorized strict adapter; tests supply the same
     adapter through local HTTP MockTransport. State is PRIVATE, out is status-only."""
@@ -189,6 +206,10 @@ async def run_text_trial(description,*,state,out,transport,author,reviewer,max_c
                     result['provider_diagnostic'] = diagnostic
             result['stop_reason']=ledger.get('stop_reason') or ('owner_stop' if (state/'STOP').exists() else
                 'trial_call_limit' if result['calls']>=max_calls else None)
+            if ledger['identity'] == adapter.identity:
+                errors = json_errors_by_role(state, assignments)
+                if errors:
+                    result['json_errors_by_role'] = errors
             write(out/'live-status.json',result)
             return result
         # A negative action cannot be staged, even if an author would make the

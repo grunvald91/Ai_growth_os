@@ -42,18 +42,48 @@ class RuntimeLimit(Exception):
     pass
 
 
+JSON_ERROR_CODES = frozenset({
+    'output_type', 'output_size', 'duplicate_key', 'non_finite_number',
+    'markdown_fence', 'trailing_data', 'syntax_error', 'invalid_encoding',
+    'nesting_limit', 'invalid_value',
+})
+
+
+class StrictJSONError(ValueError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
 def strict_json(raw):
-    if not isinstance(raw,str) or not 1<=len(raw.encode())<=12_000:
-        raise ValueError('output size')
+    if not isinstance(raw,str):
+        raise StrictJSONError('output_type', 'output type')
+    if not 1<=len(raw.encode())<=12_000:
+        raise StrictJSONError('output_size', 'output size')
     def unique(pairs):
         result={}
         for name,value in pairs:
-            if name in result:raise ValueError('duplicate JSON key')
+            if name in result:raise StrictJSONError('duplicate_key', 'duplicate JSON key')
             result[name]=value
         return result
     def invalid(_):
-        raise ValueError('non-finite JSON')
+        raise StrictJSONError('non_finite_number', 'non-finite JSON')
     return json.loads(raw,object_pairs_hook=unique,parse_constant=invalid)
+
+
+def json_error_code(raw, error):
+    """Classify a parse failure without storing any content or exception text."""
+    if isinstance(error, StrictJSONError):
+        return error.code
+    if isinstance(error, json.JSONDecodeError):
+        if raw.lstrip().startswith('```'):
+            return 'markdown_fence'
+        return 'trailing_data' if error.msg == 'Extra data' else 'syntax_error'
+    if isinstance(error, UnicodeError):
+        return 'invalid_encoding'
+    if isinstance(error, RecursionError):
+        return 'nesting_limit'
+    return 'invalid_value'
 
 
 def _restricted(value, depth=0):
@@ -81,11 +111,17 @@ def _token_counts(value):
 def _record_attempt(operation, **fields):
     """Durable last outcome of every used attempt (at most three)."""
     operation.update(**fields)
+    if operation.get('error') != 'invalid_json' or operation.get('json_error') is None:
+        operation.pop('json_error', None)
     number=operation['attempt']
     if number:
         row=operation.setdefault('history',{}).setdefault(str(number),{})
         row.update({name:operation.get(name) for name in
                     ('state','outcome','error','payload_hash','started_at','started_revision')})
+        if 'json_error' in operation:
+            row['json_error'] = operation['json_error']
+        else:
+            row.pop('json_error', None)
 
 
 async def compile_passport(passport, selected):
@@ -273,12 +309,15 @@ class Orchestrator:
         digests={}
         in_flight=0
 
-        def write_event(step,role,status,*,attempt=0,reason=None,seconds=0,tokens=None,cache_key=None,operation_id=None,payload_hash=None,outcome=None,model=None):
+        def write_event(step,role,status,*,attempt=0,reason=None,seconds=0,tokens=None,cache_key=None,
+                        operation_id=None,payload_hash=None,outcome=None,model=None,json_error=None):
             row=dict(run_id=serial,tenant_id=tenant,project_id=project,revision=revision,
                      step=step.id,role=role.role,item_id=step.item_id,provider=role.provider,model=model or role.model,
                      instruction_version=role.version,dependencies=list(step.depends_on),input_hash=cache_key,
                      attempt=attempt,status=status,seconds=round(seconds,6),error=reason,tokens=tokens,
                      operation_id=operation_id,payload_hash=payload_hash,outcome=outcome)
+            if reason == 'invalid_json' and isinstance(json_error, str) and json_error in JSON_ERROR_CODES:
+                row['json_error'] = json_error
             state['journal']=(state['journal']+[row])[-512:]
             store.save(state, trim_journal=True)
             return row
@@ -377,7 +416,8 @@ class Orchestrator:
                     and 'outcome' not in checkpoint and used<max_attempts):
                 _record_attempt(checkpoint,state='unavailable',outcome='not_sent')
             if checkpoint['state'] in ('terminal','uncertain'):
-                return event('failed',attempt=used,reason=checkpoint.get('error'),outcome=checkpoint.get('outcome'))
+                return event('failed',attempt=used,reason=checkpoint.get('error'),
+                             outcome=checkpoint.get('outcome'),json_error=checkpoint.get('json_error'))
             for attempt in range(used+1,1+max_attempts):
                 async with self._slots:
                     if store.cancelled(revision):
@@ -394,7 +434,7 @@ class Orchestrator:
                     payload_hash=digest(payload)
                     state['calls']+=1
                     state['operations'][operation_id]=checkpoint
-                    _record_attempt(checkpoint, attempt=attempt,state='running',outcome='unknown',error=None,payload_hash=payload_hash,
+                    _record_attempt(checkpoint, attempt=attempt,state='running',outcome='unknown',error=None,json_error=None,payload_hash=payload_hash,
                                     dependencies=fingerprints,started_revision=revision,
                                     started_at=datetime.now(timezone.utc).isoformat())
                     event('running',attempt=attempt,payload_hash=payload_hash)
@@ -402,16 +442,19 @@ class Orchestrator:
                     start=time.monotonic()
                     retry=role.provider=='stub'
                     error=None;tokens=None;outcome='confirmed_error';defer=False
+                    json_error = None
                     try:
                         reply=await bounded_call(role,payload,reserve)
                         if type(reply) is not dict or reply.get('provider')!=role.provider or reply.get('model') not in allowed_models:
                             error='model_identity_mismatch';retry=False
                         else:
                             tokens=_token_counts(reply.get('tokens'))
+                            output = reply.get('output')
                             try:
-                                raw=strict_json(reply.get('output'))
-                            except (ValueError,UnicodeError,TypeError,RecursionError):
+                                raw=strict_json(output)
+                            except (ValueError,TypeError,RecursionError) as exc:
                                 error='invalid_json'
+                                json_error = json_error_code(output, exc)
                             else:
                                 try:
                                     value=accept(raw)
@@ -467,10 +510,10 @@ class Orchestrator:
                         next_state='uncertain'
                     else:
                         next_state='terminal'
-                    _record_attempt(checkpoint,state=next_state,outcome=outcome,error=error)
+                    _record_attempt(checkpoint,state=next_state,outcome=outcome,error=error,json_error=json_error)
                     row=event('retry' if next_state=='retry' else 'failed',
                               attempt=attempt,reason=error,seconds=dt,tokens=tokens,
-                              payload_hash=payload_hash,outcome=outcome)
+                              payload_hash=payload_hash,outcome=outcome,json_error=json_error)
                     if checkpoint['state']!='retry':
                         return row
             checkpoint.update(state='terminal',error='attempts_exhausted')
