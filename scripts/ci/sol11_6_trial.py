@@ -60,6 +60,11 @@ DEFAULT_MODEL_RESERVES = {
     "kimi-2.7": "kimi-k3",
     "grok-4.7": "claude-sonnet-5-5",
 }
+JSON_ERROR_CODES = {
+    "output_type", "output_size", "duplicate_key", "non_finite_number",
+    "markdown_fence", "trailing_data", "syntax_error", "invalid_encoding",
+    "nesting_limit", "invalid_value",
+}
 
 
 def code(value, allowed):
@@ -128,6 +133,7 @@ def check_catalogue(root, models):
 def role_statuses(state, models):
     steps = defaultdict(Counter)
     errors = defaultdict(Counter)
+    json_errors = defaultdict(set)
     critic_issues = defaultdict(Counter)
     critic_verdicts = defaultdict(Counter)
     for path in state.rglob("sol06-manifest.json"):
@@ -140,6 +146,9 @@ def role_statuses(state, models):
                 steps[role][status] += 1
                 if row.get("error"):
                     errors[role][code(row["error"], ERROR_CODES)] += 1
+                reason = code(row.get("json_error"), JSON_ERROR_CODES)
+                if row.get("error") == "invalid_json" and reason != "other":
+                    json_errors[role].add(reason)
         for row in manifest.get("cache", {}).values():
             if row.get("model") not in models:
                 continue
@@ -156,10 +165,13 @@ def role_statuses(state, models):
             if semantic:
                 status = "complete" if semantic["complete"] else "coverage_rejected"
                 critic_verdicts["semantic_audit"][status] += 1
-    return {
+    result = {
         "steps_by_role": steps, "errors_by_role": errors, "critic_issue_codes": critic_issues,
         "critic_verdicts": critic_verdicts,
     }
+    if json_errors:
+        result["json_errors_by_role"] = {role: sorted(reasons) for role, reasons in json_errors.items()}
+    return result
 
 
 def report(root, models):
