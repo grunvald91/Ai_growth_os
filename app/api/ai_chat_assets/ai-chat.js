@@ -2492,12 +2492,12 @@
           return;
         }
         recordStarted = Date.now();
-        window.ServGoTinyASR.start(stream);
         if (intent && typeof intent.pressedAt === "number") {
           try { performance.measure("servgo:voice-startup", { start: intent.pressedAt, end: performance.now() }); }
           catch (_) {}
         }
         if (window.VoiceGlow) window.VoiceGlow.start(stream);
+        window.ServGoTinyASR.start(stream, window.VoiceGlow?.audioContext?.());
         recordingId += 1;
         lastLive = "";
         showLive("Говорите · отпустите, чтобы отправить", "", false);
