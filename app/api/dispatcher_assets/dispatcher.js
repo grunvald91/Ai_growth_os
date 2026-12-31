@@ -2466,6 +2466,7 @@
   }
 
   function releaseStream() {
+    window.ServGoTinyASR.stop();
     if (recordTimer) { clearInterval(recordTimer); recordTimer = null; }
     if (recordStream) { recordStream.getTracks().forEach(function (t) { t.stop(); }); recordStream = null; }
   }
@@ -2505,7 +2506,7 @@
     if (voiceProject) form.append('project', voiceProject);
     var controller = new AbortController();
     previewAbort = controller;
-    window.ServGoNetwork.writeJson(previewUrl, { method: 'POST', headers: { 'Accept': 'application/json' },
+    window.ServGoTinyASR.preview(form, { method: 'POST', headers: { 'Accept': 'application/json' },
                         body: form, signal: controller.signal, timeoutMs: 15000 })
       .then(function (data) {
         if (id !== recordingId || !recorder) return;
@@ -2559,6 +2560,7 @@
       try { recorder.start(1000); }
       catch (error) { recorder = null; releaseStream(); hideLive(); setVoiceState('idle'); showNote('Не получилось включить запись.', true); return; }
       recordStarted = Date.now();
+        window.ServGoTinyASR.start(stream);
       if (intent && typeof intent.pressedAt === 'number') {
         try { performance.measure('servgo:voice-startup', { start: intent.pressedAt, end: performance.now() }); }
         catch (ignored) {}
@@ -2621,7 +2623,7 @@
     form.append('duration_ms', String(millis));
     form.append('context', JSON.stringify(recentLines()));
     if (voiceProject) form.append('project', voiceProject);
-    window.ServGoNetwork.writeJson(voiceUrl, { method: 'POST', headers: { 'Accept': 'application/json' },
+    window.ServGoTinyASR.dictate(voiceUrl, form, { method: 'POST', headers: { 'Accept': 'application/json' },
       body: form, timeoutMs: 120000 })
       .then(function (data) {
         hideLive();
