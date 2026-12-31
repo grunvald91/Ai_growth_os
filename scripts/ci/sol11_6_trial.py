@@ -51,10 +51,27 @@ SOURCE_ERRORS = {
     "source_emotion", "staged_emotion", "clock_value", "unmapped_number", "explicit_subject",
     "explicit_speaker", "explicit_participant", "typed_or_source_evidence_rejected",
 }
+PROVIDER_ERROR_TYPES = {
+    "ConnectTimeout", "ReadTimeout", "WriteTimeout", "PoolTimeout", "ConnectError",
+    "ReadError", "WriteError", "ProxyError", "ProtocolError", "DecodingError",
+    "TimeoutException", "HTTPError", "invalid_json", "invalid_response",
+}
 
 
 def code(value, allowed):
     return value if isinstance(value, str) and value in allowed else "other"
+
+
+def provider_diagnostic(value):
+    if not isinstance(value, dict):
+        return {}
+    status = value.get("http_status")
+    if type(status) is int and 100 <= status <= 599:
+        return {"http_status": status}
+    error_type = value.get("error_type")
+    if isinstance(error_type, str) and error_type in PROVIDER_ERROR_TYPES:
+        return {"error_type": error_type}
+    return {}
 
 
 def load(path):
@@ -166,6 +183,11 @@ def report(root, models):
         "source_requirements": len(load(state / "source-analysis.json").get("requirements", [])),
         **role_statuses(state, models),
     }
+    diagnostic = provider_diagnostic(internal.get("provider_diagnostic"))
+    if not diagnostic and ledger:
+        diagnostic = provider_diagnostic(ledger[-1].get("provider_diagnostic"))
+    if diagnostic:
+        result["provider_diagnostic"] = diagnostic
     if outline:
         result["scenario_fragments"] = len(outline["fragments"])
         result["scenario_actors"] = sum(row["kind"] == "actor" for row in outline["entities"])
