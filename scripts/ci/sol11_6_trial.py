@@ -56,6 +56,10 @@ PROVIDER_ERROR_TYPES = {
     "ReadError", "WriteError", "ProxyError", "ProtocolError", "DecodingError",
     "TimeoutException", "HTTPError", "invalid_json", "invalid_response",
 }
+DEFAULT_MODEL_RESERVES = {
+    "kimi-2.7": "kimi-k3",
+    "grok-4.7": "claude-sonnet-5-5",
+}
 
 
 def code(value, allowed):
@@ -161,8 +165,11 @@ def role_statuses(state, models):
 def report(root, models):
     state = root / "private"
     ledger = load(state / "requests.json").get("requests", [])
+    reserves = {model: DEFAULT_MODEL_RESERVES[model] for model in models if model in DEFAULT_MODEL_RESERVES}
+    models = (*models, *reserves.values())
     requests = defaultdict(Counter)
     verified_models = set()
+    fallbacks = []
     for slot in ledger:
         model = code(slot["model"], models)
         role = code(slot["role"], MODEL_ROLES)
@@ -170,6 +177,10 @@ def report(root, models):
         requests[role][status] += 1
         if status == "returned" and model in models:
             verified_models.add(model)
+        reserve = reserves.get(model)
+        if reserve and role in MODEL_ROLES and slot.get("fallback_to") == reserve:
+            reason = provider_diagnostic(slot.get("provider_diagnostic"))
+            fallbacks.append({"role": role, "from_model": model, "to_model": reserve, **reason})
 
     internal = load(root / "internal" / "live-status.json")
     outline = load(state / "scenario.json").get("outline")
@@ -188,6 +199,8 @@ def report(root, models):
         diagnostic = provider_diagnostic(ledger[-1].get("provider_diagnostic"))
     if diagnostic:
         result["provider_diagnostic"] = diagnostic
+    if fallbacks:
+        result["fallbacks"] = fallbacks
     if outline:
         result["scenario_fragments"] = len(outline["fragments"])
         result["scenario_actors"] = sum(row["kind"] == "actor" for row in outline["entities"])
