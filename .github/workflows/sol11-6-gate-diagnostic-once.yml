@@ -1,0 +1,21 @@
+name: SOL-11.6 gate configuration diagnostic
+on:
+  push:
+    branches:
+      - codex/diagnostic-sol11-6-gate
+    paths:
+      - .github/workflows/sol11-6-gate-diagnostic-once.yml
+permissions: {}
+jobs:
+  report-gate:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-22.04
+    timeout-minutes: 3
+    steps:
+      - name: Report only the gate booleans
+        env:
+          GATE_CONFIGURED: ${{ vars.SOL11_LIVE_ENABLED != '' }}
+          GATE_ENABLED: ${{ vars.SOL11_LIVE_ENABLED == 'true' }}
+        run: |
+          echo "SOL11_LIVE_ENABLED configured: $GATE_CONFIGURED"
+          echo "SOL11_LIVE_ENABLED permits the trial: $GATE_ENABLED"
