@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "repository": "grunvald91/Ai_growth_os",
+  "approved_at": "2027-01-01T16:03:45.758Z",
+  "operator_approved": true,
+  "target_ready": true,
+  "new_writers_held": true,
+  "workflow_ids": [
+    387895934,
+    423594164,
+    424347533,
+    456814864,
+    424196012
+  ]
+}
