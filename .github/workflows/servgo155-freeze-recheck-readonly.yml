@@ -1,0 +1,26 @@
+name: Verify exact old deployment workflows remain frozen (read-only)
+on:
+  push:
+    branches: [ops/servgo155-held-github-freeze-20270101]
+    paths: ['.github/workflows/servgo155-freeze-recheck-readonly.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for id in 387895934 423594164 424347533 456814864 424196012; do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$id" --jq .state)
+            test "$state" = disabled_manually
+            for status in queued in_progress requested waiting pending; do
+              count=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$id/runs?status=$status&per_page=100" --jq .total_count)
+              test "$count" = 0
+            done
+            echo "VERIFIED_FROZEN id=$id state=$state no_active_runs=true"
+          done
