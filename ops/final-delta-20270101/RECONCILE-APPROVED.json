@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "source": "servgo155",
+  "approved_at": "2027-01-01T16:54:42.940Z",
+  "operator_approved": true,
+  "target_writers_held": true,
+  "source_final_ciphertext_sha256": "272f9654da9ce681bae0f1e949c379f33c287ed85dc951acc95f24015972c76c",
+  "prestate_sha256": "9f69afac3a6884e5b7ff3ff121a18bf9e1bfddd9fd38c79e87891d23930e9450",
+  "items": [
+    {
+      "name": "rootfs/var/lib/docker/volumes/ai-growth-os_company_products/_data/_integrations/39d1e1df-1744-4e46-85bf-39d8d200e039.comments",
+      "size": 376,
+      "sha256": "2a517391daa773369988c1f09bac8405d25b742e9c36df11048a90af919e7f00"
+    },
+    {
+      "name": "rootfs/var/lib/docker/volumes/ai-growth-os_company_products/_data/_whiteboard/04392041-ea09-4853-874e-8060bee7286c/34ff3a5e-be3f-448d-913e-4f66518506bf/qa/encoding-final.log",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "rootfs/var/lib/docker/volumes/ai-growth-os_company_products/_data/_whiteboard/04392041-ea09-4853-874e-8060bee7286c/34ff3a5e-be3f-448d-913e-4f66518506bf/qa/render-v3/.whiteboard-u50lpz7r/ffmpeg.log",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ]
+}
