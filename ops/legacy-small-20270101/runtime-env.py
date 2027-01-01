@@ -228,8 +228,10 @@ def backup(name,here):
     if name=="servgo155":
         o=json.loads(call(["/usr/bin/docker","inspect","sushef-bot-1"]))[0]
         labels=o["Config"].get("Labels") or {};wd=labels.get("com.docker.compose.project.working_dir")
-        require(isinstance(wd,str) and re.fullmatch(r"/(?:opt|root)/[A-Za-z0-9_.-]*sushef[A-Za-z0-9_.-]*",wd,re.I),"unexpected Sushef compose root")
-        add(Path(wd)/".env")
+        require(o.get("Name")=="/sushef-bot-1" and re.search("sushef",o["Config"].get("Image",""),re.I),"unexpected Sushef container identity")
+        safe_wd=isinstance(wd,str) and re.fullmatch(r"/(?:opt|root|home)/[A-Za-z0-9_./-]*sushef[A-Za-z0-9_./-]*",wd,re.I) and ".." not in Path(wd).parts
+        if safe_wd:add(Path(wd)/".env")
+        else:wd=None
         vals={}
         for item in o["Config"].get("Env",[]):
             k,sep,v=item.partition("=")
@@ -238,7 +240,14 @@ def backup(name,here):
         # Exact declared env file path metadata from bind mount; never copy source trees.
         for m in o.get("Mounts",[]):
             raw=m.get("Source","");p=Path(raw)
-            if m.get("Type")=="bind" and p.is_relative_to(Path(wd)) and p.name.endswith(".env"):add(p)
+            if wd and m.get("Type")=="bind" and p.is_relative_to(Path(wd)) and p.name.endswith(".env"):add(p)
+    if name=="servgo155":
+        timers=[]
+        for line in call(["/usr/bin/systemctl","list-units","--all","--no-legend","--plain"]).splitlines():
+            fields=line.split()
+            if len(fields)>=4 and re.search(r"sto[-_]|sochi[-_]|grunvald[-_]",fields[0],re.I) and re.fullmatch(r"[A-Za-z0-9_.@-]+\.(?:service|timer)",fields[0]):
+                timers.append({"unit":fields[0],"active":fields[2]})
+        print(json.dumps({"metadata_only_related_units":timers},sort_keys=True),flush=True)
     require(paths or runtime,"no selected config")
     base=Path("/var/backups/mnebyvpn-sealed");base.mkdir(mode=0o700,exist_ok=True)
     st=base.lstat();require(stat.S_ISDIR(st.st_mode) and st.st_uid==0 and not st.st_mode&0o077,"unsafe backup directory")

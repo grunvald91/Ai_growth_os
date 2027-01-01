@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Pinned source bounded exact runtime encrypted data snapshot; allow verified root or opt project root
+      - name: Pinned source bounded exact runtime encrypted data snapshot; use exact container runtime config even when compose root absent
         env:
           SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
           HOST: 155.212.162.47
