@@ -35,3 +35,5 @@ jobs:
 # Read-only connectivity recheck after pre-auth scan timeout.
 
 # Read-only partial-hold diagnosis, never executes writer operations.
+
+# Exact retired container lifecycle metadata only.

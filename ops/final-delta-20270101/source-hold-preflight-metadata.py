@@ -133,4 +133,10 @@ if MARKER.is_file() and not MARKER.is_symlink() and expected.is_file() and not e
     cr=subprocess.run(["/usr/bin/crontab","-l"],capture_output=True,timeout=15)
     out["cron_held_hash_match"]=cr.returncode==0 and hashlib.sha256(cr.stdout).hexdigest()==state["cron_held_sha256"]
     out["prestate_units"]={u:v["active"] for u,v in state["units"].items()}
+now=dt.datetime.now(dt.timezone.utc).isoformat()
+def events():
+    raw=call(["/usr/bin/docker","events","--since","2027-01-01T16:10:00Z","--until",now,"--filter","container="+RETIRED_CONTAINER,"--format","{{json .}}"],timeout=15)
+    return [{k:v for k,v in json.loads(line).items() if k in {"Action","time","timeNano","Type"}} for line in raw.splitlines() if line][:100]
+out["retired_events"]=report("retired_events",events)
+out["retired_container_metadata"]=report("retired_container_metadata",lambda: {k:v for k,v in json.loads(call(["/usr/bin/docker","inspect",RETIRED_CONTAINER]))[0]["State"].items() if k in {"Status","Running","StartedAt","FinishedAt","Restarting","ExitCode"}})
 print(json.dumps(out,sort_keys=True),flush=True)
