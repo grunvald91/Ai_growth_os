@@ -39,9 +39,20 @@ def source_check():
     require(os.geteuid()==0,"root source required")
     ips={a.get("local") for i in json.loads(call(["/usr/sbin/ip","-j","-4","addr","show"])) for a in i.get("addr_info",[])}
     require(SOURCE in ips,"wrong source host")
-def retired_check():
+def retired_identity():
     require(stopped(RETIRED_SERVICE) and enabled(RETIRED_SERVICE)=="masked","retired GID bot not held")
-    r=docker_state(RETIRED_CONTAINER);require(not r["running"] and r["restart"]=="no","retired Elitles bot not held")
+    r=docker_state(RETIRED_CONTAINER);require(r["restart"]=="no","retired Elitles bot restart policy changed")
+    return r
+def retired_check():
+    require(not retired_identity()["running"],"retired Elitles bot not held")
+def repair_retired_after_monitor_hold():
+    # User retired this bot; no restart even on rollback. The independent form and DB are not touched here.
+    require(active("elitles-tg-proxy.service")=="active" and docker_state("elitlesbot_db")["running"],"independent Elitles form/database not healthy")
+    r=retired_identity()
+    if r["running"]:call(["/usr/bin/docker","stop","--time","30",RETIRED_CONTAINER],timeout=45)
+    retired_check()
+    require(active("elitles-tg-proxy.service")=="active" and docker_state("elitlesbot_db")["running"],"independent Elitles form/database changed during retired bot stop")
+    print("EXACT_RETIRED_ELITLES_HELD_AFTER_MONITORS",flush=True)
 def db_and_ingress():
     require(active("nginx.service")=="active","old ingress not healthy")
     for c in POSTGRES:require(docker_state(c)["running"],"database container must remain running")
@@ -100,7 +111,8 @@ def install_cron(data,folder):
     subprocess.run(["/usr/bin/crontab",str(p)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
     p.unlink()
 def quiesce(g):
-    source_check();retired_check();pg_online=db_and_ingress()
+    source_check();retired_identity();pg_online=db_and_ingress()
+    require(active("elitles-tg-proxy.service")=="active","independent Elitles form not active")
     require(not MARKER.exists() and not MARKER.is_symlink(),"existing writer hold marker")
     original_cron,held_cron=cron_state();generated=generated_healthcheck_units()
     units=list(TIMERS)+list(SERVICES)
@@ -127,6 +139,10 @@ def quiesce(g):
     for u in [x for x in generated if x.endswith(".service")]:
         if active(u)=="active":call(["/usr/bin/systemctl","stop",u])
     install_cron(held_cron,folder);call(["/usr/bin/systemctl","daemon-reload"])
+    # Stop exact active monitor service before re-stopping the user-retired container.
+    if active("servgo-health-monitor.service")=="active":call(["/usr/bin/systemctl","stop","servgo-health-monitor.service"],timeout=45)
+    require(stopped("servgo-health-monitor.service"),"health monitor still running")
+    repair_retired_after_monitor_hold()
     # Async pollers/workers first, then web APIs, mail and relay. DBs never stopped.
     for c in CONTAINERS:
         call(["/usr/bin/docker","update","--restart=no",c])

@@ -1,3 +1,4 @@
+from unittest.mock import patch
 import datetime as dt,importlib.util,json,pathlib,tempfile,unittest
 p=pathlib.Path(__file__).with_name("freeze.py");spec=importlib.util.spec_from_file_location("freeze",p);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 class Test(unittest.TestCase):
@@ -19,6 +20,17 @@ class Test(unittest.TestCase):
   self.assertNotIn(m.RETIRED_SERVICE,m.SERVICES)
   self.assertNotIn(m.RETIRED_CONTAINER,m.CONTAINERS)
   self.assertTrue(not set(m.POSTGRES)&set(m.CONTAINERS))
+ def test_retired_exact_restop_preserves_form_and_db(self):
+  states=iter([{"running":True,"restart":"no"},{"running":False,"restart":"no"}])
+  def docker(name):
+   return {"running":True,"restart":"unless-stopped"} if name=="elitlesbot_db" else next(states)
+  with patch.object(m,"active",return_value="active"),patch.object(m,"stopped",return_value=True),patch.object(m,"enabled",return_value="masked"),patch.object(m,"docker_state",side_effect=docker),patch.object(m,"call") as call:
+   m.repair_retired_after_monitor_hold()
+   call.assert_called_once_with(["/usr/bin/docker","stop","--time","30","elitlesbot_app"],timeout=45)
+ def test_retired_restart_policy_change_blocks_stop(self):
+  with patch.object(m,"active",return_value="active"),patch.object(m,"stopped",return_value=True),patch.object(m,"enabled",return_value="masked"),patch.object(m,"docker_state",side_effect=lambda name: {"running":True,"restart":"always"}),patch.object(m,"call") as call:
+   with self.assertRaises(RuntimeError):m.repair_retired_after_monitor_hold()
+   call.assert_not_called()
  def test_rollback_requires_reverse_delta(self):
   g={"schema_version":1,"source":"servgo155","approved_at":dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00","Z"),"operator_approved":True,"state_path":"/var/backups/mnebyvpn-sealed/servgo155-quiesce-20270101T000000Z/state.json","state_sha256":"a"*64,"new_writers_confirmed_stopped":True,"new_writers_never_started":False,"reverse_delta_reconciled":False,"old_ingress_restored_or_never_changed":True}
   with self.assertRaises(RuntimeError):self.gate(g,"rollback")
