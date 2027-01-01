@@ -49,10 +49,16 @@ REQUIRED_DOCKER={
 def parse_time(v):
     require(isinstance(v,str) and v.endswith("Z"),"UTC gate time required")
     return dt.datetime.fromisoformat(v.replace("Z","+00:00"))
+RETIRE_RECEIPT=Path("/var/lib/mneby-migration/servgo155-retired-elitles.json")
 def retired_155():
     names=set(call(["/usr/bin/docker","ps","-a","--format","{{.Names}}"]).splitlines())
-    require("elitlesbot_app" not in names and "elitlesbot_app-retired-20270101" in names,"retired Elitles original recreated or renamed identity missing")
-    require(call(["/usr/bin/docker","inspect","--format","{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}","elitlesbot_app-retired-20270101"]).strip()=="false no","retired Elitles renamed container not held")
+    require("elitlesbot_app" not in names and "elitlesbot_app-retired-20270101" not in names,"retired Elitles app recreated")
+    p=RETIRE_RECEIPT
+    require(p.is_file() and not p.is_symlink() and p.stat().st_uid==0 and not p.stat().st_mode&0o077,"retired removal receipt missing or unsafe")
+    r=json.loads(p.read_text())
+    require(r.get("schema_version")==1 and r.get("source")=="servgo155" and r.get("prestate_sha256")=="068755f255c3126e15857569c24cdd6f854857e80c830e6f1fa832fa1ca51195" and r.get("original_name")=="elitlesbot_app" and r.get("retired_name")=="elitlesbot_app-retired-20270101" and r.get("volumes_preserved") is True and r.get("removed_exact_retired_app_only") is True and r.get("original_and_retired_names_absent") is True,"retired receipt mismatch")
+    require(re.fullmatch(r"[0-9a-f]{64}",r.get("container_id","")) and re.fullmatch(r"sha256:[0-9a-f]{64}",r.get("local_inert_image_id","")) and r.get("local_inert_image_tag")=="mneby-retired-elitles-20270101:inert-local","retired local image receipt invalid")
+    require(call(["/usr/bin/docker","image","inspect","--format","{{.Id}}",r["local_inert_image_tag"]]).strip()==r["local_inert_image_id"],"retired local inert image missing")
     gid=subprocess.run(["/usr/bin/systemctl","is-enabled","sochi-concierge.service"],capture_output=True,text=True,timeout=10,check=False)
     require(gid.stdout.strip()=="masked","retired GID mask drift")
 def gate_check(name,path):
@@ -88,7 +94,7 @@ def hold_reference_scopes(name):
     require(set(g)=={"source","state_path","state_sha256"} and g["source"]=="servgo155" and re.fullmatch(r"/var/backups/mnebyvpn-sealed/servgo155-quiesce-[0-9]{8}T[0-9]{6}Z/state.json",g["state_path"]) and re.fullmatch(r"[0-9a-f]{64}",g["state_sha256"]),"invalid hold receipt")
     state=Path(g["state_path"]);require(state.is_file() and not state.is_symlink() and hash_file(state)==g["state_sha256"],"hold rollback state hash mismatch")
     m=json.loads(state.read_text());require(m.get("source")=="servgo155" and m.get("format")==1,"wrong hold state")
-    files=[marker,state]
+    files=[marker,state,RETIRE_RECEIPT]
     for n,k in (("root-crontab.original","cron_original_sha256"),("root-crontab.held","cron_held_sha256")):
         p=state.parent/n;require(p.is_file() and not p.is_symlink() and hash_file(p)==m[k],"hold cron reference mismatch");files.append(p)
     return [(str(p),"1970-01-01T00:00:00Z","migration-hold-reference") for p in files]

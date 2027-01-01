@@ -14,8 +14,9 @@ class Test(unittest.TestCase):
                     g["stopped_systemd"].pop();path.write_text(json.dumps(g))
                     with self.assertRaises(RuntimeError):d.gate_check(name,path)
     def test_exact_retired_identity(self):
-        with patch.object(d,"call",side_effect=["elitlesbot_app-retired-20270101","false no"]),patch.object(d.subprocess,"run",return_value=type("R",(),{"stdout":"masked","returncode":1})()):d.retired_155()
-        with patch.object(d,"call",return_value="elitlesbot_app\nelitlesbot_app-retired-20270101"):
+        with patch.object(d,"call",return_value="elitlesbot_app"):
+            with self.assertRaises(RuntimeError):d.retired_155()
+        with patch.object(d,"call",return_value="elitlesbot_app-retired-20270101"):
             with self.assertRaises(RuntimeError):d.retired_155()
     def test_explicit_data_only(self):
         with tempfile.TemporaryDirectory() as td:
