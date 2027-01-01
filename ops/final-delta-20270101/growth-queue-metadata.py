@@ -6,7 +6,7 @@ def query(sql):
 cols=query("SELECT json_build_object('name',column_name,'type',data_type) FROM information_schema.columns WHERE table_schema='public' AND table_name='tasks' ORDER BY ordinal_position")
 names={x["name"] for x in cols}
 state=next((x for x in ("status","state") if x in names),None);assert state
-typ=next((x for x in ("task_type","type","kind","job_type","agent_type","intent","task_kind","action","operation") if x in names),None)
+typ=next((x for x in ("task_type","type","kind","job_type","agent_type","intent","task_kind","action","operation","assigned_agent") if x in names),None)
 stamp=next((x for x in ("created_at","queued_at","updated_at") if x in names),None)
 assert stamp
 states=query(f"SELECT json_build_object('status',{state}::text,'count',count(*)) FROM public.tasks GROUP BY {state} ORDER BY {state}")
@@ -18,7 +18,7 @@ for row in rows:
  if not isinstance(row.get("job_type"),str) or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,60}",row["job_type"]):row["job_type"]="redacted_non_enum"
 for row in states:
  if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,50}",row["status"]):row["status"]="redacted_non_enum"
-schedule=next((x for x in ("next_retry_at","retry_at","scheduled_at","run_after","next_run_at") if x in names),None)
+schedule=next((x for x in ("next_retry_at","retry_at","scheduled_at","run_after","next_run_at","due_at") if x in names),None)
 scheduled=None
 if schedule:
  scheduled=query(f"SELECT json_build_object('scheduled_future_nonterminal',count(*)) FROM public.tasks WHERE {where} AND {schedule}>now()")
