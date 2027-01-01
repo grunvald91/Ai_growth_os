@@ -1,0 +1,26 @@
+import datetime as dt,importlib.util,json,pathlib,tempfile,unittest
+p=pathlib.Path(__file__).with_name("freeze.py");spec=importlib.util.spec_from_file_location("freeze",p);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+class Test(unittest.TestCase):
+ def gate(self,g,mode):
+  with tempfile.TemporaryDirectory() as d:
+   p=pathlib.Path(d)/"gate.json";p.write_text(json.dumps(g));return m.gate(p,mode)
+ def good(self):
+  return {"schema_version":1,"source":"servgo155","approved_at":dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00","Z"),"operator_approved":True,"target_ready":True,"target_writers_held":True,"private_baselines_verified":True,"github_freeze_confirmed":True,"frozen_workflows":sorted(m.MIN_FROZEN),"manual_production_dispatch_blocked":True,"no_active_deploy_runs_confirmed":True}
+ def test_required_freeze(self):
+  g=self.good();self.assertEqual(self.gate(g,"quiesce"),g)
+  g["frozen_workflows"].pop()
+  with self.assertRaises(RuntimeError):self.gate(g,"quiesce")
+ def test_no_target_writer(self):
+  g=self.good();g["target_writers_held"]=False
+  with self.assertRaises(RuntimeError):self.gate(g,"quiesce")
+ def test_exact_hold_scopes(self):
+  self.assertIn("servgo-health-monitor.timer",m.TIMERS)
+  self.assertIn("cron-servgo-sitemapdisabled-root-0.timer",m.TIMERS)
+  self.assertNotIn(m.RETIRED_SERVICE,m.SERVICES)
+  self.assertNotIn(m.RETIRED_CONTAINER,m.CONTAINERS)
+  self.assertTrue(not set(m.POSTGRES)&set(m.CONTAINERS))
+ def test_rollback_requires_reverse_delta(self):
+  g={"schema_version":1,"source":"servgo155","approved_at":dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00","Z"),"operator_approved":True,"state_path":"/var/backups/mnebyvpn-sealed/servgo155-quiesce-20270101T000000Z/state.json","state_sha256":"a"*64,"new_writers_confirmed_stopped":True,"new_writers_never_started":False,"reverse_delta_reconciled":False,"old_ingress_restored_or_never_changed":True}
+  with self.assertRaises(RuntimeError):self.gate(g,"rollback")
+  g["reverse_delta_reconciled"]=True;self.assertEqual(self.gate(g,"rollback"),g)
+if __name__=="__main__":unittest.main()

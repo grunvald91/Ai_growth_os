@@ -1,0 +1,19 @@
+name: Held source quiesce offline contract tests (no source access)
+on:
+  push:
+    branches: [ops/servgo155-held-source-quiesce-20270101]
+    paths: ['.github/workflows/servgo155-held-quiesce-offline-ci.yml', 'ops/held-quiesce-20270101/freeze.py', 'ops/held-quiesce-20270101/test_freeze.py']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          test ! -e ops/held-quiesce-20270101/QUIESCE-APPROVED.json
+          test ! -e ops/held-quiesce-20270101/ROLLBACK-APPROVED.json
+          python3 -B ops/held-quiesce-20270101/test_freeze.py
