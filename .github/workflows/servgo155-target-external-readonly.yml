@@ -1,0 +1,16 @@
+name: ServGo155 fixed target external HTTPS and SMTP readiness only
+on:
+  push:
+    branches: [ops/servgo155-held-forwarding-20270101]
+    paths: ['.github/workflows/servgo155-target-external-readonly.yml']
+permissions:
+  contents: read
+jobs:
+  external:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -B ops/held-forwarding-20270101/target_external_readonly.py
