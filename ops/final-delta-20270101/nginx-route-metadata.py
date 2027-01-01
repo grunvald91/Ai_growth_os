@@ -1,4 +1,5 @@
-import json,re,subprocess,urllib.parse
+import json,re,subprocess,urllib.parse,os
+from pathlib import Path
 p=subprocess.run(["/usr/sbin/nginx","-T"],capture_output=True,text=True,timeout=25)
 if p.returncode: print(json.dumps({"source":"servgo155","config_test":False}));raise SystemExit(2)
 # Metadata-only parser: ignore comments/auth headers/queries and retain explicit routing directives.
@@ -56,3 +57,22 @@ for raw in lines:
  if current and depth<server_depth:current=None
 rows=[x for x in rows if x["server_names"]]
 print(json.dumps({"source":"servgo155","config_test":True,"no_raw_config_printed":True,"no_mutation":True,"routes":rows},sort_keys=True))
+
+ports={8000,8080,8081,8090,8091,8095,8765,18080}
+p=subprocess.run(["/usr/bin/ss","-ltnpH"],capture_output=True,text=True,timeout=10)
+listeners=[]
+for line in p.stdout.splitlines():
+ cols=line.split()
+ if len(cols)<5:continue
+ try:port=int(cols[3].rsplit(":",1)[1])
+ except Exception:continue
+ if port not in ports:continue
+ for num in set(re.findall(r"pid=([0-9]+)",line)):
+  proc=Path("/proc")/num
+  try:
+   cwd=os.readlink(proc/"cwd");exe=Path(os.readlink(proc/"exe")).name
+   cg=(proc/"cgroup").read_text()
+   units=re.findall(r"/([A-Za-z0-9_.@-]+\.service)(?:/|$)",cg,re.M)
+   listeners.append({"port":port,"working_directory":cwd if safe_path(cwd) else None,"executable_basename":exe if re.fullmatch(r"[A-Za-z0-9_.-]{1,80}",exe) else None,"service_units":sorted(set(units))})
+  except Exception:pass
+print(json.dumps({"source":"servgo155","listener_metadata_only":True,"listeners":listeners,"arguments_not_read":True},sort_keys=True))
