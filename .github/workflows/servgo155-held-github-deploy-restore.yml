@@ -1,0 +1,60 @@
+name: Held ServGo155 exact GitHub deployment restore (explicit approval)
+on:
+  push:
+    branches: [ops/servgo155-held-github-freeze-20270101]
+    paths: ['ops/servgo155-github-freeze-20270101/RESTORE-APPROVED.json']
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: servgo155-held-github-freeze
+  cancel-in-progress: false
+jobs:
+  transition:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify exact fresh owner gate; no source access
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+          python3 -B - <<'PY' > "$tmp/ids"
+          import datetime as d,json
+          from pathlib import Path
+          g=json.loads(Path("ops/servgo155-github-freeze-20270101/RESTORE-APPROVED.json").read_text())
+          expected=set([387895934,423594164,424347533,456814864,424196012])
+          assert g["schema_version"]==1 and g["repository"]=="grunvald91/Ai_growth_os" and g["operator_approved"] is True
+          assert -30<=(d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(g["approved_at"].replace("Z","+00:00"))).total_seconds()<=900
+          actual=set(g["workflow_ids"]);assert all(type(x) is int for x in actual)
+          assert set(g)=={"schema_version","repository","approved_at","operator_approved","source_rollback_verified","retarget_verified","no_duplicate_writers","workflow_ids"}
+          assert g["no_duplicate_writers"] is True and (g["source_rollback_verified"] is True or g["retarget_verified"] is True)
+          assert actual and actual.issubset(expected-set([424347533]))
+          for i in sorted(actual):print(i)
+          PY
+          mapfile -t ids < "$tmp/ids"
+          check_no_active() {
+            for id in "${ids[@]}"; do
+              for status in queued in_progress requested waiting pending; do
+                count=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$id/runs?status=$status&per_page=100" --jq .total_count)
+                test "$count" = 0 || { echo "WORKFLOW_ACTIVE id=$id status=$status count=$count"; return 1; }
+              done
+            done
+          }
+          check_no_active
+          for id in "${ids[@]}"; do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$id" --jq .state)
+            case "$state" in disabled_manually) gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$id/enable" >/dev/null;; active) :;; *) echo "UNEXPECTED_STATE id=$id"; exit 2;; esac
+            now=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$id" --jq .state)
+            test "$now" = active
+            printf 'RESTORED_WORKFLOW id=%s prior=%s current=%s\n' "$id" "$state" "$now"
+          done
+          check_no_active
+          echo EXACT_GITHUB_RESTORE_VERIFIED
