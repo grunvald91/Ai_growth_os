@@ -14,3 +14,5 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -B ops/held-forwarding-20270101/old_cached_external_readonly.py
+
+# Recheck fixed-IP old cached routes after reload worker drain.
