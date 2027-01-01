@@ -2,6 +2,7 @@
 """Held old155 cached-DNS ingress bridge. Never starts old application writers.
 Only exact gate + verified target routes; no source changes before full preflight.
 """
+import time
 import argparse,datetime as dt,grp,hashlib,json,os,pwd,re,shutil,socket,ssl,stat,subprocess,sys,tempfile
 from pathlib import Path
 from retired_scope import verify_isolation
@@ -19,8 +20,9 @@ REQUIRED_DOCKER={"ai-growth-os-api-1","ai-growth-os-telegram-1","ai-growth-os-wo
 GENERATED=Path("/etc/nginx/conf.d/zz-mneby-held-cached-forwarding.conf")
 SMTP_CONF=Path("/etc/haproxy/mneby-held-cached-mx.cfg")
 SMTP_UNIT="mneby-cached-mx-bridge.service"
+class GuardError(RuntimeError):pass
 def require(ok,msg):
-    if not ok:raise RuntimeError(msg)
+    if not ok:raise GuardError(msg)
 def call(args,timeout=30):
     r=subprocess.run(args,capture_output=True,text=True,timeout=timeout,check=True)
     return r.stdout.strip()
@@ -77,6 +79,13 @@ def load_gate(p):
 def http_probe(row,ip):
     h=row["hostname"];result=call(["/usr/bin/curl","--silent","--show-error","--output","/dev/null","--write-out","%{http_code}","--connect-timeout","5","--max-time","20","--resolve",h+":443:"+ip,"https://"+h+row["probe_path"]],25)
     require(result.isdigit() and int(result) in row["expected_http_statuses"],"HTTPS route/certificate preflight failed")
+def wait_exact_probe(fn):
+    # Old nginx workers may still briefly respond while the exact configuration reload drains.
+    for attempt in range(5):
+        try:fn();return
+        except (GuardError,subprocess.CalledProcessError,subprocess.TimeoutExpired):
+            if attempt==4:raise
+            time.sleep(2)
 def verify_target(g):
     for p,sha in g["source_config_sha256"].items():
         f=Path(p);require(f.is_file() and digest(f)==sha,"old config changed since review")
@@ -169,7 +178,9 @@ def activate(g):
     addrs={a.get("local") for i in json.loads(call(["/usr/sbin/ip","-j","-4","addr","show"])) for a in i.get("addr_info",[])}
     require(SOURCE in addrs,"wrong source host")
     check_writers();nginx_test();verify_target(g)
+    print('BRIDGE_SOURCE_TARGET_PREFLIGHT_VERIFIED',flush=True)
     if g["smtp"]["enabled"]:smtp_preflight()
+    print('BRIDGE_SMTP_PREFLIGHT_VERIFIED',flush=True)
     require(not GENERATED.exists() and not GENERATED.is_symlink(),"existing bridge config")
     if g["smtp"]["enabled"]:require(not SMTP_CONF.exists() and not SMTP_CONF.is_symlink(),"existing SMTP bridge")
     backup=Path("/var/backups")/("mneby-cached-forwarding-"+dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ"));backup.mkdir(mode=0o700)
@@ -177,25 +188,35 @@ def activate(g):
     for raw in sorted(g["source_config_sha256"]):
         src=Path(raw);dst=backup/(str(len(originals))+".conf");copy_reference(src,dst);originals.append((src,dst))
     (backup/"manifest.json").write_text(json.dumps({"paths":[{"source":str(a),"backup":str(b),"sha256":g["source_config_sha256"][str(a)]} for a,b in originals],"target":TARGET,"final_archive_sha256":g["final_archive_sha256"],"target_restore_receipt_sha256":g["target_restore_receipt_sha256"]},sort_keys=True))
+    print('BRIDGE_ORIGINAL_REFERENCES_BACKED_UP',flush=True)
     changed=False;smtp_started=False;smtp_written=False
     try:
         changed=True
         for src,dst in originals:src.unlink()
-        atomic_text(GENERATED,render(g));nginx_test()
+        atomic_text(GENERATED,render(g));print('BRIDGE_GENERATED_CONFIG_WRITTEN',flush=True);nginx_test()
+        print('BRIDGE_NGINX_SYNTAX_VERIFIED',flush=True)
         check_writers()
         call(["/usr/bin/systemctl","reload","nginx"])
-        for row in g["hosts"]:http_probe(row,SOURCE)
+        print("BRIDGE_NGINX_RELOAD_REQUESTED",flush=True)
+        for row in g["hosts"]:
+            wait_exact_probe(lambda row=row:http_probe(row,SOURCE))
+        print("BRIDGE_CACHED_HTTPS_ROUTES_VERIFIED",flush=True)
         for row in g["retired_hosts"]:
             h=row["hostname"]
-            status=call(["/usr/bin/curl","--silent","--show-error","--output","/dev/null","--write-out","%{http_code}","--connect-timeout","5","--max-time","20","--resolve",h+":443:"+SOURCE,"https://"+h+"/"],25)
-            require(status=="410","retired cached hostname did not return gone")
+            def probe_retired():
+                status=call(["/usr/bin/curl","--silent","--show-error","--output","/dev/null","--write-out","%{http_code}","--connect-timeout","5","--max-time","20","--resolve",h+":443:"+SOURCE,"https://"+h+"/"],25)
+                require(status=="410","retired cached hostname did not return gone")
+            wait_exact_probe(probe_retired)
+        print("BRIDGE_RETIRED_CACHED_ROUTE_VERIFIED",flush=True)
         if g["smtp"]["enabled"]:
             atomic_text(SMTP_CONF,"global\n    maxconn 200\n    user haproxy\n    group haproxy\ndefaults\n    mode tcp\n    timeout connect 5s\n    timeout client 5m\n    timeout server 5m\nfrontend cached_mx\n    bind 0.0.0.0:25\n    default_backend verified_new_mx\nbackend verified_new_mx\n    server new "+TARGET+":2525 send-proxy\n")
             smtp_written=True
             call(["/usr/sbin/haproxy","-c","-f",str(SMTP_CONF)])
+            print('BRIDGE_SMTP_SYNTAX_VERIFIED',flush=True)
             call(["/usr/bin/systemd-run","--unit=mneby-cached-mx-bridge","--property=Restart=no","--property=NoNewPrivileges=yes","/usr/sbin/haproxy","-db","-f",str(SMTP_CONF)])
             smtp_started=True
             require(call(["/usr/bin/systemctl","is-active",SMTP_UNIT])=="active","SMTP bridge not active")
+            print('BRIDGE_SMTP_ACTIVE',flush=True)
         check_writers()
     except BaseException:
         if smtp_started:subprocess.run(["/usr/bin/systemctl","stop",SMTP_UNIT],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
@@ -206,10 +227,12 @@ def activate(g):
                 if src.exists() or src.is_symlink():src.unlink()
                 copy_reference(dst,src)
             nginx_test();call(["/usr/bin/systemctl","reload","nginx"])
+            print('BRIDGE_AUTOMATIC_ROLLBACK_RELOADED',flush=True)
         raise
     print(json.dumps({"source":SOURCE,"target":TARGET,"hosts":[r["hostname"] for r in g["hosts"]],"retired_hosts":[r["hostname"] for r in g["retired_hosts"]],"smtp_bridge":smtp_started,"old_writers_stopped":True,"source_config_backup":str(backup),"dns_changed":False},sort_keys=True),flush=True)
 def main():
     os.umask(0o077);p=argparse.ArgumentParser();p.add_argument("--gate",type=Path,required=True);a=p.parse_args()
     try:activate(load_gate(a.gate));return 0
-    except Exception:print("CACHED_FORWARDING_BLOCKED_OR_ROLLBACK_REVIEW_REQUIRED",file=sys.stderr);return 2
+    except GuardError as e:print("CACHED_FORWARDING_BLOCKED guard="+str(e),file=sys.stderr);return 2
+    except Exception as e:print("CACHED_FORWARDING_BLOCKED category="+type(e).__name__,file=sys.stderr);return 2
 if __name__=="__main__":raise SystemExit(main())

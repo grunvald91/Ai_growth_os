@@ -24,4 +24,12 @@ class Test(unittest.TestCase):
   self.assertNotIn("elitlesbot_app",b.REQUIRED_DOCKER)
   self.assertIn("sochi-concierge.service",b.REQUIRED_SYSTEMD)
   self.assertIn("verify_isolation()",inspect.getsource(b.check_writers))
+ def test_wait_exact_probe_retries_only_bounded(self):
+  from unittest.mock import patch
+  with patch.object(b.time,"sleep"),patch.object(b,"http_probe",side_effect=[b.GuardError("wrong exact status"),None]) as probe:
+   b.wait_exact_probe(lambda:probe(None,None))
+   self.assertEqual(probe.call_count,2)
+  with patch.object(b.time,"sleep"),patch.object(b,"http_probe",side_effect=b.GuardError("wrong exact status")) as probe:
+   with self.assertRaises(b.GuardError):b.wait_exact_probe(lambda:probe(None,None))
+   self.assertEqual(probe.call_count,5)
 if __name__=="__main__":unittest.main()
