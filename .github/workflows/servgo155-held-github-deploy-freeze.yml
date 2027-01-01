@@ -43,7 +43,7 @@ jobs:
             for id in "${ids[@]}"; do
               for status in queued in_progress requested waiting pending; do
                 count=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$id/runs?status=$status&per_page=100" --jq .total_count)
-                test "$count" = 0 || { echo "WORKFLOW_ACTIVE id=$id status=$status count=$count"; return 1; }
+                test "$count" = 0 || { echo "WORKFLOW_ACTIVE id=$id status=$status count=$count"; gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$id/runs?status=$status&per_page=100" --jq '.workflow_runs[] | {id,created_at,updated_at,head_branch,status,event,html_url}'; return 1; }
               done
             done
           }
