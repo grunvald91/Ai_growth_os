@@ -55,5 +55,7 @@ jobs:
           "${src[@]}" "umask 077; mkdir -m700 -- '$stage'"
           cleanup() { "${src[@]}" "rm -rf -- '$stage'" >/dev/null 2>&1 || true; rm -rf -- "$tmp"; }
           trap cleanup EXIT
-          tar -C ops/held-forwarding-20270101 -cf - activate.py retired_scope.py bridge_preflight_readonly.py | "${src[@]}" "umask 077; tar -C '$stage' -xf -"
+          tar -C ops/held-forwarding-20270101 -cf - activate.py retired_scope.py bridge_preflight_readonly.py ACTIVATION-APPROVED.json | "${src[@]}" "umask 077; tar -C '$stage' -xf -"
           "${src[@]}" "python3 -E -s -B '$stage/bridge_preflight_readonly.py'"
+
+# Diagnose exact bridge activation rollback state, no writes.

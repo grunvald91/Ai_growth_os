@@ -51,4 +51,12 @@ def smtp_protocol():
         return result
     finally:raw.close()
 out["source_to_target_2525_protocol"]=check(smtp_protocol)
+out["generated_https_exists"]=a.GENERATED.exists() or a.GENERATED.is_symlink()
+out["generated_smtp_exists"]=a.SMTP_CONF.exists() or a.SMTP_CONF.is_symlink()
+out["smtp_bridge_state"]=subprocess.run(["/usr/bin/systemctl","is-active",a.SMTP_UNIT],capture_output=True,text=True,timeout=10).stdout.strip()
+out["source_backup_dirs"]=[str(x) for x in sorted(Path("/var/backups").glob("mneby-cached-forwarding-*"))[-3:]]
+g=a.load_gate(Path(__file__).with_name("ACTIVATION-APPROVED.json"))
+out["target_https_from_source"]={r["hostname"]:check(lambda r=r:a.http_probe(r,a.TARGET)) for r in g["hosts"]}
+out["exact_preflight"]=check(lambda:a.verify_target(g))
+out["smtp_preflight_exact"]=check(a.smtp_preflight)
 print(json.dumps(out,sort_keys=True))
