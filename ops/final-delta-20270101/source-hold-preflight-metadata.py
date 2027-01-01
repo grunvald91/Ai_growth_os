@@ -139,4 +139,15 @@ def events():
     return [{k:v for k,v in json.loads(line).items() if k in {"Action","time","timeNano","Type"}} for line in raw.splitlines() if line][:100]
 out["retired_events"]=report("retired_events",events)
 out["retired_container_metadata"]=report("retired_container_metadata",lambda: {k:v for k,v in json.loads(call(["/usr/bin/docker","inspect",RETIRED_CONTAINER]))[0]["State"].items() if k in {"Status","Running","StartedAt","FinishedAt","Restarting","ExitCode"}})
+new="elitlesbot_app-retired-20270101"
+out["renamed_state"]=report("renamed",lambda:docker_state(new))
+out["renamed_meta"]=report("renamed_meta",lambda:{k:v for k,v in json.loads(call(["/usr/bin/docker","inspect",new]))[0]["State"].items() if k in {"Status","Running","StartedAt","FinishedAt","Restarting","ExitCode"}})
+containers=call(["/usr/bin/docker","ps","-a","--format","{{.Names}}\t{{.Image}}\t{{.Status}}"]).splitlines()
+out["autoheal_candidates"]=[l for l in containers if any(x in l.lower() for x in ("heal","watch","monitor","portainer","elitles"))]
+out["autoheal_units"]=[l.split()[0] for l in call(["/usr/bin/systemctl","list-unit-files","--type=service","--no-legend","--plain"]).splitlines() if l.split() and any(x in l.split()[0].lower() for x in ("heal","watch","monitor","portainer","elitles"))]
+def meta(c):
+    o=json.loads(call(["/usr/bin/docker","inspect",c]))[0]
+    labels=o.get("Config",{}).get("Labels",{}) or {}
+    return {"labels":sorted(k for k in labels if "heal" in k.lower() or "watch" in k.lower()),"autoheal_true":str(labels.get("autoheal","")).lower()=="true","healthcheck_present":bool(o.get("Config",{}).get("Healthcheck"))}
+out["renamed_label_metadata"]=report("label",lambda:meta(new))
 print(json.dumps(out,sort_keys=True),flush=True)
