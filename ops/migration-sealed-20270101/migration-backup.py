@@ -6,7 +6,7 @@ import argparse,datetime as dt,hashlib,io,json,os,pathlib,re,sqlite3,stat,subpro
 from pathlib import Path
 KEY_FP="474f0a9f39ac67c3a51492ea715d0e25e86651260c5c75526d05e270646ae451"
 TARGETS={"servgo155":"155.212.162.47","ru188":"188.120.254.223"}
-APP_PREFIXES=("ai_growth","servgo","booking","bandbook","bandsong","eunoia","dsh","sushef","elitles","flight","aviation","mneby","telemt","mtproxy","mtproto","xray","hysteria","tproxy","digital-hub","digital_hub","grunvald","psiholog","awg","amnezia","wireguard","caddy")
+APP_PREFIXES=("ai_growth","servgo","booking","bandbook","bandsong","eunoia","dsh","sushef","elitles","flight","aviation","mneby","telemt","mtproxy","mtproto","xray","hysteria","tproxy")
 SKIP={".git",".cache","node_modules",".venv","venv","__pycache__",".npm",".cargo",".rustup","releases","build","dist","target","logs","cache"}
 DATA={"data","storage","uploads","media","content","state","database","databases","db","photos","files","private","secrets"}
 CONFIG_SUFFIX={".json",".yaml",".yml",".toml",".conf",".ini",".cfg",".env",".service",".socket",".timer",".pem",".key",".crt",".sql",".db",".sqlite",".sqlite3"}
@@ -21,61 +21,37 @@ def hash_file(path):
 def call(args,*,timeout=30):
     result=subprocess.run(args,check=True,capture_output=True,text=True,timeout=timeout)
     return result.stdout
+MAIL_DIRS=("/var/lib/servgo-owner-mail","/var/lib/servgo-photo-cache","/tmp/servgo-photo-cache","/opt/booking_bot/webapp/static/media_cache","/opt/booking-bot/webapp/static/media_cache","/opt/ai_growth_os/services/booking_bot/webapp/static/media_cache","/opt/ai_growth_os/current/services/booking_bot/webapp/static/media_cache","/etc/servgo","/etc/postfix","/etc/dovecot","/etc/opendkim","/etc/rspamd","/etc/exim4","/etc/mail","/var/mail","/var/vmail","/var/spool/mail","/var/lib/dovecot","/var/lib/opendkim")
+ENV_FILES=("/opt/ai_growth_os/.env","/opt/booking_bot/.env","/opt/booking-bot/.env","/opt/ai_growth_os/deploy/servgo_sso.env","/opt/ai_growth_os/deploy/booking_mcp.env","/opt/ai_growth_os/deploy/voice_api_key.env","/etc/servgo/mail.env","/etc/servgo/mail-gateway.env")
 def root_scope():
-    explicit=[Path("/etc/nginx"),Path("/etc/systemd/system"),Path("/etc/letsencrypt")]
-    for parent in (Path("/opt"),Path("/var/lib"),Path("/var/www"),Path("/srv"),Path("/root")):
-        if parent.is_dir():
-            for p in parent.iterdir():
-                if p.name.lower().startswith(APP_PREFIXES) and not p.is_symlink() and p.is_dir():explicit.append(p)
-    for p in Path("/etc").iterdir():
-        if p.name.lower().startswith(APP_PREFIXES) and (p.is_file() or p.is_dir()) and not p.is_symlink():explicit.append(p)
-    volumes, _ = docker_volume_scope()
-    explicit.extend(volumes)
-    return sorted(set(p for p in explicit if p.exists() and not p.is_symlink() and (p.is_dir() or p.is_file())))
-def docker_volume_scope():
-    paths=[];inventory=[]
-    try: names=call(["/usr/bin/docker","volume","ls","--format","{{.Name}}"]).splitlines()
-    except (FileNotFoundError,subprocess.CalledProcessError):return paths,inventory
-    for name in sorted(set(names)):
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,200}",name):continue
-        try: fields=call(["/usr/bin/docker","volume","inspect","--format","{{.Driver}}\t{{.Mountpoint}}",name]).strip().split("\t")
-        except subprocess.CalledProcessError:
-            inventory.append({"name":name,"status":"inspect_failed"});continue
-        if len(fields)!=2:
-            inventory.append({"name":name,"status":"invalid_metadata"});continue
-        driver,mount=fields
-        expected=Path("/var/lib/docker/volumes")/name/"_data";path=Path(mount)
-        # Never copy live storage-engine files. Logical PostgreSQL handled separately.
-        if re.search(r"(postgres|pgdata|pg_data|pg-data|redis|qdrant|mysql|mariadb|mongo|elastic)",name,re.I):
-            status="engine_volume_excluded"
-        elif driver!="local" or path!=expected or path.is_symlink() or not path.is_dir() or path.resolve()!=expected:
-            status="nonstandard_volume_review"
-        elif any((path/x).exists() for x in ("PG_VERSION","base","pg_wal","dump.rdb","appendonlydir","collections","WiredTiger","ibdata1")):
-            status="engine_volume_excluded"
-        elif name.lower().startswith(APP_PREFIXES):
-            # Explicit application-owned non-engine volume. SQLite handled by backup API.
-            paths.append(path);status="application_data_selected"
-        else:
-            status="unclassified_volume_review"
-        inventory.append({"name":name,"driver":driver,"mount":str(path),"status":status})
-    return paths,inventory
-def service_inventory():
-    out=[]
-    try: rows=call(["/usr/bin/systemctl","list-unit-files","--type=service","--no-legend","--no-pager"]).splitlines()
-    except (FileNotFoundError,subprocess.CalledProcessError):return out
-    for line in rows:
-        fields=line.split()
-        if fields and fields[0].lower().startswith(APP_PREFIXES):out.append({"unit":fields[0],"state":fields[1] if len(fields)>1 else "unknown"})
-    return out
+    selected=set(Path(x) for x in MAIL_DIRS+ENV_FILES)
+    # Read only known override values as data; never source or print env values.
+    for f in ENV_FILES:
+        p=Path(f)
+        if not p.is_file() or p.is_symlink():continue
+        try:
+            for line in p.read_text(errors="replace").splitlines():
+                m=re.fullmatch(r"\s*(?:export\s+)?(?:SERVGO_MAIL_DATA_DIR|SERVGO_PHOTO_CACHE_DIR)\s*=\s*['\"]?(/(?:var/lib/servgo[-_][a-zA-Z0-9_./-]+|opt/(?:ai_growth_os|booking_bot)/[a-zA-Z0-9_./-]+))['\"]?\s*",line)
+                if not m:continue
+                x=Path(m.group(1))
+                if ".." not in x.parts and x.resolve()==x:selected.add(x)
+        except OSError:pass
+    # Remove nested selected roots to avoid duplicate entries.
+    result=[]
+    for p in sorted(selected,key=lambda x:(len(x.parts),str(x))):
+        if not p.exists() or p.is_symlink() or not (p.is_dir() or p.is_file()):continue
+        if any(q.is_dir() and p.is_relative_to(q) for q in result):continue
+        result.append(p)
+    return sorted(result)
 def target_check(name):
     expected=TARGETS[name]
     addresses={a.get("local") for i in json.loads(call(["/usr/sbin/ip","-j","-4","addr","show"])) for a in i.get("addr_info",[])}
     require(expected in addresses,"wrong source host")
 def include(root,path):
-    relative=path.relative_to(root)
-    if str(root).startswith("/etc/") or str(root).startswith("/var/lib/docker/volumes/"):return True
     lower=path.name.lower()
-    return lower==".env" or lower.startswith(".env.") or lower.endswith((".db-wal",".sqlite-wal",".sqlite3-wal","-wal","-shm","-journal")) or path.suffix.lower() in CONFIG_SUFFIX or bool(DATA.intersection(x.lower() for x in relative.parts[:-1]))
+    # Active lock and temporary cache files are not durable application data.
+    if lower.endswith((".lock",".tmp",".pid")) or lower in {"lock","campaign-worker.lock"}:return False
+    return True
 def entries(roots):
     result=[]
     for root in roots:
@@ -160,15 +136,11 @@ def backup(name,here):
     base=Path("/var/backups/mnebyvpn-sealed");base.mkdir(mode=0o700,parents=False,exist_ok=True)
     st=base.lstat();require(stat.S_ISDIR(st.st_mode) and st.st_uid==0 and not st.st_mode&0o077,"unsafe backup directory")
     stamp=dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    output=base/(name+"-supplement-"+stamp+".tar.gz.mnebak")
-    _, volume_inventory=docker_volume_scope()
-    manifest={"format":3,"created_utc":stamp,"source":name,"scope":"configuration and application data only; old code not trusted","roots":[str(p) for p in roots],"entries":[],"postgresql":[],"sqlite_snapshots":[],"limitations":[],"docker_volumes":volume_inventory,"service_inventory":service_inventory()}
-    for item in volume_inventory:
-        if item["status"] in {"inspect_failed","invalid_metadata","nonstandard_volume_review","unclassified_volume_review"}:manifest["limitations"].append("Docker volume requires review: "+item["name"])
-        elif item["status"]=="engine_volume_excluded" and not re.search(r"(postgres|pgdata|pg_data|pg-data)",item["name"],re.I):manifest["limitations"].append("Engine-specific snapshot needed: "+item["name"])
+    output=base/("servgo155-mail-media-"+stamp+".tar.gz.mnebak")
+    manifest={"format":2,"created_utc":stamp,"source":name,"scope":"targeted owner mail SQLite/attachments, photo/media caches and exact runtime configs; no old code execution","roots":[str(p) for p in roots],"entries":[],"postgresql":[],"sqlite_snapshots":[],"limitations":[]}
     with tempfile.TemporaryDirectory(prefix="migration-data-",dir="/var/tmp") as folder:
-        work=Path(folder);dumps,logical=pg_snapshots(work);manifest["postgresql"]=logical
-        if not logical:manifest["limitations"].append("No accessible PostgreSQL cluster detected; verify source topology.")
+        work=Path(folder);dumps=[];logical=[];manifest["postgresql"]=logical
+        manifest["limitations"].append("PostgreSQL intentionally excluded; separate existing ServGo155 logical backup receipts cover it.")
         for engine in ("mysql","redis","mongodb"):
             p=Path("/var/lib")/engine
             if p.is_dir() and any(p.iterdir()):manifest["limitations"].append("Logical backup required for "+engine)
@@ -189,7 +161,7 @@ def backup(name,here):
             if proc.poll() is None:proc.kill();proc.wait()
             output.unlink(missing_ok=True);raise
     # Receipt contains no user data or database names. Ciphertext stays on source.
-    result={"backup_filename":output.name,"ciphertext_sha256":hash_file(output),"ciphertext_bytes":output.stat().st_size,"recipient_fingerprint":KEY_FP,"postgresql_databases":len(logical),"sqlite_snapshots":len(snaps),"file_count":len(manifest["entries"]),"limitations_count":len(manifest["limitations"]),"service_units_detected":len(manifest["service_inventory"]),"docker_volumes_detected":len(volume_inventory),"docker_app_volumes_selected":sum(x["status"]=="application_data_selected" for x in volume_inventory),"ciphertext_only":True}
+    result={"backup_filename":output.name,"ciphertext_sha256":hash_file(output),"ciphertext_bytes":output.stat().st_size,"recipient_fingerprint":KEY_FP,"postgresql_databases":len(logical),"sqlite_snapshots":len(snaps),"file_count":len(manifest["entries"]),"limitations_count":len(manifest["limitations"]),"owner_mail_path_present":any(str(p).startswith("/var/lib/servgo-owner-mail") for p in roots),"photo_cache_path_present":any("photo-cache" in str(p) for p in roots),"media_cache_path_present":any("media_cache" in str(p) for p in roots),"targeted_roots_detected":len(roots),"ciphertext_only":True}
     print(json.dumps(result,sort_keys=True),flush=True)
 def main():
     p=argparse.ArgumentParser();p.add_argument("--source",choices=sorted(TARGETS),required=True);a=p.parse_args()
