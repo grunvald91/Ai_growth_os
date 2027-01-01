@@ -54,14 +54,18 @@ def test_reopen_same_company_and_company_isolation(tmp_path):
     assert c==[P,P]
 
 
-@pytest.mark.parametrize('bad,reason', [
-    ('{partial','invalid_json'),
-    ('{"prop_plan":1,"prop_plan":2}','invalid_json'),
-    ('{"prop_plan":{"text":"bad","object_ids":["not-present"]}}','unknown_object'),
-    ('{"prop_plan":{"text":"bad","object_ids":["street"]}}','scope_mismatch'),
-    ('{"character_plan":{"text":"wrong","object_ids":["house"]}}','forbidden_output'),
+@pytest.mark.parametrize('bad,reason,detail', [
+    ('{mock-only private fragment','invalid_json','syntax_error'),
+    ('```json\n{}\n```','invalid_json','markdown_fence'),
+    ('{} extra text','invalid_json','trailing_data'),
+    ('{"prop_plan":1,"prop_plan":2}','invalid_json','duplicate_key'),
+    ('{"prop_plan":NaN}','invalid_json','non_finite_number'),
+    (' '*12_001,'invalid_json','output_size'),
+    ('{"prop_plan":{"text":"bad","object_ids":["not-present"]}}','unknown_object',None),
+    ('{"prop_plan":{"text":"bad","object_ids":["street"]}}','scope_mismatch',None),
+    ('{"character_plan":{"text":"wrong","object_ids":["house"]}}','forbidden_output',None),
 ])
-def test_bad_answer_does_not_unlock_child_or_restart_attempt_budget(tmp_path,bad,reason):
+def test_bad_answer_does_not_unlock_child_or_restart_attempt_budget(tmp_path,bad,reason,detail):
     c=[]
     async def adapter(cfg,payload):
         assert cfg.role==P
@@ -73,6 +77,8 @@ def test_bad_answer_does_not_unlock_child_or_restart_attempt_budget(tmp_path,bad
             out=await call(Orchestrator(tmp_path,adapter),steps)
             assert statuses(out)=={'design':'failed','child':'blocked'}
             assert out['steps']['design']['error']==reason
+            assert out['steps']['design'].get('json_error')==detail
+            assert 'mock-only' not in json.dumps(out)
             assert not out['results']
     asyncio.run(scenario())
     assert len(c)==3 and c[0] is None and c[-1]['previous_error']==reason

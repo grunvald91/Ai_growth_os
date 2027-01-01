@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 import re
 import subprocess
 
-from pydantic import Field
+from pydantic import Field, ValidationError
 from app.content.sol06.contracts import ContractViolation
 from app.content.sol06.engine import Orchestrator, Step
 from app.content.sol07.contracts import Closed, Id, Text, Short, ScenarioRole
@@ -112,7 +112,10 @@ class Domain:
     def accept(self,role,value,step,context,dependencies):
         if not isinstance(value,dict) or set(value)!={role.output_field}:
             raise ContractViolation('forbidden_output')
-        result=role.result_model.model_validate(value[role.output_field]).model_dump()
+        try:
+            result=role.result_model.model_validate(value[role.output_field]).model_dump()
+        except ValidationError:
+            raise ContractViolation('invalid_source_schema') from None
         rows=result['requirements']
         if role.output_field=='analysis':
             ids=set()
@@ -205,11 +208,20 @@ def verify_live_handoff(description,analysis,coverage,staging):
 
 
 class SourcePipeline:
-    def __init__(self,root,adapter,assignments):
+    def __init__(self,root,adapter,assignments,*,analysis_timeout=None):
         if set(assignments)!=set(ROLES) or assignments['source_analyzer'][1]==assignments['source_plan_auditor'][1]:
             raise ValueError('distinct explicit source analyzer and auditor assignments required')
         roles={k:replace(v,provider=assignments[k][0],model=assignments[k][1]) for k,v in ROLES.items()}
-        self.engine=Orchestrator(root,adapter,roles,max_parallel=1,domain=Domain())
+        if analysis_timeout is not None:
+            if type(analysis_timeout) is not int or not 1 <= analysis_timeout <= 120:
+                raise ValueError('source analysis timeout must be between 1 and 120 seconds')
+            roles['source_analyzer'] = replace(roles['source_analyzer'], timeout_seconds=analysis_timeout)
+        analyzer = roles['source_analyzer']
+        run_timeout = 120
+        if analyzer.role in getattr(adapter, 'normalization_roles', ()):
+            reserve = getattr(adapter, 'model_reserves', {}).get(analyzer.model)
+            run_timeout = max(run_timeout, analyzer.timeout_seconds * (2 + bool(reserve)))
+        self.engine=Orchestrator(root,adapter,roles,max_parallel=1,run_timeout=run_timeout,domain=Domain())
 
     async def run(self,role,doc,*,tenant,project,revision):
         return await self.engine.run(tenant_id=tenant,project_id=project,revision=revision,
