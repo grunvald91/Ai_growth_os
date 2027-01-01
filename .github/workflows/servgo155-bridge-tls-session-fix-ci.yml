@@ -1,0 +1,15 @@
+name: Exact generated bridge TLS session fix offline contract
+on:
+  push:
+    branches: [ops/servgo155-held-forwarding-20270101]
+    paths: ['ops/held-forwarding-20270101/fix_tls_session.py','ops/held-forwarding-20270101/test_fix_tls_session.py']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -B ops/held-forwarding-20270101/test_fix_tls_session.py

@@ -1,0 +1,63 @@
+name: Old155 exact generated bridge TLS session reuse repair (explicit approval)
+on:
+  push:
+    branches: [ops/servgo155-held-forwarding-20270101]
+    paths: ['ops/held-forwarding-20270101/TLS-SESSION-FIX-APPROVED.json']
+permissions:
+  contents: read
+concurrency:
+  group: servgo155-held-forwarding-20270101
+  cancel-in-progress: false
+jobs:
+  activate:
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pinned source final restore gate, writer hold and fixed TLS forwarding only
+        env:
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: 155.212.162.47
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+          : > "$tmp/known"
+          # Prefer already configured full deployment host key; require exact old host and existing pin.
+          printf '%s\n' "${DEPLOY_KNOWN_HOSTS:-}" | tr -d '\r' > "$tmp/approved"
+          pin_lines() {
+            while IFS= read -r line; do
+              [[ "$line" == "$HOST "* || "$line" == "[$HOST]:22 "* ]] || continue
+              printf '%s\n' "$line" > "$tmp/one"
+              if test "$(ssh-keygen -lf "$tmp/one" 2>/dev/null | awk '{print $2}')" = 'SHA256:uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU'; then printf '%s\n' "$line" >> "$tmp/known"; fi
+            done < "$1"
+          }
+          pin_lines "$tmp/approved"
+          if ! test -s "$tmp/known"; then
+            for attempt in 1 2 3; do
+              ssh-keyscan -T 20 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > "$tmp/scan" || true
+              pin_lines "$tmp/scan"
+              test -s "$tmp/known" && break
+              sleep 3
+            done
+          fi
+          test -s "$tmp/known"
+          unset DEPLOY_KNOWN_HOSTS
+          echo EXACT_SOURCE_HOST_KEY_PIN_VERIFIED
+          src=(sshpass -e ssh -T -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$tmp/known" -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no -o ForwardAgent=no -o ClearAllForwardings=yes -o ConnectTimeout=30 -o PreferredAuthentications=password -o PubkeyAuthentication=no -o NumberOfPasswordPrompts=1 root@"$HOST")
+          stage="/var/tmp/mneby-held-forwarding-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          "${src[@]}" "umask 077; mkdir -m700 -- '$stage'"
+          cleanup() { "${src[@]}" "rm -rf -- '$stage'" >/dev/null 2>&1 || true; rm -rf -- "$tmp"; }
+          trap cleanup EXIT
+          tar -C ops/held-forwarding-20270101 -cf - activate.py retired_scope.py fix_tls_session.py ACTIVATION-APPROVED.json TLS-SESSION-FIX-APPROVED.json | "${src[@]}" "umask 077; tar -C '$stage' -xf -"
+          "${src[@]}" "python3 -E -s -B '$stage/fix_tls_session.py'"
+
+# Diagnose exact bridge activation rollback state, no writes.
+
+# Isolated generated nginx syntax test, no production config mutation.
