@@ -47,6 +47,12 @@ JSON_ERROR_CODES = frozenset({
     'markdown_fence', 'trailing_data', 'syntax_error', 'invalid_encoding',
     'nesting_limit', 'invalid_value',
 })
+OUTPUT_ERROR_CODES = frozenset({
+    'invalid_source_schema', 'invalid_source_coverage', 'invalid_source_quote', 'lost_negation',
+    'lost_explicit_emotion', 'lost_clock_value', 'lost_repeat_count', 'lost_explicit_subject',
+    'missing_or_reordered_requirement', 'unverified_negative_action', 'invalid_event_link',
+    'unaccounted_plan_event', 'invalid_source_event_evidence',
+})
 
 
 class StrictJSONError(ValueError):
@@ -113,15 +119,18 @@ def _record_attempt(operation, **fields):
     operation.update(**fields)
     if operation.get('error') != 'invalid_json' or operation.get('json_error') is None:
         operation.pop('json_error', None)
+    if operation.get('error') != 'invalid_output' or operation.get('output_error') is None:
+        operation.pop('output_error', None)
     number=operation['attempt']
     if number:
         row=operation.setdefault('history',{}).setdefault(str(number),{})
         row.update({name:operation.get(name) for name in
                     ('state','outcome','error','payload_hash','started_at','started_revision')})
-        if 'json_error' in operation:
-            row['json_error'] = operation['json_error']
-        else:
-            row.pop('json_error', None)
+        for field in ('json_error', 'output_error'):
+            if field in operation:
+                row[field] = operation[field]
+            else:
+                row.pop(field, None)
 
 
 async def compile_passport(passport, selected):
@@ -310,7 +319,7 @@ class Orchestrator:
         in_flight=0
 
         def write_event(step,role,status,*,attempt=0,reason=None,seconds=0,tokens=None,cache_key=None,
-                        operation_id=None,payload_hash=None,outcome=None,model=None,json_error=None):
+                        operation_id=None,payload_hash=None,outcome=None,model=None,json_error=None,output_error=None):
             row=dict(run_id=serial,tenant_id=tenant,project_id=project,revision=revision,
                      step=step.id,role=role.role,item_id=step.item_id,provider=role.provider,model=model or role.model,
                      instruction_version=role.version,dependencies=list(step.depends_on),input_hash=cache_key,
@@ -318,6 +327,8 @@ class Orchestrator:
                      operation_id=operation_id,payload_hash=payload_hash,outcome=outcome)
             if reason == 'invalid_json' and isinstance(json_error, str) and json_error in JSON_ERROR_CODES:
                 row['json_error'] = json_error
+            if reason == 'invalid_output' and isinstance(output_error, str) and output_error in OUTPUT_ERROR_CODES:
+                row['output_error'] = output_error
             state['journal']=(state['journal']+[row])[-512:]
             store.save(state, trim_journal=True)
             return row
@@ -330,8 +341,10 @@ class Orchestrator:
                 raise RunCancelled()
             # A routed adapter bounds each model attempt separately. The
             # orchestrator still owns the deadline and cancels the entire call.
-            until=min(deadline,now+role.timeout_seconds*(2 if reserve else 1))
-            request = self.adapter(role,payload,deadline=until) if reserve else self.adapter(role,payload)
+            normalize = role.role in getattr(self.adapter, 'normalization_roles', ())
+            windows = 1 + bool(reserve) + normalize
+            until=min(deadline,now+role.timeout_seconds*windows)
+            request = self.adapter(role,payload,deadline=until) if windows > 1 else self.adapter(role,payload)
             sub=asyncio.create_task(request)
             try:
                 while not sub.done():
@@ -417,7 +430,8 @@ class Orchestrator:
                 _record_attempt(checkpoint,state='unavailable',outcome='not_sent')
             if checkpoint['state'] in ('terminal','uncertain'):
                 return event('failed',attempt=used,reason=checkpoint.get('error'),
-                             outcome=checkpoint.get('outcome'),json_error=checkpoint.get('json_error'))
+                             outcome=checkpoint.get('outcome'),json_error=checkpoint.get('json_error'),
+                             output_error=checkpoint.get('output_error'))
             for attempt in range(used+1,1+max_attempts):
                 async with self._slots:
                     if store.cancelled(revision):
@@ -443,6 +457,7 @@ class Orchestrator:
                     retry=role.provider=='stub'
                     error=None;tokens=None;outcome='confirmed_error';defer=False
                     json_error = None
+                    output_error = None
                     try:
                         reply=await bounded_call(role,payload,reserve)
                         if type(reply) is not dict or reply.get('provider')!=role.provider or reply.get('model') not in allowed_models:
@@ -460,6 +475,8 @@ class Orchestrator:
                                     value=accept(raw)
                                 except (ValueError,TypeError,KeyError) as e:
                                     error=getattr(e,'code','invalid_output')
+                                    if isinstance(error, str) and error in OUTPUT_ERROR_CODES:
+                                        output_error = error
                                     if error not in ('unknown_object','forbidden_output','scope_mismatch','invalid_output','invalid_schema'):
                                         error='invalid_output'
                     except RunCancelled:
@@ -510,10 +527,11 @@ class Orchestrator:
                         next_state='uncertain'
                     else:
                         next_state='terminal'
-                    _record_attempt(checkpoint,state=next_state,outcome=outcome,error=error,json_error=json_error)
+                    _record_attempt(checkpoint,state=next_state,outcome=outcome,error=error,
+                                    json_error=json_error,output_error=output_error)
                     row=event('retry' if next_state=='retry' else 'failed',
                               attempt=attempt,reason=error,seconds=dt,tokens=tokens,
-                              payload_hash=payload_hash,outcome=outcome,json_error=json_error)
+                              payload_hash=payload_hash,outcome=outcome,json_error=json_error,output_error=output_error)
                     if checkpoint['state']!='retry':
                         return row
             checkpoint.update(state='terminal',error='attempts_exhausted')

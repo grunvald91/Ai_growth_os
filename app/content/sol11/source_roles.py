@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 import re
 import subprocess
 
-from pydantic import Field
+from pydantic import Field, ValidationError
 from app.content.sol06.contracts import ContractViolation
 from app.content.sol06.engine import Orchestrator, Step
 from app.content.sol07.contracts import Closed, Id, Text, Short, ScenarioRole
@@ -112,7 +112,10 @@ class Domain:
     def accept(self,role,value,step,context,dependencies):
         if not isinstance(value,dict) or set(value)!={role.output_field}:
             raise ContractViolation('forbidden_output')
-        result=role.result_model.model_validate(value[role.output_field]).model_dump()
+        try:
+            result=role.result_model.model_validate(value[role.output_field]).model_dump()
+        except ValidationError:
+            raise ContractViolation('invalid_source_schema') from None
         rows=result['requirements']
         if role.output_field=='analysis':
             ids=set()
@@ -213,7 +216,12 @@ class SourcePipeline:
             if type(analysis_timeout) is not int or not 1 <= analysis_timeout <= 120:
                 raise ValueError('source analysis timeout must be between 1 and 120 seconds')
             roles['source_analyzer'] = replace(roles['source_analyzer'], timeout_seconds=analysis_timeout)
-        self.engine=Orchestrator(root,adapter,roles,max_parallel=1,domain=Domain())
+        analyzer = roles['source_analyzer']
+        run_timeout = 120
+        if analyzer.role in getattr(adapter, 'normalization_roles', ()):
+            reserve = getattr(adapter, 'model_reserves', {}).get(analyzer.model)
+            run_timeout = max(run_timeout, analyzer.timeout_seconds * (2 + bool(reserve)))
+        self.engine=Orchestrator(root,adapter,roles,max_parallel=1,run_timeout=run_timeout,domain=Domain())
 
     async def run(self,role,doc,*,tenant,project,revision):
         return await self.engine.run(tenant_id=tenant,project_id=project,revision=revision,

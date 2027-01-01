@@ -172,10 +172,74 @@ def test_trial_report_keeps_json_reason_without_provider_output(tmp_path):
 
     result = asyncio.run(invoke())
     report_file = tmp_path/'out'/'live-status.json'
-    assert result['calls'] == len(calls) == 1
+    assert result['calls'] == len(calls) == 2
+    assert result['source_output_normalization_calls'] == 1
     assert result['source_analysis_status'] == 'partial'
     assert read(report_file)['json_errors_by_role'] == {'source_analyzer': ['markdown_fence']}
     assert 'mock-only' not in report_file.read_text()
+
+
+@pytest.mark.parametrize(('style', 'limit', 'normalized', 'source_status'), [
+    ('fenced', 1, 0, 'complete'),
+    ('bare', 1, 0, 'complete'),
+    ('plain_text', 2, 1, 'complete'),
+    ('different_shape', 2, 1, 'complete'),
+    ('plain_text', 1, 0, 'partial'),
+    ('lost_source', 2, 0, 'partial'),
+])
+def test_source_analysis_interprets_returned_text_before_checking_meaning(
+        tmp_path, style, limit, normalized, source_status):
+    analysis = LocalProvider(DESCRIPTION).analysis
+    structured = json.dumps({'analysis': analysis}, ensure_ascii=False)
+    if style == 'fenced':
+        draft = '```json\n' + structured + '\n```'
+    elif style == 'bare':
+        draft = json.dumps(analysis, ensure_ascii=False)
+    elif style == 'plain_text':
+        draft = '\n\n'.join(
+            '\n'.join(f'{key}: {value}' for key, value in row.items())
+            for row in analysis['requirements']
+        )
+    elif style == 'different_shape':
+        draft = json.dumps({'draft': analysis}, ensure_ascii=False)
+    else:
+        changed = deepcopy(analysis)
+        changed['requirements'][0]['source'] = 'Фрагмент отсутствует в исходном описании.'
+        draft = json.dumps({'analysis': changed}, ensure_ascii=False)
+    calls = []
+
+    def gateway(request):
+        body = json.loads(request.content)
+        payload = json.loads(body['messages'][-1]['content'])
+        calls.append(payload['context'])
+        if len(calls) > 1:
+            assert payload['context'] == {'description': DESCRIPTION, 'draft': draft}
+        return httpx.Response(200, json={
+            'model': AUTHOR, 'choices': [{
+                'finish_reason': 'stop', 'message': {'content': draft if len(calls) == 1 else structured},
+            }],
+        })
+
+    async def invoke():
+        async with httpx.AsyncClient(base_url=GATEWAY, transport=httpx.MockTransport(gateway)) as client:
+            transport = LiveModelAdapter(
+                SimpleNamespace(xai_base_url=GATEWAY, xai_api_key='public-local-mock'),
+                allowed_models=[AUTHOR, REVIEWER], client=client,
+            )
+            return await run_text_trial(
+                DESCRIPTION, state=tmp_path/'state', out=tmp_path/'out',
+                transport=transport, author=AUTHOR, reviewer=REVIEWER, max_calls=limit,
+            )
+
+    result = asyncio.run(invoke())
+    assert result['source_analysis_status'] == source_status
+    assert result['calls'] == len(calls) == 1 + normalized
+    assert result.get('source_output_normalization_calls', 0) == normalized
+    if style == 'lost_source':
+        assert result['output_errors_by_role'] == {'source_analyzer': ['invalid_source_coverage']}
+    if source_status == 'complete':
+        assert read(tmp_path/'state'/'source-analysis.json') == analysis
+    assert 'Фрагмент отсутствует в исходном описании.' not in (tmp_path/'out'/'live-status.json').read_text()
 
 
 def test_trial_switches_each_role_group_once_and_reaches_compiler(tmp_path):
