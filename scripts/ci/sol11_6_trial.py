@@ -65,6 +65,12 @@ JSON_ERROR_CODES = {
     "markdown_fence", "trailing_data", "syntax_error", "invalid_encoding",
     "nesting_limit", "invalid_value",
 }
+OUTPUT_ERROR_CODES = {
+    "invalid_source_schema", "invalid_source_coverage", "invalid_source_quote", "lost_negation",
+    "lost_explicit_emotion", "lost_clock_value", "lost_repeat_count", "lost_explicit_subject",
+    "missing_or_reordered_requirement", "unverified_negative_action", "invalid_event_link",
+    "unaccounted_plan_event", "invalid_source_event_evidence",
+}
 
 
 def code(value, allowed):
@@ -134,6 +140,7 @@ def role_statuses(state, models):
     steps = defaultdict(Counter)
     errors = defaultdict(Counter)
     json_errors = defaultdict(set)
+    output_errors = defaultdict(set)
     critic_issues = defaultdict(Counter)
     critic_verdicts = defaultdict(Counter)
     for path in state.rglob("sol06-manifest.json"):
@@ -149,6 +156,9 @@ def role_statuses(state, models):
                 reason = code(row.get("json_error"), JSON_ERROR_CODES)
                 if row.get("error") == "invalid_json" and reason != "other":
                     json_errors[role].add(reason)
+                reason = code(row.get("output_error"), OUTPUT_ERROR_CODES)
+                if row.get("error") == "invalid_output" and reason != "other":
+                    output_errors[role].add(reason)
         for row in manifest.get("cache", {}).values():
             if row.get("model") not in models:
                 continue
@@ -171,6 +181,8 @@ def role_statuses(state, models):
     }
     if json_errors:
         result["json_errors_by_role"] = {role: sorted(reasons) for role, reasons in json_errors.items()}
+    if output_errors:
+        result["output_errors_by_role"] = {role: sorted(reasons) for role, reasons in output_errors.items()}
     return result
 
 
@@ -213,6 +225,13 @@ def report(root, models):
         result["provider_diagnostic"] = diagnostic
     if fallbacks:
         result["fallbacks"] = fallbacks
+    normalization_calls = sum(
+        slot.get("purpose") == "source_output_normalization"
+        and slot.get("role") == "source_analyzer" and slot.get("model") in models
+        for slot in ledger
+    )
+    if normalization_calls:
+        result["source_output_normalization_calls"] = normalization_calls
     if outline:
         result["scenario_fragments"] = len(outline["fragments"])
         result["scenario_actors"] = sum(row["kind"] == "actor" for row in outline["entities"])
