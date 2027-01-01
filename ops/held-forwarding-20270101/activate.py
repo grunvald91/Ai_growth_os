@@ -13,7 +13,7 @@ HOST_CONFIG={
 "tech.servgo.ru":"/etc/nginx/sites-enabled/tech-servgo","gid.servgo.ru":"/etc/nginx/sites-enabled/sochi-concierge-web",
 "sto.servgo.ru":"/etc/nginx/conf.d/sto-money.conf","grunvald.qzz.io":"/etc/nginx/sites-enabled/grunvald.qzz.io"}
 # Provider aliases and expired Elitles are deliberately excluded. Existing yaprotestant redirect unchanged.
-REQUIRED_SYSTEMD={"bandsongbook-sync.service","booking-bot-relay89.service","booking-bot.service","booking-web-api.service","cityservice_start_bot.service","dovecot.service","id-bot.service","mlm_bot.service","postfix@-.service","servgo-mail-worker.service","servgo-promo-web.service","sto-money.service","grunvald-form.service","sochi-concierge-web.service","elitles-tg-proxy.service","sochi-concierge.service","sochi-weekly-plan.timer","sochi-weekly-plan.service","sto-money-backup.timer","sto-money-backup.service"}
+REQUIRED_SYSTEMD={"bandsongbook-sync.service","booking-bot-relay89.service","booking-bot.service","booking-web-api.service","cityservice_start_bot.service","dovecot.service","id-bot.service","mlm_bot.service","postfix@-.service","servgo-mail-worker.service","servgo-promo-web.service","sto-money.service","grunvald-form.service","sochi-concierge-web.service","elitles-tg-proxy.service","sochi-concierge.service","sochi-weekly-plan.timer","sochi-weekly-plan.service","sto-money-backup.timer","sto-money-backup.service","servgo-health-monitor.timer","servgo-health-monitor.service","servgo-sitemap.timer","servgo-sitemap.service","cron-servgo-sitemapdisabled-root-0.timer","cron-servgo-sitemapdisabled-root-0.service"}
 REQUIRED_DOCKER={"ai-growth-os-api-1","ai-growth-os-telegram-1","ai-growth-os-worker-1","elitlesbot_app","sushef-bot-1"}
 GENERATED=Path("/etc/nginx/conf.d/zz-mneby-held-cached-forwarding.conf")
 SMTP_CONF=Path("/etc/haproxy/mneby-held-cached-mx.cfg")
@@ -29,6 +29,9 @@ def digest(p):
         for b in iter(lambda:f.read(1024*1024),b""):h.update(b)
     return h.hexdigest()
 def check_writers():
+    require(Path("/var/lib/mneby-migration/servgo155-writer-hold").is_file(),"persistent old writer hold absent")
+    cron=subprocess.run(["/usr/bin/crontab","-l"],capture_output=True,check=True,timeout=10).stdout
+    require(not any(b"/opt/sochi-concierge/healthcheck.sh" in l and not l.lstrip().startswith(b"#") for l in cron.splitlines()),"old root healthcheck cron active")
     for u in REQUIRED_SYSTEMD:
         r=subprocess.run(["/usr/bin/systemctl","is-active",u],capture_output=True,text=True,timeout=10)
         require(r.stdout.strip() in {"inactive","failed"},"old writer still active or unverified")
