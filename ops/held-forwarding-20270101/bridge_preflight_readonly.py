@@ -59,4 +59,11 @@ g=a.load_gate(Path(__file__).with_name("ACTIVATION-APPROVED.json"))
 out["target_https_from_source"]={r["hostname"]:check(lambda r=r:a.http_probe(r,a.TARGET)) for r in g["hosts"]}
 out["exact_preflight"]=check(lambda:a.verify_target(g))
 out["smtp_preflight_exact"]=check(a.smtp_preflight)
+import tempfile
+with tempfile.TemporaryDirectory(prefix="mneby-bridge-nginx-test-") as tmp:
+ cfg=Path(tmp)/"nginx.conf"
+ cfg.write_text("error_log stderr; pid "+tmp+"/nginx.pid; events {} http { access_log off; "+a.render(g)+" }")
+ r=subprocess.run(["/usr/sbin/nginx","-t","-c",str(cfg)],capture_output=True,text=True,timeout=20)
+ known=["invalid number of arguments","unknown directive","host not found","duplicate","conflicting server name","permission denied","unexpected","is not allowed here","invalid value","no resolver defined","cannot load certificate","directive is not terminated","not terminated by"]
+ out["isolated_generated_nginx_syntax"]={"ok":r.returncode==0,"categories":[x for x in known if x in r.stderr.lower()]}
 print(json.dumps(out,sort_keys=True))
