@@ -118,7 +118,7 @@ def quiesce(g):
     state_path=folder/"state.json";write_new(state_path,json.dumps(state,sort_keys=True).encode())
     print(json.dumps({"source":"servgo155","prestate_path":str(state_path),"prestate_sha256":digest(state_path),"phase":"prestate_verified_no_changes_yet"},sort_keys=True),flush=True)
     # Reversible persistent hold condition prevents service restart by monitor/dependency/reboot.
-    write_new(MARKER,b"servgo155 held; remove only after approved rollback\n")
+    write_new(MARKER,json.dumps({"source":"servgo155","state_path":str(state_path),"state_sha256":digest(state_path)},sort_keys=True).encode())
     for u in units:
         p=drop_path(u);p.parent.mkdir(mode=0o755,parents=True,exist_ok=True);write_new(p,DROP_CONTENT,0o644)
     call(["/usr/bin/systemctl","daemon-reload"])
@@ -146,6 +146,7 @@ def rollback(g):
     p=Path(g["state_path"]);require(p.is_file() and not p.is_symlink() and digest(p)==g["state_sha256"],"prestate receipt mismatch")
     state=json.loads(p.read_text());require(state["source"]=="servgo155" and state["format"]==1 and state["marker"]==str(MARKER),"bad prestate")
     require(MARKER.is_file() and not MARKER.is_symlink(),"hold marker absent")
+    marker=json.loads(MARKER.read_text());require(marker=={"source":"servgo155","state_path":str(p),"state_sha256":g["state_sha256"]},"hold marker/state receipt mismatch")
     for u in list(TIMERS)+list(SERVICES):
         d=drop_path(u);require(d.is_file() and not d.is_symlink() and digest(d)==state["dropin_sha256"],"hold drop-in changed")
     current=subprocess.run(["/usr/bin/crontab","-l"],capture_output=True,check=True,timeout=15).stdout
