@@ -6,7 +6,7 @@ CTX=ssl.create_default_context()
 def https(item):
  h,p=item
  try:
-  r=subprocess.run(["curl","--silent","--show-error","--output","/dev/null","--write-out","%{http_code}","--connect-timeout","7","--max-time","15","--resolve",h+":443:"+IP,"https://"+h+p],capture_output=True,text=True,timeout=20)
+  r=subprocess.run(["curl","--noproxy","*","--silent","--show-error","--output","/dev/null","--write-out","%{http_code}","--connect-timeout","7","--max-time","15","--resolve",h+":443:"+IP,"https://"+h+p],capture_output=True,text=True,timeout=20)
   return h+p,{"status":r.stdout.strip(),"tls_verified":r.returncode==0,"curl_exit":r.returncode}
  except Exception as e:return h+p,{"category":type(e).__name__,"tls_verified":False}
 def smtp(port,relay=False):
@@ -39,7 +39,7 @@ def tcp(p):
  try:
   with socket.create_connection((IP,p),timeout=5):return True
  except OSError:return False
-with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
+with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
  web=dict(ex.map(https,HOSTS))
  m=dict(ex.map(lambda item:smtp(*item),((25,True),)))
  ports=dict(zip(("22","80","443","25","465","587","993","2525"),ex.map(tcp,(22,80,443,25,465,587,993,2525))))
