@@ -191,7 +191,7 @@ def backup(name,here):
     from mnebyvpn_seal import public_fp
     require(public_fp(serialization.load_pem_public_key((here/"mnebyvpn-recovery-public.pem").read_bytes()))==KEY_FP,"wrong recovery key")
     unit="cityservice_start_bot.service";root=Path("/root/cityservice_start_bot")
-    require(call(["/usr/bin/systemctl","show","-p","WorkingDirectory","--value",unit])==str(root),"wrong active service path")
+    require(call(["/usr/bin/systemctl","show","-p","WorkingDirectory","--value",unit]).strip()==str(root),"wrong active service path")
     require("bot.py" in call(["/usr/bin/systemctl","show","-p","ExecStart","--value",unit]),"unexpected active entrypoint")
     names={"BOT_TOKEN","MLM_BOT_USERNAME","BOOKING_BOT_USERNAME","SUPPORT_USERNAME","WEBAPP_URL","WEBAPP_HOST","WEBAPP_PORT"}
     values={};alias_values=[];alias_used=False
