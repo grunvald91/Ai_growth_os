@@ -1,0 +1,52 @@
+name: Held ServGo155 cached ingress activation (explicit gate only)
+on:
+  push:
+    branches: [ops/servgo155-held-forwarding-20270101]
+    paths: ['ops/held-forwarding-20270101/ACTIVATION-APPROVED.json']
+permissions:
+  contents: read
+concurrency:
+  group: servgo155-held-forwarding-20270101
+  cancel-in-progress: false
+jobs:
+  activate:
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate reviewed fresh gate before source connection
+        run: |
+          python3 -B - <<'PY'
+          import importlib.util
+          from pathlib import Path
+          p=Path("ops/held-forwarding-20270101/activate.py");spec=importlib.util.spec_from_file_location("bridge",p);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+          m.load_gate(Path("ops/held-forwarding-20270101/ACTIVATION-APPROVED.json"))
+          print("EXPLICIT_ACTIVATION_GATE_VERIFIED")
+          PY
+      - name: Pinned source final restore gate, writer hold and fixed TLS forwarding only
+        env:
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          HOST: 155.212.162.47
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+          ssh-keyscan -T 12 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > "$tmp/scan"
+          : > "$tmp/known"
+          while IFS= read -r line; do
+            printf '%s\n' "$line" > "$tmp/one"
+            if test "$(ssh-keygen -lf "$tmp/one" | awk '{print $2}')" = 'SHA256:uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU'; then printf '%s\n' "$line" >> "$tmp/known"; fi
+          done < "$tmp/scan"
+          test -s "$tmp/known"
+          src=(sshpass -e ssh -T -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$tmp/known" -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no -o ForwardAgent=no -o ClearAllForwardings=yes -o ConnectTimeout=12 -o PreferredAuthentications=password -o PubkeyAuthentication=no -o NumberOfPasswordPrompts=1 root@"$HOST")
+          stage="/var/tmp/mneby-held-forwarding-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          "${src[@]}" "umask 077; mkdir -m700 -- '$stage'"
+          cleanup() { "${src[@]}" "rm -rf -- '$stage'" >/dev/null 2>&1 || true; rm -rf -- "$tmp"; }
+          trap cleanup EXIT
+          tar -C ops/held-forwarding-20270101 -cf - activate.py ACTIVATION-APPROVED.json | "${src[@]}" "umask 077; tar -C '$stage' -xf -"
+          "${src[@]}" "python3 -E -s -B '$stage/activate.py' --gate '$stage/ACTIVATION-APPROVED.json'"
