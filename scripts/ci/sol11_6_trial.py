@@ -51,10 +51,42 @@ SOURCE_ERRORS = {
     "source_emotion", "staged_emotion", "clock_value", "unmapped_number", "explicit_subject",
     "explicit_speaker", "explicit_participant", "typed_or_source_evidence_rejected",
 }
+PROVIDER_ERROR_TYPES = {
+    "ConnectTimeout", "ReadTimeout", "WriteTimeout", "PoolTimeout", "ConnectError",
+    "ReadError", "WriteError", "ProxyError", "ProtocolError", "DecodingError",
+    "TimeoutException", "HTTPError", "invalid_json", "invalid_response",
+}
+DEFAULT_MODEL_RESERVES = {
+    "kimi-2.7": "kimi-k3",
+    "grok-4.7": "claude-sonnet-5-5",
+}
+JSON_ERROR_CODES = {
+    "output_type", "output_size", "duplicate_key", "non_finite_number",
+    "markdown_fence", "trailing_data", "syntax_error", "invalid_encoding",
+    "nesting_limit", "invalid_value",
+}
+OUTPUT_ERROR_CODES = {
+    "invalid_source_schema", "invalid_source_coverage", "invalid_source_quote", "lost_negation",
+    "lost_explicit_emotion", "lost_clock_value", "lost_repeat_count", "lost_explicit_subject",
+    "missing_or_reordered_requirement", "unverified_negative_action", "invalid_event_link",
+    "unaccounted_plan_event", "invalid_source_event_evidence",
+}
 
 
 def code(value, allowed):
     return value if isinstance(value, str) and value in allowed else "other"
+
+
+def provider_diagnostic(value):
+    if not isinstance(value, dict):
+        return {}
+    status = value.get("http_status")
+    if type(status) is int and 100 <= status <= 599:
+        return {"http_status": status}
+    error_type = value.get("error_type")
+    if isinstance(error_type, str) and error_type in PROVIDER_ERROR_TYPES:
+        return {"error_type": error_type}
+    return {}
 
 
 def load(path):
@@ -107,6 +139,8 @@ def check_catalogue(root, models):
 def role_statuses(state, models):
     steps = defaultdict(Counter)
     errors = defaultdict(Counter)
+    json_errors = defaultdict(set)
+    output_errors = defaultdict(set)
     critic_issues = defaultdict(Counter)
     critic_verdicts = defaultdict(Counter)
     for path in state.rglob("sol06-manifest.json"):
@@ -119,6 +153,12 @@ def role_statuses(state, models):
                 steps[role][status] += 1
                 if row.get("error"):
                     errors[role][code(row["error"], ERROR_CODES)] += 1
+                reason = code(row.get("json_error"), JSON_ERROR_CODES)
+                if row.get("error") == "invalid_json" and reason != "other":
+                    json_errors[role].add(reason)
+                reason = code(row.get("output_error"), OUTPUT_ERROR_CODES)
+                if row.get("error") == "invalid_output" and reason != "other":
+                    output_errors[role].add(reason)
         for row in manifest.get("cache", {}).values():
             if row.get("model") not in models:
                 continue
@@ -135,17 +175,25 @@ def role_statuses(state, models):
             if semantic:
                 status = "complete" if semantic["complete"] else "coverage_rejected"
                 critic_verdicts["semantic_audit"][status] += 1
-    return {
+    result = {
         "steps_by_role": steps, "errors_by_role": errors, "critic_issue_codes": critic_issues,
         "critic_verdicts": critic_verdicts,
     }
+    if json_errors:
+        result["json_errors_by_role"] = {role: sorted(reasons) for role, reasons in json_errors.items()}
+    if output_errors:
+        result["output_errors_by_role"] = {role: sorted(reasons) for role, reasons in output_errors.items()}
+    return result
 
 
 def report(root, models):
     state = root / "private"
     ledger = load(state / "requests.json").get("requests", [])
+    reserves = {model: DEFAULT_MODEL_RESERVES[model] for model in models if model in DEFAULT_MODEL_RESERVES}
+    models = (*models, *reserves.values())
     requests = defaultdict(Counter)
     verified_models = set()
+    fallbacks = []
     for slot in ledger:
         model = code(slot["model"], models)
         role = code(slot["role"], MODEL_ROLES)
@@ -153,6 +201,10 @@ def report(root, models):
         requests[role][status] += 1
         if status == "returned" and model in models:
             verified_models.add(model)
+        reserve = reserves.get(model)
+        if reserve and role in MODEL_ROLES and slot.get("fallback_to") == reserve:
+            reason = provider_diagnostic(slot.get("provider_diagnostic"))
+            fallbacks.append({"role": role, "from_model": model, "to_model": reserve, **reason})
 
     internal = load(root / "internal" / "live-status.json")
     outline = load(state / "scenario.json").get("outline")
@@ -166,12 +218,29 @@ def report(root, models):
         "source_requirements": len(load(state / "source-analysis.json").get("requirements", [])),
         **role_statuses(state, models),
     }
+    diagnostic = provider_diagnostic(internal.get("provider_diagnostic"))
+    if not diagnostic and ledger:
+        diagnostic = provider_diagnostic(ledger[-1].get("provider_diagnostic"))
+    if diagnostic:
+        result["provider_diagnostic"] = diagnostic
+    if fallbacks:
+        result["fallbacks"] = fallbacks
+    normalization_calls = sum(
+        slot.get("purpose") == "source_output_normalization"
+        and slot.get("role") == "source_analyzer" and slot.get("model") in models
+        for slot in ledger
+    )
+    if normalization_calls:
+        result["source_output_normalization_calls"] = normalization_calls
     if outline:
         result["scenario_fragments"] = len(outline["fragments"])
         result["scenario_actors"] = sum(row["kind"] == "actor" for row in outline["entities"])
         result["scenario_locations"] = len({row["location"] for row in outline["fragments"]})
     if internal:
         result["stage"] = code(internal["stage"], STAGES)
+        timeout = internal.get("source_analysis_timeout_seconds")
+        if type(timeout) is int and 1 <= timeout <= 120:
+            result["source_analysis_timeout_seconds"] = timeout
         for field in ("status", "source_analysis_status", "scenario_status", "staging_status",
                       "independent_source_audit", "compiler_status"):
             if field in internal:
