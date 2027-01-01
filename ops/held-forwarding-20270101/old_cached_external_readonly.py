@@ -39,8 +39,10 @@ def tcp(p):
  try:
   with socket.create_connection((IP,p),timeout=5):return True
  except OSError:return False
-with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
- web=dict(ex.map(https,HOSTS))
- m=dict(ex.map(lambda item:smtp(*item),((25,True),)))
- ports=dict(zip(("22","80","443","25","465","587","993","2525"),ex.map(tcp,(22,80,443,25,465,587,993,2525))))
-print(json.dumps({"old_cached_ip":IP,"fixed_ip":True,"read_only":True,"https":web,"smtp":m,"tcp_open_from_runner":ports,"no_mail_data_sent":True},sort_keys=True))
+rounds=[]
+for workers in (1,12,12):
+ with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:rounds.append(dict(ex.map(https,HOSTS)))
+m=dict([smtp(25,True)])
+expected={"growth.servgo.ru/":"302","sto.servgo.ru/":"401","yaprotestant.servgo.ru/":"410","servgo.ru/dating":"410"}
+all_exact=all(v["tls_verified"] and v["status"]==expected.get(k,"200") for row in rounds for k,v in row.items())
+print(json.dumps({"old_cached_ip":IP,"fixed_ip":True,"read_only":True,"https_rounds":rounds,"all_expected":all_exact,"smtp":m,"no_mail_data_sent":True},sort_keys=True))

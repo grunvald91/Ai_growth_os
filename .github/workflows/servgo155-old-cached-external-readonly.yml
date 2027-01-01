@@ -18,3 +18,5 @@ jobs:
 # Recheck fixed-IP old cached routes after reload worker drain.
 
 # Sequential no-proxy replay distinguishes parallel handshake pressure.
+
+# Three exact route rounds after upstream TLS session correction.
