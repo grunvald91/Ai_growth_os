@@ -19,4 +19,14 @@ for port in (25,465,587,993,8000,8080,8091):
  with socket.socket() as sock:
   sock.settimeout(2);out["ports"][str(port)]=sock.connect_ex(("127.0.0.1",port))==0
 out["gid_masked"]=call(["/usr/bin/systemctl","is-enabled","sochi-concierge.service"])[1]=="masked"
+out["selected_units"]={}
+for u in ("booking-bot.service","booking-web-api.service","servgo-mail-worker.service","servgo-promo-web.service","booking-bot-relay89.service"):
+ rc,v=call(["/usr/bin/systemctl","show",u,"--property=ActiveState,SubState,Result,ExecMainStatus,MainPID,NRestarts"])
+ out["selected_units"][u]={k:v for k,v in (line.split("=",1) for line in v.splitlines() if "=" in line)}
+# Only TCP port numbers, no process arguments or addresses.
+rc,v=call(["/usr/bin/ss","-ltnH"])
+out["listener_ports"]=sorted({line.split()[3].rsplit(":",1)[-1] for line in v.splitlines() if len(line.split())>=4})
+for host,path in (("growth.servgo.ru","/"),("growth.servgo.ru","/auth/login"),("mail.servgo.ru","/login"),("promo.servgo.ru","/")):
+ rc,v=call(["/usr/bin/curl","--silent","--show-error","--max-time","12","--resolve",host+":443:155.212.162.47","-o","/dev/null","-w","%{http_code}","https://"+host+path])
+ out["https"][host+path]={"status":v,"tls_ok":rc==0}
 print(json.dumps(out,sort_keys=True))
