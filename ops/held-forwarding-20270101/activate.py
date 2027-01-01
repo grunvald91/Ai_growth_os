@@ -52,7 +52,7 @@ def load_gate(p):
         require(re.fullmatch(r"/[A-Za-z0-9_./~-]{0,200}",row["probe_path"]) and ".." not in Path(row["probe_path"]).parts,"unsafe probe path")
         vals=row["expected_http_statuses"];require(isinstance(vals,list) and vals and len(vals)<=8 and all(type(x) is int and (200<=x<400 or x in {401,403}) for x in vals),"invalid target status")
         require(re.fullmatch(r"(?:[1-9][0-9]{0,3})[mk]",row["client_max_body_size"]),"explicit reviewed body limit required")
-        require(type(row["proxy_read_timeout_seconds"]) is int and 10<=row["proxy_read_timeout_seconds"]<=600,"explicit bounded timeout required")
+        require(type(row["proxy_read_timeout_seconds"]) is int and 10<=row["proxy_read_timeout_seconds"]<=86400,"explicit bounded timeout required")
     retired=g["retired_hosts"];require(isinstance(retired,list) and len(retired)<=1,"invalid retired hostname gate")
     for row in retired:
         require(set(row)=={"hostname","old_cert_path","old_key_path"} and row["hostname"] in RETIRED_CONFIG,"unapproved retired hostname")
