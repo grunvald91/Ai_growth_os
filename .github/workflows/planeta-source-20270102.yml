@@ -1,0 +1,102 @@
+name: One-shot reviewed Booking PR725 source to PlanetaHost
+on:
+  push:
+    branches: [ops/planeta-booking-media-pr725-source]
+    paths: ['.github/workflows/planeta-source-20270102.yml']
+permissions:
+  contents: write
+jobs:
+  source-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate exact source and publish private receipt
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_sha='b2348e7468a68e75adf22fc5edd00602fa4cf06d'
+          tree="$(git rev-parse "$source_sha^{tree}")"
+          test "$(git rev-parse "$source_sha^{commit}")" = "$source_sha"
+          test "$(git rev-parse "$source_sha:services/booking_bot/webapp/server.py")" = 'f8cb059baf654de8b5f4215569403cae0baffac7'
+          umask 077
+          d="$(mktemp -d)"
+          echo "TRANSFER_DIR=$d" >> "$GITHUB_ENV"
+          git archive --format=tar "$source_sha" -- services/booking_bot/webapp/server.py | gzip -n > "$d/planeta-booking-media-pr725-source.tar.gz"
+          export SRC_SHA="$source_sha" SRC_TREE="$tree" TRANSFER_DIR="$d"
+          ssh-keygen -q -t ed25519 -N '' -f "$d/key" -C 'planeta-booking-media-pr725-source-only'
+          python3 - <<'PY'
+          import json, hashlib, pathlib, os, re, tarfile
+          d=pathlib.Path(os.environ['TRANSFER_DIR'])
+          a=d/'planeta-booking-media-pr725-source.tar.gz'
+          bad_names=re.compile(r'(?i)(^|/)(?:\.git|\.ssh|\.aws|\.gnupg|secrets?|credentials?|id_(?:rsa|ed25519)|\.env(?:\.(?!example$|sample$|template$)[^/]*)?)(?:/|$)|\.(?:pem|key|p12|pfx|sqlite(?:3)?|db|dump|sql\.gz|bak)$')
+          secret_patterns=[
+            rb'-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----',
+            rb'gh[pousr]_[A-Za-z0-9]{30,}',
+            rb'github_pat_[A-Za-z0-9_]{40,}',
+            rb'(?<![0-9])[0-9]{8,12}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])',
+            rb'AKIA[A-Z0-9]{16}',
+            rb'AIza[0-9A-Za-z_-]{35}',
+            rb'sk-(?:proj-)?[0-9A-Za-z_-]{35,}',
+          ]
+          total=0
+          with tarfile.open(a,'r:gz') as t:
+            for m in t:
+              p=pathlib.PurePosixPath(m.name)
+              assert p.parts and not p.is_absolute() and '..' not in p.parts and '\\' not in m.name
+              assert m.isdir() or m.isfile(), 'nonregular member: '+m.name
+              assert not m.mode&0o7000
+              assert not bad_names.search(m.name), 'forbidden source member: '+m.name
+              total+=m.size
+              assert total<=1073741824
+              if m.isfile():
+                f=t.extractfile(m)
+                overlap=b''
+                while True:
+                  chunk=f.read(1048576)
+                  if not chunk: break
+                  block=overlap+chunk
+                  assert not any(re.search(x,block) for x in secret_patterns), 'credential pattern in source member: '+m.name
+                  overlap=block[-256:]
+          size=a.stat().st_size
+          assert 1<=size<=1073741824
+          with a.open('rb') as f: digest=hashlib.file_digest(f,'sha256').hexdigest()
+          receipt={'run_id':os.environ['GITHUB_RUN_ID'],'source_sha':os.environ['SRC_SHA'],'tree':os.environ['SRC_TREE'],'filename':a.name,'bytes':size,'sha256':digest,'public_key':(d/'key.pub').read_text().strip(),'included':['services/booking_bot/webapp/server.py'],'blob':'f8cb059baf654de8b5f4215569403cae0baffac7'}
+          pathlib.Path('planeta-source-receipt.json').write_text(json.dumps(receipt,indent=2)+'\n')
+          print('SOURCE_ARCHIVE_VALIDATED',size,digest,os.environ['SRC_TREE'])
+          PY
+          git config user.name 'Migration source receipt'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- planeta-source-receipt.json
+          git commit -m 'Publish bounded source archive receipt (public key only)'
+          git push origin HEAD:refs/heads/ops/planeta-booking-media-pr725-source
+      - name: Wait for matching one-shot receiver approval, then stream
+        shell: bash
+        run: |
+          set -euo pipefail
+          d="$TRANSFER_DIR"
+          trap 'rm -rf -- "$d"' EXIT
+          printf '%s\n' '62.173.154.194 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICKPg929ZjIGv9QtH7NF9dnoFDvFI31fWFbxRodnCWKh' > "$d/known_hosts"
+          file='planeta-booking-media-pr725-source.tar.gz'
+          size="$(stat -c %s "$d/$file")"
+          digest="$(sha256sum "$d/$file" | cut -d' ' -f1)"
+          ready=0
+          for attempt in $(seq 1 80); do
+            git fetch -q origin refs/heads/ops/planeta-booking-media-pr725-source
+            if git show FETCH_HEAD:planeta-source-ready.json > "$d/ready.json" 2>/dev/null; then
+              if python3 - "$d/ready.json" "$GITHUB_RUN_ID" "$digest" <<'PY'
+          import json,sys
+          try:
+              d=json.load(open(sys.argv[1]))
+              assert d=={'run_id':sys.argv[2],'sha256':sys.argv[3],'receiver_ready':True}
+          except Exception: sys.exit(1)
+          PY
+              then ready=1; break; fi
+            fi
+            sleep 20
+          done
+          test "$ready" = 1
+          timeout 600 ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$d/known_hosts" -o ConnectTimeout=15 -i "$d/key" planeta-src-booking-media-pr725@62.173.154.194 "receive $file $size $digest" < "$d/$file" | tee "$d/result"
+          grep -Fx SOURCE_RECEIPT_PASS "$d/result"
