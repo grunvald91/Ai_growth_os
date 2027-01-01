@@ -69,10 +69,22 @@ def gate_check(name,path):
         require(r.stdout.strip() in {"inactive","unknown"},"retired bot unexpectedly active")
     if name=="servgo155":
         require(call(["/usr/bin/docker","inspect","--format","{{.State.Running}}","elitlesbot_app"]).strip()=="false","retired Elitles bot unexpectedly active")
-        require(Path("/var/lib/mneby-migration/servgo155-writer-hold").is_file(),"persistent reversible source writer hold not verified")
+        require(hold_reference_scopes(name),"persistent reversible source writer hold not verified")
         cron=subprocess.run(["/usr/bin/crontab","-l"],capture_output=True,check=True,timeout=10).stdout
         require(not any(b"/opt/sochi-concierge/healthcheck.sh" in l and not l.lstrip().startswith(b"#") for l in cron.splitlines()),"root healthcheck cron still active")
     return g
+def hold_reference_scopes(name):
+    if name!="servgo155":return []
+    marker=Path("/var/lib/mneby-migration/servgo155-writer-hold")
+    require(marker.is_file() and not marker.is_symlink() and marker.stat().st_uid==0 and not marker.stat().st_mode&0o077,"unsafe source hold marker")
+    g=json.loads(marker.read_text())
+    require(set(g)=={"source","state_path","state_sha256"} and g["source"]=="servgo155" and re.fullmatch(r"/var/backups/mnebyvpn-sealed/servgo155-quiesce-[0-9]{8}T[0-9]{6}Z/state.json",g["state_path"]) and re.fullmatch(r"[0-9a-f]{64}",g["state_sha256"]),"invalid hold receipt")
+    state=Path(g["state_path"]);require(state.is_file() and not state.is_symlink() and hash_file(state)==g["state_sha256"],"hold rollback state hash mismatch")
+    m=json.loads(state.read_text());require(m.get("source")=="servgo155" and m.get("format")==1,"wrong hold state")
+    files=[marker,state]
+    for n,k in (("root-crontab.original","cron_original_sha256"),("root-crontab.held","cron_held_sha256")):
+        p=state.parent/n;require(p.is_file() and not p.is_symlink() and hash_file(p)==m[k],"hold cron reference mismatch");files.append(p)
+    return [(str(p),"1970-01-01T00:00:00Z","migration-hold-reference") for p in files]
 def extra_mail_mounts(name):
     if name!="eunoia157":return []
     result=[]
@@ -104,7 +116,7 @@ def band_audio_scopes(name):
 def selected_files(name):
     inventory={};links=[];scopes=[];hash_bytes=0;excluded=0
     audio_scopes,audio_expected=band_audio_scopes(name)
-    for path,since,kind in BASELINES[name]+extra_mail_mounts(name)+service_reference_scopes(name)+audio_scopes:
+    for path,since,kind in BASELINES[name]+extra_mail_mounts(name)+service_reference_scopes(name)+hold_reference_scopes(name)+audio_scopes:
         root=Path(path);cut=parse_time(since).timestamp()
         if not root.exists() or root.is_symlink():
             scopes.append({"path":path,"baseline":since,"kind":kind,"present":False});continue

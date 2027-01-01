@@ -9,7 +9,7 @@ class Test(unittest.TestCase):
                 path=pathlib.Path(td)/"gate.json"
                 g={"schema_version":1,"source":name,"quiesced_at":dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00","Z"),"target_ready":True,"operator_approved":True,"no_dual_writers":True,"stopped_systemd":sorted(d.REQUIRED_SYSTEMD[name]),"stopped_docker":sorted(d.REQUIRED_DOCKER[name])}
                 path.write_text(json.dumps(g))
-                with patch.object(d.subprocess,"run",side_effect=lambda args,**kw:type("R",(),{"stdout":b"# held" if args[0]=="/usr/bin/crontab" else "inactive"})()),patch.object(d,"call",return_value="false"),patch.object(d.Path,"is_file",return_value=True):
+                with patch.object(d.subprocess,"run",side_effect=lambda args,**kw:type("R",(),{"stdout":b"# held" if args[0]=="/usr/bin/crontab" else "inactive"})()),patch.object(d,"call",return_value="false"),patch.object(d,"hold_reference_scopes",return_value=[("marker","1970-01-01T00:00:00Z","migration-hold-reference")]):
                     self.assertEqual(d.gate_check(name,path),g)
                     g["stopped_systemd"].pop();path.write_text(json.dumps(g))
                     with self.assertRaises(RuntimeError):d.gate_check(name,path)
@@ -22,7 +22,7 @@ class Test(unittest.TestCase):
             (root/"fake.dat").write_bytes(b"#!bad")
             (root/"skip.lock").write_bytes(b"lock")
             (root/"link").symlink_to(root/"current.json")
-            with patch.object(d,"BASELINES",{"servgo155":[(str(root),"1970-01-01T00:00:00Z","data")]}),patch.object(d,"service_reference_scopes",return_value=[]):
+            with patch.object(d,"BASELINES",{"servgo155":[(str(root),"1970-01-01T00:00:00Z","data")]}),patch.object(d,"service_reference_scopes",return_value=[]),patch.object(d,"hold_reference_scopes",return_value=[]):
                 inventory,links,scopes,hash_bytes,excluded=d.selected_files("servgo155")
                 self.assertEqual(len(inventory),1)
                 self.assertEqual(len(links),1)
