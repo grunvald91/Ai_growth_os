@@ -1862,6 +1862,32 @@ async def api_get_photo(request: web.Request) -> web.Response:
         return web.json_response({'error': str(e)}, status=500)
 
 
+def _legacy_telegram_media_proxy() -> str | None:
+    """Explicit HTTP CONNECT transport for the legacy media route only."""
+    from urllib.parse import urlsplit
+
+    value = os.getenv("LEGACY_WEB_TELEGRAM_HTTP_PROXY", "").strip()
+    if not value:
+        return None
+    try:
+        parsed = urlsplit(value)
+        if (
+            parsed.scheme != "http"
+            or not parsed.hostname
+            or parsed.port is None
+            or not 1 <= parsed.port <= 65535
+            or parsed.path not in ("", "/")
+            or parsed.query
+            or parsed.fragment
+            or bool(parsed.username) != bool(parsed.password)
+        ):
+            raise ValueError
+    except ValueError:
+        # Never include the configured URL (which may contain proxy credentials).
+        raise ValueError("Invalid legacy Telegram HTTP proxy configuration") from None
+    return value
+
+
 async def api_media_proxy(request: web.Request) -> web.Response:
     """Проксирует медиа-файлы из Telegram с кешированием на диске"""
     import os
@@ -1893,10 +1919,12 @@ async def api_media_proxy(request: web.Request) -> web.Response:
 
     # Скачиваем из Telegram
     try:
-        async with aiohttp.ClientSession() as http_session:
+        proxy = _legacy_telegram_media_proxy()
+        # No ambient proxy configuration or direct fallback on relay failure.
+        async with aiohttp.ClientSession(trust_env=False) as http_session:
             # Получаем file_path
             url = f"https://api.telegram.org/bot{BOT_TOKEN}/getFile?file_id={file_id}"
-            async with http_session.get(url) as resp:
+            async with http_session.get(url, proxy=proxy, allow_redirects=False) as resp:
                 data = await resp.json()
 
             if not data.get('ok') or not data.get('result', {}).get('file_path'):
@@ -1918,7 +1946,7 @@ async def api_media_proxy(request: web.Request) -> web.Response:
 
             # Скачиваем файл
             download_url = f"https://api.telegram.org/file/bot{BOT_TOKEN}/{file_path}"
-            async with http_session.get(download_url) as resp:
+            async with http_session.get(download_url, proxy=proxy, allow_redirects=False) as resp:
                 if resp.status != 200:
                     return web.Response(status=502, text='Failed to download from Telegram')
                 file_data = await resp.read()
@@ -1939,7 +1967,7 @@ async def api_media_proxy(request: web.Request) -> web.Response:
             )
 
     except Exception as e:
-        logger.error(f"Error in api_media_proxy: {e}")
+        logger.error("Error in api_media_proxy (%s)", type(e).__name__)
         return web.Response(status=500, text='Internal error')
 
 
