@@ -5,6 +5,7 @@ Only exact gate + verified target routes; no source changes before full prefligh
 import argparse,datetime as dt,hashlib,json,os,re,shutil,socket,ssl,stat,subprocess,sys,tempfile
 from pathlib import Path
 TARGET="62.173.154.194";SOURCE="155.212.162.47"
+RETIRED_CONFIG={"yaprotestant.servgo.ru":"/etc/nginx/sites-enabled/yaprotestant-servgo"}
 HOST_CONFIG={
 "servgo.ru":"/etc/nginx/sites-enabled/webapp","www.servgo.ru":"/etc/nginx/sites-enabled/webapp",
 "growth.servgo.ru":"/etc/nginx/sites-enabled/growth-servgo","promo.servgo.ru":"/etc/nginx/sites-enabled/servgo-promo",
@@ -36,7 +37,7 @@ def check_writers():
 def load_gate(p):
     require(p.is_file() and not p.is_symlink() and p.stat().st_size<=30000,"missing activation gate")
     g=json.loads(p.read_text())
-    require(set(g)=={"schema_version","source","target","approved_at","operator_approved","final_restore_verified","no_dual_writers","final_archive_sha256","target_restore_receipt_sha256","hosts","source_config_sha256","smtp"},"bad gate fields")
+    require(set(g)=={"schema_version","source","target","approved_at","operator_approved","final_restore_verified","no_dual_writers","final_archive_sha256","target_restore_receipt_sha256","hosts","retired_hosts","source_config_sha256","smtp"},"bad gate fields")
     require(g["schema_version"]==1 and g["source"]==SOURCE and g["target"]==TARGET and g["operator_approved"] is True and g["final_restore_verified"] is True and g["no_dual_writers"] is True,"gate not approved")
     t=dt.datetime.fromisoformat(g["approved_at"].replace("Z","+00:00"))
     require(-30<=(dt.datetime.now(dt.timezone.utc)-t).total_seconds()<=900,"stale activation approval")
@@ -52,6 +53,12 @@ def load_gate(p):
         vals=row["expected_http_statuses"];require(isinstance(vals,list) and vals and len(vals)<=8 and all(type(x) is int and (200<=x<400 or x in {401,403}) for x in vals),"invalid target status")
         require(re.fullmatch(r"(?:[1-9][0-9]{0,3})[mk]",row["client_max_body_size"]),"explicit reviewed body limit required")
         require(type(row["proxy_read_timeout_seconds"]) is int and 10<=row["proxy_read_timeout_seconds"]<=600,"explicit bounded timeout required")
+    retired=g["retired_hosts"];require(isinstance(retired,list) and len(retired)<=1,"invalid retired hostname gate")
+    for row in retired:
+        require(set(row)=={"hostname","old_cert_path","old_key_path"} and row["hostname"] in RETIRED_CONFIG,"unapproved retired hostname")
+        for k in ("old_cert_path","old_key_path"):
+            v=row[k];require(isinstance(v,str) and re.fullmatch(r"/etc/(?:letsencrypt/live|nginx/ssl)/[A-Za-z0-9_./-]{1,220}",v) and ".." not in Path(v).parts,"bad retired TLS path")
+        paths.add(RETIRED_CONFIG[row["hostname"]])
     require(("servgo.ru" in seen)==("www.servgo.ru" in seen),"shared main webapp hosts must migrate together")
     require(set(g["source_config_sha256"])==paths and all(re.fullmatch(r"[a-f0-9]{64}",v) for v in g["source_config_sha256"].values()),"old config SHA approval missing")
     smtp=g["smtp"];require(set(smtp)=={"enabled","new_proxy_listener_verified","firewall_only_old_ip","relay_rejection_verified"} and type(smtp["enabled"]) is bool,"invalid SMTP gate")
@@ -63,16 +70,17 @@ def http_probe(row,ip):
 def verify_target(g):
     for p,sha in g["source_config_sha256"].items():
         f=Path(p);require(f.is_file() and digest(f)==sha,"old config changed since review")
-    for row in g["hosts"]:
+    for row in g["hosts"]+g["retired_hosts"]:
         cert=Path(row["old_cert_path"]);key=Path(row["old_key_path"])
         require(cert.is_file() and key.is_file(),"old certificate/key missing")
         require("does match certificate" in call(["/usr/bin/openssl","x509","-in",str(cert),"-noout","-checkhost",row["hostname"]]),"old cert hostname mismatch")
         call(["/usr/bin/openssl","x509","-in",str(cert),"-noout","-checkend","14400"])
-        http_probe(row,TARGET)
+        if row in g["hosts"]:http_probe(row,TARGET)
 def render(g):
     conf=['# Clean temporary fixed-host forwarding; generated from explicit gate.','map $http_upgrade $mneby_migration_conn { default upgrade; "" close; }']
     for r in g["hosts"]:
         h=r["hostname"];cert=r["old_cert_path"];key=r["old_key_path"]
+        retire_locations="location = /dating { return 410; } location ^~ /dating/ { return 410; }" if h in {"servgo.ru","www.servgo.ru"} else ""
         conf.append(f"""server {{
  listen 80; listen [::]:80; server_name {h};
  if ($host != {h}) {{ return 421; }}
@@ -84,6 +92,7 @@ server {{
  if ($ssl_server_name != {h}) {{ return 421; }}
  if ($host != {h}) {{ return 421; }}
  client_max_body_size {r["client_max_body_size"]};
+ {retire_locations}
  location / {{
   proxy_pass https://{TARGET};
   proxy_ssl_server_name on; proxy_ssl_name {h}; proxy_ssl_verify on; proxy_ssl_verify_depth 4;
@@ -94,6 +103,17 @@ server {{
   proxy_connect_timeout 5s; proxy_read_timeout {r["proxy_read_timeout_seconds"]}s;
   proxy_next_upstream off; proxy_intercept_errors off; proxy_redirect off; proxy_buffering off; proxy_cache off;
  }}
+}}""")
+    for r in g["retired_hosts"]:
+        h=r["hostname"];cert=r["old_cert_path"];key=r["old_key_path"]
+        conf.append(f"""server {{
+ listen 80; listen [::]:80; server_name {h};
+ return 410;
+}}
+server {{
+ listen 443 ssl; listen [::]:443 ssl; server_name {h};
+ ssl_certificate {cert}; ssl_certificate_key {key};
+ return 410;
 }}""")
     return "\n".join(conf)+"\n"
 def smtp_response(f):
@@ -171,7 +191,7 @@ def activate(g):
                 copy_reference(dst,src)
             nginx_test();call(["/usr/bin/systemctl","reload","nginx"])
         raise
-    print(json.dumps({"source":SOURCE,"target":TARGET,"hosts":[r["hostname"] for r in g["hosts"]],"smtp_bridge":smtp_started,"old_writers_stopped":True,"source_config_backup":str(backup),"dns_changed":False},sort_keys=True),flush=True)
+    print(json.dumps({"source":SOURCE,"target":TARGET,"hosts":[r["hostname"] for r in g["hosts"]],"retired_hosts":[r["hostname"] for r in g["retired_hosts"]],"smtp_bridge":smtp_started,"old_writers_stopped":True,"source_config_backup":str(backup),"dns_changed":False},sort_keys=True),flush=True)
 def main():
     os.umask(0o077);p=argparse.ArgumentParser();p.add_argument("--gate",type=Path,required=True);a=p.parse_args()
     try:activate(load_gate(a.gate));return 0
