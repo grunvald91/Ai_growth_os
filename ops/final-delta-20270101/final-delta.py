@@ -11,8 +11,9 @@ SKIP={".git",".cache","node_modules",".venv","venv","__pycache__",".npm",".cargo
 DATA={"data","storage","uploads","media","content","state","database","databases","db","photos","files","private","secrets"}
 CONFIG_SUFFIX={".json",".yaml",".yml",".toml",".conf",".ini",".cfg",".env",".service",".socket",".timer",".pem",".key",".crt",".sql",".db",".sqlite",".sqlite3"}
 MAX_FILES=100000
+class GuardError(RuntimeError):pass
 def require(ok,msg):
-    if not ok:raise RuntimeError(msg)
+    if not ok:raise GuardError(msg)
 def hash_file(path):
     h=hashlib.sha256()
     with open(path,"rb") as f:
@@ -52,7 +53,8 @@ def retired_155():
     names=set(call(["/usr/bin/docker","ps","-a","--format","{{.Names}}"]).splitlines())
     require("elitlesbot_app" not in names and "elitlesbot_app-retired-20270101" in names,"retired Elitles original recreated or renamed identity missing")
     require(call(["/usr/bin/docker","inspect","--format","{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}","elitlesbot_app-retired-20270101"]).strip()=="false no","retired Elitles renamed container not held")
-    require(call(["/usr/bin/systemctl","is-enabled","sochi-concierge.service"]).strip()=="masked","retired GID mask drift")
+    gid=subprocess.run(["/usr/bin/systemctl","is-enabled","sochi-concierge.service"],capture_output=True,text=True,timeout=10,check=False)
+    require(gid.stdout.strip()=="masked","retired GID mask drift")
 def gate_check(name,path):
     require(path.is_file() and not path.is_symlink() and path.stat().st_size<=16000,"missing bounded gate")
     g=json.loads(path.read_text())
@@ -234,10 +236,12 @@ def archive_one(tar,path,name,manifest,original=None):
     manifest["entries"].append({"name":name,"size":info.size,"sha256":sha})
 def backup(name,here,gate_path):
     os.umask(0o077);require(os.geteuid()==0,"root source required");target_check(name);gate=gate_check(name,gate_path)
+    print('FINAL_GATE_VERIFIED',flush=True)
     from cryptography.hazmat.primitives import serialization
     from mnebyvpn_seal import public_fp
     require(public_fp(serialization.load_pem_public_key((here/"mnebyvpn-recovery-public.pem").read_bytes()))==KEY_FP,"wrong recovery key")
     inventory,links,scopes,hash_bytes,excluded=selected_files(name)
+    print('FINAL_FILE_INVENTORY_VERIFIED',flush=True)
     selected=[Path("/"+n.removeprefix("rootfs/")) for n,e in inventory.items() if e["selected"]]
     require(sum(inventory["rootfs/"+str(p).lstrip("/")]["size"] for p in selected)<=MAX_DELTA_BYTES,"bounded file delta exceeded; do not truncate")
     base=Path("/var/backups/mnebyvpn-sealed");base.mkdir(mode=0o700,exist_ok=True)
@@ -246,6 +250,7 @@ def backup(name,here,gate_path):
     manifest={"format":4,"created_utc":stamp,"source":name,"scope":"quiesced final data-only delta; full logical PostgreSQL; current file hash inventory; no old executable code","gate":gate,"scopes":scopes,"current_files":list(inventory.values()),"current_symlink_metadata":links,"entries":[],"postgresql":[],"sqlite_snapshots":[],"limitations":["Compare current file hashes/path inventory against prior authenticated full backups; no automatic deletion. If unchanged-by-mtime content hash differs, fetch exact missing data before cutover. Qdrant raw data requires stopped engine or rebuild from authoritative data. DSH work/repo code not copied."],"excluded_nondata_or_transient":excluded}
     with tempfile.TemporaryDirectory(prefix="migration-final-delta-",dir="/var/tmp") as folder:
         work=Path(folder);dumps,logical=pg_snapshots(work);require(logical,"no logical PostgreSQL backup detected")
+        print('FINAL_LOGICAL_POSTGRESQL_VERIFIED',flush=True)
         require(sum(p.stat().st_size for p,n in dumps)<=MAX_DB_BYTES,"bounded PostgreSQL dump exceeded")
         manifest["postgresql"]=logical
         snaps=sqlite_snapshots(selected,work);manifest["sqlite_snapshots"]=[str(p) for p in snaps]
@@ -268,5 +273,6 @@ def backup(name,here,gate_path):
 def main():
     p=argparse.ArgumentParser();p.add_argument("--source",choices=sorted(TARGETS),required=True);p.add_argument("--gate",required=True,type=Path);a=p.parse_args()
     try:require(os.geteuid()==0,"root source needed");backup(a.source,Path(__file__).resolve().parent,a.gate);return 0
-    except Exception:print("FINAL_DELTA_BACKUP_BLOCKED=true",file=sys.stderr);return 2
+    except GuardError as exc:print("FINAL_DELTA_BACKUP_BLOCKED guard="+str(exc),file=sys.stderr);return 2
+    except Exception as exc:print("FINAL_DELTA_BACKUP_BLOCKED category="+type(exc).__name__,file=sys.stderr);return 2
 if __name__=="__main__":raise SystemExit(main())
