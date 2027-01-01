@@ -20,7 +20,7 @@ for raw in lines:
   m=re.match(r"(server_name|listen|ssl_certificate|ssl_certificate_key|client_max_body_size|proxy_read_timeout)\s+(.+?);",line)
   if m:
    k,v=m.groups();v=v.strip()
-   if k=="server_name":current[k]+=[a for a in v.split() if a in allow]
+   if k=="server_name":current["server_names"]+=[a for a in v.split() if a in allow]
    elif k=="listen" and re.fullmatch(r"[0-9A-Za-z_.:\[\] -]{1,80}",v):current[k].append(v)
    elif k in {"ssl_certificate","ssl_certificate_key"} and re.fullmatch(r"/etc/[A-Za-z0-9_./-]{1,250}",v):current[k]=v
    elif k in {"client_max_body_size","proxy_read_timeout"} and re.fullmatch(r"[0-9]{1,5}[mksh]?",v):current[k]=v
