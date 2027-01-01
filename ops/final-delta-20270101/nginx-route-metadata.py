@@ -15,7 +15,12 @@ def upstream(v):
  except Exception:pass
  return None
 source=None
+lines=[]
 for raw in p.stdout.splitlines():
+ if raw.strip().startswith("#"):lines.append(raw);continue
+ # Preserve one-line location/return/proxy directives; never output unmatched tokens.
+ lines.extend(re.split(r"(?<=[;{}])",raw))
+for raw in lines:
  m=re.fullmatch(r"# configuration file (/[^:]{1,250}):",raw.strip())
  if m:source=m.group(1) if safe_path(m.group(1)) else None;continue
  line=raw.strip()
@@ -44,6 +49,7 @@ for raw in p.stdout.splitlines():
     parts=v.split(maxsplit=1)
     if parts[0] in {"301","302","307","308"} and len(parts)==2:
      value=upstream(parts[1])
+     if not value and safe_path(parts[1]):value=parts[1]
      if value:(location if location is not None else current)["redirect"]=[parts[0],value]
  depth+=line.count("{")-line.count("}")
  if location and depth<location_depth:location=None
