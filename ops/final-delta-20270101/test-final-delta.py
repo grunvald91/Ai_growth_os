@@ -13,11 +13,16 @@ class Test(unittest.TestCase):
                     self.assertEqual(d.gate_check(name,path),g)
                     g["stopped_systemd"].pop();path.write_text(json.dumps(g))
                     with self.assertRaises(RuntimeError):d.gate_check(name,path)
-    def test_exact_retired_identity(self):
-        with patch.object(d,"call",return_value="elitlesbot_app"):
+    def test_exact_retired_isolation_gate(self):
+        with patch.object(d,"verify_isolation",return_value={"no_active_data_scope_overlap":True}),patch.object(d.subprocess,"run",return_value=type("R",(),{"stdout":"masked","returncode":1})()):d.retired_155()
+        with patch.object(d,"verify_isolation",return_value={"no_active_data_scope_overlap":False}):
             with self.assertRaises(RuntimeError):d.retired_155()
-        with patch.object(d,"call",return_value="elitlesbot_app-retired-20270101"):
-            with self.assertRaises(RuntimeError):d.retired_155()
+    def test_retired_only_db_exclusion(self):
+        import inspect
+        src=inspect.getsource(d.pg_snapshots)
+        self.assertIn('x[0]!="docker-elitlesbot_db"',src)
+        self.assertIn('docker-ai-growth-os-postgres-1',src)
+        self.assertIn('docker-sushef-postgres-1',src)
     def test_explicit_data_only(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td)

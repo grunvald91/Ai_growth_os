@@ -53,5 +53,5 @@ jobs:
           "${connection[@]}" "umask 077; mkdir -m700 -- '$stage'"
           cleanup() { "${connection[@]}" "rm -rf -- '$stage'" >/dev/null 2>&1 || true; rm -rf -- "$tmp"; }
           trap cleanup EXIT
-          tar -C ops/final-delta-20270101 -cf - final-delta.py mnebyvpn_seal.py mnebyvpn-recovery-public.pem QUIESCED.json | "${connection[@]}" "umask 077; tar -C '$stage' -xf -"
+          tar -C ops/final-delta-20270101 -cf - final-delta.py retired_scope.py mnebyvpn_seal.py mnebyvpn-recovery-public.pem QUIESCED.json | "${connection[@]}" "umask 077; tar -C '$stage' -xf -"
           "${connection[@]}" "python3 -E -s -B '$stage/final-delta.py' --source 'servgo155' --gate '$stage/QUIESCED.json'"

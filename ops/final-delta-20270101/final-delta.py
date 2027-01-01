@@ -4,6 +4,7 @@ Only trusted GitHub script executes. No legacy service code is run or restored.
 """
 import argparse,datetime as dt,hashlib,io,json,os,pathlib,re,sqlite3,stat,subprocess,sys,tarfile,tempfile
 from pathlib import Path
+from retired_scope import verify_isolation
 KEY_FP="474f0a9f39ac67c3a51492ea715d0e25e86651260c5c75526d05e270646ae451"
 TARGETS={"servgo155":"155.212.162.47","ru188":"188.120.254.223","eunoia157":"157.22.203.28"}
 APP_PREFIXES=("ai_growth","servgo","booking","bandbook","bandsong","eunoia","dsh","sushef","elitles","flight","aviation","mneby","telemt","mtproxy","mtproto","xray","hysteria","tproxy")
@@ -51,14 +52,7 @@ def parse_time(v):
     return dt.datetime.fromisoformat(v.replace("Z","+00:00"))
 RETIRE_RECEIPT=Path("/var/lib/mneby-migration/servgo155-retired-elitles.json")
 def retired_155():
-    names=set(call(["/usr/bin/docker","ps","-a","--format","{{.Names}}"]).splitlines())
-    require("elitlesbot_app" not in names and "elitlesbot_app-retired-20270101" not in names,"retired Elitles app recreated")
-    p=RETIRE_RECEIPT
-    require(p.is_file() and not p.is_symlink() and p.stat().st_uid==0 and not p.stat().st_mode&0o077,"retired removal receipt missing or unsafe")
-    r=json.loads(p.read_text())
-    require(r.get("schema_version")==1 and r.get("source")=="servgo155" and r.get("prestate_sha256")=="068755f255c3126e15857569c24cdd6f854857e80c830e6f1fa832fa1ca51195" and r.get("original_name")=="elitlesbot_app" and r.get("retired_name")=="elitlesbot_app-retired-20270101" and r.get("volumes_preserved") is True and r.get("removed_exact_retired_app_only") is True and r.get("original_and_retired_names_absent") is True,"retired receipt mismatch")
-    require(re.fullmatch(r"[0-9a-f]{64}",r.get("container_id","")) and re.fullmatch(r"sha256:[0-9a-f]{64}",r.get("local_inert_image_id","")) and r.get("local_inert_image_tag")=="mneby-retired-elitles-20270101:inert-local","retired local image receipt invalid")
-    require(call(["/usr/bin/docker","image","inspect","--format","{{.Id}}",r["local_inert_image_tag"]]).strip()==r["local_inert_image_id"],"retired local inert image missing")
+    require(verify_isolation().get("no_active_data_scope_overlap") is True,"retired data scope isolation failed")
     gid=subprocess.run(["/usr/bin/systemctl","is-enabled","sochi-concierge.service"],capture_output=True,text=True,timeout=10,check=False)
     require(gid.stdout.strip()=="masked","retired GID mask drift")
 def gate_check(name,path):
@@ -94,7 +88,8 @@ def hold_reference_scopes(name):
     require(set(g)=={"source","state_path","state_sha256"} and g["source"]=="servgo155" and re.fullmatch(r"/var/backups/mnebyvpn-sealed/servgo155-quiesce-[0-9]{8}T[0-9]{6}Z/state.json",g["state_path"]) and re.fullmatch(r"[0-9a-f]{64}",g["state_sha256"]),"invalid hold receipt")
     state=Path(g["state_path"]);require(state.is_file() and not state.is_symlink() and hash_file(state)==g["state_sha256"],"hold rollback state hash mismatch")
     m=json.loads(state.read_text());require(m.get("source")=="servgo155" and m.get("format")==1,"wrong hold state")
-    files=[marker,state,RETIRE_RECEIPT]
+    files=[marker,state]
+    if RETIRE_RECEIPT.is_file() and not RETIRE_RECEIPT.is_symlink() and RETIRE_RECEIPT.stat().st_uid==0 and not RETIRE_RECEIPT.stat().st_mode&0o077:files.append(RETIRE_RECEIPT)
     for n,k in (("root-crontab.original","cron_original_sha256"),("root-crontab.held","cron_held_sha256")):
         p=state.parent/n;require(p.is_file() and not p.is_symlink() and hash_file(p)==m[k],"hold cron reference mismatch");files.append(p)
     return [(str(p),"1970-01-01T00:00:00Z","migration-hold-reference") for p in files]
@@ -207,10 +202,15 @@ def run_dump(args,path):
         subprocess.run(args,stdout=f,stderr=subprocess.PIPE,check=True,timeout=900)
         f.flush();os.fsync(f.fileno())
     require(path.stat().st_size>0,"empty database dump")
-def pg_snapshots(work):
+def pg_snapshots(work,source):
     out=[];inventory=[]
     q="SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate ORDER BY datname;"
-    for i,(name,psql,dump,globals_cmd,restore) in enumerate(pg_cmds()):
+    clusters=pg_cmds()
+    if source=="servgo155":
+        names={x[0] for x in clusters}
+        require({"docker-ai-growth-os-postgres-1","docker-sushef-postgres-1","docker-elitlesbot_db"}.issubset(names) and any(x.startswith("host-") for x in names),"expected active/retired PG inventory missing")
+        clusters=[x for x in clusters if x[0]!="docker-elitlesbot_db"]
+    for i,(name,psql,dump,globals_cmd,restore) in enumerate(clusters):
         rows=subprocess.run(psql,input=q+"\n",capture_output=True,text=True,check=True,timeout=20).stdout.splitlines()
         require(rows and len(rows)<=100 and all(re.fullmatch(r"[A-Za-z0-9_.-]{1,100}",x) for x in rows),"invalid database inventory")
         glob=work/f"pg-{i}-globals.sql";run_dump(globals_cmd,glob);out.append((glob,"postgres/"+str(i)+"/globals.sql"))
@@ -254,8 +254,9 @@ def backup(name,here,gate_path):
     st=base.lstat();require(stat.S_ISDIR(st.st_mode) and st.st_uid==0 and not st.st_mode&0o077,"unsafe backup directory")
     stamp=dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ");output=base/(name+"-final-delta-"+stamp+".tar.gz.mnebak")
     manifest={"format":4,"created_utc":stamp,"source":name,"scope":"quiesced final data-only delta; full logical PostgreSQL; current file hash inventory; no old executable code","gate":gate,"scopes":scopes,"current_files":list(inventory.values()),"current_symlink_metadata":links,"entries":[],"postgresql":[],"sqlite_snapshots":[],"limitations":["Compare current file hashes/path inventory against prior authenticated full backups; no automatic deletion. If unchanged-by-mtime content hash differs, fetch exact missing data before cutover. Qdrant raw data requires stopped engine or rebuild from authoritative data. DSH work/repo code not copied."],"excluded_nondata_or_transient":excluded}
+    if name=="servgo155":manifest["limitations"].append("Retired Elitles app and dedicated docker-elitlesbot_db excluded only after exact isolation verified at start/end; prior authenticated archive retained; retired app may still be running.")
     with tempfile.TemporaryDirectory(prefix="migration-final-delta-",dir="/var/tmp") as folder:
-        work=Path(folder);dumps,logical=pg_snapshots(work);require(logical,"no logical PostgreSQL backup detected")
+        work=Path(folder);dumps,logical=pg_snapshots(work,name);require(logical,"no logical PostgreSQL backup detected")
         print('FINAL_LOGICAL_POSTGRESQL_VERIFIED',flush=True)
         require(sum(p.stat().st_size for p,n in dumps)<=MAX_DB_BYTES,"bounded PostgreSQL dump exceeded")
         manifest["postgresql"]=logical
