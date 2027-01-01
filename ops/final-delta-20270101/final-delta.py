@@ -37,8 +37,8 @@ MAX_DELTA_BYTES=768*1024**2
 MAX_DB_BYTES=512*1024**2
 SAFE_WRITER=re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@:-]{0,100}")
 REQUIRED_SYSTEMD={
-"servgo155":{"bandsongbook-sync.service","booking-bot-relay89.service","booking-bot.service","booking-web-api.service","cityservice_start_bot.service","dovecot.service","id-bot.service","mlm_bot.service","postfix@-.service","servgo-mail-worker.service","servgo-promo-web.service","sto-money.service","grunvald-form.service","sochi-concierge-web.service","elitles-tg-proxy.service"},
-"ru188":{"bandsongbook-sync.service","dating_bot.service","flight-bot.service","flight-passenger-web.service","mnebyvpn-awg-delivery.service","mnebyvpn-by-de-dns-meter.service","mnebyvpn-fi-dns-meter.service","mnebyvpn-fi-dns-publisher.service","mnebyvpn-fi-dns-reverse.service","mnebyvpn-owner-telemt-tunnel.service"},
+"servgo155":{"bandsongbook-sync.service","booking-bot-relay89.service","booking-bot.service","booking-web-api.service","cityservice_start_bot.service","dovecot.service","id-bot.service","mlm_bot.service","postfix@-.service","servgo-mail-worker.service","servgo-promo-web.service","sto-money.service","grunvald-form.service","sochi-concierge-web.service","elitles-tg-proxy.service","sochi-weekly-plan.timer","sochi-weekly-plan.service","sto-money-backup.timer","sto-money-backup.service"},
+"ru188":{"bandsongbook-sync.service","flight-bot.service","flight-passenger-web.service","mnebyvpn-awg-delivery.service","mnebyvpn-by-de-dns-meter.service","mnebyvpn-fi-dns-meter.service","mnebyvpn-fi-dns-publisher.service","mnebyvpn-fi-dns-reverse.service","mnebyvpn-owner-telemt-tunnel.service"},
 "eunoia157":{"dsh-superagent.service"}}
 REQUIRED_DOCKER={
 "servgo155":{"ai-growth-os-api-1","ai-growth-os-telegram-1","ai-growth-os-worker-1","sushef-bot-1"},
@@ -57,13 +57,13 @@ def gate_check(name,path):
     require(isinstance(g["stopped_systemd"],list) and isinstance(g["stopped_docker"],list) and 1<=len(g["stopped_systemd"])+len(g["stopped_docker"])<=100,"explicit stopped writer inventory required")
     require(REQUIRED_SYSTEMD[name].issubset(set(g["stopped_systemd"])) and REQUIRED_DOCKER[name].issubset(set(g["stopped_docker"])),"full-host final gate omits known active writer")
     for u in g["stopped_systemd"]:
-        require(isinstance(u,str) and SAFE_WRITER.fullmatch(u) and u.endswith(".service"),"invalid service name")
+        require(isinstance(u,str) and SAFE_WRITER.fullmatch(u) and u.endswith((".service",".timer")),"invalid service name")
         r=subprocess.run(["/usr/bin/systemctl","is-active",u],capture_output=True,text=True,timeout=10)
-        require(r.stdout.strip() in {"inactive","failed","unknown"},"listed writer still active")
+        require(r.stdout.strip() in {"inactive","failed"},"listed writer still active or unverified")
     for c in g["stopped_docker"]:
         require(isinstance(c,str) and SAFE_WRITER.fullmatch(c),"invalid container name")
         require(call(["/usr/bin/docker","inspect","--format","{{.State.Running}}",c]).strip()=="false","listed container writer still active")
-    retired={"ru188":("mishkin-krd-bot.service","wb-ozon-avito-bot.service"),"servgo155":("sochi-concierge.service",),"eunoia157":()}
+    retired={"ru188":("mishkin-krd-bot.service","wb-ozon-avito-bot.service","dating_bot.service"),"servgo155":("sochi-concierge.service",),"eunoia157":()}
     for u in retired[name]:
         r=subprocess.run(["/usr/bin/systemctl","is-active",u],capture_output=True,text=True,timeout=10)
         require(r.stdout.strip() in {"inactive","unknown"},"retired bot unexpectedly active")
@@ -83,9 +83,25 @@ def extra_mail_mounts(name):
     return result
 def service_reference_scopes(name):
     return [("/etc/systemd/system/"+u,"1970-01-01T00:00:00Z","legacy-unit-config-reference") for u in sorted(REQUIRED_SYSTEMD[name])]
+def band_audio_scopes(name):
+    if name!="ru188":return [],{}
+    root=Path("/opt/bandsongbook-sync/audio_objects");dbpath=Path("/opt/bandsongbook-sync/sync.db")
+    require(root.is_dir() and not root.is_symlink() and dbpath.is_file() and not dbpath.is_symlink(),"BandSync authoritative source missing")
+    with sqlite3.connect(dbpath.as_uri()+"?mode=ro",uri=True,timeout=30) as db:
+        rows=db.execute("SELECT object_key,size_bytes,content_hash FROM audio_objects ORDER BY object_key").fetchall()
+    require(1<=len(rows)<=10000,"BandSync object count bound")
+    result=[];expected={};total=0
+    for key,bytes_,sha in rows:
+        rel=Path(key);p=root/rel
+        require(not rel.is_absolute() and ".." not in rel.parts and re.fullmatch(r"[A-Za-z0-9_./-]{1,300}",key) and re.fullmatch(r"[0-9a-f]{64}",sha),"invalid BandSync reference")
+        require(p.resolve()==p and p.is_file() and not p.is_symlink() and p.stat().st_size==bytes_ and str(p) not in expected,"BandSync exact object missing or changed")
+        total+=bytes_;require(total<=3*1024**3,"BandSync object bound")
+        expected[str(p)]=sha;result.append((str(p),"2027-01-01T14:54:08Z","bandsync-audio"))
+    return result,expected
 def selected_files(name):
     inventory={};links=[];scopes=[];hash_bytes=0;excluded=0
-    for path,since,kind in BASELINES[name]+extra_mail_mounts(name)+service_reference_scopes(name):
+    audio_scopes,audio_expected=band_audio_scopes(name)
+    for path,since,kind in BASELINES[name]+extra_mail_mounts(name)+service_reference_scopes(name)+audio_scopes:
         root=Path(path);cut=parse_time(since).timestamp()
         if not root.exists() or root.is_symlink():
             scopes.append({"path":path,"baseline":since,"kind":kind,"present":False});continue
@@ -104,7 +120,9 @@ def selected_files(name):
             if kind=="mail-queue-quarantine" and not re.fullmatch(r"[A-Za-z0-9]{5,64}",p.name):excluded+=1;continue
             if p.suffix.lower() in CODE_EXT or (st.st_mode&0o111 and kind!="mail-queue-quarantine") or p.name.lower().endswith((".lock",".pid",".tmp","-wal","-shm","-journal")) or p.name==".lock":excluded+=1;continue
             hash_bytes+=st.st_size;require(hash_bytes<=MAX_HASH_BYTES and len(inventory)<=MAX_FILES,"bounded source hash scope exceeded")
-            h=hash_file(p);after=p.stat();require((st.st_ino,st.st_size,st.st_mtime_ns)==(after.st_ino,after.st_size,after.st_mtime_ns),"source changed after quiesce")
+            h=hash_file(p)
+            if kind=="bandsync-audio":require(h==audio_expected[str(p)],"BandSync indexed object hash mismatch")
+            after=p.stat();require((st.st_ino,st.st_size,st.st_mtime_ns)==(after.st_ino,after.st_size,after.st_mtime_ns),"source changed after quiesce")
             with p.open("rb") as f:magic=f.read(16)
             if magic.startswith((b"\x7fELF",b"MZ",b"#!",b"\x00asm")):excluded+=1;continue
             sqlite=magic==b"SQLite format 3\x00"
