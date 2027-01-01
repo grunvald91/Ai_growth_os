@@ -1,4 +1,4 @@
-name: ServGo product volume exact sealed data backup
+name: ServGo product volume unknown nonexecutable data quarantine
 on:
   push:
     branches: [ops/servgo-product-volume-backup-20270101]
@@ -19,7 +19,7 @@ jobs:
           persist-credentials: false
       - name: Synthetic encryption and SQLite verification
         run: python3 -B ops/migration-sealed-20270101/test_product_volume.py
-      - name: Read-only exact named product volume and encrypted mount inventory
+      - name: Read-only exact named product unknown-data quarantine; no execution
         env:
           SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
           HOST: 155.212.162.47

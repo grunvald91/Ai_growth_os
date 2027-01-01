@@ -8,3 +8,9 @@ with tempfile.TemporaryDirectory() as d:
   f=p/name;f.write_bytes(data);f.chmod(mode);assert m.scope_entry(f,f.lstat())==expected
  link=p/"link";link.symlink_to(p/"picture.png");assert m.scope_entry(link,link.lstat())=="nonregular"
 print("PRODUCT_VOLUME_SCOPE_FIXTURE_PASS")
+
+with tempfile.TemporaryDirectory() as d:
+ p=pathlib.Path(d)
+ for name,data,expected in [("json",b'{"value":1}',"json_candidate"),("text",b"hello world","utf8_text"),("elf",b"\x7fELF","suspected_executable"),("script",b"def malicious():","suspected_code"),("model",b"glTF","gltf_binary")]:
+  f=p/name;f.write_bytes(data);assert m.opaque_type(f)==expected
+print("PRODUCT_OPAQUE_QUARANTINE_FIXTURE_PASS")

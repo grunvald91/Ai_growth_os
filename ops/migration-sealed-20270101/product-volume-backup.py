@@ -29,6 +29,28 @@ def scope_entry(path,st):
     with path.open("rb") as f:b=f.read(32)
     if b.startswith((b"\xff\xd8\xff",b"\x89PNG\r\n\x1a\n",b"GIF87a",b"GIF89a",b"%PDF-",b"BM",b"II*\x00",b"MM\x00*")) or b[:4]==b"RIFF" and b[8:12] in (b"WEBP",b"WAVE") or b[4:8]==b"ftyp":return "data"
     return "unknown"
+def opaque_type(path):
+    with path.open("rb") as f:b=f.read(4096)
+    if b.startswith((b"\x7fELF",b"MZ",b"#!",b"\xfe\xed\xfa\xce",b"\xfe\xed\xfa\xcf",b"\xcf\xfa\xed\xfe",b"\xca\xfe\xba\xbe",b"\x00asm")):
+        return "suspected_executable"
+    if b.startswith(b"PK\x03\x04"):return "zip_container"
+    if b.startswith(b"SQLite format 3\x00"):return "sqlite_candidate"
+    if b.startswith(b"glTF"):return "gltf_binary"
+    if b.startswith(b"OggS"):return "ogg_audio"
+    if b.startswith(b"ID3"):return "mp3_audio"
+    if b.startswith(b"\x1f\x8b"):return "gzip_container"
+    if b.startswith(b"7z\xbc\xaf\x27\x1c"):return "7z_container"
+    if b.startswith(b"Rar!"):return "rar_container"
+    if not b:return "empty_data"
+    try:
+        text=b.decode("utf-8").lstrip("\ufeff \t\r\n")
+        if not text:return "utf8_text"
+        if re.search(r"(?im)^\s*(?:#!|<\?php|<script\b|import\s+\S+\s+from\s+|from\s+\S+\s+import\s+|def\s+\w+\s*\(|function\s+\w+\s*\()",text):return "suspected_code"
+        if text[0] in "{[":return "json_candidate"
+        if text.startswith("<?xml"):return "xml_candidate"
+        if "\x00" not in text:return "utf8_text"
+    except UnicodeDecodeError:pass
+    return "opaque_binary"
 def inventory():
     names=call(["/usr/bin/docker","volume","ls","--format","{{.Name}}"]).splitlines()
     container_ids=call(["/usr/bin/docker","ps","-a","--format","{{.ID}}"]).splitlines()
@@ -69,9 +91,10 @@ def backup():
     require(ROOT.is_dir() and not ROOT.is_symlink() and ROOT.resolve()==ROOT and not any((ROOT/x).exists() for x in ENGINE_MARKERS),"unsafe volume path")
     base=Path("/var/backups/mnebyvpn-sealed");st=base.lstat();require(stat.S_ISDIR(st.st_mode) and st.st_uid==0 and not st.st_mode&0o077,"unsafe backup directory")
     stamp=dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    output=base/("servgo155-products-"+stamp+".tar.gz.mnebak")
-    counters={"data":0,"nonregular":0,"executable":0,"code":0,"unknown":0}
-    manifest={"format":3,"created_utc":stamp,"source":"servgo155","scope":"exact product volume data only, excludes executable/code, no old DB engines","entries":[],"postgresql":[],"sqlite_snapshots":[],"limitations":[],"docker_volumes":rows,"service_inventory":[],"exclusions":counters}
+    output=base/("servgo155-products-quarantine-"+stamp+".tar.gz.mnebak")
+    counters={"data":0,"nonregular":0,"executable":0,"code":0,"unknown":0,"quarantined":0,"suspected_code":0,"suspected_executable":0}
+    unknown_types={};unknown_extensions={}
+    manifest={"format":3,"created_utc":stamp,"source":"servgo155","scope":"exact product volume previously unknown nonexecutable data quarantine; never deploy without review; excludes executable/code, no old DB engines","entries":[],"postgresql":[],"sqlite_snapshots":[],"limitations":[],"docker_volumes":rows,"service_inventory":[],"exclusions":counters,"unknown_types":unknown_types,"unknown_extensions":unknown_extensions}
     proc=subprocess.Popen([sys.executable,str(here/"mnebyvpn_seal.py"),"encrypt","--public-key",str(here/"mnebyvpn-recovery-public.pem"),"--output",str(output)],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
     try:
         with tarfile.open(fileobj=proc.stdin,mode="w|gz",dereference=False) as tar:
@@ -86,14 +109,20 @@ def backup():
                 for f in sorted(files):
                     p=Path(folder)/f;st=p.lstat();status=scope_entry(p,st);counters[status]+=1
                     require(sum(counters.values())<=100000,"file count limit")
-                    if status!="data":continue
+                    if status!="unknown":continue
+                    kind=opaque_type(p)
+                    ext=p.suffix.lower()
+                    ext=ext if re.fullmatch(r"\.[a-z0-9]{1,12}",ext) else ("<none>" if not ext else "<other>")
+                    unknown_types[kind]=unknown_types.get(kind,0)+1;unknown_extensions[ext]=unknown_extensions.get(ext,0)+1
+                    if kind in {"suspected_executable","suspected_code"}:counters[kind]+=1;continue
+                    counters["quarantined"]+=1
                     require(p.resolve()==p and p.is_relative_to(ROOT),"unsafe file path")
                     h=hash_file(p);name="rootfs/"+str(p).lstrip("/");info=tar.gettarinfo(str(p),arcname=name)
                     require(info.isreg(),"nonregular data member")
                     with p.open("rb") as src:tar.addfile(info,src)
                     after=p.stat();require((st.st_ino,st.st_size,st.st_mtime_ns)==(after.st_ino,after.st_size,after.st_mtime_ns) and hash_file(p)==h,"data changed during backup")
                     manifest["entries"].append({"name":name,"size":info.size,"sha256":h})
-            for k in ("nonregular","executable","code","unknown"):
+            for k in ("nonregular","executable","code","suspected_code","suspected_executable"):
                 if counters[k]:manifest["limitations"].append("Excluded "+k+" entries: "+str(counters[k]))
             for row in rows:
                 if row["status"]=="unclassified_not_copied":manifest["limitations"].append("Other unclassified volume requires review")
@@ -102,7 +131,7 @@ def backup():
     except BaseException:
         if proc.poll() is None:proc.kill();proc.wait()
         output.unlink(missing_ok=True);raise
-    print(json.dumps({"backup_filename":output.name,"ciphertext_bytes":output.stat().st_size,"ciphertext_sha256":hash_file(output),"recipient_fingerprint":KEY_FP,"data_files":counters["data"],"excluded_nonregular":counters["nonregular"],"excluded_executable":counters["executable"],"excluded_code":counters["code"],"excluded_unknown":counters["unknown"],"docker_volumes_detected":len(rows),"engine_volumes_excluded":sum(x["status"]=="engine_excluded" for x in rows),"unclassified_not_copied":sum(x["status"]=="unclassified_not_copied" for x in rows),"product_associations":len(match[0]["associations"]),"ciphertext_only":True},sort_keys=True),flush=True)
+    print(json.dumps({"backup_filename":output.name,"ciphertext_bytes":output.stat().st_size,"ciphertext_sha256":hash_file(output),"recipient_fingerprint":KEY_FP,"previous_allowlisted_data_files":counters["data"],"quarantined_unknown_files":counters["quarantined"],"unknown_types":unknown_types,"unknown_extensions":dict(sorted(unknown_extensions.items(),key=lambda x:(-x[1],x[0]))[:30]),"excluded_suspected_code":counters["suspected_code"],"excluded_suspected_executable":counters["suspected_executable"],"excluded_nonregular":counters["nonregular"],"excluded_executable":counters["executable"],"excluded_code":counters["code"],"unknown_candidates":counters["unknown"],"docker_volumes_detected":len(rows),"engine_volumes_excluded":sum(x["status"]=="engine_excluded" for x in rows),"unclassified_not_copied":sum(x["status"]=="unclassified_not_copied" for x in rows),"product_associations":len(match[0]["associations"]),"ciphertext_only":True},sort_keys=True),flush=True)
 if __name__=="__main__":
     try:backup()
     except Exception:
