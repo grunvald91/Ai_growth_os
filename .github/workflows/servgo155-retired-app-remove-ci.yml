@@ -1,0 +1,15 @@
+name: Exact retired app removal offline contract
+on:
+  push:
+    branches: [ops/servgo155-held-source-quiesce-20270101]
+    paths: ['ops/held-quiesce-20270101/remove_retired.py','ops/held-quiesce-20270101/test_remove_retired.py']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -B ops/held-quiesce-20270101/test_remove_retired.py
