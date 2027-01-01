@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "source": "servgo155",
-  "approved_at": "2027-01-01T16:50:24.607Z",
+  "approved_at": "2027-01-01T16:55:52.544Z",
   "target_receiver_ready": true,
   "ciphertext_only": true,
-  "final_backup_run_id": 53168530297,
-  "filename": "servgo155-final-delta-20270101T164938Z.tar.gz.mnebak",
-  "sha256": "272f9654da9ce681bae0f1e949c379f33c287ed85dc951acc95f24015972c76c",
-  "bytes": 22942064
+  "final_backup_run_id": 53169183374,
+  "filename": "servgo155-final-delta-20270101T165514Z.tar.gz.mnebak",
+  "sha256": "eaa6e9baa06f8bd9272633cb8a687dc1140a231f737cea86c7359cdf960d7153",
+  "bytes": 1999
 }
