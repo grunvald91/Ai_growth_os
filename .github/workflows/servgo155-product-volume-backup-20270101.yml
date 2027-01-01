@@ -42,4 +42,4 @@ jobs:
           cleanup() { sshpass -e ssh -T "${opts[@]}" root@"$HOST" "rm -rf -- '$stage'" >/dev/null 2>&1 || true; }
           trap cleanup EXIT
           tar -C ops/migration-sealed-20270101 -cf - product-volume-backup.py mnebyvpn_seal.py mnebyvpn-recovery-public.pem | sshpass -e ssh -T "${opts[@]}" root@"$HOST" "umask 077; tar -C '$stage' -xf -"
-          sshpass -e ssh -T "${opts[@]}" root@"$HOST" "python3 -E -s -B '$stage/migration-backup.py'"
+          sshpass -e ssh -T "${opts[@]}" root@"$HOST" "python3 -E -s -B '$stage/product-volume-backup.py'"
