@@ -29,7 +29,10 @@ def digest(p):
         for b in iter(lambda:f.read(1024*1024),b""):h.update(b)
     return h.hexdigest()
 def check_writers():
-    require(Path("/var/lib/mneby-migration/servgo155-writer-hold").is_file(),"persistent old writer hold absent")
+    marker=Path("/var/lib/mneby-migration/servgo155-writer-hold")
+    require(marker.is_file() and not marker.is_symlink() and marker.stat().st_uid==0 and not marker.stat().st_mode&0o077,"persistent old writer hold absent")
+    hold=json.loads(marker.read_text());require(hold.get("source")=="servgo155" and re.fullmatch(r"/var/backups/mnebyvpn-sealed/servgo155-quiesce-[0-9]{8}T[0-9]{6}Z/state.json",hold.get("state_path","")) and re.fullmatch(r"[a-f0-9]{64}",hold.get("state_sha256","")),"invalid hold receipt")
+    state=Path(hold["state_path"]);require(state.is_file() and not state.is_symlink() and digest(state)==hold["state_sha256"],"old hold prestate changed")
     cron=subprocess.run(["/usr/bin/crontab","-l"],capture_output=True,check=True,timeout=10).stdout
     require(not any(b"/opt/sochi-concierge/healthcheck.sh" in l and not l.lstrip().startswith(b"#") for l in cron.splitlines()),"old root healthcheck cron active")
     for u in REQUIRED_SYSTEMD:
