@@ -4,6 +4,7 @@ Only exact gate + verified target routes; no source changes before full prefligh
 """
 import argparse,datetime as dt,grp,hashlib,json,os,pwd,re,shutil,socket,ssl,stat,subprocess,sys,tempfile
 from pathlib import Path
+from retired_scope import verify_isolation
 TARGET="62.173.154.194";SOURCE="155.212.162.47"
 RETIRED_CONFIG={"yaprotestant.servgo.ru":"/etc/nginx/sites-enabled/yaprotestant-servgo"}
 HOST_CONFIG={
@@ -14,7 +15,7 @@ HOST_CONFIG={
 "sto.servgo.ru":"/etc/nginx/conf.d/sto-money.conf","grunvald.qzz.io":"/etc/nginx/sites-enabled/grunvald.qzz.io"}
 # Provider aliases and expired Elitles are deliberately excluded. Existing yaprotestant redirect unchanged.
 REQUIRED_SYSTEMD={"bandsongbook-sync.service","booking-bot-relay89.service","booking-bot.service","booking-web-api.service","cityservice_start_bot.service","dovecot.service","id-bot.service","mlm_bot.service","postfix@-.service","servgo-mail-worker.service","servgo-promo-web.service","sto-money.service","grunvald-form.service","sochi-concierge-web.service","elitles-tg-proxy.service","sochi-concierge.service","sochi-weekly-plan.timer","sochi-weekly-plan.service","sto-money-backup.timer","sto-money-backup.service","servgo-health-monitor.timer","servgo-health-monitor.service","servgo-sitemap.timer","servgo-sitemap.service","cron-servgo-sitemapdisabled-root-0.timer","cron-servgo-sitemapdisabled-root-0.service"}
-REQUIRED_DOCKER={"ai-growth-os-api-1","ai-growth-os-telegram-1","ai-growth-os-worker-1","elitlesbot_app","sushef-bot-1"}
+REQUIRED_DOCKER={"ai-growth-os-api-1","ai-growth-os-telegram-1","ai-growth-os-worker-1","sushef-bot-1"}
 GENERATED=Path("/etc/nginx/conf.d/zz-mneby-held-cached-forwarding.conf")
 SMTP_CONF=Path("/etc/haproxy/mneby-held-cached-mx.cfg")
 SMTP_UNIT="mneby-cached-mx-bridge.service"
@@ -39,7 +40,10 @@ def check_writers():
         r=subprocess.run(["/usr/bin/systemctl","is-active",u],capture_output=True,text=True,timeout=10)
         require(r.stdout.strip() in {"inactive","failed"},"old writer still active or unverified")
     for c in REQUIRED_DOCKER:
-        require(call(["/usr/bin/docker","inspect","--format","{{.State.Running}}",c])=="false","old container writer still active")
+        require(call(["/usr/bin/docker","inspect","--format","{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}",c])=="false no","old active-scope container writer not held")
+    gid=subprocess.run(["/usr/bin/systemctl","is-enabled","sochi-concierge.service"],capture_output=True,text=True,timeout=10,check=False)
+    require(gid.stdout.strip()=="masked","retired GID mask drift")
+    require(verify_isolation().get("no_active_data_scope_overlap") is True,"retired Elitles active data scope overlap")
 def load_gate(p):
     require(p.is_file() and not p.is_symlink() and p.stat().st_size<=30000,"missing activation gate")
     g=json.loads(p.read_text())

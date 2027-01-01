@@ -19,4 +19,9 @@ class Test(unittest.TestCase):
  def test_smtp_gate(self):
   g=self.good();g["smtp"]["enabled"]=True
   with self.assertRaises(RuntimeError):self.read(g)
+    def test_retired_scope_independent(self):
+        import inspect
+        self.assertNotIn("elitlesbot_app",m.REQUIRED_DOCKER)
+        self.assertIn("sochi-concierge.service",m.REQUIRED_SYSTEMD)
+        self.assertIn("verify_isolation()",inspect.getsource(m.check_writers))
 if __name__=="__main__":unittest.main()
