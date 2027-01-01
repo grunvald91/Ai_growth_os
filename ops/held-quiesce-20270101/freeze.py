@@ -156,7 +156,7 @@ def quiesce(g):
     require(hashlib.sha256(now).hexdigest()==state["cron_held_sha256"],"crontab hold changed")
     print(json.dumps({"source":"servgo155","quiesced_at":dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00","Z"),"stopped_systemd":sorted(units),"stopped_docker":sorted(CONTAINERS),"prestate_path":str(state_path),"prestate_sha256":digest(state_path),"postgres_and_nginx_alive":True,"retired_bots_still_held":True,"final_backup_not_started":True},sort_keys=True),flush=True)
 def rollback(g):
-    source_check();retired_check()
+    source_check();require(stopped(RETIRED_SERVICE) and enabled(RETIRED_SERVICE)=="masked","retired GID mask drift")
     require(not Path("/etc/nginx/conf.d/zz-mneby-held-cached-forwarding.conf").exists(),"old forwarding still installed")
     require(not Path("/etc/haproxy/mneby-held-cached-mx.cfg").exists(),"old SMTP forwarding still installed")
     p=Path(g["state_path"]);require(p.is_file() and not p.is_symlink() and digest(p)==g["state_sha256"],"prestate receipt mismatch")
@@ -179,8 +179,8 @@ def rollback(g):
         if state["units"][u]["active"]=="active":call(["/usr/bin/systemctl","start",u],timeout=45)
     for u in state["units"]:
         if state["units"][u]["generated_cron"] and state["units"][u]["active"]=="active":call(["/usr/bin/systemctl","start",u],timeout=45)
-    retired_check();db_and_ingress()
-    print(json.dumps({"source":"servgo155","rollback_complete":True,"old_writers_restored_to_prestate":True,"github_workflow_reenable_separate_operator_step":True,"no_dns_change":True},sort_keys=True),flush=True)
+    require(stopped(RETIRED_SERVICE) and enabled(RETIRED_SERVICE)=="masked","retired GID mask drift");db_and_ingress()
+    print(json.dumps({"source":"servgo155","rollback_complete":True,"old_writers_restored_to_prestate":True,"github_workflow_reenable_separate_operator_step":True,"no_dns_change":True,"retired_elitles_not_started_or_enabled_by_rollback":True,"retired_elitles_external_recreation_unresolved":True},sort_keys=True),flush=True)
 def main():
     os.umask(0o077);p=argparse.ArgumentParser();p.add_argument("--mode",choices=("quiesce","rollback"),required=True);p.add_argument("--gate",type=Path,required=True);a=p.parse_args()
     try:
