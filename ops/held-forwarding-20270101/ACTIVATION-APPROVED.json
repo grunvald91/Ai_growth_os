@@ -1,0 +1,148 @@
+{
+  "schema_version": 1,
+  "source": "155.212.162.47",
+  "target": "62.173.154.194",
+  "approved_at": "2027-01-01T17:15:40.430Z",
+  "operator_approved": true,
+  "final_restore_verified": true,
+  "no_dual_writers": true,
+  "final_archive_sha256": "272f9654da9ce681bae0f1e949c379f33c287ed85dc951acc95f24015972c76c",
+  "target_restore_receipt_sha256": "e8d1290b7e81d80bd602f68cd76913848fac498bd0389ea23ec481d3f351d01b",
+  "hosts": [
+    {
+      "hostname": "sto.servgo.ru",
+      "old_cert_path": "/etc/letsencrypt/live/sto.servgo.ru/fullchain.pem",
+      "old_key_path": "/etc/letsencrypt/live/sto.servgo.ru/privkey.pem",
+      "probe_path": "/",
+      "expected_http_statuses": [
+        401
+      ],
+      "client_max_body_size": "128k",
+      "proxy_read_timeout_seconds": 30
+    },
+    {
+      "hostname": "growth.servgo.ru",
+      "old_cert_path": "/etc/letsencrypt/live/growth.servgo.ru/fullchain.pem",
+      "old_key_path": "/etc/letsencrypt/live/growth.servgo.ru/privkey.pem",
+      "probe_path": "/",
+      "expected_http_statuses": [
+        302
+      ],
+      "client_max_body_size": "26m",
+      "proxy_read_timeout_seconds": 120
+    },
+    {
+      "hostname": "grunvald.qzz.io",
+      "old_cert_path": "/etc/letsencrypt/live/grunvald.qzz.io/fullchain.pem",
+      "old_key_path": "/etc/letsencrypt/live/grunvald.qzz.io/privkey.pem",
+      "probe_path": "/",
+      "expected_http_statuses": [
+        200
+      ],
+      "client_max_body_size": "1m",
+      "proxy_read_timeout_seconds": 60
+    },
+    {
+      "hostname": "mail.servgo.ru",
+      "old_cert_path": "/etc/letsencrypt/live/mail.servgo.ru/fullchain.pem",
+      "old_key_path": "/etc/letsencrypt/live/mail.servgo.ru/privkey.pem",
+      "probe_path": "/",
+      "expected_http_statuses": [
+        200
+      ],
+      "client_max_body_size": "1m",
+      "proxy_read_timeout_seconds": 60
+    },
+    {
+      "hostname": "promo.servgo.ru",
+      "old_cert_path": "/etc/letsencrypt/live/promo.servgo.ru/fullchain.pem",
+      "old_key_path": "/etc/letsencrypt/live/promo.servgo.ru/privkey.pem",
+      "probe_path": "/",
+      "expected_http_statuses": [
+        200
+      ],
+      "client_max_body_size": "1m",
+      "proxy_read_timeout_seconds": 60
+    },
+    {
+      "hostname": "smena.servgo.ru",
+      "old_cert_path": "/etc/letsencrypt/live/smena.servgo.ru/fullchain.pem",
+      "old_key_path": "/etc/letsencrypt/live/smena.servgo.ru/privkey.pem",
+      "probe_path": "/",
+      "expected_http_statuses": [
+        200
+      ],
+      "client_max_body_size": "1m",
+      "proxy_read_timeout_seconds": 60
+    },
+    {
+      "hostname": "gid.servgo.ru",
+      "old_cert_path": "/etc/letsencrypt/live/gid.servgo.ru/fullchain.pem",
+      "old_key_path": "/etc/letsencrypt/live/gid.servgo.ru/privkey.pem",
+      "probe_path": "/",
+      "expected_http_statuses": [
+        200
+      ],
+      "client_max_body_size": "1m",
+      "proxy_read_timeout_seconds": 60
+    },
+    {
+      "hostname": "tech.servgo.ru",
+      "old_cert_path": "/etc/letsencrypt/live/tech.servgo.ru/fullchain.pem",
+      "old_key_path": "/etc/letsencrypt/live/tech.servgo.ru/privkey.pem",
+      "probe_path": "/",
+      "expected_http_statuses": [
+        200
+      ],
+      "client_max_body_size": "1m",
+      "proxy_read_timeout_seconds": 60
+    },
+    {
+      "hostname": "servgo.ru",
+      "old_cert_path": "/etc/letsencrypt/live/servgo.ru/fullchain.pem",
+      "old_key_path": "/etc/letsencrypt/live/servgo.ru/privkey.pem",
+      "probe_path": "/",
+      "expected_http_statuses": [
+        200
+      ],
+      "client_max_body_size": "128k",
+      "proxy_read_timeout_seconds": 86400
+    },
+    {
+      "hostname": "www.servgo.ru",
+      "old_cert_path": "/etc/letsencrypt/live/servgo.ru/fullchain.pem",
+      "old_key_path": "/etc/letsencrypt/live/servgo.ru/privkey.pem",
+      "probe_path": "/",
+      "expected_http_statuses": [
+        200
+      ],
+      "client_max_body_size": "128k",
+      "proxy_read_timeout_seconds": 86400
+    }
+  ],
+  "retired_hosts": [
+    {
+      "hostname": "yaprotestant.servgo.ru",
+      "old_cert_path": "/etc/letsencrypt/live/yaprotestant.servgo.ru/fullchain.pem",
+      "old_key_path": "/etc/letsencrypt/live/yaprotestant.servgo.ru/privkey.pem"
+    }
+  ],
+  "source_config_sha256": {
+    "/etc/nginx/conf.d/sto-money.conf": "bd8eaea48e551c5159627d2288854322e4c448b4a1fd9232f9ff8ffdd8914865",
+    "/etc/nginx/sites-enabled/growth-servgo": "2137ec969f4c3b5e6e5e748cb3a44a422964957d4138688c6f75931d64085828",
+    "/etc/nginx/sites-enabled/grunvald.qzz.io": "fb1f1312126ff3bd1f0868ff73b465f7bb93902ac6452444db1d4d49b022d8cd",
+    "/etc/nginx/sites-enabled/mail-servgo": "91f7d93d7fabb087f38a7333e0ec2f6ea94ca6d14ce6920129935cf63b165163",
+    "/etc/nginx/sites-enabled/servgo-promo": "baca2c18db847073feebfd492e64674233fc2d97a4510f30e0697d693a732cae",
+    "/etc/nginx/sites-enabled/smena-servgo": "d02612cd6ba335c43202084a5cef701eae73c0ba1a9547fd58e9add6aa6aa9a2",
+    "/etc/nginx/sites-enabled/sochi-concierge-web": "e2d4abd9a4a7181c99cdcb6555753904cceec35be341d9aa7b53ffd658ccdee4",
+    "/etc/nginx/sites-enabled/tech-servgo": "6acbe0e8ee82e58be3836003b0021cdfad2aead533481279a3cb77cfcb369b43",
+    "/etc/nginx/sites-enabled/webapp": "ea772de7532d7d21ef05667c19d1783881da1f6ae886dfd1ace3552a01cd4bdb",
+    "/etc/nginx/sites-enabled/yaprotestant-servgo": "b12e30f8a0f8ca3ec32e3c63c976c057b841a445e77e337740a833baa0996877"
+  },
+  "smtp": {
+    "enabled": true,
+    "new_proxy_listener_verified": true,
+    "firewall_only_old_ip": true,
+    "relay_rejection_verified": true
+  }
+}
