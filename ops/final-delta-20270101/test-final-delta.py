@@ -9,7 +9,7 @@ class Test(unittest.TestCase):
                 path=pathlib.Path(td)/"gate.json"
                 g={"schema_version":1,"source":name,"quiesced_at":dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00","Z"),"target_ready":True,"operator_approved":True,"no_dual_writers":True,"stopped_systemd":sorted(d.REQUIRED_SYSTEMD[name]),"stopped_docker":sorted(d.REQUIRED_DOCKER[name])}
                 path.write_text(json.dumps(g))
-                with patch.object(d.subprocess,"run",return_value=type("R",(),{"stdout":"inactive"})()),patch.object(d,"call",return_value="false"):
+                with patch.object(d.subprocess,"run",side_effect=lambda args,**kw:type("R",(),{"stdout":b"# held" if args[0]=="/usr/bin/crontab" else "inactive"})()),patch.object(d,"call",return_value="false"),patch.object(d.Path,"is_file",return_value=True):
                     self.assertEqual(d.gate_check(name,path),g)
                     g["stopped_systemd"].pop();path.write_text(json.dumps(g))
                     with self.assertRaises(RuntimeError):d.gate_check(name,path)

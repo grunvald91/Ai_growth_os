@@ -37,7 +37,7 @@ MAX_DELTA_BYTES=768*1024**2
 MAX_DB_BYTES=512*1024**2
 SAFE_WRITER=re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@:-]{0,100}")
 REQUIRED_SYSTEMD={
-"servgo155":{"bandsongbook-sync.service","booking-bot-relay89.service","booking-bot.service","booking-web-api.service","cityservice_start_bot.service","dovecot.service","id-bot.service","mlm_bot.service","postfix@-.service","servgo-mail-worker.service","servgo-promo-web.service","sto-money.service","grunvald-form.service","sochi-concierge-web.service","elitles-tg-proxy.service","sochi-weekly-plan.timer","sochi-weekly-plan.service","sto-money-backup.timer","sto-money-backup.service"},
+"servgo155":{"bandsongbook-sync.service","booking-bot-relay89.service","booking-bot.service","booking-web-api.service","cityservice_start_bot.service","dovecot.service","id-bot.service","mlm_bot.service","postfix@-.service","servgo-mail-worker.service","servgo-promo-web.service","sto-money.service","grunvald-form.service","sochi-concierge-web.service","elitles-tg-proxy.service","sochi-weekly-plan.timer","sochi-weekly-plan.service","sto-money-backup.timer","sto-money-backup.service","servgo-health-monitor.timer","servgo-health-monitor.service","servgo-sitemap.timer","servgo-sitemap.service","cron-servgo-sitemapdisabled-root-0.timer","cron-servgo-sitemapdisabled-root-0.service"},
 "ru188":{"bandsongbook-sync.service","flight-bot.service","flight-passenger-web.service","mnebyvpn-awg-delivery.service","mnebyvpn-by-de-dns-meter.service","mnebyvpn-fi-dns-meter.service","mnebyvpn-fi-dns-publisher.service","mnebyvpn-fi-dns-reverse.service","mnebyvpn-owner-telemt-tunnel.service"},
 "eunoia157":{"dsh-superagent.service"}}
 REQUIRED_DOCKER={
@@ -69,6 +69,9 @@ def gate_check(name,path):
         require(r.stdout.strip() in {"inactive","unknown"},"retired bot unexpectedly active")
     if name=="servgo155":
         require(call(["/usr/bin/docker","inspect","--format","{{.State.Running}}","elitlesbot_app"]).strip()=="false","retired Elitles bot unexpectedly active")
+        require(Path("/var/lib/mneby-migration/servgo155-writer-hold").is_file(),"persistent reversible source writer hold not verified")
+        cron=subprocess.run(["/usr/bin/crontab","-l"],capture_output=True,check=True,timeout=10).stdout
+        require(not any(b"/opt/sochi-concierge/healthcheck.sh" in l and not l.lstrip().startswith(b"#") for l in cron.splitlines()),"root healthcheck cron still active")
     return g
 def extra_mail_mounts(name):
     if name!="eunoia157":return []
