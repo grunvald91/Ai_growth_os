@@ -228,7 +228,7 @@ def backup(name,here):
     if name=="servgo155":
         o=json.loads(call(["/usr/bin/docker","inspect","sushef-bot-1"]))[0]
         labels=o["Config"].get("Labels") or {};wd=labels.get("com.docker.compose.project.working_dir")
-        require(isinstance(wd,str) and re.fullmatch(r"/opt/[A-Za-z0-9_.-]*sushef[A-Za-z0-9_.-]*",wd,re.I),"unexpected Sushef compose root")
+        require(isinstance(wd,str) and re.fullmatch(r"/(?:opt|root)/[A-Za-z0-9_.-]*sushef[A-Za-z0-9_.-]*",wd,re.I),"unexpected Sushef compose root")
         add(Path(wd)/".env")
         vals={}
         for item in o["Config"].get("Env",[]):
@@ -262,5 +262,8 @@ def backup(name,here):
 def main():
     p=argparse.ArgumentParser();p.add_argument("--source",choices=("servgo155","ru188"),required=True);a=p.parse_args()
     try:backup(a.source,Path(__file__).resolve().parent);return 0
-    except Exception:print("LEGACY_RUNTIME_ENV_BACKUP_BLOCKED=true",file=sys.stderr);return 2
+    except RuntimeError as e:
+        print("LEGACY_RUNTIME_ENV_BACKUP_BLOCKED="+str(e),file=sys.stderr);return 2
+    except Exception as e:
+        print("LEGACY_RUNTIME_ENV_BACKUP_BLOCKED_TYPE="+type(e).__name__,file=sys.stderr);return 2
 if __name__=="__main__":raise SystemExit(main())
