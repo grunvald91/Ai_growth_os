@@ -20,7 +20,8 @@ jobs:
       - name: Verify fresh explicit quiesce gate before any source connection
         run: |
           python3 -B - <<'PY'
-          import importlib.util
+          import importlib.util,sys
+          sys.path.insert(0,"ops/held-quiesce-20270101")
           from pathlib import Path
           p=Path("ops/held-quiesce-20270101/freeze.py");spec=importlib.util.spec_from_file_location("freeze",p);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
           m.gate(Path("ops/held-quiesce-20270101/QUIESCE-APPROVED.json"),"quiesce")
@@ -48,5 +49,5 @@ jobs:
           "${src[@]}" "umask 077; mkdir -m700 -- '$stage'"
           cleanup() { "${src[@]}" "rm -rf -- '$stage'" >/dev/null 2>&1 || true; rm -rf -- "$tmp"; }
           trap cleanup EXIT
-          tar -C ops/held-quiesce-20270101 -cf - freeze.py QUIESCE-APPROVED.json | "${src[@]}" "umask 077; tar -C '$stage' -xf -"
+          tar -C ops/held-quiesce-20270101 -cf - freeze.py retired_scope.py QUIESCE-APPROVED.json | "${src[@]}" "umask 077; tar -C '$stage' -xf -"
           "${src[@]}" "python3 -E -s -B '$stage/freeze.py' --mode quiesce --gate '$stage/QUIESCE-APPROVED.json'"

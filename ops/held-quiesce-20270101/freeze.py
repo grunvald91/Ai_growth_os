@@ -4,6 +4,7 @@ Never run without approved target hold, verified private baselines and GH deploy
 """
 import argparse,datetime as dt,hashlib,json,os,re,shutil,stat,subprocess,sys,tempfile
 from pathlib import Path
+from retired_scope import verify_isolation
 SOURCE="155.212.162.47"
 MARKER=Path("/var/lib/mneby-migration/servgo155-writer-hold")
 DROPIN="99-mneby-cutover-writer-hold.conf"
@@ -111,7 +112,7 @@ def install_cron(data,folder):
     subprocess.run(["/usr/bin/crontab",str(p)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
     p.unlink()
 def quiesce(g):
-    source_check();retired_identity();pg_online=db_and_ingress()
+    source_check();require(stopped(RETIRED_SERVICE) and enabled(RETIRED_SERVICE)=="masked","retired GID mask drift");scope=verify_isolation();pg_online=db_and_ingress()
     require(active("elitles-tg-proxy.service")=="active","independent Elitles form not active")
     require(not MARKER.exists() and not MARKER.is_symlink(),"existing writer hold marker")
     original_cron,held_cron=cron_state();generated=generated_healthcheck_units()
@@ -142,7 +143,7 @@ def quiesce(g):
     # Stop exact active monitor service before re-stopping the user-retired container.
     if active("servgo-health-monitor.service")=="active":call(["/usr/bin/systemctl","stop","servgo-health-monitor.service"],timeout=45)
     require(stopped("servgo-health-monitor.service"),"health monitor still running")
-    repair_retired_after_monitor_hold()
+    verify_isolation()
     # Async pollers/workers first, then web APIs, mail and relay. DBs never stopped.
     for c in CONTAINERS:
         call(["/usr/bin/docker","update","--restart=no",c])
@@ -151,10 +152,10 @@ def quiesce(g):
         if active(u)=="active":call(["/usr/bin/systemctl","stop",u],timeout=45)
     for u in units:require(stopped(u),"writer/timer did not stop")
     for c in CONTAINERS:require(not docker_state(c)["running"] and docker_state(c)["restart"]=="no","container did not hold")
-    retired_check();require(db_and_ingress()==pg_online,"host PG online clusters changed")
+    require(stopped(RETIRED_SERVICE) and enabled(RETIRED_SERVICE)=="masked","retired GID mask drift");scope=verify_isolation();require(db_and_ingress()==pg_online,"host PG online clusters changed")
     now=subprocess.run(["/usr/bin/crontab","-l"],capture_output=True,check=True,timeout=15).stdout
     require(hashlib.sha256(now).hexdigest()==state["cron_held_sha256"],"crontab hold changed")
-    print(json.dumps({"source":"servgo155","quiesced_at":dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00","Z"),"stopped_systemd":sorted(units),"stopped_docker":sorted(CONTAINERS),"prestate_path":str(state_path),"prestate_sha256":digest(state_path),"postgres_and_nginx_alive":True,"retired_bots_still_held":True,"final_backup_not_started":True},sort_keys=True),flush=True)
+    print(json.dumps({"source":"servgo155","quiesced_at":dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00","Z"),"stopped_systemd":sorted(units),"stopped_docker":sorted(CONTAINERS),"prestate_path":str(state_path),"prestate_sha256":digest(state_path),"postgres_and_nginx_alive":True,"retired_gid_held":True,"retired_elitles_scope_isolated":scope,"final_backup_not_started":True},sort_keys=True),flush=True)
 def rollback(g):
     source_check();require(stopped(RETIRED_SERVICE) and enabled(RETIRED_SERVICE)=="masked","retired GID mask drift")
     require(not Path("/etc/nginx/conf.d/zz-mneby-held-cached-forwarding.conf").exists(),"old forwarding still installed")
