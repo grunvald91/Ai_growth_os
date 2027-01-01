@@ -123,4 +123,14 @@ out["generated"]=report("generated",generated_healthcheck_units)
 out["unit_states"]={u:{"active":active(u),"enabled":enabled(u),"dropin":drop_path(u).exists()} for u in list(TIMERS)+list(SERVICES)}
 out["writer_containers"]={c:report(c,lambda c=c:docker_state(c)) for c in CONTAINERS}
 out["backup_dir"]={"exists":Path("/var/backups/mnebyvpn-sealed").is_dir()}
+out["partial_marker_receipt_verified"]=False
+expected=Path("/var/backups/mnebyvpn-sealed/servgo155-quiesce-20270101T161324Z/state.json")
+if MARKER.is_file() and not MARKER.is_symlink() and expected.is_file() and not expected.is_symlink():
+    marker=json.loads(MARKER.read_text())
+    state=json.loads(expected.read_text())
+    out["partial_marker_receipt_verified"]=digest(expected)=="068755f255c3126e15857569c24cdd6f854857e80c830e6f1fa832fa1ca51195" and marker=={"source":"servgo155","state_path":str(expected),"state_sha256":digest(expected)}
+    out["dropin_hash_match"]={u:drop_path(u).is_file() and not drop_path(u).is_symlink() and digest(drop_path(u))==state["dropin_sha256"] for u in list(TIMERS)+list(SERVICES)}
+    cr=subprocess.run(["/usr/bin/crontab","-l"],capture_output=True,timeout=15)
+    out["cron_held_hash_match"]=cr.returncode==0 and hashlib.sha256(cr.stdout).hexdigest()==state["cron_held_sha256"]
+    out["prestate_units"]={u:v["active"] for u,v in state["units"].items()}
 print(json.dumps(out,sort_keys=True),flush=True)

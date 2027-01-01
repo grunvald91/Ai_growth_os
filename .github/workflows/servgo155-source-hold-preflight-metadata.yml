@@ -33,3 +33,5 @@ jobs:
           test -s "$tmp/known"
           sshpass -e ssh -T -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$tmp/known" -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no -o ForwardAgent=no -o ClearAllForwardings=yes -o ConnectTimeout=12 -o PreferredAuthentications=password -o PubkeyAuthentication=no -o NumberOfPasswordPrompts=1 root@"$HOST" 'python3 -E -s -B -' < ops/final-delta-20270101/source-hold-preflight-metadata.py
 # Read-only connectivity recheck after pre-auth scan timeout.
+
+# Read-only partial-hold diagnosis, never executes writer operations.
