@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "source": "servgo155",
+  "approved_at": "2027-01-01T16:18:29.668Z",
+  "operator_approved": true,
+  "state_sha256": "068755f255c3126e15857569c24cdd6f854857e80c830e6f1fa832fa1ca51195",
+  "exact_retired_rename": "elitlesbot_app->elitlesbot_app-retired-20270101",
+  "target_writers_held": true
+}
