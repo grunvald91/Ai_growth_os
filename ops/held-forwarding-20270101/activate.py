@@ -13,7 +13,7 @@ HOST_CONFIG={
 "tech.servgo.ru":"/etc/nginx/sites-enabled/tech-servgo","gid.servgo.ru":"/etc/nginx/sites-enabled/sochi-concierge-web",
 "sto.servgo.ru":"/etc/nginx/conf.d/sto-money.conf","grunvald.qzz.io":"/etc/nginx/sites-enabled/grunvald.qzz.io"}
 # Provider aliases and expired Elitles are deliberately excluded. Existing yaprotestant redirect unchanged.
-REQUIRED_SYSTEMD={"bandsongbook-sync.service","booking-bot-relay89.service","booking-bot.service","booking-web-api.service","cityservice_start_bot.service","dovecot.service","id-bot.service","mlm_bot.service","postfix@-.service","servgo-mail-worker.service","servgo-promo-web.service","sto-money.service","grunvald-form.service","sochi-concierge-web.service","elitles-tg-proxy.service","sochi-concierge.service"}
+REQUIRED_SYSTEMD={"bandsongbook-sync.service","booking-bot-relay89.service","booking-bot.service","booking-web-api.service","cityservice_start_bot.service","dovecot.service","id-bot.service","mlm_bot.service","postfix@-.service","servgo-mail-worker.service","servgo-promo-web.service","sto-money.service","grunvald-form.service","sochi-concierge-web.service","elitles-tg-proxy.service","sochi-concierge.service","sochi-weekly-plan.timer","sochi-weekly-plan.service","sto-money-backup.timer","sto-money-backup.service"}
 REQUIRED_DOCKER={"ai-growth-os-api-1","ai-growth-os-telegram-1","ai-growth-os-worker-1","elitlesbot_app","sushef-bot-1"}
 GENERATED=Path("/etc/nginx/conf.d/zz-mneby-held-cached-forwarding.conf")
 SMTP_CONF=Path("/etc/haproxy/mneby-held-cached-mx.cfg")
@@ -31,7 +31,7 @@ def digest(p):
 def check_writers():
     for u in REQUIRED_SYSTEMD:
         r=subprocess.run(["/usr/bin/systemctl","is-active",u],capture_output=True,text=True,timeout=10)
-        require(r.stdout.strip() in {"inactive","failed","unknown"},"old writer still active")
+        require(r.stdout.strip() in {"inactive","failed"},"old writer still active or unverified")
     for c in REQUIRED_DOCKER:
         require(call(["/usr/bin/docker","inspect","--format","{{.State.Running}}",c])=="false","old container writer still active")
 def load_gate(p):
