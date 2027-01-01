@@ -48,6 +48,11 @@ REQUIRED_DOCKER={
 def parse_time(v):
     require(isinstance(v,str) and v.endswith("Z"),"UTC gate time required")
     return dt.datetime.fromisoformat(v.replace("Z","+00:00"))
+def retired_155():
+    names=set(call(["/usr/bin/docker","ps","-a","--format","{{.Names}}"]).splitlines())
+    require("elitlesbot_app" not in names and "elitlesbot_app-retired-20270101" in names,"retired Elitles original recreated or renamed identity missing")
+    require(call(["/usr/bin/docker","inspect","--format","{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}","elitlesbot_app-retired-20270101"]).strip()=="false no","retired Elitles renamed container not held")
+    require(call(["/usr/bin/systemctl","is-enabled","sochi-concierge.service"]).strip()=="masked","retired GID mask drift")
 def gate_check(name,path):
     require(path.is_file() and not path.is_symlink() and path.stat().st_size<=16000,"missing bounded gate")
     g=json.loads(path.read_text())
@@ -68,7 +73,7 @@ def gate_check(name,path):
         r=subprocess.run(["/usr/bin/systemctl","is-active",u],capture_output=True,text=True,timeout=10)
         require(r.stdout.strip() in {"inactive","unknown"},"retired bot unexpectedly active")
     if name=="servgo155":
-        require(call(["/usr/bin/docker","inspect","--format","{{.State.Running}}","elitlesbot_app"]).strip()=="false","retired Elitles bot unexpectedly active")
+        retired_155()
         require(hold_reference_scopes(name),"persistent reversible source writer hold not verified")
         cron=subprocess.run(["/usr/bin/crontab","-l"],capture_output=True,check=True,timeout=10).stdout
         require(not any(b"/opt/sochi-concierge/healthcheck.sh" in l and not l.lstrip().startswith(b"#") for l in cron.splitlines()),"root healthcheck cron still active")

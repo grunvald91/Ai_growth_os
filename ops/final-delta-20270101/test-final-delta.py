@@ -9,10 +9,14 @@ class Test(unittest.TestCase):
                 path=pathlib.Path(td)/"gate.json"
                 g={"schema_version":1,"source":name,"quiesced_at":dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00","Z"),"target_ready":True,"operator_approved":True,"no_dual_writers":True,"stopped_systemd":sorted(d.REQUIRED_SYSTEMD[name]),"stopped_docker":sorted(d.REQUIRED_DOCKER[name])}
                 path.write_text(json.dumps(g))
-                with patch.object(d.subprocess,"run",side_effect=lambda args,**kw:type("R",(),{"stdout":b"# held" if args[0]=="/usr/bin/crontab" else "inactive"})()),patch.object(d,"call",return_value="false"),patch.object(d,"hold_reference_scopes",return_value=[("marker","1970-01-01T00:00:00Z","migration-hold-reference")]):
+                with patch.object(d.subprocess,"run",side_effect=lambda args,**kw:type("R",(),{"stdout":b"# held" if args[0]=="/usr/bin/crontab" else "inactive"})()),patch.object(d,"call",return_value="false"),patch.object(d,"hold_reference_scopes",return_value=[("marker","1970-01-01T00:00:00Z","migration-hold-reference")]),patch.object(d,"retired_155"):
                     self.assertEqual(d.gate_check(name,path),g)
                     g["stopped_systemd"].pop();path.write_text(json.dumps(g))
                     with self.assertRaises(RuntimeError):d.gate_check(name,path)
+    def test_exact_retired_identity(self):
+        with patch.object(d,"call",side_effect=["elitlesbot_app-retired-20270101","false no","masked"]):d.retired_155()
+        with patch.object(d,"call",return_value="elitlesbot_app\nelitlesbot_app-retired-20270101"):
+            with self.assertRaises(RuntimeError):d.retired_155()
     def test_explicit_data_only(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td)
