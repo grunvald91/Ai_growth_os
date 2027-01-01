@@ -1,0 +1,45 @@
+name: servgo155 backup only (encrypted, source retained)
+on:
+  push:
+    branches: [ops/servgo-sealed-migration-20270101]
+    paths: ['.github/workflows/servgo155-sealed-migration-20270101.yml']
+permissions:
+  contents: read
+concurrency:
+  group: servgo155-sealed-migration-20270101
+  cancel-in-progress: false
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Synthetic encryption and SQLite verification
+        run: python3 -B ops/migration-sealed-20270101/test_backup.py
+      - name: Read-only database and selected config snapshots; seal on source
+        env:
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          HOST: 155.212.162.47
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          known="$RUNNER_TEMP/migration-known-hosts"
+          umask 077
+          : > "$known"
+          ssh-keyscan -T 12 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > "$RUNNER_TEMP/migration-scan"
+          while IFS= read -r line; do
+            printf '%s\n' "$line" > "$RUNNER_TEMP/migration-onekey"
+            if ssh-keygen -lf "$RUNNER_TEMP/migration-onekey" | grep -Fq 'SHA256:uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU'; then printf '%s\n' "$line" >> "$known"; fi
+          done < "$RUNNER_TEMP/migration-scan"
+          test -s "$known"
+          opts=(-o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no -o ForwardAgent=no -o ClearAllForwardings=yes -o ControlMaster=no -o ConnectTimeout=12 -o PreferredAuthentications=password -o PubkeyAuthentication=no -o NumberOfPasswordPrompts=1)
+          stage="/var/tmp/mneby-sealed-tools-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          sshpass -e ssh -T "${opts[@]}" root@"$HOST" "umask 077; mkdir -m700 -- '$stage'"
+          cleanup() { sshpass -e ssh -T "${opts[@]}" root@"$HOST" "rm -rf -- '$stage'" >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          tar -C ops/migration-sealed-20270101 -cf - migration-backup.py mnebyvpn_seal.py mnebyvpn-recovery-public.pem | sshpass -e ssh -T "${opts[@]}" root@"$HOST" "umask 077; tar -C '$stage' -xf -"
+          sshpass -e ssh -T "${opts[@]}" root@"$HOST" "python3 -E -s -B '$stage/migration-backup.py' --source 'servgo155'"
