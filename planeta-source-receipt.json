@@ -1,0 +1,13 @@
+{
+  "run_id": "53144179063",
+  "source_sha": "b2348e7468a68e75adf22fc5edd00602fa4cf06d",
+  "tree": "e0eef3977183d23a03f0b606451c2c0f299843ce",
+  "filename": "planeta-booking-media-pr725-source.tar.gz",
+  "bytes": 35124,
+  "sha256": "05edcafa1eb8ab4d4a5257eeea4e450625bd0bc03de30c3ec79846797701f0a5",
+  "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE/vo5xMdSQD2Lgm5n+508d/kgui8k46FiBgO/U3idrv planeta-booking-media-pr725-source-only",
+  "included": [
+    "services/booking_bot/webapp/server.py"
+  ],
+  "blob": "f8cb059baf654de8b5f4215569403cae0baffac7"
+}
