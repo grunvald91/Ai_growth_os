@@ -2,7 +2,7 @@
 """Held old155 cached-DNS ingress bridge. Never starts old application writers.
 Only exact gate + verified target routes; no source changes before full preflight.
 """
-import argparse,datetime as dt,hashlib,json,os,re,shutil,socket,ssl,stat,subprocess,sys,tempfile
+import argparse,datetime as dt,grp,hashlib,json,os,pwd,re,shutil,socket,ssl,stat,subprocess,sys,tempfile
 from pathlib import Path
 TARGET="62.173.154.194";SOURCE="155.212.162.47"
 RETIRED_CONFIG={"yaprotestant.servgo.ru":"/etc/nginx/sites-enabled/yaprotestant-servgo"}
@@ -98,7 +98,8 @@ server {{
   proxy_ssl_server_name on; proxy_ssl_name {h}; proxy_ssl_verify on; proxy_ssl_verify_depth 4;
   proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
   proxy_set_header Host {h}; proxy_set_header X-Forwarded-Host {h}; proxy_set_header X-Forwarded-Proto https;
-  proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr;
+  proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Port 443;
+  proxy_set_header Forwarded ""; proxy_set_header X-Original-URL ""; proxy_set_header X-Rewrite-URL "";
   proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $mneby_migration_conn;
   proxy_connect_timeout 5s; proxy_read_timeout {r["proxy_read_timeout_seconds"]}s;
   proxy_next_upstream off; proxy_intercept_errors off; proxy_redirect off; proxy_buffering off; proxy_cache off;
@@ -124,6 +125,7 @@ def smtp_response(f):
     return code
 def smtp_preflight():
     require(shutil.which("haproxy"),"HAProxy package must be separately prepared and approved")
+    pwd.getpwnam("haproxy");grp.getgrnam("haproxy")
     sockets=call(["/usr/bin/ss","-ltnH"])
     require(not any(len(x.split())>=4 and x.split()[3].rsplit(":",1)[-1]=="25" for x in sockets.splitlines()),"old port25 not free")
     # Dedicated firewall-restricted listener expects a PROXY v1 header. Never send DATA.
@@ -173,8 +175,12 @@ def activate(g):
         check_writers()
         call(["/usr/bin/systemctl","reload","nginx"])
         for row in g["hosts"]:http_probe(row,SOURCE)
+        for row in g["retired_hosts"]:
+            h=row["hostname"]
+            status=call(["/usr/bin/curl","--silent","--show-error","--output","/dev/null","--write-out","%{http_code}","--connect-timeout","5","--max-time","20","--resolve",h+":443:"+SOURCE,"https://"+h+"/"],25)
+            require(status=="410","retired cached hostname did not return gone")
         if g["smtp"]["enabled"]:
-            atomic_text(SMTP_CONF,"global\n    maxconn 200\ndefaults\n    mode tcp\n    timeout connect 5s\n    timeout client 5m\n    timeout server 5m\nfrontend cached_mx\n    bind 0.0.0.0:25\n    default_backend verified_new_mx\nbackend verified_new_mx\n    server new "+TARGET+":2525 send-proxy\n")
+            atomic_text(SMTP_CONF,"global\n    maxconn 200\n    user haproxy\n    group haproxy\ndefaults\n    mode tcp\n    timeout connect 5s\n    timeout client 5m\n    timeout server 5m\nfrontend cached_mx\n    bind 0.0.0.0:25\n    default_backend verified_new_mx\nbackend verified_new_mx\n    server new "+TARGET+":2525 send-proxy\n")
             smtp_written=True
             call(["/usr/sbin/haproxy","-c","-f",str(SMTP_CONF)])
             call(["/usr/bin/systemd-run","--unit=mneby-cached-mx-bridge","--property=Restart=no","--property=NoNewPrivileges=yes","/usr/sbin/haproxy","-db","-f",str(SMTP_CONF)])
