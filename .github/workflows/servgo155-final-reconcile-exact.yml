@@ -1,0 +1,73 @@
+name: ServGo155 exact missing-only reconciliation ciphertext
+on:
+  push:
+    branches: [ops/servgo155-final-delta-20270101]
+    paths: ['ops/final-delta-20270101/RECONCILE-APPROVED.json']
+permissions:
+  contents: read
+concurrency:
+  group: servgo155-final-delta-20270101
+  cancel-in-progress: false
+jobs:
+  final-delta:
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify explicit fresh quiesce gate and compile exact code
+        run: |
+          python3 -B - <<'PY'
+          import datetime as d,json
+          from pathlib import Path
+          p=Path("ops/final-delta-20270101")
+          compile((p/"final-delta.py").read_text(),"final-delta","exec")
+          g=json.loads((p/"QUIESCED.json").read_text())
+          assert g["source"]=="servgo155" and g["schema_version"]==1 and g["target_ready"] is True and g["operator_approved"] is True and g["no_dual_writers"] is True
+          assert 1<=len(g["stopped_systemd"])+len(g["stopped_docker"])<=100
+          assert -30<=(d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(g["quiesced_at"].replace("Z","+00:00"))).total_seconds()<=900
+          print("EXPLICIT_QUIESCED_GATE_VERIFIED")
+          PY
+      - name: Pinned source writer-stop verification and bounded source-sealed data-only delta
+        env:
+          SSHPASS: ${{ secrets.SERVER_SSH_PASSWORD }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: 155.212.162.47
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+          : > "$tmp/known"
+          # Prefer already configured full deployment host key; require exact old host and existing pin.
+          printf '%s\n' "${DEPLOY_KNOWN_HOSTS:-}" | tr -d '\r' > "$tmp/approved"
+          pin_lines() {
+            while IFS= read -r line; do
+              [[ "$line" == "$HOST "* || "$line" == "[$HOST]:22 "* ]] || continue
+              printf '%s\n' "$line" > "$tmp/one"
+              if test "$(ssh-keygen -lf "$tmp/one" 2>/dev/null | awk '{print $2}')" = 'SHA256:uQJp3lT4golKb3lsDTCFozGWR1ihlu1w/Oa4cSzCdpU'; then printf '%s\n' "$line" >> "$tmp/known"; fi
+            done < "$1"
+          }
+          pin_lines "$tmp/approved"
+          if ! test -s "$tmp/known"; then
+            for attempt in 1 2 3; do
+              ssh-keyscan -T 20 -t ed25519,ecdsa,rsa "$HOST" 2>/dev/null > "$tmp/scan" || true
+              pin_lines "$tmp/scan"
+              test -s "$tmp/known" && break
+              sleep 3
+            done
+          fi
+          test -s "$tmp/known"
+          unset DEPLOY_KNOWN_HOSTS
+          echo EXACT_SOURCE_HOST_KEY_PIN_VERIFIED
+          connection=(sshpass -e ssh -T -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$tmp/known" -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no -o ForwardAgent=no -o ClearAllForwardings=yes -o ConnectTimeout=30 -o PreferredAuthentications=password -o PubkeyAuthentication=no -o NumberOfPasswordPrompts=1 root@"$HOST")
+          "${connection[@]}" 'python3 -B -c "import cryptography"'
+          stage="/var/tmp/mneby-final-delta-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          "${connection[@]}" "umask 077; mkdir -m700 -- '$stage'"
+          cleanup() { "${connection[@]}" "rm -rf -- '$stage'" >/dev/null 2>&1 || true; rm -rf -- "$tmp"; }
+          trap cleanup EXIT
+          tar -C ops/final-delta-20270101 -cf - final-delta.py retired_scope.py mnebyvpn_seal.py mnebyvpn-recovery-public.pem QUIESCED.json reconcile-exact.py RECONCILE-APPROVED.json | "${connection[@]}" "umask 077; tar -C '$stage' -xf -"
+          "${connection[@]}" "python3 -E -s -B '$stage/reconcile-exact.py'"
