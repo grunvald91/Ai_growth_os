@@ -36,7 +36,16 @@
       "profile": "web",
       "network_mode": "host",
       "loopback_port": 18080,
-      "current_image_id": "sha256:2533546b93ca3f70ac468b9b194cd9fd23583e1efcc628ad14e1863ad566f90d"
+      "current_image_id": "sha256:dc0dbe0f53b278403257b49bae6300d11da18df2dd90dedbe7bfbcaffdfb3293",
+      "runtime": {
+        "compose_files": [
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.yaml",
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.video-worker.yaml",
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.promo-story.yaml"
+        ],
+        "restart_policy": "unless-stopped",
+        "pull_policy": "never"
+      }
     },
     "growth-db": {
       "profile": "data",

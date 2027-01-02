@@ -16,7 +16,7 @@ disabled until a separate reviewed implementation and target verification are co
 - PR #725 exact media proxy server-file overlay is the reviewed migration overlay.
   PR #726 is still a **draft**; its exact three runtime pilot files were used only in
   the live Booking-bot child image. No merge or general promotion is implied.
-  Booking API and Promo remain the prior #725 media image; Growth remains exact base.
+  Booking API remains the prior #725 media image; Growth remains exact base. Promo was independently restored using reviewed PR730 story overlay and is protected at exact current image and runtime overlay; generic CD must refuse promo selection until its separate reproducible source patch recipe is proven.
 - Current Booking-bot image ID:
   `sha256:0435e9536c42467eb42f63aedb9f5908f1f9db8ac0879157183ab65a767099d0`
   (tag `planeta-booking:pr725-media-pilot-78bc588`, tag is documentation, not identity).
@@ -133,3 +133,9 @@ The corrected candidate initialized a fresh synthetic PostgreSQL database in a n
 ## Signed restrictive CD dry-run prototype
 
 The source-controlled `planeta_servgo_signed_gate.py` implements an actual Ed25519-signed, bounded-expiry single-service ticket gate, exact immutable release/evidence bindings, synthetic exclusive lock and durable one-time nonce/replay refusal, with actual cryptographic and success/rollback fixtures. It refuses the pinned production host, accepts synthetic-only evidence, and cannot execute deployment commands or create live credentials. See `signed-cd-gate-and-acceptance.md` for exact checkpoint/restore evidence and a separate no-broad-sudo, forced unprivileged gateway and root peer-credential-checked local broker installation plan. No production wrapper is installed by this draft.
+
+## Live promo protection and held transfer v2 (2027-01-02)
+
+Promo remains in the six-service observed inventory but is excluded from the five generic release-eligible services. The exact live image, original PR725 base, reviewed PR730 patch, private GitHub receipt and Compose overlay hash/blob are pinned. Local metadata collectors include the third Compose overlay, check promo image, restart and pull_policy never, and preserve exact existing Compose config-file labels for every service. No generic old-media promo rebuild is accepted. The separately reviewed promo recovery remains protected, not reproduced by this generic branch.
+
+The one authorized held Growth build succeeded, but connection interruption followed by v1 nonce refusal prevented delivery (run53303271439); no archive or live change. See held-growth-transfer-v2.md for the dormant chunk protocol and explicit new approval requirements. No marker is present.

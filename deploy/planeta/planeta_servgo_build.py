@@ -8,7 +8,8 @@ GROWTH_RECIPE_BLOB="9c7073205f00f09a2e77b1cb186beecbe7d0913f"
 LABELS_PREFIX="org.servgo.planeta."
 def need(ok,label):guard.need(ok,label)
 def recipe(service,source):
- if service in ("booking-api","booking-bot","promo"):
+ need(service in guard.RELEASE_ELIGIBLE,"held service recipe forbidden")
+ if service in ("booking-api","booking-bot"):
   f=pathlib.Path(__file__).resolve().with_name("BookingStage.Dockerfile")
   need(f.is_file() and artifact.hashfile(f)==BOOKING_RECIPE_SHA,"reviewed Booking staging recipe drift")
   return f,source/"services/booking_bot","booking-stage-reviewed"

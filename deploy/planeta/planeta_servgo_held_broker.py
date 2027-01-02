@@ -61,7 +61,7 @@ def parse_policy(raw,contract,pub,planraw):
     need(p["signer_spki_sha256"]==signed.spki(pub),"signer pin drift")
     need(all(type(p[k]) is int and 0<p[k]<2**31 for k in ("peer_uid","peer_gid")),"dedicated unprivileged peer required")
     need(type(p["max_ticket_seconds"]) is int and 1<=p["max_ticket_seconds"]<=300,"held ticket time bound")
-    need(p["service"] in guard.RELEASE_APPS and p["plan_sha256"]==digest(planraw),"held exact plan binding")
+    need(p["service"] in guard.RELEASE_ELIGIBLE and p["plan_sha256"]==digest(planraw),"held exact plan binding")
     plan=signed.parse_canonical(planraw,"held plan")
     need(plan.get("selected_services")==[p["service"]] and plan.get("production_enabled") is False and plan.get("apply") is False,"held single-service plan")
     return p,plan
@@ -91,7 +91,7 @@ def fixed_read(args):
     except Exception:raise guard.Refused("held local metadata unavailable") from None
 def collect(contract,service,plan):
     need(HOSTKEY.read_text().split()[1]==local.PIN_KEY,"not exact Planeta host")
-    for f,sha in ((guard.PIN_COMPOSE,contract["runtime_overlays"]["base_compose_sha256"]),(guard.PIN_VIDEO_COMPOSE,contract["runtime_overlays"]["video_worker"]["sha256"])):
+    for f,sha in ((guard.PIN_COMPOSE,contract["runtime_overlays"]["base_compose_sha256"]),(guard.PIN_VIDEO_COMPOSE,contract["runtime_overlays"]["video_worker"]["sha256"]),(guard.PIN_PROMO_COMPOSE,contract["runtime_overlays"]["promo_story"]["sha256"])):
         p=pathlib.Path(f);root_ancestors(p);s=p.lstat()
         need(p.resolve()==p and stat.S_ISREG(s.st_mode) and s.st_uid==0 and not stat.S_IMODE(s.st_mode)&0o022 and digest(p.read_bytes())==sha,"compose identity or hash drift")
     cmds=local.compose_args();cmds[0]="/usr/bin/docker"

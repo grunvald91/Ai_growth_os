@@ -25,7 +25,7 @@ def tree(repo,commit):
  need(0<len(out)<=MAX_FILES,"tracked file count bound")
  return out
 def inventory(c,service,base_repo,overlay_repos):
- guard.verify_contract(c);need(service in guard.RELEASE_APPS,"unknown service")
+ guard.verify_contract(c);need(service in guard.RELEASE_ELIGIBLE,"unknown or held service")
  expected=c["services"][service]["overlays"];need(set(overlay_repos)==set(expected),"overlay repository set drift")
  base=c["source"]["base_commit"]
  entries={p:{**v,"origin":"base"} for p,v in tree(base_repo,base).items()}

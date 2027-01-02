@@ -14,7 +14,7 @@ def run(args):
         return subprocess.check_output(args,stderr=subprocess.DEVNULL,timeout=30,text=True)
     except Exception:raise guard.Refused("local read-only metadata command failed") from None
 def compose_args():
-    return ["docker","compose","--project-name",guard.PIN_PROJECT,"--project-directory",str(ROOT),"-f",guard.PIN_COMPOSE,"-f",guard.PIN_VIDEO_COMPOSE]
+    return ["docker","compose","--project-name",guard.PIN_PROJECT,"--project-directory",str(ROOT),"-f",guard.PIN_COMPOSE,"-f",guard.PIN_VIDEO_COMPOSE,"-f",guard.PIN_PROMO_COMPOSE]
 def envdict(items):
     if isinstance(items,dict):return items
     out={}
@@ -53,13 +53,16 @@ def observe(contract,cfg,containers,listen):
             mounts=[{"type":m.get("Type"),"name":m.get("Name"),"destination":m.get("Destination"),"rw":m.get("RW")} for m in c.get("Mounts",[])]
             a["runtime"]={"compose_files":expected_files,"restart_policy":c.get("HostConfig",{}).get("RestartPolicy",{}).get("Name"),"command_sha256":digest,"mounts":mounts}
             require(s.get("restart")==a["runtime"]["restart_policy"] and a["runtime"]==expected["runtime"],"approved whiteboard-only worker runtime drift")
+        if name=="promo":
+            a["runtime"]={"compose_files":expected_files,"restart_policy":c.get("HostConfig",{}).get("RestartPolicy",{}).get("Name"),"pull_policy":s.get("pull_policy")}
+            require(s.get("image")==guard.PIN_PROMO_IMAGE and s.get("restart")==a["runtime"]["restart_policy"] and a["runtime"]==expected["runtime"],"live promo story runtime drift")
         if name=="booking-bot":a["effective_growth_gateway_enabled"]=envdict(c.get("Config",{}).get("Env",[])).get("SERVGO_GROWTH_GATEWAY_ENABLED","").lower()=="true";require(envdict(c.get("Config",{}).get("Env",[])).get("SERVGO_GROWTH_GATEWAY_ENABLED","").lower()=="false","booking gateway not explicit false")
         result["services"][name]=a
     return result
 def collect(contract):
     require(pathlib.Path("/etc/ssh/ssh_host_ed25519_key.pub").read_text().split()[1]==PIN_KEY,"not pinned Planeta host")
     require(pathlib.Path(guard.PIN_COMPOSE).is_file() and pathlib.Path(guard.PIN_COMPOSE).resolve()==pathlib.Path(guard.PIN_COMPOSE),"compose path not pinned regular file")
-    for path,digest in ((guard.PIN_COMPOSE,contract["runtime_overlays"]["base_compose_sha256"]),(guard.PIN_VIDEO_COMPOSE,contract["runtime_overlays"]["video_worker"]["sha256"])):
+    for path,digest in ((guard.PIN_COMPOSE,contract["runtime_overlays"]["base_compose_sha256"]),(guard.PIN_VIDEO_COMPOSE,contract["runtime_overlays"]["video_worker"]["sha256"]),(guard.PIN_PROMO_COMPOSE,contract["runtime_overlays"]["promo_story"]["sha256"])):
         f=pathlib.Path(path);require(f.is_file() and f.resolve()==f and hashlib.sha256(f.read_bytes()).hexdigest()==digest,"exact compose file digest drift")
     cfg=json.loads(run(compose_args()+["--profile","*","config","--format","json"]))
     ids=run(["docker","ps","-aq","--filter","label=com.docker.compose.project="+guard.PIN_PROJECT]).split()

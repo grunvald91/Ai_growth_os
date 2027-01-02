@@ -72,7 +72,17 @@
       "overlays": [
         "media"
       ],
-      "current_image_id": "sha256:2533546b93ca3f70ac468b9b194cd9fd23583e1efcc628ad14e1863ad566f90d"
+      "current_image_id": "sha256:dc0dbe0f53b278403257b49bae6300d11da18df2dd90dedbe7bfbcaffdfb3293",
+      "release_held": true,
+      "runtime": {
+        "compose_files": [
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.yaml",
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.video-worker.yaml",
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.promo-story.yaml"
+        ],
+        "restart_policy": "unless-stopped",
+        "pull_policy": "never"
+      }
     },
     "growth-video-worker": {
       "profile": "workers",
@@ -130,6 +140,19 @@
       "git_blob": "f191774593349df1d5d0c0ce4590f73ce02b0204",
       "sha256": "cdc60c6b66527e237418227a21b999b90348e941dee9b228a060a88a0caf2ab7",
       "local_path": "/root/migration-20270101/staging/servgo-prod-candidate/compose.video-worker.yaml"
+    },
+    "promo_story": {
+      "repo": "grunvald91/mnebyvpn-backups",
+      "commit": "cafc9d95e88956cb6eece17246d546d48149f217",
+      "path": "migration/20270102/compose.promo-story.yaml",
+      "git_blob": "7cdd11908bfba53ad6f005e2d08eeb6c2f1e3cdd",
+      "sha256": "c2ab6139b174ca428a4da50c4e0f4e8e0d669a7280cf15dbcd1185f30548e92b",
+      "local_path": "/root/migration-20270101/staging/servgo-prod-candidate/compose.promo-story.yaml",
+      "receipt_commit": "e824d5ebe6c76174868f595af8cab19d23afc141",
+      "receipt_path": "receipts/PLANETA-PROMO-STORY-20270102.md",
+      "reviewed_source": "abe47d87a23fe71bec9faa99236c83ee7fc9ecd5",
+      "base_source": "b2348e7468a68e75adf22fc5edd00602fa4cf06d",
+      "previous_image_id": "sha256:2533546b93ca3f70ac468b9b194cd9fd23583e1efcc628ad14e1863ad566f90d"
     }
   }
 }

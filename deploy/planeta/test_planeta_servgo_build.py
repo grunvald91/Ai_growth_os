@@ -16,6 +16,8 @@ class BuildTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d).resolve();(root/"Dockerfile").write_text("FROM tampered\n")
    with self.assertRaises(b.guard.Refused):b.plan(c,"growth-api",{"full_git_tree_verified":True},root)
+ def test_promo_generic_recipe_held(self):
+  with self.assertRaises(b.guard.Refused):b.recipe("promo",pathlib.Path("/tmp"))
  def test_no_actual_build_on_ordinary_host(self):
   with tempfile.TemporaryDirectory() as d, patch.dict(os.environ,{"GITHUB_ACTIONS":"false"}):
    with self.assertRaises(b.guard.Refused):b.build_disposable({},pathlib.Path(d)/"new")

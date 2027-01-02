@@ -10,10 +10,11 @@ def fixture():
  for i,(n,s) in enumerate(c["services"].items()):
   proof["services"][n]={"profile":s["profile"],"network_mode":s["network_mode"] or "host","loopback_port":s["loopback_port"],"current_image_id":s.get("current_image_id",image(str(i+1)))}
   if n=="booking-bot":proof["services"][n]["effective_growth_gateway_enabled"]=False
-  if n=="growth-video-worker":proof["services"][n]["runtime"]=copy.deepcopy(s["runtime"])
+  if n in ("growth-video-worker","promo"):proof["services"][n]["runtime"]=copy.deepcopy(s["runtime"])
  for n,profile in c["protected_services"].items():proof["services"][n]={"profile":profile,"state":"stopped" if n=="legacy-web" else "running"}
- p={"schema_version":1,"intent":"offline-dry-run","target":copy.deepcopy(c["target"]),"source_base":c["source"]["base_commit"],"production_enabled":False,"apply":False,"no_deps":True,"db_recreate":False,"db_migrate":False,"selected_services":list(c["services"]),"releases":{}}
+ p={"schema_version":1,"intent":"offline-dry-run","target":copy.deepcopy(c["target"]),"source_base":c["source"]["base_commit"],"production_enabled":False,"apply":False,"no_deps":True,"db_recreate":False,"db_migrate":False,"selected_services":[n for n in c["services"] if n in g.RELEASE_ELIGIBLE],"releases":{}}
  for n,s in c["services"].items():
+  if n not in p["selected_services"]:continue
   blobs={}
   for name in s["overlays"]:blobs.update(c["source"]["overlays"][name]["files"])
   p["releases"][n]={"image_id":image("a"),"rollback_image_id":proof["services"][n]["current_image_id"],"source_artifact_sha256":"b"*64,"overlays":s["overlays"],"overlay_blobs":blobs}
@@ -24,7 +25,7 @@ class Fixture(unittest.TestCase):
   with self.assertRaises(g.Refused):g.validate(c,p,q)
  def test_valid_only_dry_run(self):
   c,p,q=fixture();out=g.validate(c,p,q)
-  self.assertEqual(out["result"],"DRY_RUN_VALIDATED");self.assertFalse(out["applied"]);self.assertEqual(out["network_actions"],0);self.assertEqual(len(out["selected"]),6)
+  self.assertEqual(out["result"],"DRY_RUN_VALIDATED");self.assertFalse(out["applied"]);self.assertEqual(out["network_actions"],0);self.assertEqual(len(out["selected"]),5)
  def test_old_hosts_rejected_in_both_plan_and_contract(self):
   for host in ("155.212.162.47","188.120.254.223","localhost",""):
    self.assert_bad(lambda c,p,q:p["target"].update(host=host))
@@ -66,6 +67,18 @@ class Fixture(unittest.TestCase):
   self.assert_bad(lambda c,p,q:q["services"]["growth-video-worker"]["runtime"].update(command_sha256="f"*64))
   self.assert_bad(lambda c,p,q:q["services"]["growth-video-worker"]["runtime"].update(mounts=[]))
   c,p,q=fixture();out=g.validate(c,p,q);self.assertIn("growth-video-worker",out["selected"][0]["preserve_other_services"]);self.assertFalse(out["selected"][0]["general_growth_worker"])
+ def test_promo_story_pinned_and_held(self):
+  self.assert_bad(lambda c,p,q:q["services"]["promo"].update(current_image_id=image("f")))
+  self.assert_bad(lambda c,p,q:q["services"]["promo"]["runtime"].update(pull_policy="always"))
+  self.assert_bad(lambda c,p,q:q["services"]["promo"]["runtime"].update(compose_files=[g.PIN_COMPOSE]))
+  self.assert_bad(lambda c,p,q:c["services"]["promo"].update(release_held=False))
+  c,p,q=fixture();p["selected_services"]=["promo"];p["releases"]={"promo":{"image_id":image("a")}}
+  with self.assertRaises(g.Refused):g.validate(c,p,q)
+  c,p,q=fixture();out=g.validate(c,p,q);self.assertIn("promo",out["selected"][0]["preserve_other_services"])
+  raw=pathlib.Path(__file__).with_name("compose.promo-story.reviewed.yaml").read_bytes()
+  import hashlib
+  self.assertEqual(hashlib.sha256(raw).hexdigest(),c["runtime_overlays"]["promo_story"]["sha256"])
+  self.assertEqual(g.blob_sha(raw),c["runtime_overlays"]["promo_story"]["git_blob"])
  def test_blob_git_hash(self):
   self.assertEqual(g.blob_sha(b"hello\n"),"ce013625030ba8dba906f756967f9e9ca394464a")
 if __name__=="__main__":unittest.main()

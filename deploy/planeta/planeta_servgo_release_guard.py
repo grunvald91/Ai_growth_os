@@ -8,7 +8,10 @@ PIN_HOST="62.173.154.194"
 PIN_PROJECT="planeta-servgo-prod"
 PIN_COMPOSE="/root/migration-20270101/staging/servgo-prod-candidate/compose.yaml"
 PIN_VIDEO_COMPOSE=PIN_COMPOSE.replace("compose.yaml","compose.video-worker.yaml")
+PIN_PROMO_COMPOSE=PIN_COMPOSE.replace("compose.yaml","compose.promo-story.yaml")
+PIN_PROMO_IMAGE="sha256:dc0dbe0f53b278403257b49bae6300d11da18df2dd90dedbe7bfbcaffdfb3293"
 RELEASE_APPS={"booking-api","booking-bot","growth-api","growth-telegram","promo","growth-video-worker"}
+RELEASE_ELIGIBLE=RELEASE_APPS-{"promo"}
 PROTECTED={"growth-db","booking-db","booking-redis","legacy-web"}
 IMAGE=re.compile(r"sha256:[a-f0-9]{64}")
 SHA=re.compile(r"[a-f0-9]{64}")
@@ -49,11 +52,16 @@ def verify_contract(c):
     need(set(source["overlays"])=={"media","pilot"} and source["overlays"]["media"]["pr"]==725 and source["overlays"]["pilot"]["pr"]==726,"migration provenance drift")
     need(all(pinned_digest(s.get("current_image_id"),IMAGE) and s.get("network_mode")=="host" for s in c["services"].values()),"current exact image or host network missing")
     runtime=c["runtime_overlays"]
-    keys(runtime,{"base_compose_sha256","video_worker"},"runtime overlay fields")
+    keys(runtime,{"base_compose_sha256","video_worker","promo_story"},"runtime overlay fields")
     need(pinned_digest(runtime["base_compose_sha256"],SHA),"base compose immutable hash")
     v=runtime["video_worker"]
     keys(v,{"repo","commit","path","git_blob","sha256","local_path"},"runtime overlay provenance fields")
     need(v["repo"]=="grunvald91/mnebyvpn-backups" and v["path"]=="migration/20270102/compose.video-worker.yaml" and v["local_path"]==PIN_VIDEO_COMPOSE and pinned_digest(v["commit"],GIT) and pinned_digest(v["git_blob"],GIT) and pinned_digest(v["sha256"],SHA),"video worker overlay provenance drift")
+    promo=runtime["promo_story"]
+    need(promo=={"repo":"grunvald91/mnebyvpn-backups","commit":"cafc9d95e88956cb6eece17246d546d48149f217","path":"migration/20270102/compose.promo-story.yaml","git_blob":"7cdd11908bfba53ad6f005e2d08eeb6c2f1e3cdd","sha256":"c2ab6139b174ca428a4da50c4e0f4e8e0d669a7280cf15dbcd1185f30548e92b","local_path":"/root/migration-20270101/staging/servgo-prod-candidate/compose.promo-story.yaml","receipt_commit":"e824d5ebe6c76174868f595af8cab19d23afc141","receipt_path":"receipts/PLANETA-PROMO-STORY-20270102.md","reviewed_source":"abe47d87a23fe71bec9faa99236c83ee7fc9ecd5","base_source":"b2348e7468a68e75adf22fc5edd00602fa4cf06d","previous_image_id":"sha256:2533546b93ca3f70ac468b9b194cd9fd23583e1efcc628ad14e1863ad566f90d"},"promo story provenance drift")
+    ps=c["services"]["promo"]
+    keys(ps,{"profile","network_mode","loopback_port","overlays","current_image_id","runtime","release_held"},"promo contract fields")
+    need(ps["release_held"] is True and ps["profile"]=="web" and ps["loopback_port"]==18080 and ps["network_mode"]=="host" and ps["current_image_id"]==PIN_PROMO_IMAGE and ps["runtime"]=={"compose_files":[PIN_COMPOSE,PIN_VIDEO_COMPOSE,PIN_PROMO_COMPOSE],"restart_policy":"unless-stopped","pull_policy":"never"},"live promo story protection drift")
     w=c["services"]["growth-video-worker"]
     keys(w,{"profile","network_mode","loopback_port","overlays","current_image_id","runtime"},"video worker contract fields")
     need(w["profile"]=="workers" and w["loopback_port"] is None and w["overlays"]==[] and w["current_image_id"]==c["services"]["growth-api"]["current_image_id"],"video worker image/profile drift")
@@ -69,7 +77,7 @@ def validate(c,p,proof):
     need(p["source_base"]==c["source"]["base_commit"],"unreviewed mutable source base")
     need(p["production_enabled"] is False and p["apply"] is False and p["no_deps"] is True and p["db_recreate"] is False and p["db_migrate"] is False,"production or database mutation forbidden")
     selected=p["selected_services"]
-    need(isinstance(selected,list) and len(selected)>0 and all(isinstance(n,str) for n in selected) and len(set(selected))==len(selected) and set(selected)<=RELEASE_APPS,"unknown/excluded/duplicate service")
+    need(isinstance(selected,list) and len(selected)>0 and all(isinstance(n,str) for n in selected) and len(set(selected))==len(selected) and set(selected)<=RELEASE_ELIGIBLE,"unknown/excluded/duplicate service")
     keys(p["releases"],selected,"release inventory must match selected services")
     keys(proof,{"schema_version","target","shared_growth_gateway_enabled","services","general_growth_worker_present"},"redacted compose projection fields")
     need(type(proof["schema_version"]) is int and proof["schema_version"]==1 and proof["target"]==c["target"] and proof["shared_growth_gateway_enabled"] is True,"target/shared env drift")
@@ -77,13 +85,14 @@ def validate(c,p,proof):
     keys(proof["services"],RELEASE_APPS|PROTECTED,"compose inventory drift")
     for n,expected in c["services"].items():
         a=proof["services"][n]
-        extra={"effective_growth_gateway_enabled"} if n=="booking-bot" else ({"runtime"} if n=="growth-video-worker" else set())
+        extra={"effective_growth_gateway_enabled"} if n=="booking-bot" else ({"runtime"} if n in ("growth-video-worker","promo") else set())
         keys(a,{"profile","network_mode","loopback_port","current_image_id"}|extra,"app proof contains extra/missing fields")
         need(a["profile"]==expected["profile"] and a["loopback_port"]==expected["loopback_port"],"app profile/port drift")
         if expected["network_mode"] is not None:need(a["network_mode"]==expected["network_mode"],"required host networking drift")
         else:need(a["network_mode"] in ("host","bridge","default"),"unreviewed poller network")
         need(pinned_digest(a["current_image_id"],IMAGE) and a["current_image_id"]==expected["current_image_id"],"mutable, missing or changed current image; review new snapshot")
         if n=="growth-video-worker":need(a["runtime"]==expected["runtime"],"approved whiteboard-only worker runtime drift")
+        if n=="promo":need(a["runtime"]==expected["runtime"],"live promo story runtime drift")
         if n=="booking-bot":need(a["effective_growth_gateway_enabled"] is False and a["current_image_id"]==expected["current_image_id"],"booking-bot effective flag or live pilot image drift")
     for n,profile in c["protected_services"].items():
         a=proof["services"][n]

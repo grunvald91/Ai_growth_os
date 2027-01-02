@@ -17,6 +17,10 @@ class LocalFixture(unittest.TestCase):
      cs[n]["Config"].update(Cmd=video["command"]);cs[n]["Config"]["Labels"]["com.docker.compose.project.config_files"]=",".join(a["runtime"]["compose_files"])
      cs[n]["HostConfig"]["RestartPolicy"]={"Name":"unless-stopped"}
      cs[n]["Mounts"]=[{"Type":"volume","Name":"planeta-servgo-prod_products","Destination":"/app/company_products","RW":True}]
+    if n=="promo":
+     cfg["services"][n].update(image=p.guard.PIN_PROMO_IMAGE,restart="unless-stopped",pull_policy="never")
+     cs[n]["Config"]["Labels"]["com.docker.compose.project.config_files"]=",".join(a["runtime"]["compose_files"])
+     cs[n]["HostConfig"]["RestartPolicy"]={"Name":"unless-stopped"}
     if n=="booking-bot":cs[n]["Config"]["Env"]=["SERVGO_GROWTH_GATEWAY_ENABLED=false","PRIVATE_TOKEN=never-output"]
     if a["loopback_port"]:listen[a["loopback_port"]]={"127.0.0.1"}
   return c,cfg,cs,listen,q
@@ -35,6 +39,10 @@ class LocalFixture(unittest.TestCase):
  def test_video_command_drift(self):self.bad(lambda cfg,cs,l:cs["growth-video-worker"]["Config"].update(Cmd=["wrong"]))
  def test_unapproved_general_worker(self):self.bad(lambda cfg,cs,l:cfg["services"].update({"growth-team-worker":{}}))
  def test_video_restart_policy(self):self.bad(lambda cfg,cs,l:cs["growth-video-worker"]["HostConfig"].update(RestartPolicy={"Name":"no"}))
+ def test_promo_override_drift(self):
+  self.bad(lambda cfg,cs,l:cfg["services"]["promo"].update(image="old"))
+  self.bad(lambda cfg,cs,l:cfg["services"]["promo"].update(pull_policy="always"))
+  self.bad(lambda cfg,cs,l:cs["promo"]["Config"]["Labels"].update({"com.docker.compose.project.config_files":p.guard.PIN_COMPOSE}))
  def test_legacy_absent(self):
   c,cfg,cs,l,q=self.make();del cs["legacy-web"];self.assertEqual(p.observe(c,cfg,cs,l),q)
 if __name__=="__main__":unittest.main()

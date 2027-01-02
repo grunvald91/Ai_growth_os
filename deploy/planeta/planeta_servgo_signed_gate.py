@@ -54,7 +54,7 @@ def verify_policy(raw,contract,pub):
  guard.verify_contract(contract)
  need(p["target"]==contract["target"] and p["contract_sha256"]==digest(canonical(contract)),"policy target/contract pin drift")
  need(p["signer_spki_sha256"]==spki(pub),"policy signer pin drift")
- need(p["allowed_service"] in guard.RELEASE_APPS and p["allowed_service"]!="growth-team-worker","single approved service")
+ need(p["allowed_service"] in guard.RELEASE_ELIGIBLE and p["allowed_service"]!="growth-team-worker","single approved service")
  need(p["source_base"]==contract["source"]["base_commit"] and guard.pinned_digest(p["review_commit"],guard.GIT),"reviewed immutable source required")
  need(guard.pinned_digest(p["candidate_image_id"],guard.IMAGE) and p["rollback_image_id"]==contract["services"][p["allowed_service"]]["current_image_id"] and p["candidate_image_id"]!=p["rollback_image_id"],"candidate/rollback image policy drift")
  for k in ("approved_plan_sha256","approved_compose_proof_sha256","approved_evidence_sha256"):

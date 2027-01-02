@@ -1,0 +1,4 @@
+services:
+  promo:
+    image: sha256:dc0dbe0f53b278403257b49bae6300d11da18df2dd90dedbe7bfbcaffdfb3293
+    pull_policy: never
