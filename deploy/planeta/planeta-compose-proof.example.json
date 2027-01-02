@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "target": {
+    "host": "62.173.154.194",
+    "project": "planeta-servgo-prod",
+    "compose_file": "/root/migration-20270101/staging/servgo-prod-candidate/compose.yaml"
+  },
+  "shared_growth_gateway_enabled": true,
+  "services": {
+    "booking-api": {
+      "profile": "web",
+      "network_mode": "host",
+      "loopback_port": 8000,
+      "current_image_id": "sha256:2533546b93ca3f70ac468b9b194cd9fd23583e1efcc628ad14e1863ad566f90d"
+    },
+    "booking-bot": {
+      "profile": "workers",
+      "network_mode": "host",
+      "loopback_port": 8080,
+      "current_image_id": "sha256:0435e9536c42467eb42f63aedb9f5908f1f9db8ac0879157183ab65a767099d0",
+      "effective_growth_gateway_enabled": false
+    },
+    "growth-api": {
+      "profile": "web",
+      "network_mode": "host",
+      "loopback_port": 8091,
+      "current_image_id": "sha256:16d1f7064ecaa3036e26406f3b25401cc3539604dda870bcfa84e53f74529d60"
+    },
+    "growth-telegram": {
+      "profile": "workers",
+      "network_mode": "host",
+      "loopback_port": null,
+      "current_image_id": "sha256:16d1f7064ecaa3036e26406f3b25401cc3539604dda870bcfa84e53f74529d60"
+    },
+    "promo": {
+      "profile": "web",
+      "network_mode": "host",
+      "loopback_port": 18080,
+      "current_image_id": "sha256:dc0dbe0f53b278403257b49bae6300d11da18df2dd90dedbe7bfbcaffdfb3293",
+      "runtime": {
+        "compose_files": [
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.yaml",
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.video-worker.yaml",
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.promo-story.yaml"
+        ],
+        "restart_policy": "unless-stopped",
+        "pull_policy": "never"
+      }
+    },
+    "growth-db": {
+      "profile": "data",
+      "state": "running"
+    },
+    "booking-db": {
+      "profile": "data",
+      "state": "running"
+    },
+    "booking-redis": {
+      "profile": "data",
+      "state": "running"
+    },
+    "legacy-web": {
+      "profile": "legacy-only",
+      "state": "stopped"
+    },
+    "growth-video-worker": {
+      "profile": "workers",
+      "network_mode": "host",
+      "loopback_port": null,
+      "current_image_id": "sha256:16d1f7064ecaa3036e26406f3b25401cc3539604dda870bcfa84e53f74529d60",
+      "runtime": {
+        "compose_files": [
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.yaml",
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.video-worker.yaml"
+        ],
+        "restart_policy": "unless-stopped",
+        "command_sha256": "6680c354c00a88ab94bf1f0e641dfb6ce5e6924d590bee777a836f2719f4c092",
+        "mounts": [
+          {
+            "type": "volume",
+            "name": "planeta-servgo-prod_products",
+            "destination": "/app/company_products",
+            "rw": true
+          }
+        ]
+      }
+    }
+  },
+  "general_growth_worker_present": false
+}

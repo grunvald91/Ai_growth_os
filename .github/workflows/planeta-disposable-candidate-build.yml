@@ -1,0 +1,57 @@
+name: Planeta isolated actual candidate build (NO PUBLICATION)
+on:
+  push:
+    branches: [ops/planeta-servgo-release-contract-draft]
+    paths:
+      - 'deploy/planeta/DISPOSABLE-BUILD-APPROVED.json'
+      - 'deploy/planeta/planeta_disposable_locked_build.py'
+      - '.github/workflows/planeta-disposable-candidate-build.yml'
+permissions:
+  contents: read
+concurrency:
+  group: planeta-isolated-candidate-build
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile review-only implementation
+        run: python3 -m py_compile deploy/planeta/planeta_disposable_locked_build.py
+      - if: ${{ hashFiles('deploy/planeta/DISPOSABLE-BUILD-APPROVED.json') != '' }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 042b1e76e0c43e5f9e66850fb8c2d11413daaacc
+          path: .planeta-source/base
+          persist-credentials: false
+      - if: ${{ hashFiles('deploy/planeta/DISPOSABLE-BUILD-APPROVED.json') != '' }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: b2348e7468a68e75adf22fc5edd00602fa4cf06d
+          path: .planeta-source/media
+          persist-credentials: false
+      - if: ${{ hashFiles('deploy/planeta/DISPOSABLE-BUILD-APPROVED.json') != '' }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 78bc588aa4e06477594ba48f51bbcc754bea6c3b
+          path: .planeta-source/pilot
+          persist-credentials: false
+      - name: Authorized disposable-only dependency lock, actual build and synthetic rehearsal
+        if: ${{ hashFiles('deploy/planeta/DISPOSABLE-BUILD-APPROVED.json') != '' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,datetime as d,pathlib
+          g=json.loads(pathlib.Path('deploy/planeta/DISPOSABLE-BUILD-APPROVED.json').read_text())
+          assert g['approved'] is True and g['production'] is False and g['publication'] is False
+          assert 0 <= (d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(g['approved_at'])).total_seconds() < 1800
+          PY
+          python3 -B deploy/planeta/planeta_disposable_locked_build.py \
+            --base-repo "$PWD/.planeta-source/base" \
+            --media-repo "$PWD/.planeta-source/media" \
+            --pilot-repo "$PWD/.planeta-source/pilot" \
+            --out "$RUNNER_TEMP/planeta-disposable-candidate"
+          echo 'Disposable local export verified; no registry push, artifact upload, production or legacy deployment.'

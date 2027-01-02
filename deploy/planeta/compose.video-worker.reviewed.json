@@ -1,0 +1,31 @@
+{
+  "services": {
+    "growth-video-worker": {
+      "image": "servgo-source:042b1e76e0c43e5f9e66850fb8c2d11413daaacc",
+      "profiles": [
+        "workers"
+      ],
+      "network_mode": "host",
+      "restart": "unless-stopped",
+      "env_file": [
+        "growth.env"
+      ],
+      "command": [
+        "python",
+        "-u",
+        "-c",
+        "import asyncio,logging\nfrom app.core.config import get_settings\nfrom app.db.session import SessionLocal\nfrom app.content.whiteboard.worker import run_whiteboard_once\nlogging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(name)s %(message)s')\nasync def main():\n    settings=get_settings()\n    logging.info('ServGo approved video queue worker ready')\n    while True:\n        try:\n            count=await run_whiteboard_once(SessionLocal,settings)\n        except Exception as exc:\n            logging.error('Video worker cycle failed: %s',type(exc).__name__)\n            count=0\n        await asyncio.sleep(settings.team_worker_busy_poll_seconds if count else settings.team_worker_idle_poll_seconds)\nasyncio.run(main())\n"
+      ],
+      "volumes": [
+        "products:/app/company_products"
+      ],
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-size": "10m",
+          "max-file": "3"
+        }
+      }
+    }
+  }
+}

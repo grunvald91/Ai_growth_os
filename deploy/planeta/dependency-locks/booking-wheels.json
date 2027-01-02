@@ -1,0 +1,477 @@
+{
+  "index": "https://pypi.org/simple",
+  "input_sha256": "ff2194e97e56d13f47a91342428510d60065533730d91a4c2c5ad164ee85a772",
+  "kind": "booking",
+  "lock_sha256": "2e71577966fe6f7f3340395c1253809228e8dddebff729207c35ca3dd15b014a",
+  "wheels": [
+    {
+      "bytes": 14668,
+      "filename": "aiofiles-25.1.0-py3-none-any.whl",
+      "name": "aiofiles",
+      "sha256": "abe311e527c862958650f9438e859c1fa7568a141b22abcd015e120e86a85695",
+      "version": "25.1.0"
+    },
+    {
+      "bytes": 1128441,
+      "filename": "aiogram-3.34.0-py3-none-any.whl",
+      "name": "aiogram",
+      "sha256": "830e3067fe5040740e685986f5b7b3fdeec11435f650a503ffce8dbe2d4fd407",
+      "version": "3.34.0"
+    },
+    {
+      "bytes": 15038,
+      "filename": "aiohappyeyeballs-2.7.1-py3-none-any.whl",
+      "name": "aiohappyeyeballs",
+      "sha256": "9243213661e29250eb41368e5daa826fc017156c3b8a11440826b2e3ed376472",
+      "version": "2.7.1"
+    },
+    {
+      "bytes": 1919630,
+      "filename": "aiohttp-3.14.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "name": "aiohttp",
+      "sha256": "20f085697d7e911f1f73c43ed03fafbed1e7121797e2eb5428efa80398060584",
+      "version": "3.14.5"
+    },
+    {
+      "bytes": 10470,
+      "filename": "aiohttp_socks-0.10.2-py3-none-any.whl",
+      "name": "aiohttp-socks",
+      "sha256": "84b29d14356bcda4affa03ef267108416390e1c9029922c66be18ef4b106f980",
+      "version": "0.10.2"
+    },
+    {
+      "bytes": 7490,
+      "filename": "aiosignal-1.4.0-py3-none-any.whl",
+      "name": "aiosignal",
+      "sha256": "053243f8b92b990551949e63930a839ff0cf0b0ebbe0597b0f3fb19e1a0fe82e",
+      "version": "1.4.0"
+    },
+    {
+      "bytes": 17405,
+      "filename": "aiosqlite-0.22.1-py3-none-any.whl",
+      "name": "aiosqlite",
+      "sha256": "21c002eb13823fad740196c5a2e9d8e62f6243bd9e7e4a1f87fb5e44ecb4fceb",
+      "version": "0.22.1"
+    },
+    {
+      "bytes": 270355,
+      "filename": "alembic-1.20.1-py3-none-any.whl",
+      "name": "alembic",
+      "sha256": "9970712cfb81ea26c8658d378aaa5b8f6ff9146e5bb111d70497c164016cf598",
+      "version": "1.20.1"
+    },
+    {
+      "bytes": 5286,
+      "filename": "annotated_doc-0.0.7-py3-none-any.whl",
+      "name": "annotated-doc",
+      "sha256": "6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6",
+      "version": "0.0.7"
+    },
+    {
+      "bytes": 13501,
+      "filename": "annotated_types-0.9.0-py3-none-any.whl",
+      "name": "annotated-types",
+      "sha256": "aaec44242fa1ca64010f6ee8b9f5c19108ad9d0ffed1bdf51a6676c639261ed0",
+      "version": "0.9.0"
+    },
+    {
+      "bytes": 134670,
+      "filename": "anyio-4.17.0-py3-none-any.whl",
+      "name": "anyio",
+      "sha256": "211f4001d0faeb9c51acbb0555f063aa074a1b19f93ae577af258c1a4b6db765",
+      "version": "4.17.0"
+    },
+    {
+      "bytes": 65534,
+      "filename": "apscheduler-3.11.4-py3-none-any.whl",
+      "name": "apscheduler",
+      "sha256": "3f2382b3159137bd690363b816a44e8055f0a71b9365abe092d5883f9e1c9ab9",
+      "version": "3.11.4"
+    },
+    {
+      "bytes": 3810163,
+      "filename": "asyncpg-0.32.0-cp312-cp312-manylinux_2_28_x86_64.whl",
+      "name": "asyncpg",
+      "sha256": "54851411bee2aa51a30d0911524201fbb05f82cc0f7c248b140203db637c723d",
+      "version": "0.32.0"
+    },
+    {
+      "bytes": 70706,
+      "filename": "attrs-26.2.0-py3-none-any.whl",
+      "name": "attrs",
+      "sha256": "8ce5fc34601b12750c76ec11f80e940ae90a292b2f881d7f20a2a5a7a6a5f410",
+      "version": "26.2.0"
+    },
+    {
+      "bytes": 127913,
+      "filename": "certifi-2026.11.20-py3-none-any.whl",
+      "name": "certifi",
+      "sha256": "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f",
+      "version": "2026.11.20"
+    },
+    {
+      "bytes": 221822,
+      "filename": "cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "name": "cffi",
+      "sha256": "c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf",
+      "version": "2.1.1"
+    },
+    {
+      "bytes": 257134,
+      "filename": "charset_normalizer-3.5.3-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl",
+      "name": "charset-normalizer",
+      "sha256": "e5e4785d8a0adeadfbdf75f4efc357911842674651cbafd7e97f69b11ec3cbc6",
+      "version": "3.5.3"
+    },
+    {
+      "bytes": 126163,
+      "filename": "click-8.5.1-py3-none-any.whl",
+      "name": "click",
+      "sha256": "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37",
+      "version": "8.5.1"
+    },
+    {
+      "bytes": 4922676,
+      "filename": "cryptography-51.0.1-cp311-abi3-manylinux_2_34_x86_64.whl",
+      "name": "cryptography",
+      "sha256": "17805e0fa1d90997b0841d4091e7f96b333af9ad5807f6dfee3ea2e630f5ed54",
+      "version": "51.0.1"
+    },
+    {
+      "bytes": 360455,
+      "filename": "dnspython-2.9.2-py3-none-any.whl",
+      "name": "dnspython",
+      "sha256": "af15f7d385a6ae2fb35a796fde2138004c8c42c7389090e2addc83e3b3340fd8",
+      "version": "2.9.2"
+    },
+    {
+      "bytes": 150818,
+      "filename": "ecdsa-0.19.2-py2.py3-none-any.whl",
+      "name": "ecdsa",
+      "sha256": "840f5dc5e375c68f36c1a7a5b9caad28f95daa65185c9253c0c08dd952bb7399",
+      "version": "0.19.2"
+    },
+    {
+      "bytes": 36810,
+      "filename": "email_validator-2.4.0-py3-none-any.whl",
+      "name": "email-validator",
+      "sha256": "4454e41c4e1c6b6caee34a1dc71d5e736791562be8fd179b02e298f796522684",
+      "version": "2.4.0"
+    },
+    {
+      "bytes": 171227,
+      "filename": "fastapi-0.170.9-py3-none-any.whl",
+      "name": "fastapi",
+      "sha256": "b2bf329442b4689cc48d9f9661fb233836406e737cba69be08b014ed57e137ec",
+      "version": "0.170.9"
+    },
+    {
+      "bytes": 242411,
+      "filename": "frozenlist-1.8.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl",
+      "name": "frozenlist",
+      "sha256": "494a5952b1c597ba44e0e78113a7266e656b9794eec897b19ead706bd7074383",
+      "version": "1.8.0"
+    },
+    {
+      "bytes": 621404,
+      "filename": "greenlet-3.5.6-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl",
+      "name": "greenlet",
+      "sha256": "975736b002ed080d124cf81a79cb7e05cb26d6b3f5c7a7b651c0fcce70353aa1",
+      "version": "3.5.6"
+    },
+    {
+      "bytes": 37515,
+      "filename": "h11-0.16.0-py3-none-any.whl",
+      "name": "h11",
+      "sha256": "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86",
+      "version": "0.16.0"
+    },
+    {
+      "bytes": 9715,
+      "filename": "http_ece-1.2.3-py2.py3-none-any.whl",
+      "name": "http-ece",
+      "sha256": "1c4ea1a0cdaf443a7eee581d6cf433731fefb7eb1124b4d06e865fa090522198",
+      "version": "1.2.3"
+    },
+    {
+      "bytes": 78784,
+      "filename": "httpcore-1.0.9-py3-none-any.whl",
+      "name": "httpcore",
+      "sha256": "2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55",
+      "version": "1.0.9"
+    },
+    {
+      "bytes": 552848,
+      "filename": "httptools-0.9.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl",
+      "name": "httptools",
+      "sha256": "3e3201fe4d46e0d15d7ff9fafc94a605da9eb82d2c5b9837f0368acb325481f1",
+      "version": "0.9.0"
+    },
+    {
+      "bytes": 73532,
+      "filename": "httpx-0.29.0-py3-none-any.whl",
+      "name": "httpx",
+      "sha256": "6734dcf742ced6e8018e45d3f9f7728975b6b3e1085a24f3e2c056069d858bd1",
+      "version": "0.29.0"
+    },
+    {
+      "bytes": 70668,
+      "filename": "idna-3.22-py3-none-any.whl",
+      "name": "idna",
+      "sha256": "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4",
+      "version": "3.22"
+    },
+    {
+      "bytes": 134899,
+      "filename": "jinja2-3.1.6-py3-none-any.whl",
+      "name": "jinja2",
+      "sha256": "85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67",
+      "version": "3.1.6"
+    },
+    {
+      "bytes": 11335,
+      "filename": "magic_filter-1.0.12-py3-none-any.whl",
+      "name": "magic-filter",
+      "sha256": "e5929e544f310c2b1f154318db8c5cdf544dd658efa998172acd2e4ba0f6c6a6",
+      "version": "1.0.12"
+    },
+    {
+      "bytes": 80164,
+      "filename": "mako-1.4.3-py3-none-any.whl",
+      "name": "mako",
+      "sha256": "723296007c870bfd6b3f0c3230dba7198096e5269297ebf5e4eff9e7ffa39d4f",
+      "version": "1.4.3"
+    },
+    {
+      "bytes": 22985,
+      "filename": "markupsafe-3.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "name": "markupsafe",
+      "sha256": "8e124f974786f831d6043728e38296969d3579db8896fe004682f5758e613581",
+      "version": "3.0.4"
+    },
+    {
+      "bytes": 548990,
+      "filename": "multidict-7.3.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "name": "multidict",
+      "sha256": "74345602d05f983cf0aace8a92f5bb47a33c4f3a7a5db57dbfe46850ec75b5b5",
+      "version": "7.3.0"
+    },
+    {
+      "bytes": 66146,
+      "filename": "opentelemetry_api-1.46.2-py3-none-any.whl",
+      "name": "opentelemetry-api",
+      "sha256": "fabde235081afc2c5a5203d5df75e15297720295c423a6258ac729b60d6ac15e",
+      "version": "1.46.2"
+    },
+    {
+      "bytes": 7672414,
+      "filename": "pillow-13.1.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "name": "pillow",
+      "sha256": "0bbe68f2344519f47dcadbe0e607936d6c0ff17296520e9538a0846bb61df7c2",
+      "version": "13.1.0"
+    },
+    {
+      "bytes": 250424,
+      "filename": "propcache-0.5.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "name": "propcache",
+      "sha256": "2814ecd8e818f487bee4b0f921bc4d1c176cc5fc71ac0f072d0fa67eda4ac14b",
+      "version": "0.5.4"
+    },
+    {
+      "bytes": 4282380,
+      "filename": "psycopg2_binary-2.9.13-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "name": "psycopg2-binary",
+      "sha256": "e3861eba31f8ea8663fd876166b032fd89179e42aa63764d6feb281f13f9eb60",
+      "version": "2.9.13"
+    },
+    {
+      "bytes": 19428,
+      "filename": "py_vapid-1.9.6-py2.py3-none-any.whl",
+      "name": "py-vapid",
+      "sha256": "06d775951016f63f0d0d6dd8babd333fc2f831f0769fd5db2e1ec8cfbbccc70f",
+      "version": "1.9.6"
+    },
+    {
+      "bytes": 84807,
+      "filename": "pyasn1-0.6.5-py3-none-any.whl",
+      "name": "pyasn1",
+      "sha256": "4017b0fce125096b8573b39c989fdb1a4b19cf761e683398184550fea0e66587",
+      "version": "0.6.5"
+    },
+    {
+      "bytes": 64215,
+      "filename": "pycparser-3.13-py3-none-any.whl",
+      "name": "pycparser",
+      "sha256": "45f3f62c019d9db141bffdf06f487b8c9407ba655e03e2718ef4e7f9b53b71d0",
+      "version": "3.13"
+    },
+    {
+      "bytes": 494865,
+      "filename": "pydantic-2.14.4-py3-none-any.whl",
+      "name": "pydantic",
+      "sha256": "653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc",
+      "version": "2.14.4"
+    },
+    {
+      "bytes": 2264846,
+      "filename": "pydantic_core-2.50.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "name": "pydantic-core",
+      "sha256": "470bbc2495367f60d3ca849a8039e4c164701d10637e7743f4427d92651bdb6d",
+      "version": "2.50.5"
+    },
+    {
+      "bytes": 25450,
+      "filename": "python_dotenv-1.2.5-py3-none-any.whl",
+      "name": "python-dotenv",
+      "sha256": "073c49d7fb901a4825ab4a42bb8c4b18e1a13b7b920344888a6f40dc1f9ae300",
+      "version": "1.2.5"
+    },
+    {
+      "bytes": 34624,
+      "filename": "python_jose-3.5.0-py2.py3-none-any.whl",
+      "name": "python-jose",
+      "sha256": "abd1202f23d34dfad2c3d28cb8617b90acf34132c7afd60abd0b0b7d3cb55771",
+      "version": "3.5.0"
+    },
+    {
+      "bytes": 33830,
+      "filename": "python_multipart-0.0.37-py3-none-any.whl",
+      "name": "python-multipart",
+      "sha256": "d5b93904aa435d764f9fe8136daf870671aeaba51655be8c1112131bfe8369cd",
+      "version": "0.0.37"
+    },
+    {
+      "bytes": 55501,
+      "filename": "python_socks-2.8.2-py3-none-any.whl",
+      "name": "python-socks",
+      "sha256": "7cf785d0631e0659384a773b3c402bc22cccdc23894ba1d65f8524748ace1193",
+      "version": "2.8.2"
+    },
+    {
+      "bytes": 506321,
+      "filename": "pytz-2026.6-py2.py3-none-any.whl",
+      "name": "pytz",
+      "sha256": "7fed3fee8fd6bd4a2b7b75a8d56021d0624127bf69bd5691f115db929ac570b3",
+      "version": "2026.6"
+    },
+    {
+      "bytes": 22520,
+      "filename": "pywebpush-2.5.0-py3-none-any.whl",
+      "name": "pywebpush",
+      "sha256": "b5f5d45024223a04e73fe17f7a8e62540f35bbcc62b49e64d0a1080ff2dc26f2",
+      "version": "2.5.0"
+    },
+    {
+      "bytes": 848765,
+      "filename": "pyyaml-6.0.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "name": "pyyaml",
+      "sha256": "16aa9de7f6e3f71936a4bd131b00fe968a35c5964ae7a2af6395c69686860426",
+      "version": "6.0.5"
+    },
+    {
+      "bytes": 68622,
+      "filename": "qrcode-8.3.1-py3-none-any.whl",
+      "name": "qrcode",
+      "sha256": "2676ce398e63997f1b56398940dd7371188de4953c6443f42f4d039f17a0f905",
+      "version": "8.3.1"
+    },
+    {
+      "bytes": 73075,
+      "filename": "requests-2.34.2-py3-none-any.whl",
+      "name": "requests",
+      "sha256": "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0",
+      "version": "2.34.2"
+    },
+    {
+      "bytes": 34696,
+      "filename": "rsa-4.9.1-py3-none-any.whl",
+      "name": "rsa",
+      "sha256": "68635866661c6836b8d39430f97a996acbd61bfa49406748ea243539fe239762",
+      "version": "4.9.1"
+    },
+    {
+      "bytes": 11050,
+      "filename": "six-1.17.0-py2.py3-none-any.whl",
+      "name": "six",
+      "sha256": "4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274",
+      "version": "1.17.0"
+    },
+    {
+      "bytes": 4753797,
+      "filename": "sqlalchemy-2.1.10-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "name": "sqlalchemy",
+      "sha256": "e2a8b2602a100a9c57ce82e9f346360f26348f4da1ec288f7c72b1b08c4e3ca0",
+      "version": "2.1.10"
+    },
+    {
+      "bytes": 81601,
+      "filename": "starlette-1.11.2-py3-none-any.whl",
+      "name": "starlette",
+      "sha256": "90b90d0111f9dee1411d613b4a57efb31e6cd8c3f506efddd5f7b15dd32e1aa1",
+      "version": "1.11.2"
+    },
+    {
+      "bytes": 45571,
+      "filename": "typing_extensions-4.16.0-py3-none-any.whl",
+      "name": "typing-extensions",
+      "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+      "version": "4.16.0"
+    },
+    {
+      "bytes": 14874,
+      "filename": "typing_inspection-0.4.5-py3-none-any.whl",
+      "name": "typing-inspection",
+      "sha256": "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39",
+      "version": "0.4.5"
+    },
+    {
+      "bytes": 18215,
+      "filename": "tzlocal-5.4.5-py3-none-any.whl",
+      "name": "tzlocal",
+      "sha256": "ecab534f6d65d9deb4c4ea52c121ab6dd5958e9b878e71dcb102578269752454",
+      "version": "5.4.5"
+    },
+    {
+      "bytes": 137362,
+      "filename": "urllib3-2.8.1-py3-none-any.whl",
+      "name": "urllib3",
+      "sha256": "12e17a1ecf5a4b92c85b50e43c624b039033bf0ffadb98f77cd8e53fa57b0435",
+      "version": "2.8.1"
+    },
+    {
+      "bytes": 89603,
+      "filename": "uvicorn-0.58.0-py3-none-any.whl",
+      "name": "uvicorn",
+      "sha256": "438461e63406d4d7688c70cfe5b83ac9bbb3dae0554e653fe4d154c64665603e",
+      "version": "0.58.0"
+    },
+    {
+      "bytes": 4549068,
+      "filename": "uvloop-0.24.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "name": "uvloop",
+      "sha256": "d4b46b9b381bdab5fcd12b0757a96333c8c89b5ea97613a73b71f9ffef8d9956",
+      "version": "0.24.0"
+    },
+    {
+      "bytes": 458353,
+      "filename": "watchfiles-1.3.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "name": "watchfiles",
+      "sha256": "b5768b49e426fd5b550b012c866db347cdf15c398ef98dc557b6e6b72fa74cd1",
+      "version": "1.3.0"
+    },
+    {
+      "bytes": 226321,
+      "filename": "websockets-17.4-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl",
+      "name": "websockets",
+      "sha256": "9ae1429ee9e52b139167ed0169757806a27ed7307e942e8c62037a9184e9843b",
+      "version": "17.4"
+    },
+    {
+      "bytes": 117050,
+      "filename": "yarl-1.25.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "name": "yarl",
+      "sha256": "c6f117789d22dce188e5754e8bc65b7e6ebf8cb73963b9fa761f672a5883769d",
+      "version": "1.25.1"
+    }
+  ]
+}

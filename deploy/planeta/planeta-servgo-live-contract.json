@@ -1,0 +1,211 @@
+{
+  "schema_version": 1,
+  "status": "observed-live-inventory-automatic-apply-off",
+  "target": {
+    "host": "62.173.154.194",
+    "project": "planeta-servgo-prod",
+    "compose_file": "/root/migration-20270101/staging/servgo-prod-candidate/compose.yaml"
+  },
+  "source": {
+    "repo": "grunvald91/Ai_growth_os",
+    "base_commit": "042b1e76e0c43e5f9e66850fb8c2d11413daaacc",
+    "overlays": {
+      "media": {
+        "pr": 725,
+        "head": "b2348e7468a68e75adf22fc5edd00602fa4cf06d",
+        "status": "reviewed-migration-overlay",
+        "files": {
+          "services/booking_bot/webapp/server.py": "f8cb059baf654de8b5f4215569403cae0baffac7"
+        }
+      },
+      "pilot": {
+        "pr": 726,
+        "head": "78bc588aa4e06477594ba48f51bbcc754bea6c3b",
+        "status": "draft-pilot-live-booking-bot-only-not-merged",
+        "files": {
+          "services/booking_bot/webapp/blog_feed.py": "c06389c3fb3274725b1b6053bee085804eda029e",
+          "services/booking_bot/webapp/blog_indexing_pilot.py": "269d59b5b385d8600186fbdeca7ea982a2ec3870",
+          "services/booking_bot/webapp/templates/blog.html": "eb80551307a950f926f3e6b681b85e395f786136"
+        }
+      }
+    }
+  },
+  "services": {
+    "booking-api": {
+      "profile": "web",
+      "network_mode": "host",
+      "loopback_port": 8000,
+      "overlays": [
+        "media"
+      ],
+      "current_image_id": "sha256:2533546b93ca3f70ac468b9b194cd9fd23583e1efcc628ad14e1863ad566f90d"
+    },
+    "booking-bot": {
+      "profile": "workers",
+      "network_mode": "host",
+      "loopback_port": 8080,
+      "overlays": [
+        "media",
+        "pilot"
+      ],
+      "current_image_id": "sha256:0435e9536c42467eb42f63aedb9f5908f1f9db8ac0879157183ab65a767099d0",
+      "effective_growth_gateway_enabled": false
+    },
+    "growth-api": {
+      "profile": "web",
+      "network_mode": "host",
+      "loopback_port": 8091,
+      "overlays": [],
+      "current_image_id": "sha256:9981fc110a398825dd6976e82ad75e17cffb68bb2e91c8523f5ad12e6e52dc6b",
+      "runtime": {
+        "compose_files": [
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.yaml",
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.video-worker.yaml",
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.promo-story.yaml",
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.growth-api-corrected-held.yaml"
+        ],
+        "restart_policy": "unless-stopped",
+        "pull_policy": "never",
+        "command": [
+          "uvicorn",
+          "app.main:app",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "8091"
+        ]
+      },
+      "previous_reviewed_rollback_image_id": "sha256:16d1f7064ecaa3036e26406f3b25401cc3539604dda870bcfa84e53f74529d60"
+    },
+    "growth-telegram": {
+      "profile": "workers",
+      "network_mode": "host",
+      "loopback_port": null,
+      "overlays": [],
+      "current_image_id": "sha256:16d1f7064ecaa3036e26406f3b25401cc3539604dda870bcfa84e53f74529d60"
+    },
+    "promo": {
+      "profile": "web",
+      "network_mode": "host",
+      "loopback_port": 18080,
+      "overlays": [
+        "media"
+      ],
+      "current_image_id": "sha256:dc0dbe0f53b278403257b49bae6300d11da18df2dd90dedbe7bfbcaffdfb3293",
+      "release_held": true,
+      "runtime": {
+        "compose_files": [
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.yaml",
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.video-worker.yaml",
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.promo-story.yaml"
+        ],
+        "restart_policy": "unless-stopped",
+        "pull_policy": "never"
+      }
+    },
+    "growth-video-worker": {
+      "profile": "workers",
+      "network_mode": "host",
+      "loopback_port": null,
+      "overlays": [],
+      "current_image_id": "sha256:16d1f7064ecaa3036e26406f3b25401cc3539604dda870bcfa84e53f74529d60",
+      "runtime": {
+        "compose_files": [
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.yaml",
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.video-worker.yaml"
+        ],
+        "restart_policy": "unless-stopped",
+        "command_sha256": "6680c354c00a88ab94bf1f0e641dfb6ce5e6924d590bee777a836f2719f4c092",
+        "mounts": [
+          {
+            "type": "volume",
+            "name": "planeta-servgo-prod_products",
+            "destination": "/app/company_products",
+            "rw": true
+          }
+        ]
+      }
+    }
+  },
+  "protected_services": {
+    "growth-db": "data",
+    "booking-db": "data",
+    "booking-redis": "data",
+    "legacy-web": "legacy-only"
+  },
+  "excluded_projects": [
+    "GID",
+    "Tech",
+    "Dating",
+    "Mishkin",
+    "old-EUNOIA-domain"
+  ],
+  "policy": {
+    "production_enabled": false,
+    "apply": false,
+    "allow_old_fallback": false,
+    "no_deps": true,
+    "allow_db_recreate": false,
+    "allow_db_migrate": false,
+    "shared_growth_gateway_enabled": true,
+    "allow_general_growth_worker": false
+  },
+  "runtime_overlays": {
+    "base_compose_sha256": "4431afe2df902670aa7ec6258d84f78c09ec2b11441f67c9e664c301f965c6d9",
+    "video_worker": {
+      "repo": "grunvald91/mnebyvpn-backups",
+      "commit": "0cb90a6053b840e865d78f80d51a9a589e1310a3",
+      "path": "migration/20270102/compose.video-worker.yaml",
+      "git_blob": "f191774593349df1d5d0c0ce4590f73ce02b0204",
+      "sha256": "cdc60c6b66527e237418227a21b999b90348e941dee9b228a060a88a0caf2ab7",
+      "local_path": "/root/migration-20270101/staging/servgo-prod-candidate/compose.video-worker.yaml"
+    },
+    "promo_story": {
+      "repo": "grunvald91/mnebyvpn-backups",
+      "commit": "cafc9d95e88956cb6eece17246d546d48149f217",
+      "path": "migration/20270102/compose.promo-story.yaml",
+      "git_blob": "7cdd11908bfba53ad6f005e2d08eeb6c2f1e3cdd",
+      "sha256": "c2ab6139b174ca428a4da50c4e0f4e8e0d669a7280cf15dbcd1185f30548e92b",
+      "local_path": "/root/migration-20270101/staging/servgo-prod-candidate/compose.promo-story.yaml",
+      "receipt_commit": "e824d5ebe6c76174868f595af8cab19d23afc141",
+      "receipt_path": "receipts/PLANETA-PROMO-STORY-20270102.md",
+      "reviewed_source": "abe47d87a23fe71bec9faa99236c83ee7fc9ecd5",
+      "base_source": "b2348e7468a68e75adf22fc5edd00602fa4cf06d",
+      "previous_image_id": "sha256:2533546b93ca3f70ac468b9b194cd9fd23583e1efcc628ad14e1863ad566f90d"
+    },
+    "growth_api_corrected": {
+      "local_path": "/root/migration-20270101/staging/servgo-prod-candidate/compose.growth-api-corrected-held.yaml",
+      "sha256": "e3c69cbd90d31eaa2f8c076f829f09e8268e7d649592fef475324f0d8bbef828",
+      "reviewed_source": "78f462125b0db8e94768c4d45f57151d754dc8b5",
+      "source_base": "042b1e76e0c43e5f9e66850fb8c2d11413daaacc",
+      "source_artifact_sha256": "6e3489fdbcbb2cab36335cfc1c0abc9d880947c96cb820e8a5113081efb31694",
+      "source_manifest_sha256": "ab9c150a19e69fdf66f0ae2a666bb44b5ec407fbc55f303e03cb1e1a6ff48c73",
+      "runner_config_digest": "sha256:ad234f9dbfae6d4f2ada5812f8cdb83528c3eb4bdbda8f01a0198c93ab842622",
+      "target_manifest_digest": "sha256:9981fc110a398825dd6976e82ad75e17cffb68bb2e91c8523f5ad12e6e52dc6b",
+      "held_build_run": 53313693996,
+      "previous_image_id": "sha256:16d1f7064ecaa3036e26406f3b25401cc3539604dda870bcfa84e53f74529d60",
+      "rollback_path": "/root/migration-20270101/staging/servgo-prod-candidate/compose.growth-api-held-rollback.yaml",
+      "rollback_sha256": "8408147d088fb319bfd88526dd8ea550038af9970524bc88bcc98fbbe1518d51",
+      "receipt_repo": "grunvald91/mnebyvpn-backups",
+      "receipt_commit": "b54f8a7c9326673b54ded434cfd2b2a19b7fab43",
+      "receipt_path": "receipts/PLANETA-GROWTH-API-CUTOVER-20270102.json",
+      "executor_commit": "56a9d5fe714f02d4158dae19c4cb196ad97f7133",
+      "executor_sha256": "e4da70acdf03c5c56049cdf57d466570907330f604da9c3921fcaea1c6ce174f"
+    }
+  },
+  "observation": {
+    "utc": "2027-01-02T16:26:59.799986Z",
+    "kind": "manual-one-shot-completed",
+    "historical_contract": "planeta-servgo-release-contract.json",
+    "historical_contract_blob": "53368766fb99ae146baa195ef90d07721e40e927",
+    "active_api_container_id": "48e8964e2cfdc5a3fdd51dd10bbd9d6c6504b7232e9578df1cea82598925a1f1",
+    "original_growth_telegram_id": "a17467adf1c05277722bd28fd323cf15fec3dd0afc86205598c588a6b5b12f89",
+    "original_growth_video_worker_id": "34181e41682f8a5d34c3f04d3fa21172e5db1524fbfff603297d98585e040a77",
+    "owner_key_backup_verified": true,
+    "automatic_cd_enabled": false,
+    "previous_release_ticket_consumed": true,
+    "health": 200,
+    "protected_workloads_unchanged": true,
+    "persistent_automatic_executor_installed": false
+  }
+}

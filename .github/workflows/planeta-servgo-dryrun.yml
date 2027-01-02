@@ -1,0 +1,70 @@
+name: Planeta ServGo source artifact and offline release dry-run (OFFLINE)
+on:
+  workflow_dispatch:
+    inputs:
+      build_disposable:
+        description: 'Build a nonpublishable app-source-only candidate on disposable GitHub runner'
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - 'deploy/planeta/**'
+      - '.github/workflows/planeta-servgo-dryrun.yml'
+permissions:
+  contents: read
+concurrency:
+  group: planeta-servgo-offline-dry-run-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate offline-only contract and synthetic metadata
+        run: python3 -B -m unittest discover -s deploy/planeta -p 'test_planeta_servgo*.py' -v
+  source-provenance:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 042b1e76e0c43e5f9e66850fb8c2d11413daaacc
+          path: .planeta-source/base
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: b2348e7468a68e75adf22fc5edd00602fa4cf06d
+          path: .planeta-source/media
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 78bc588aa4e06477594ba48f51bbcc754bea6c3b
+          path: .planeta-source/pilot
+          persist-credentials: false
+      - name: Exact Git source trees and reviewed recipes (no upload, no build by default)
+        run: |
+          set -euo pipefail
+          p="$PWD/deploy/planeta"
+          base="$PWD/.planeta-source/base"
+          media="$PWD/.planeta-source/media"
+          pilot="$PWD/.planeta-source/pilot"
+          for svc in growth-video-worker booking-api booking-bot; do
+            opts=()
+            case "$svc" in
+              booking-api) opts+=(--overlay-repo "media=$media") ;;
+              booking-bot) opts+=(--overlay-repo "media=$media" --overlay-repo "pilot=$pilot") ;;
+            esac
+            python3 -B "$p/planeta_servgo_artifact.py" make --service "$svc" --base-repo "$base" "${opts[@]}" --out "$RUNNER_TEMP/$svc-artifact"
+            python3 -B "$p/planeta_servgo_build.py" --service "$svc" --base-repo "$base" "${opts[@]}" --artifact-dir "$RUNNER_TEMP/$svc-artifact" --extract "$RUNNER_TEMP/$svc-source"
+          done
+      - name: Optional manually requested disposable build (no publish or production)
+        if: github.event_name == 'workflow_dispatch' && inputs.build_disposable
+        run: |
+          set -euo pipefail
+          python3 -B deploy/planeta/planeta_servgo_build.py --service booking-bot --base-repo "$PWD/.planeta-source/base" --overlay-repo "media=$PWD/.planeta-source/media" --overlay-repo "pilot=$PWD/.planeta-source/pilot" --artifact-dir "$RUNNER_TEMP/booking-bot-artifact" --extract "$RUNNER_TEMP/booking-bot-build-source" --build-disposable-out "$RUNNER_TEMP/booking-bot-build"

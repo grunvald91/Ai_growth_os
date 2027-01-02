@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "status": "observed migration build recipe; not a complete reproducibility proof",
+  "source_base": "042b1e76e0c43e5f9e66850fb8c2d11413daaacc",
+  "growth": {
+    "recipe_path": "Dockerfile",
+    "git_blob": "9c7073205f00f09a2e77b1cb186beecbe7d0913f",
+    "sha256": "7ab0784754e3b2221a7a81c21bac33cd28979f28c3f040d7b761f2752919e3e1",
+    "context": ".",
+    "observed_image_id": "sha256:16d1f7064ecaa3036e26406f3b25401cc3539604dda870bcfa84e53f74529d60"
+  },
+  "booking": {
+    "recipe_path": "deploy/planeta/BookingStage.Dockerfile",
+    "sha256": "d2d247629935307574684552263811c002b40d331bba0386714e39730dc3bd96",
+    "observed_trusted_staging_path": "/root/migration-20270101/staging/BookingStage.Dockerfile",
+    "context": "services/booking_bot",
+    "observed_base_image_id": "sha256:2e6b130f05a92bc3067a392b4e2f3ca5a8903331cc3198beef9448bed1f8c2f4",
+    "observed_media_child_recipe_sha256": "6f558953ab4689135be23a5e1122454223ab3ad7fd24aca716be2ceaea586da7",
+    "observed_pilot_child_recipe_sha256": "0f068570b44b324f1963d7b6ca29c9514c8c1c572e4a37e4fc9d94714ec39c42"
+  },
+  "local_base_observation": {
+    "python_tag": "python:3.12-slim",
+    "python_local_image_id": "sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76",
+    "python_layer_prefix_matches_growth_and_booking_base": true,
+    "node_tag": "node:22.16.0-alpine",
+    "node_local_image_id": "sha256:41e4389f3d988d2ed55392df4db1420ad048ae53324a8e2b7c6d19508288107e",
+    "registry_manifest_digest_verified": false
+  },
+  "limitations": [
+    "Existing migration images have no source provenance labels",
+    "Local image ID is not proof of registry manifest digest",
+    "APT/Python dependencies not locked; Node package lock alone does not prove frontend base image",
+    "Candidate build is app-source verified, not byte-identical to current migration image",
+    "No production deployment is authorized"
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "status": "held-not-production-authorized",
+  "service": "growth-api",
+  "target": {
+    "host": "62.173.154.194",
+    "project": "planeta-servgo-prod",
+    "compose_file": "/root/migration-20270101/staging/servgo-prod-candidate/compose.yaml"
+  },
+  "source": {
+    "base": "042b1e76e0c43e5f9e66850fb8c2d11413daaacc",
+    "correction": "78f462125b0db8e94768c4d45f57151d754dc8b5",
+    "runtime_blobs": {
+      "alembic/versions/0001_initial_foundation.py": "8b83abdb7221af36c16ac0d1f7caf24a4ac6be15",
+      "app/db/migration_foundation_0001.py": "73fb2bd8346879b5a3d4a7e0d9498a2f0aa07529"
+    },
+    "artifact_sha256": "6e3489fdbcbb2cab36335cfc1c0abc9d880947c96cb820e8a5113081efb31694",
+    "manifest_sha256": "ab9c150a19e69fdf66f0ae2a666bb44b5ec407fbc55f303e03cb1e1a6ff48c73"
+  },
+  "image": {
+    "runner_config_digest": "sha256:ad234f9dbfae6d4f2ada5812f8cdb83528c3eb4bdbda8f01a0198c93ab842622",
+    "target_manifest_digest": "sha256:9981fc110a398825dd6976e82ad75e17cffb68bb2e91c8523f5ad12e6e52dc6b",
+    "raw_sha256": "0ff0eb2f4f972295865d0cd972536c421c43cec04b8fefe1611fb8a405b9e7d5",
+    "raw_bytes": 1158853120,
+    "compressed_sha256": "6dae64c36618ee3f0a8514b1a1bba826e0c8edcaa55c5044ba503a28570646bf",
+    "compressed_bytes": 545483841,
+    "layer_count": 18,
+    "production_eligible_label": false,
+    "untagged": true
+  },
+  "rollback_image_id": "sha256:16d1f7064ecaa3036e26406f3b25401cc3539604dda870bcfa84e53f74529d60",
+  "real_clone": {
+    "pg_image": "sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084",
+    "growth_schema_sha256": "2c9451e8a4cc4c513ab7d2bd3cc75587576b3d69ae86183c88048e2369f23d30",
+    "public_tables": 40,
+    "candidate_health200": true,
+    "rollback_health200": true,
+    "read_only_role": true,
+    "network_none": true,
+    "schema_and_row_counts_unchanged": true
+  },
+  "receipt": {
+    "repo": "grunvald91/mnebyvpn-backups",
+    "commit": "abd6fdcdde34ca775e63e799cb1c31fd09ff8dd5",
+    "path": "receipts/PLANETA-GROWTH-HELD-V2-20270102.md",
+    "run_id": 53313693996
+  },
+  "production_apply": false
+}
