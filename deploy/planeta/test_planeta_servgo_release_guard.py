@@ -6,10 +6,11 @@ try:C
 except NameError:C=json.loads(pathlib.Path(__file__).with_name("planeta-servgo-release-contract.json").read_text())
 def image(ch):return "sha256:"+ch*64
 def fixture():
- c=copy.deepcopy(C);proof={"schema_version":1,"target":copy.deepcopy(c["target"]),"shared_growth_gateway_enabled":True,"services":{}}
+ c=copy.deepcopy(C);proof={"schema_version":1,"target":copy.deepcopy(c["target"]),"shared_growth_gateway_enabled":True,"general_growth_worker_present":False,"services":{}}
  for i,(n,s) in enumerate(c["services"].items()):
   proof["services"][n]={"profile":s["profile"],"network_mode":s["network_mode"] or "host","loopback_port":s["loopback_port"],"current_image_id":s.get("current_image_id",image(str(i+1)))}
   if n=="booking-bot":proof["services"][n]["effective_growth_gateway_enabled"]=False
+  if n=="growth-video-worker":proof["services"][n]["runtime"]=copy.deepcopy(s["runtime"])
  for n,profile in c["protected_services"].items():proof["services"][n]={"profile":profile,"state":"stopped" if n=="legacy-web" else "running"}
  p={"schema_version":1,"intent":"offline-dry-run","target":copy.deepcopy(c["target"]),"source_base":c["source"]["base_commit"],"production_enabled":False,"apply":False,"no_deps":True,"db_recreate":False,"db_migrate":False,"selected_services":list(c["services"]),"releases":{}}
  for n,s in c["services"].items():
@@ -23,7 +24,7 @@ class Fixture(unittest.TestCase):
   with self.assertRaises(g.Refused):g.validate(c,p,q)
  def test_valid_only_dry_run(self):
   c,p,q=fixture();out=g.validate(c,p,q)
-  self.assertEqual(out["result"],"DRY_RUN_VALIDATED");self.assertFalse(out["applied"]);self.assertEqual(out["network_actions"],0);self.assertEqual(len(out["selected"]),5)
+  self.assertEqual(out["result"],"DRY_RUN_VALIDATED");self.assertFalse(out["applied"]);self.assertEqual(out["network_actions"],0);self.assertEqual(len(out["selected"]),6)
  def test_old_hosts_rejected_in_both_plan_and_contract(self):
   for host in ("155.212.162.47","188.120.254.223","localhost",""):
    self.assert_bad(lambda c,p,q:p["target"].update(host=host))
@@ -58,6 +59,13 @@ class Fixture(unittest.TestCase):
   self.assert_bad(lambda c,p,q:p.update(command="do not execute"))
   self.assert_bad(lambda c,p,q:q["services"]["booking-bot"].update(environment={"TOKEN":"synthetic"}))
   with self.assertRaises(g.Refused):g.unique_object([("key",1),("key",2)])
+ def test_video_worker_preserved(self):
+  self.assert_bad(lambda c,p,q:q.update(general_growth_worker_present=True))
+  self.assert_bad(lambda c,p,q:p["selected_services"].append("growth-team-worker"))
+  self.assert_bad(lambda c,p,q:q["services"]["growth-video-worker"]["runtime"].update(restart_policy="no"))
+  self.assert_bad(lambda c,p,q:q["services"]["growth-video-worker"]["runtime"].update(command_sha256="f"*64))
+  self.assert_bad(lambda c,p,q:q["services"]["growth-video-worker"]["runtime"].update(mounts=[]))
+  c,p,q=fixture();out=g.validate(c,p,q);self.assertIn("growth-video-worker",out["selected"][0]["preserve_other_services"]);self.assertFalse(out["selected"][0]["general_growth_worker"])
  def test_blob_git_hash(self):
   self.assertEqual(g.blob_sha(b"hello\n"),"ce013625030ba8dba906f756967f9e9ca394464a")
 if __name__=="__main__":unittest.main()

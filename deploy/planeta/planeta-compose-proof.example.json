@@ -53,6 +53,29 @@
     "legacy-web": {
       "profile": "legacy-only",
       "state": "stopped"
+    },
+    "growth-video-worker": {
+      "profile": "workers",
+      "network_mode": "host",
+      "loopback_port": null,
+      "current_image_id": "sha256:16d1f7064ecaa3036e26406f3b25401cc3539604dda870bcfa84e53f74529d60",
+      "runtime": {
+        "compose_files": [
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.yaml",
+          "/root/migration-20270101/staging/servgo-prod-candidate/compose.video-worker.yaml"
+        ],
+        "restart_policy": "unless-stopped",
+        "command_sha256": "6680c354c00a88ab94bf1f0e641dfb6ce5e6924d590bee777a836f2719f4c092",
+        "mounts": [
+          {
+            "type": "volume",
+            "name": "planeta-servgo-prod_products",
+            "destination": "/app/company_products",
+            "rw": true
+          }
+        ]
+      }
     }
-  }
+  },
+  "general_growth_worker_present": false
 }

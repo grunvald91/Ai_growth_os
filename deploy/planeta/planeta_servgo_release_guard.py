@@ -7,7 +7,8 @@ import argparse, hashlib, json, pathlib, re, sys
 PIN_HOST="62.173.154.194"
 PIN_PROJECT="planeta-servgo-prod"
 PIN_COMPOSE="/root/migration-20270101/staging/servgo-prod-candidate/compose.yaml"
-RELEASE_APPS={"booking-api","booking-bot","growth-api","growth-telegram","promo"}
+PIN_VIDEO_COMPOSE=PIN_COMPOSE.replace("compose.yaml","compose.video-worker.yaml")
+RELEASE_APPS={"booking-api","booking-bot","growth-api","growth-telegram","promo","growth-video-worker"}
 PROTECTED={"growth-db","booking-db","booking-redis","legacy-web"}
 IMAGE=re.compile(r"sha256:[a-f0-9]{64}")
 SHA=re.compile(r"[a-f0-9]{64}")
@@ -31,13 +32,13 @@ def read_json(path):
     try:return json.loads(path.read_text(encoding="utf-8"),object_pairs_hook=unique_object)
     except Exception:raise Refused("invalid JSON input") from None
 def verify_contract(c):
-    keys(c,{"schema_version","status","target","source","services","protected_services","excluded_projects","policy"},"contract fields")
+    keys(c,{"schema_version","status","target","source","services","protected_services","excluded_projects","policy","runtime_overlays"},"contract fields")
     need(type(c["schema_version"]) is int and c["schema_version"]==1 and c["status"]=="draft-offline-only","not draft offline contract")
     need(c["target"]=={"host":PIN_HOST,"project":PIN_PROJECT,"compose_file":PIN_COMPOSE},"contract target drift")
     need(c["excluded_projects"]==["GID","Tech","Dating","Mishkin","old-EUNOIA-domain"],"excluded project drift")
     need(set(c["services"])==RELEASE_APPS and set(c["protected_services"])==PROTECTED,"contract service scope drift")
     need(c["protected_services"]=={"growth-db":"data","booking-db":"data","booking-redis":"data","legacy-web":"legacy-only"},"protected profile drift")
-    need(c["policy"]=={"production_enabled":False,"apply":False,"allow_old_fallback":False,"no_deps":True,"allow_db_recreate":False,"allow_db_migrate":False,"shared_growth_gateway_enabled":True},"unsafe policy")
+    need(c["policy"]=={"production_enabled":False,"apply":False,"allow_old_fallback":False,"no_deps":True,"allow_db_recreate":False,"allow_db_migrate":False,"shared_growth_gateway_enabled":True,"allow_general_growth_worker":False},"unsafe policy")
     source=c["source"]
     keys(source,{"repo","base_commit","overlays"},"source contract fields")
     need(source["repo"]=="grunvald91/Ai_growth_os" and pinned_digest(source["base_commit"],GIT),"source not immutable")
@@ -47,6 +48,17 @@ def verify_contract(c):
         need(all(path.startswith("services/booking_bot/webapp/") and ".." not in pathlib.PurePosixPath(path).parts for path in overlay["files"]),"overlay scope drift")
     need(set(source["overlays"])=={"media","pilot"} and source["overlays"]["media"]["pr"]==725 and source["overlays"]["pilot"]["pr"]==726,"migration provenance drift")
     need(all(pinned_digest(s.get("current_image_id"),IMAGE) and s.get("network_mode")=="host" for s in c["services"].values()),"current exact image or host network missing")
+    runtime=c["runtime_overlays"]
+    keys(runtime,{"base_compose_sha256","video_worker"},"runtime overlay fields")
+    need(pinned_digest(runtime["base_compose_sha256"],SHA),"base compose immutable hash")
+    v=runtime["video_worker"]
+    keys(v,{"repo","commit","path","git_blob","sha256","local_path"},"runtime overlay provenance fields")
+    need(v["repo"]=="grunvald91/mnebyvpn-backups" and v["path"]=="migration/20270102/compose.video-worker.yaml" and v["local_path"]==PIN_VIDEO_COMPOSE and pinned_digest(v["commit"],GIT) and pinned_digest(v["git_blob"],GIT) and pinned_digest(v["sha256"],SHA),"video worker overlay provenance drift")
+    w=c["services"]["growth-video-worker"]
+    keys(w,{"profile","network_mode","loopback_port","overlays","current_image_id","runtime"},"video worker contract fields")
+    need(w["profile"]=="workers" and w["loopback_port"] is None and w["overlays"]==[] and w["current_image_id"]==c["services"]["growth-api"]["current_image_id"],"video worker image/profile drift")
+    expected_runtime={"compose_files":[PIN_COMPOSE,PIN_VIDEO_COMPOSE],"restart_policy":"unless-stopped","command_sha256":"6680c354c00a88ab94bf1f0e641dfb6ce5e6924d590bee777a836f2719f4c092","mounts":[{"type":"volume","name":"planeta-servgo-prod_products","destination":"/app/company_products","rw":True}]}
+    need(w["runtime"]==expected_runtime,"video-only worker runtime drift")
     need(c["services"]["booking-bot"]["effective_growth_gateway_enabled"] is False,"booking-bot gateway must remain false")
     need(c["services"]["booking-bot"]["overlays"]==["media","pilot"] and c["services"]["booking-api"]["overlays"]==["media"] and c["services"]["promo"]["overlays"]==["media"] and c["services"]["growth-api"]["overlays"]==[] and c["services"]["growth-telegram"]["overlays"]==[],"draft pilot scope drift")
     return c
@@ -59,17 +71,19 @@ def validate(c,p,proof):
     selected=p["selected_services"]
     need(isinstance(selected,list) and len(selected)>0 and all(isinstance(n,str) for n in selected) and len(set(selected))==len(selected) and set(selected)<=RELEASE_APPS,"unknown/excluded/duplicate service")
     keys(p["releases"],selected,"release inventory must match selected services")
-    keys(proof,{"schema_version","target","shared_growth_gateway_enabled","services"},"redacted compose projection fields")
+    keys(proof,{"schema_version","target","shared_growth_gateway_enabled","services","general_growth_worker_present"},"redacted compose projection fields")
     need(type(proof["schema_version"]) is int and proof["schema_version"]==1 and proof["target"]==c["target"] and proof["shared_growth_gateway_enabled"] is True,"target/shared env drift")
+    need(proof["general_growth_worker_present"] is False,"general Growth team worker forbidden")
     keys(proof["services"],RELEASE_APPS|PROTECTED,"compose inventory drift")
     for n,expected in c["services"].items():
         a=proof["services"][n]
-        extra={"effective_growth_gateway_enabled"} if n=="booking-bot" else set()
+        extra={"effective_growth_gateway_enabled"} if n=="booking-bot" else ({"runtime"} if n=="growth-video-worker" else set())
         keys(a,{"profile","network_mode","loopback_port","current_image_id"}|extra,"app proof contains extra/missing fields")
         need(a["profile"]==expected["profile"] and a["loopback_port"]==expected["loopback_port"],"app profile/port drift")
         if expected["network_mode"] is not None:need(a["network_mode"]==expected["network_mode"],"required host networking drift")
         else:need(a["network_mode"] in ("host","bridge","default"),"unreviewed poller network")
         need(pinned_digest(a["current_image_id"],IMAGE) and a["current_image_id"]==expected["current_image_id"],"mutable, missing or changed current image; review new snapshot")
+        if n=="growth-video-worker":need(a["runtime"]==expected["runtime"],"approved whiteboard-only worker runtime drift")
         if n=="booking-bot":need(a["effective_growth_gateway_enabled"] is False and a["current_image_id"]==expected["current_image_id"],"booking-bot effective flag or live pilot image drift")
     for n,profile in c["protected_services"].items():
         a=proof["services"][n]
@@ -85,7 +99,7 @@ def validate(c,p,proof):
         blobs={}
         for name in expected["overlays"]:blobs.update(c["source"]["overlays"][name]["files"])
         need(release["overlay_blobs"]==blobs,"overlay exact blob provenance drift")
-        checked.append({"service":n,"profile":expected["profile"],"candidate":release["image_id"],"rollback":release["rollback_image_id"],"scope":"app-only/no-deps"})
+        checked.append({"service":n,"profile":expected["profile"],"candidate":release["image_id"],"rollback":release["rollback_image_id"],"scope":"app-only/no-deps","preserve_other_services":sorted((RELEASE_APPS|PROTECTED)-{n}),"general_growth_worker":False})
     return {"result":"DRY_RUN_VALIDATED","production_enabled":False,"applied":False,"target":PIN_HOST,"project":PIN_PROJECT,"selected":checked,"source_base":p["source_base"],"requires_separate_review":["verified source archive/image correspondence","backup and schema compatibility","single owner deployment lock","actual loopback and external health","rollback proof"],"db_actions":0,"network_actions":0}
 def blob_sha(data):return hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()
 def verify_artifact(p,service,archive,source_root):
