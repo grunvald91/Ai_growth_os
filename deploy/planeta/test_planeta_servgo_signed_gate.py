@@ -1,4 +1,4 @@
-import base64,copy,datetime as dt,fcntl,json,os,pathlib,subprocess,tempfile,unittest
+import base64,copy,datetime as dt,fcntl,json,os,pathlib,subprocess,sys,tempfile,unittest
 import planeta_servgo_signed_gate as g
 from test_planeta_servgo_transaction import one,NOW
 class SignedGateTests(unittest.TestCase):
@@ -66,6 +66,16 @@ class SignedGateTests(unittest.TestCase):
    with self.assertRaises(g.guard.Refused):g.claim_and_rehearse(self.root,t,m,q,True)
    self.assertFalse(list((self.root/"synthetic-nonces").iterdir()))
   finally:os.close(fd)
+ def test_cli_signature_replay_across_processes(self):
+  live=g.now_utc();self.e["backup"]["captured_at"]=live.isoformat();self.e["schema"]["observed_at"]=live.isoformat();raw=g.canonical(self.e);self.write("transaction-evidence.json",raw)
+  self.policy["approved_evidence_sha256"]=g.digest(raw);self.rawpolicy=g.canonical(self.policy);self.write("policy.json",self.rawpolicy)
+  self.ticket.update(issued_at=live.isoformat(),expires_at=(live+dt.timedelta(seconds=120)).isoformat(),policy_sha256=g.digest(self.rawpolicy),evidence_sha256=g.digest(raw))
+  env=self.envelope();cmd=[sys.executable,str(pathlib.Path(g.__file__).resolve()),"--synthetic-fixture-dir",str(self.root),"--simulate-health","fail"]
+  p=subprocess.run(cmd,input=env,capture_output=True,timeout=20);self.assertEqual(p.returncode,0,p.stderr.decode());r=json.loads(p.stdout);self.assertEqual(r["rehearsal"]["final_image"],self.ticket["rollback_image_id"]);self.assertEqual(r["actual_commands_executed"],0)
+  p=subprocess.run(cmd,input=env,capture_output=True,timeout=20);self.assertEqual(p.returncode,2);self.assertIn(b"replay",p.stderr)
+ def test_hardlink_refused(self):
+  os.link(self.root/"plan.json",self.root/"alias.json")
+  with self.assertRaises(g.guard.Refused):self.validate()
  def test_symlink_and_insecure_fixture_file(self):
   target=self.root/"plan.json";target.chmod(0o644)
   with self.assertRaises(g.guard.Refused):self.validate()

@@ -26,7 +26,7 @@ def safe_read(p,max_bytes=262144):
  need(p.is_absolute() and p.resolve()==p,"unsafe fixture path")
  fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
  try:
-  st=os.fstat(fd);need(stat.S_ISREG(st.st_mode) and st.st_uid==os.geteuid() and stat.S_IMODE(st.st_mode)==0o600 and 0<st.st_size<=max_bytes,"fixture file ownership/mode/size")
+  st=os.fstat(fd);need(stat.S_ISREG(st.st_mode) and st.st_nlink==1 and st.st_uid==os.geteuid() and stat.S_IMODE(st.st_mode)==0o600 and 0<st.st_size<=max_bytes,"fixture file ownership/mode/size")
   with os.fdopen(fd,"rb",closefd=False) as h:b=h.read(max_bytes+1)
   need(len(b)==st.st_size,"fixture file changed during read");return b
  finally:os.close(fd)
@@ -117,7 +117,7 @@ def forbid_live_host():
  if p.is_file():need(PIN_HOST_KEY not in p.read_text(),"prototype forbidden on production host")
 def main():
  # No caller-supplied command, service, arbitrary path or live policy can execute.
- p=argparse.ArgumentParser(description=__doc__);p.add_argument("--synthetic-fixture-dir",required=True,type=pathlib.Path);p.add_argument("--simulate-health",required=True,choices=("pass","fail"));a=p.parse_args()
+ p=argparse.ArgumentParser(description=__doc__,allow_abbrev=False);p.add_argument("--synthetic-fixture-dir",required=True,type=pathlib.Path);p.add_argument("--simulate-health",required=True,choices=("pass","fail"));a=p.parse_args()
  forbid_live_host();root=a.synthetic_fixture_dir;private_dir(root)
  contract=guard.read_json(pathlib.Path(__file__).resolve().with_name("planeta-servgo-release-contract.json"))
  pub=safe_read(root/"signer.pub",4096);raw=safe_read(root/"policy.json")
