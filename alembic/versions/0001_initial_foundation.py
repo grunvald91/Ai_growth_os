@@ -14,13 +14,14 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    # Keep migration generation reproducible from the model metadata.
-    from app.db.models import Base
+    # Revision 0001 must use its historical schema, not today's ORM models.
+    # Subsequent revisions own every later column, table and constraint.
+    from app.db.migration_foundation_0001 import Base
     bind = op.get_bind()
     Base.metadata.create_all(bind=bind)
 
 
 def downgrade() -> None:
-    from app.db.models import Base
+    from app.db.migration_foundation_0001 import Base
     bind = op.get_bind()
     Base.metadata.drop_all(bind=bind)
