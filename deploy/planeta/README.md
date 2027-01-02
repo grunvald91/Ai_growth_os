@@ -123,3 +123,9 @@ the full new target contract and rollback are independently proven.
 This contract is a pinned snapshot: later source or current image changes need a
 reviewed contract update and offline tests. Do not accept arbitrary new refs or
 silently replace the exact pilot behavior.
+
+## Corrected Growth source-only rehearsal (PR729, still draft)
+
+Actual run 53298012990 independently validated the exact PR729 runtime delta against the original production source contract: only the two historical migration runtime blobs entered the corrected artifact, with review-only fixture/workflow changes excluded. Corrected artifact SHA256 6e3489fdbcbb2cab36335cfc1c0abc9d880947c96cb820e8a5113081efb31694, manifest ab9c150a19e69fdf66f0ae2a666bb44b5ec407fbc55f303e03cb1e1a6ff48c73, 1557 complete Git-verified files. Both original baseline and corrected Growth candidates were built network-none from the exact previously locked dependency artifacts; signed Debian snapshot again matched all 245 package hashes. Local image export/config digests verified; no binary upload, registry publication or production access.
+
+The corrected candidate initialized a fresh synthetic PostgreSQL database in a network-none namespace to Alembic head0021 with the independently verified PR729 schema digest ae001e52164eeb0107b0d56d3d05551d04ceeabaeb854ee9be4b4dfb38d7c5fb. Both corrected API startup/health200 and original baseline candidate startup/health200 during synthetic app rollback left the schema unchanged. No worker or poller started. This is **not** the exact actual production rollback image or live database and does not grant deployment authority. Production contract source pin and video-worker safeguards remain unchanged. See corrected-growth-receipt-53298012990.json. The one-time corrected build gate is removed.

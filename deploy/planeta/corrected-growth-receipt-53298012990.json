@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "run_id": 53298012990,
+  "job_id": 165057224278,
+  "source_base": "042b1e76e0c43e5f9e66850fb8c2d11413daaacc",
+  "correction_commit": "78f462125b0db8e94768c4d45f57151d754dc8b5",
+  "runtime_overlay_blobs": {
+    "alembic/versions/0001_initial_foundation.py": "8b83abdb7221af36c16ac0d1f7caf24a4ac6be15",
+    "app/db/migration_foundation_0001.py": "73fb2bd8346879b5a3d4a7e0d9498a2f0aa07529"
+  },
+  "source_proof": {
+    "artifact_sha256": "6e3489fdbcbb2cab36335cfc1c0abc9d880947c96cb820e8a5113081efb31694",
+    "correction_commit": "78f462125b0db8e94768c4d45f57151d754dc8b5",
+    "entries": 1557,
+    "full_git_tree_verified": true,
+    "manifest_sha256": "ab9c150a19e69fdf66f0ae2a666bb44b5ec407fbc55f303e03cb1e1a6ff48c73",
+    "source_bytes": 20200235
+  },
+  "dependency_reverification": {
+    "growth_wheels": 71,
+    "apt_archives": 245,
+    "apt_snapshot": {
+      "timestamp": "20270101T000000Z",
+      "matching_archive_hashes": 245,
+      "total": 245,
+      "verified": true
+    }
+  },
+  "images": [
+    {
+      "export_bytes": 1158948352,
+      "export_config_matches_image": true,
+      "export_sha256": "9211d107f54240ad4840e31b5f5e84ee6453ca03aca213f5f00bd6b50778ab93",
+      "image_id": "sha256:b0dafda3b99d647e602c6f24c527e672c7b622c0cff23088ab792c120bb5e016",
+      "labels": {
+        "org.servgo.planeta.apt-lock-sha256": "bc6e6e3487078df465a3d618a041a4abb0bd645ba86a6ff9c785a002b9764d56",
+        "org.servgo.planeta.production-eligible": "false",
+        "org.servgo.planeta.python-manifest": "sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd",
+        "org.servgo.planeta.recipe-sha256": "44e360e6557984328bd9bb6c764ed0d2c5d5bf7218bcc2576f5962f0553524d7",
+        "org.servgo.planeta.service": "growth-baseline-rehearsal",
+        "org.servgo.planeta.source-artifact-sha256": "a991f5c5b426df045800e8a06281bd98e3e282ba0257d2bf6ef74c8b4e2baa11",
+        "org.servgo.planeta.source-manifest-sha256": "12d51f9fd9dafa1834e2eda16bd305768ef968c146f7bc83b6dd595a74566538",
+        "org.servgo.planeta.wheel-lock-sha256": "9e06cb08ca914922075d0a9b36993d01460d019e9b05cf537d8aa1db690e141f"
+      },
+      "network_none_build": true,
+      "production_eligible": false,
+      "recipe_sha256": "44e360e6557984328bd9bb6c764ed0d2c5d5bf7218bcc2576f5962f0553524d7",
+      "registry_publication": false,
+      "service": "growth-baseline-rehearsal",
+      "source_artifact_sha256": "a991f5c5b426df045800e8a06281bd98e3e282ba0257d2bf6ef74c8b4e2baa11",
+      "source_manifest_sha256": "12d51f9fd9dafa1834e2eda16bd305768ef968c146f7bc83b6dd595a74566538"
+    },
+    {
+      "export_bytes": 1159007232,
+      "export_config_matches_image": true,
+      "export_sha256": "6ff8d68e2068270a4635aac63ab14377be0e6958a2944804c8851cdd99b3487c",
+      "image_id": "sha256:50e8fd582577744e80134225726ce770461d4b092c064d12cbe58c3a9ac4c24c",
+      "labels": {
+        "org.servgo.planeta.apt-lock-sha256": "bc6e6e3487078df465a3d618a041a4abb0bd645ba86a6ff9c785a002b9764d56",
+        "org.servgo.planeta.production-eligible": "false",
+        "org.servgo.planeta.python-manifest": "sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd",
+        "org.servgo.planeta.recipe-sha256": "44e360e6557984328bd9bb6c764ed0d2c5d5bf7218bcc2576f5962f0553524d7",
+        "org.servgo.planeta.service": "growth-corrected-rehearsal",
+        "org.servgo.planeta.source-artifact-sha256": "6e3489fdbcbb2cab36335cfc1c0abc9d880947c96cb820e8a5113081efb31694",
+        "org.servgo.planeta.source-manifest-sha256": "ab9c150a19e69fdf66f0ae2a666bb44b5ec407fbc55f303e03cb1e1a6ff48c73",
+        "org.servgo.planeta.wheel-lock-sha256": "9e06cb08ca914922075d0a9b36993d01460d019e9b05cf537d8aa1db690e141f"
+      },
+      "network_none_build": true,
+      "production_eligible": false,
+      "recipe_sha256": "44e360e6557984328bd9bb6c764ed0d2c5d5bf7218bcc2576f5962f0553524d7",
+      "registry_publication": false,
+      "service": "growth-corrected-rehearsal",
+      "source_artifact_sha256": "6e3489fdbcbb2cab36335cfc1c0abc9d880947c96cb820e8a5113081efb31694",
+      "source_manifest_sha256": "ab9c150a19e69fdf66f0ae2a666bb44b5ec407fbc55f303e03cb1e1a6ff48c73"
+    }
+  ],
+  "synthetic_rehearsal": {
+    "network_none": true,
+    "migration_head": "0021",
+    "schema_sha256": "ae001e52164eeb0107b0d56d3d05551d04ceeabaeb854ee9be4b4dfb38d7c5fb",
+    "corrected_candidate_health200": true,
+    "baseline_candidate_rollback_health200": true,
+    "schema_unchanged_after_both": true,
+    "actual_production_rollback_proven": false,
+    "worker_or_poller_started": false,
+    "production_access": false
+  },
+  "production_eligible": false,
+  "publication": false,
+  "production_contract_unchanged": true,
+  "worker_not_started": true,
+  "remaining": [
+    "Separate PR729 independent approval/merge and reviewed production source pin",
+    "Fresh encrypted consistent production backup with owner recovery and private offsite validation",
+    "Isolated candidate and exact actual production rollback image clone rehearsal",
+    "Separate approved limited ephemeral identity and host lock implementation",
+    "Live acceptance and rollback authorization"
+  ]
+}

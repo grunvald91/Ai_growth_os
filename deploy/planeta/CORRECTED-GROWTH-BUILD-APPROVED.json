@@ -1,8 +1,0 @@
-{
-  "approved": true,
-  "production": false,
-  "publication": false,
-  "correction_commit": "78f462125b0db8e94768c4d45f57151d754dc8b5",
-  "approved_at": "2027-01-02T12:33:43.232Z",
-  "purpose": "reviewed source-only corrected Growth candidate and baseline synthetic rollback"
-}
