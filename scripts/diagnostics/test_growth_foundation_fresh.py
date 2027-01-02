@@ -32,8 +32,14 @@ def historical_provenance(root,historical):
  print("HISTORICAL_SOURCE_EXACT_PASS",flush=True)
 def migration(db,revision,historical=None):
  args=["run","--rm","--network","container:"+PG,"-e","DATABASE_URL="+dsn(db)]
- if historical:args+=["-v",str(historical)+":/historical:ro","-w","/historical","-e","PYTHONPATH=/historical"]
- docker(*args,IMAGE,"alembic","upgrade",revision,timeout=240)
+ if historical:
+  # Original tree had alembic/__init__.py, which shadows the installed package.
+  # Load installed Alembic first, then run the exact historical migration/config
+  # from its readonly checkout (no source edits or schema stamps).
+  args+=["-v",str(historical)+":/historical:ro"]
+  cmd="import alembic.config,os,sys; sys.path.insert(0,'/historical'); os.chdir('/historical'); alembic.config.main(argv=['-c','/historical/alembic.ini','upgrade',"+repr(revision)+"])"
+  docker(*args,IMAGE,"python","-c",cmd,timeout=240)
+ else:docker(*args,IMAGE,"alembic","upgrade",revision,timeout=240)
 def fingerprint(db):
  raw=docker("exec",PG,"pg_dump","-U","fixture","--schema-only","--no-owner","--no-privileges",db)
  data="\n".join(x for x in raw.splitlines() if not re.fullmatch(r"\\(?:un)?restrict\s+[A-Za-z0-9]+",x))+"\n"
