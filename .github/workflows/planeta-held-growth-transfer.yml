@@ -1,0 +1,47 @@
+name: Planeta held corrected Growth delivery (EXPLICIT GATE ONLY)
+on:
+  push:
+    branches: [ops/planeta-servgo-release-contract-draft]
+    paths:
+      - deploy/planeta/HELD-GROWTH-TRANSFER-APPROVED.json
+permissions:
+  contents: read
+concurrency:
+  group: planeta-held-growth-transfer
+  cancel-in-progress: false
+jobs:
+  build-transfer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Hold absent means no action
+        if: ${{ hashFiles('deploy/planeta/HELD-GROWTH-TRANSFER-APPROVED.json') != '' }}
+        run: python3 -B deploy/planeta/planeta_growth_held_sender.py deploy/planeta/HELD-GROWTH-TRANSFER-APPROVED.json preflight "$RUNNER_TEMP/planeta-held-growth"
+      - if: ${{ hashFiles('deploy/planeta/HELD-GROWTH-TRANSFER-APPROVED.json') != '' }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 042b1e76e0c43e5f9e66850fb8c2d11413daaacc
+          path: .planeta-source/base
+          persist-credentials: false
+      - if: ${{ hashFiles('deploy/planeta/HELD-GROWTH-TRANSFER-APPROVED.json') != '' }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 78f462125b0db8e94768c4d45f57151d754dc8b5
+          path: .planeta-source/correction
+          persist-credentials: false
+      - name: Exact nonproduction source build and network-none synthetic rehearsal
+        if: ${{ hashFiles('deploy/planeta/HELD-GROWTH-TRANSFER-APPROVED.json') != '' }}
+        run: |
+          set -euo pipefail
+          python3 -B deploy/planeta/planeta_corrected_growth_candidate.py \
+            --base-repo "$PWD/.planeta-source/base" \
+            --correction-repo "$PWD/.planeta-source/correction" \
+            --out "$RUNNER_TEMP/planeta-held-growth"
+      - name: Held exact immutable re-export direct one-shot receiver only
+        if: ${{ hashFiles('deploy/planeta/HELD-GROWTH-TRANSFER-APPROVED.json') != '' }}
+        run: |
+          set -euo pipefail
+          python3 -B deploy/planeta/planeta_growth_held_sender.py deploy/planeta/HELD-GROWTH-TRANSFER-APPROVED.json transfer "$RUNNER_TEMP/planeta-held-growth"
