@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "approved": true,
+  "operation": "held-growth-transfer-only",
+  "source_base": "042b1e76e0c43e5f9e66850fb8c2d11413daaacc",
+  "correction_commit": "78f462125b0db8e94768c4d45f57151d754dc8b5",
+  "nonce": "267d6e588d5b9930323055d10c8bfc80",
+  "approved_at": "2027-01-02T13:22:29Z",
+  "production_apply": false,
+  "public_artifact": false
+}
