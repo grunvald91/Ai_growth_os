@@ -32,7 +32,7 @@ def run(argv,label,timeout=600,output=None):
 def http(url,headers):
  req=urllib.request.Request(url,headers=headers)
  with urllib.request.urlopen(req,timeout=30) as r:return r.read(),dict(r.headers.items())
-def official_manifest(name,tag):
+def official_manifest(name,tag,expected=None):
  # Official Docker Hub namespace only; anonymous read token, never printed.
  query=urllib.parse.urlencode({"service":"registry.docker.io","scope":"repository:library/"+name+":pull"})
  raw,_=http("https://auth.docker.io/token?"+query,{})
@@ -42,12 +42,21 @@ def official_manifest(name,tag):
   raw,h=http(REGISTRY+"/v2/library/"+name+"/manifests/"+ref,headers)
   digest="sha256:"+sha(raw);need(h.get("Docker-Content-Digest",h.get("docker-content-digest"))==digest,"registry manifest digest mismatch")
   return json.loads(raw),digest
- index,index_digest=manifest(tag)
- if "manifests" in index:
+ if expected:
+  need(expected["image"]==name and expected["tag_observed"]==tag and expected["platform"]=="linux/amd64","registry pin scope")
+  index,index_digest=manifest(expected["index_digest"]);need(index_digest==expected["index_digest"],"reviewed registry index pin drift")
+  if "manifests" in index:
+   rows=[x for x in index["manifests"] if x.get("platform",{}).get("os")=="linux" and x.get("platform",{}).get("architecture")=="amd64"]
+   need(len(rows)==1 and rows[0]["digest"]==expected["manifest_digest"],"reviewed registry index relation drift")
+  else:need(index_digest==expected["manifest_digest"],"reviewed single manifest relation drift")
+  m,d=manifest(expected["manifest_digest"])
+ else:
+  index,index_digest=manifest(tag)
+ if not expected and "manifests" in index:
   rows=[x for x in index["manifests"] if x.get("platform",{}).get("os")=="linux" and x.get("platform",{}).get("architecture")=="amd64"]
   need(len(rows)==1,"ambiguous linux/amd64 registry manifest")
   m,d=manifest(rows[0]["digest"]);need(d==rows[0]["digest"],"manifest index digest drift")
- else:m,d=index,index_digest
+ elif not expected:m,d=index,index_digest
  config=m["config"]["digest"];need(guard.pinned_digest(config,guard.IMAGE),"registry config digest")
  raw,_=http(REGISTRY+"/v2/library/"+name+"/blobs/"+config,{"Authorization":"Bearer "+token})
  need("sha256:"+sha(raw)==config,"registry config digest mismatch")
@@ -56,7 +65,9 @@ def official_manifest(name,tag):
  run(["docker","pull","--platform","linux/amd64",ref],"official_base_pull",300)
  actual=json.loads(run(["docker","image","inspect",ref],"official_base_inspect"))[0]
  need(actual["Id"]==config and actual["Os"]=="linux" and actual["Architecture"]=="amd64","pulled base config digest mismatch")
- return {"image":name,"tag_observed":tag,"index_digest":index_digest,"manifest_digest":d,"config_digest":config,"exact_ref":ref,"platform":"linux/amd64"}
+ receipt={"image":name,"tag_observed":tag,"index_digest":index_digest,"manifest_digest":d,"config_digest":config,"exact_ref":ref,"platform":"linux/amd64"}
+ need(expected is None or receipt==expected,"reviewed registry manifest/config pin drift")
+ return receipt
 def req_lines(source,kind):
  if kind=="growth":
   p=tomllib.loads((source/"pyproject.toml").read_text())
@@ -76,8 +87,9 @@ def wheel_lock(source,kind,base,out):
  for f in sorted(w.iterdir()):
   need(f.is_file() and f.suffix==".whl","non-wheel dependency artifact")
   with zipfile.ZipFile(f) as z:
-   rows=[n for n in z.namelist() if n.endswith(".dist-info/METADATA")]
-   need(len(rows)==1,"wheel metadata inventory")
+   rows=[n for n in z.namelist() if n.count("/")==1 and n.endswith(".dist-info/METADATA")]
+   if len(rows)!=1:print(json.dumps({"wheel_metadata_blocker":f.name,"top_level_count":len(rows)}),flush=True)
+   need(len(rows)==1,"wheel top-level metadata inventory")
    m=email.message_from_bytes(z.read(rows[0]));name=re.sub(r"[-_.]+","-",m["Name"].lower());version=m["Version"]
   need(re.fullmatch(r"[a-z0-9][a-z0-9-]*",name) and re.fullmatch(r"[A-Za-z0-9.+!_-]+",version) and name not in names,"wheel identity or duplicate drift")
   names.add(name);pool.append({"name":name,"version":version,"filename":f.name,"sha256":artifact.hashfile(f),"bytes":f.stat().st_size})
@@ -109,7 +121,7 @@ chmod -R a+rX /out
  for line in (out/"packages.tsv").read_text().splitlines():
   fields=line.split("\t");need(len(fields)>=4,"APT package metadata")
   filename,pkg,version,arch=[x.split(": ",1)[-1] for x in fields[:4]]
-  f=out/"debs"/filename;need(f.is_file() and re.fullmatch(r"[A-Za-z0-9.+:_~-]+",filename),"APT package filename")
+  f=out/"debs"/filename;need(f.is_file() and re.fullmatch(r"[A-Za-z0-9.+:%_~-]+",filename),"APT package filename")
   entries.append({"name":pkg,"version":version,"architecture":arch,"filename":filename,"sha256":artifact.hashfile(f),"bytes":f.stat().st_size})
  need(entries and set(APT_ROOT)<=set(x["name"] for x in entries),"APT root package set incomplete")
  signed=[]
@@ -228,7 +240,7 @@ def rehearsal(pg_base,growth,media,pilot):
   docker(["run","-d","--name",pg,"--network","none","-e","POSTGRES_USER=fixture","-e","POSTGRES_PASSWORD="+pw,"-e","POSTGRES_DB=growth",pg_base["exact_ref"]],"synthetic_pg_start")
   import time
   for _ in range(40):
-   p=subprocess.run(["docker","exec",pg,"pg_isready","-U","fixture","-d","growth"],capture_output=True,timeout=5)
+   p=subprocess.run(["docker","exec",pg,"pg_isready","-h","127.0.0.1","-U","fixture","-d","growth"],capture_output=True,timeout=5)
    if p.returncode==0:break
    time.sleep(1)
   else:raise guard.Refused("synthetic PG unavailable")
@@ -261,7 +273,9 @@ def main():
  for svc,overlays in (("growth-video-worker",{}),("booking-api",{"media":a.media_repo}),("booking-bot",{"media":a.media_repo,"pilot":a.pilot_repo})):
   art=a.out/(svc+"-artifact");source=a.out/(svc+"-source");artifact.make(c,svc,a.base_repo,overlays,art)
   proofs[svc]=artifact.verify(c,svc,a.base_repo,overlays,art/"source.tar.gz",art/"source-manifest.json",source);sources[svc]=source
- bases={n:official_manifest(n,t) for n,t in (PYTHON,NODE,POSTGRES)}
+ pin=pathlib.Path(__file__).resolve().with_name("registry-manifests.lock.json")
+ reviewed=json.loads(pin.read_text()) if pin.is_file() else {}
+ bases={n:official_manifest(n,t,reviewed.get(n)) for n,t in (PYTHON,NODE,POSTGRES)}
  print("REGISTRY_MANIFESTS "+json.dumps(bases,sort_keys=True),flush=True)
  gd=a.out/"growth-deps";bd=a.out/"booking-deps";ad=a.out/"apt-deps";nd=a.out/"frontend"
  wheel_lock(sources["growth-video-worker"],"growth",bases["python"],gd)

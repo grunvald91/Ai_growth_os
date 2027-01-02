@@ -1,0 +1,29 @@
+{
+  "node": {
+    "config_digest": "sha256:fb419a5d2f1d0d7ebb463275ecb1b4e71b70ecc6b8afa26e48cbe8918cfd944b",
+    "exact_ref": "docker.io/library/node@sha256:11d923cca2138d844282dc0c333132bba72deb913d635c3c33e54523b455a4da",
+    "image": "node",
+    "index_digest": "sha256:41e4389f3d988d2ed55392df4db1420ad048ae53324a8e2b7c6d19508288107e",
+    "manifest_digest": "sha256:11d923cca2138d844282dc0c333132bba72deb913d635c3c33e54523b455a4da",
+    "platform": "linux/amd64",
+    "tag_observed": "22.16.0-alpine"
+  },
+  "postgres": {
+    "config_digest": "sha256:f67ed0fd71923a18e1e67a6a1a3592056b3b85616fdff9c8dc17ef2ea0ebc729",
+    "exact_ref": "docker.io/library/postgres@sha256:a21b89cba8b1d2fde2c32d6bf5b50d540ab370ac05e93dfc63ad36a8893341ae",
+    "image": "postgres",
+    "index_digest": "sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93",
+    "manifest_digest": "sha256:a21b89cba8b1d2fde2c32d6bf5b50d540ab370ac05e93dfc63ad36a8893341ae",
+    "platform": "linux/amd64",
+    "tag_observed": "16-alpine"
+  },
+  "python": {
+    "config_digest": "sha256:723f5e668f1236dad0dddf33cafd94cf6761ae91d42885cc04213133fb41d6d9",
+    "exact_ref": "docker.io/library/python@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd",
+    "image": "python",
+    "index_digest": "sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76",
+    "manifest_digest": "sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd",
+    "platform": "linux/amd64",
+    "tag_observed": "3.12-slim"
+  }
+}
