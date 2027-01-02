@@ -145,21 +145,12 @@ def run_fixture(db_path):
                     }
                   }
                   window.MediaRecorder=MockRecorder;
-                  const originalFetch = window.fetch.bind(window);
-                  window.fetch = (url, init) => {
-                    const response = originalFetch(url, init);
-                    return String(url).includes('/studio/voice/dictate')
-                      ? response.then(data => new Promise(done => setTimeout(() => done(data), 330)))
-                      : response;
-                  };
                 })();""")
                 voice_calls, dispatch_calls = [], []
-                def mock_voice(route):
-                    voice_calls.append(route.request.method)
-                    route.fulfill(status=200,content_type='application/json',
-                        body=json.dumps({'text':'Что в работе','raw_text':'что в работе',
-                                         'empty':False,'cleaned':True,'fallback_reason':None,
-                                         'replacements':[]}))
+                def recognize_locally():
+                    voice_calls.append('local')
+                    return {'text':'Что в работе', 'empty':False, 'cleaned':False}
+                page.expose_function('recognizeFixture', recognize_locally)
                 def mock_dispatch(route):
                     item=json.loads(route.request.post_data or '{}')
                     dispatch_calls.append(item)
@@ -167,9 +158,7 @@ def run_fixture(db_path):
                         content_type='application/json',
                         body=json.dumps({'detail':'Временная ошибка' } if len(dispatch_calls)==1
                                         else {'messages':[{'id':'voice-reply-'+str(len(dispatch_calls)), 'seq':len(dispatch_calls)+1, 'role':'assistant', 'text':'Команда принята', 'blocks':[{'type':'text','text':'Команда принята'}]}],'hints':[]}))
-                # Exercise the existing fallback UI without downloading model assets on this mocked recorder.
-                page.route('**/studio/voice/tinyasr/**', lambda route: route.fulfill(status=503))
-                page.route('**/studio/voice/dictate',mock_voice)
+                page.route('**/studio/voice/**', lambda route: route.abort())
                 page.route('**/studio/products/*/dispatch/messages',mock_dispatch)
                 page.set_viewport_size({'width':390,'height':844})
                 response=page.goto(
@@ -317,6 +306,23 @@ def run_fixture(db_path):
                 assert page.locator('#dp-voice-hitbox').evaluate(
                   "e=>getComputedStyle(e).pointerEvents")=='auto', 'voice hitbox not restored'
                 assert page.locator('#dp-input').input_value()=='Мой незавершённый текст'
+                lang = page.locator('.sg-voice-language')
+                assert lang.inner_text() == 'RU'
+                lang.click()
+                assert page.evaluate("ServGoTinyASR.getLanguage()") == 'en'
+                lang.click()
+                assert page.evaluate("ServGoTinyASR.getLanguage()") == 'ru'
+                # Only substitute the recognizer for the non-audio MockRecorder.
+                # Real bilingual decoding + cache is tested by check_tinyasr_browser.
+                page.evaluate("""() => {
+                  window.ServGoTinyASR = {...window.ServGoTinyASR, start(){},
+                    async transcribe(blob) {
+                      if (!(blob instanceof Blob)) throw Error('Expected audio');
+                      const result = await window.recognizeFixture();
+                      await new Promise(done=>setTimeout(done,450));
+                      return result;
+                    }};
+                }""")
                 pointer('pointerdown',12)
                 assert page.evaluate('window.__mockAudioResumes')==2, 'hold did not arm audio in gesture'
                 page.wait_for_function("() => window.__mockMicStarts===1 && document.querySelector('#dp-form').classList.contains('voice-recording')")
@@ -385,7 +391,7 @@ def run_fixture(db_path):
                 assert page.locator('#dp-voice-overlay').evaluate("e=>e.classList.contains('rec')")
                 assert 'Распознавание' in page.locator('#dp-voice-overlay-text').inner_text()
                 assert page.locator('#dp-voice-status').is_visible()
-                assert 'Распознаю и редактирую' in page.locator('#dp-voice-status').inner_text()
+                assert 'Распознаю на устройстве' in page.locator('#dp-voice-status').inner_text()
                 page.wait_for_timeout(200)
                 assert page.locator('#dp-voice-overlay').evaluate("e=>parseFloat(getComputedStyle(e).opacity)")>.9
                 page.screenshot(path=str(OUT/'voice-processing-390.png'),animations='disabled')

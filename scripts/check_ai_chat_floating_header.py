@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "app/api/ai_chat_assets/chat.html"
 STYLES = ROOT / "app/api/ai_chat_assets/ai-chat.css"
 SCRIPT = ROOT / "app/api/ai_chat_assets/ai-chat.js"
+VOICE_SDK = ROOT / "app/api/assets/tinyasr-client.js"
 TOKENS = ROOT / "app/api/assets/servgo-air-tokens.css"
 SOFT = ROOT / "app/api/assets/servgo-soft-tokens.css"
 CAPTURES = Path("/tmp/servgo-growth-voice-ui")
@@ -45,7 +46,14 @@ def _check_mobile_keyboard(browser, html: str) -> None:
 
         page.route("https://studio.test/**", serve)
         page.goto("https://studio.test/")
+        page.add_script_tag(content=VOICE_SDK.read_text(encoding="utf-8"))
         page.add_script_tag(content=SCRIPT.read_text(encoding="utf-8"))
+        language = page.locator('.sg-voice-language')
+        language.wait_for(state='visible')
+        language.click()
+        assert language.inner_text() == 'EN'
+        language.click()
+        assert language.inner_text() == 'RU'
 
     def viewport(page, height, offset=0, scale=1, signal="resize"):
         page.evaluate("""async ({height, offset, scale, signal}) => {
@@ -131,6 +139,12 @@ def main() -> None:
             page.set_viewport_size({"width": width, "height": 800})
             for mode in ("light", "dark"):
                 page.set_content(html, wait_until="domcontentloaded")
+                page.add_script_tag(content=VOICE_SDK.read_text(encoding="utf-8"))
+                page.evaluate("() => { ServGoTinyASR.languageButton(document.querySelector('#send-btn')); }")
+                assert page.locator('.ai-composer-controls').evaluate("""row => {
+                    const button = row.querySelector('.sg-voice-language').getBoundingClientRect();
+                    return row.scrollWidth <= row.clientWidth + 1 && button.width >= 44 && button.height >= 44;
+                }"""), (width, mode)
                 page.evaluate("""(theme) => {
                   document.documentElement.dataset.theme = theme;
                   document.getElementById('empty-state').hidden = true;

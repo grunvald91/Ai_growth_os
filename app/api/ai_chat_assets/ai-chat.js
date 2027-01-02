@@ -10,9 +10,7 @@
   const STORAGE_SCOPE = boot.storageScope || "unscoped-disabled";
   const COMPANY_CTX = boot.companyContext || null;
   const COMPANIES = Array.isArray(boot.companies) ? boot.companies : [];
-  const VOICE_URL = boot.voiceUrl || "/studio/voice/dictate";
   const VOICE_PREVIEW_URL = boot.voicePreviewUrl || "/studio/voice/preview";
-  const VOICE_PROJECT = boot.voiceProject || "";
   const VOICE_MAX_SECONDS = Number(boot.voiceMaxSeconds) || 300;
 
   const MAX_FILES_PER_MESSAGE = 5;
@@ -735,7 +733,7 @@
 
   function voiceSupported() {
     return Boolean(
-      navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder && VOICE_URL
+      navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder && window.ServGoTinyASR?.supported()
     );
   }
 
@@ -2210,6 +2208,7 @@
     if (!form || !input) return;
 
     const voiceSupportedNow = voiceSupported();
+    const voiceLanguage = voiceSupportedNow && window.ServGoTinyASR.languageButton(el.sendBtn);
     if (el.voiceOverlay) {
       document.body.appendChild(el.voiceOverlay);
     }
@@ -2256,26 +2255,10 @@
       return "";
     }
 
-    function extensionFor(type) {
-      if (type.indexOf("mp4") >= 0) return "m4a";
-      if (type.indexOf("ogg") >= 0) return "ogg";
-      return "webm";
-    }
-
     function clock(seconds) {
       const m = Math.floor(seconds / 60);
       const s = seconds % 60;
       return `${m}:${s < 10 ? "0" : ""}${s}`;
-    }
-
-    function recentLines() {
-      const lines = [];
-      const doneMsgs = state.messages.filter((m) => m.content && (m.role === "user" || m.role === "assistant"));
-      for (let i = Math.max(0, doneMsgs.length - 3); i < doneMsgs.length; i += 1) {
-        const text = String(doneMsgs[i].content || "").trim();
-        if (text) lines.push(text.slice(0, 600));
-      }
-      return lines;
     }
 
     function showNote(text, bad = false, undoBtn = null) {
@@ -2310,6 +2293,7 @@
     }
 
     function setVoiceState(mode) {
+      if (voiceLanguage) voiceLanguage.disabled = mode !== "idle";
       const recording = mode === "recording";
       form.classList.toggle("voice-connecting", mode === "connecting");
       form.classList.toggle("voice-recording", recording);
@@ -2324,7 +2308,7 @@
       if (el.voiceStatus) {
         el.voiceStatus.hidden = mode !== "processing" && mode !== "sending";
         el.voiceStatus.textContent = mode === "processing"
-          ? "Распознаю и редактирую запись…"
+          ? window.ServGoTinyASR.status()
           : mode === "sending"
             ? "Отправляю сообщение…"
             : "";
@@ -2375,17 +2359,9 @@
         schedulePreview(1000, id);
         return;
       }
-      const type = recorder.mimeType || "audio/webm";
-      const fd = new FormData();
-      fd.append("audio", new Blob(recordChunks, { type }), `preview.${extensionFor(type)}`);
-      fd.append("duration_ms", String(Date.now() - recordStarted));
-      if (VOICE_PROJECT) fd.append("project", VOICE_PROJECT);
       const controller = new AbortController();
       previewAbort = controller;
-      window.ServGoTinyASR.preview(fd, {
-        method: "POST", headers: { Accept: "application/json" },
-        body: fd, signal: controller.signal, timeoutMs: 15000,
-      })
+      window.ServGoTinyASR.preview(null, {signal: controller.signal})
         .then((data) => {
           if (id !== recordingId || !recorder) return;
           if (data && data.text) {
@@ -2552,24 +2528,15 @@
         return;
       }
 
-      showLive("Распознаю и редактирую запись…", lastLive, true);
+      showLive(window.ServGoTinyASR.status(), lastLive, true);
       const blob = new Blob(recordChunks, { type });
       recordChunks = [];
       voiceWorking = true;
       setVoiceState("processing");
 
-      const fd = new FormData();
-      fd.append("audio", blob, `dictation.${extensionFor(type)}`);
-      fd.append("duration_ms", String(millis));
-      fd.append("context", JSON.stringify(recentLines()));
-      if (VOICE_PROJECT) fd.append("project", VOICE_PROJECT);
-
       const epoch = voiceEpoch;
       let dispatchedVoice = false;
-      window.ServGoTinyASR.dictate(VOICE_URL, fd, {
-        method: "POST", headers: { Accept: "application/json" },
-        body: fd, timeoutMs: 120000,
-      })
+      window.ServGoTinyASR.transcribe(blob, undefined, millis)
         .then(async (data) => {
           hideLive();
           if (epoch !== state.composerEpoch) {

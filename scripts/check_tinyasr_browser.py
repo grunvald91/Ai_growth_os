@@ -1,4 +1,4 @@
-"""Real Chromium verification: decode public Russian speech, post only text."""
+"""Real Chromium verification: bilingual speech, fresh worker offline, zero voice POSTs."""
 from __future__ import annotations
 
 import hashlib
@@ -19,9 +19,15 @@ def main():
     with urlopen(URL, timeout=30) as response:
         fixture = response.read(300045)
     assert len(fixture) == 300044 and hashlib.sha256(fixture).hexdigest() == SHA
+    english_url = ("https://raw.githubusercontent.com/openai/whisper/"
+                   "86098128c0b4f24f0e2aa2994de830614b474227/tests/jfk.flac")
+    with urlopen(english_url, timeout=30) as response:
+        english = response.read(2_000_000)
+    blob = b"blob %d\0" % len(english) + english
+    assert hashlib.sha1(blob).hexdigest() == "e44b7c13897eae7f78beb220c61fe77429a3961d"
     files = {name: asset_path(name) for name in ASSETS}
     files["worker.js"] = ASSET_DIR / "tinyasr-worker.js"
-    posts = []
+    posts, downloads = [], []
     prefix = f"/studio/voice/tinyasr/{REVISION}/"
 
     class Handler(BaseHTTPRequestHandler):
@@ -37,27 +43,23 @@ def main():
 
         def do_GET(self):
             if self.path == "/":
-                self.send(b"""<script src="/client.js"></script><script>
-                    window.ServGoNetwork={writeJson:async(url,opt)=>{
-                        const r=await fetch(url,{method:"POST",body:opt.body});
-                        return r.json();
-                    }}</script>""", "text/html")
+                self.send(b'<script src="/client.js"></script>', "text/html")
             elif self.path == "/client.js":
                 self.send((ASSET_DIR / "tinyasr-client.js").read_bytes(), "application/javascript")
+            elif self.path == "/english.flac":
+                self.send(english, "audio/flac")
             elif self.path == "/sample.wav":
                 self.send(fixture, "audio/wav")
             elif self.path.startswith(prefix) and (name := self.path[len(prefix):]) in files:
+                downloads.append(name)
                 mime = "application/javascript" if name.endswith(".js") else "application/wasm" if name.endswith(".wasm") else "application/octet-stream"
                 self.send(files[name].read_bytes(), mime)
             else:
                 self.send_error(404)
 
         def do_POST(self):
-            length = int(self.headers.get("Content-Length", "0"))
-            assert length < 1000000
-            body = self.rfile.read(length)
-            posts.append((self.path, b'name="audio"' in body, b'name="raw_text"' in body, "марс" in body.decode("utf-8", errors="ignore").casefold()))
-            self.send(b'{"text":"ok"}', "application/json")
+            posts.append(self.path)
+            self.send_error(405)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -67,16 +69,26 @@ def main():
             browser = pw.chromium.launch(headless=True)
             page = browser.new_page()
             page.goto(f"http://127.0.0.1:{server.server_port}")
-            data = page.evaluate("""async () => {
-                const f=new FormData();
-                f.set("audio",await (await fetch("/sample.wav")).blob(),"sample.wav");
-                f.set("duration_ms","9375");
-                return window.ServGoTinyASR.dictate("/studio/voice/dictate",f,{});
+            russian = page.evaluate("""async () => {
+                const audio = await (await fetch('/sample.wav')).blob();
+                const result = await ServGoTinyASR.transcribe(audio);
+                ServGoTinyASR.setLanguage('en');
+                return result.text;
             }""")
-            assert data["text"] == "ok"
+            assert 'марс' in russian.casefold() and 'москвы' in russian.casefold()
+            assert sorted(downloads) == sorted(files)
+            page.reload()
+            page.evaluate("""async () => {
+                window.audio = await (await fetch('/english.flac')).blob();
+                if (ServGoTinyASR.getLanguage() !== 'en') throw Error('Language lost');
+            }""")
+            page.context.set_offline(True)
+            transcript = page.evaluate("async () => (await ServGoTinyASR.transcribe(window.audio)).text")
+            assert "country" in transcript.casefold() and "american" in transcript.casefold()
+            assert sorted(downloads) == sorted(files)
             browser.close()
-        assert posts == [("/studio/voice/local-text", False, True, True)], posts
-        print("CHROMIUM_REAL_RUSSIAN_ASR_TEXT_ONLY_OK")
+        assert not posts, posts
+        print("CHROMIUM_TINYASR_RU_EN_COLD_WORKER_OFFLINE_NO_POST_OK")
     finally:
         server.shutdown()
         server.server_close()

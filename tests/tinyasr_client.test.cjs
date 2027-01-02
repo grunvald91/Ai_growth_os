@@ -4,9 +4,13 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const source=fs.readFileSync('app/api/assets/tinyasr-client.js','utf8');
 function harness({failAsset=false, failCleanup=false, saveData=false, text='Привет'}={}) {
-  const calls=[], fetches=[];
+  const calls=[], fetches=[], languages=[];
+  const hashes=[...source.matchAll(/': '([a-f0-9]{64})'/g)].map(m=>m[1]);
+  let i=0;
+  const crypto={subtle:{digest:async()=>Buffer.from(hashes[i++%5],'hex')}};
   class W {
     postMessage(data) {
+      if(data.type==='recognize')languages.push(data.language);
       queueMicrotask(()=>this.onmessage({data:{id:data.id,...(data.type==='recognize'?{text}:{})}}));
     }
     terminate(){}
@@ -20,7 +24,7 @@ function harness({failAsset=false, failCleanup=false, saveData=false, text='Пр
     async startRendering(){return {getChannelData:()=>new Float32Array(16000)};}
   }
   const win={
-    Worker:W, WebAssembly, AudioContext:Audio, OfflineAudioContext:Offline, DecompressionStream,
+    crypto,Worker:W, WebAssembly, AudioContext:Audio, OfflineAudioContext:Offline, DecompressionStream,
     AbortSignal, navigator:{connection:{saveData}},
     async fetch(url) {
       fetches.push(url);
@@ -34,31 +38,46 @@ function harness({failAsset=false, failCleanup=false, saveData=false, text='Пр
       return {text:'Готово'};
     }}
   };
-  vm.runInNewContext(source,{window:win,Worker:W,Blob,Response,FormData,AbortSignal,DecompressionStream,Date,setTimeout,clearTimeout});
-  return {api:win.ServGoTinyASR,calls,fetches};
+  vm.runInNewContext(source,{window:win,URL,Worker:W,Blob,Response,FormData,AbortSignal,DecompressionStream,Date,setTimeout,clearTimeout});
+  return {api:win.ServGoTinyASR,calls,fetches,languages};
 }
 function recording() {
   const f=new FormData();f.set('audio',new Blob(['audio']),'sample.webm');f.set('duration_ms','1000');f.set('context','[]');return f;
 }
-test('local success sends text only, not the recording',async()=>{
-  const {api,calls,fetches}=harness();
+test('RU and EN use the same worker, no audio or correction requests',async()=>{
+  const {api,calls,fetches,languages}=harness();
   const r=await api.dictate('/studio/voice/dictate',recording(),{});
-  assert.equal(r.text,'Готово');assert.equal(fetches.length,4);assert.equal(calls.length,1);
-  assert.equal(calls[0].url,'/studio/voice/local-text');assert.equal(calls[0].body.get('raw_text'),'Привет');
-  assert.equal(calls[0].body.has('audio'),false);
+  assert.equal(r.text,'Привет');assert.equal(fetches.length,5);
+  api.setLanguage('en');
+  await api.transcribe(recording().get('audio'));
+  assert.deepEqual(languages,['ru','en']);
+  assert.equal(fetches.length,5);assert.equal(calls.length,0);
 });
-test('failed correction preserves local text, never retries via audio',async()=>{
-  const {api,calls}=harness({failCleanup:true});
-  const r=await api.dictate('/studio/voice/dictate',recording(),{});
-  assert.equal(r.text,'Привет');assert.equal(calls.length,1);assert.equal(calls[0].body.has('audio'),false);
+test('failed model download cannot upload audio or a transcript',async()=>{
+  const {api,calls}=harness({failAsset:true});
+  await assert.rejects(api.dictate('/studio/voice/dictate',recording(),{}),/Аудио не отправлено/);
+  assert.equal(calls.length,0);
 });
-test('asset failure and metered data saver go through existing fallback once',async()=>{
-  for(const options of [{failAsset:true},{saveData:true}]){
-    const {api,calls,fetches}=harness(options);
-    await api.dictate('/studio/voice/dictate',recording(),{});
-    assert.equal(calls.length,1);assert.equal(calls[0].url,'/studio/voice/dictate');
-    assert.equal(calls[0].body.has('audio'),true);if(options.saveData)assert.equal(fetches.length,0);
+test('metered connections still use local inference on explicit dictation',async()=>{
+  const {api,calls}=harness({saveData:true});
+  const r=await api.transcribe(recording().get('audio'));
+  assert.equal(r.text,'Привет');assert.equal(calls.length,0);
+});
+test('abort and simultaneous callers cannot overwrite worker callbacks',async()=>{
+  const {api,calls,languages}=harness();
+  const audio=recording().get('audio'), c=new AbortController();
+  c.abort();
+  await assert.rejects(api.transcribe(audio,c.signal),{name:'AbortError'});
+  await Promise.all([api.transcribe(audio),api.transcribe(audio),api.transcribe(audio)]);
+  assert.equal(languages.length,3);assert.equal(calls.length,0);
+});
+test('neither Studio composer constructs an audio upload',()=>{
+  for (const path of ['app/api/dispatcher_assets/dispatcher.js','app/api/ai_chat_assets/ai-chat.js']){
+    const js=fs.readFileSync(path,'utf8');
+    assert.match(js,/ServGoTinyASR\.transcribe\(blob/);
+    assert.doesNotMatch(js,/\.append\(["']audio["']/);
   }
+  assert.doesNotMatch(source,/writeJson|local-text|voice\/dictate/);
 });
 test('empty local result and preview do not upload',async()=>{
   const {api,calls}=harness({text:''});

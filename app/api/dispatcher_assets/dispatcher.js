@@ -2357,7 +2357,6 @@
   var liveLabel = document.getElementById('dp-live-label');
   var liveText = document.getElementById('dp-live-text');
   var previewTimer = null, previewAbort = null, previewOff = false, lastLive = '', recordingId = 0;
-  var voiceProject = root.getAttribute('data-voice-project') || '';
   var voiceMax = parseInt(root.getAttribute('data-voice-max'), 10) || 300;
   var defaultPlaceholder = input.getAttribute('placeholder');
   function restingPlaceholder(typing) {
@@ -2379,12 +2378,6 @@
       if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(list[i])) return list[i];
     }
     return '';
-  }
-
-  function extensionFor(type) {
-    if (type.indexOf('mp4') >= 0) return 'm4a';
-    if (type.indexOf('ogg') >= 0) return 'ogg';
-    return 'webm';
   }
 
   var voiceNoteTimer = null;
@@ -2415,18 +2408,8 @@
     return m + ':' + (s < 10 ? '0' : '') + s;
   }
 
-  function recentLines() {
-    var lines = [];
-    var nodes = feed.querySelectorAll('.dp-msg:not(.dp-typing):not(.dp-error)');
-    for (var i = Math.max(0, nodes.length - 3); i < nodes.length; i++) {
-      var parts = nodes[i].querySelectorAll('.dp-text');
-      var text = Array.prototype.map.call(parts, function (p) { return p.textContent; }).join(' ').trim();
-      if (text) lines.push(text);
-    }
-    return lines;
-  }
-
   function setVoiceState(mode) {
+    if (voiceLanguage) voiceLanguage.disabled = mode !== "idle";
     var recording = mode === 'recording';
     if (micButton) {
       micButton.classList.toggle('recording', recording);
@@ -2450,7 +2433,7 @@
       }
       if (voiceStatus) {
         voiceStatus.hidden = mode !== 'processing' && mode !== 'sending';
-        voiceStatus.textContent = mode === 'processing' ? 'Распознаю и редактирую запись…'
+        voiceStatus.textContent = mode === 'processing' ? window.ServGoTinyASR.status()
           : mode === 'sending' ? 'Обрабатываю команду…' : '';
       }
       input.readOnly = mode !== 'idle';
@@ -2493,21 +2476,13 @@
     previewTimer = setTimeout(function () { runPreview(id); }, delay);
   }
 
-  // Each request carries the whole recording so far (the next one starts only after the last answered),
-  // so every answer replaces the previous text and the words never jump around between pieces.
   function runPreview(id) {
     previewTimer = null;
     if (id !== recordingId || !recorder || recorder.state === 'inactive') return;
     if (!recordChunks.length) { schedulePreview(1000, id); return; }
-    var type = recorder.mimeType || 'audio/webm';
-    var form = new FormData();
-    form.append('audio', new Blob(recordChunks, { type: type }), 'preview.' + extensionFor(type));
-    form.append('duration_ms', String(Date.now() - recordStarted));
-    if (voiceProject) form.append('project', voiceProject);
     var controller = new AbortController();
     previewAbort = controller;
-    window.ServGoTinyASR.preview(form, { method: 'POST', headers: { 'Accept': 'application/json' },
-                        body: form, signal: controller.signal, timeoutMs: 15000 })
+    window.ServGoTinyASR.preview(null, {signal: controller.signal})
       .then(function (data) {
         if (id !== recordingId || !recorder) return;
         if (data && data.text) { lastLive = data.text; showLive('Слушаю…', data.text, false); }
@@ -2613,18 +2588,12 @@
       setVoiceState('idle');
       return;
     }
-    showLive('Распознаю и редактирую запись…', lastLive, true);
+    showLive(window.ServGoTinyASR.status(), lastLive, true);
     var blob = new Blob(recordChunks, { type: type });
     recordChunks = [];
     voiceWorking = true;
     setVoiceState('processing');
-    var form = new FormData();
-    form.append('audio', blob, 'dictation.' + extensionFor(type));
-    form.append('duration_ms', String(millis));
-    form.append('context', JSON.stringify(recentLines()));
-    if (voiceProject) form.append('project', voiceProject);
-    window.ServGoTinyASR.dictate(voiceUrl, form, { method: 'POST', headers: { 'Accept': 'application/json' },
-      body: form, timeoutMs: 120000 })
+    window.ServGoTinyASR.transcribe(blob, undefined, millis)
       .then(function (data) {
         hideLive();
         if (voiceHoldEnabled) {
@@ -2729,6 +2698,8 @@
   }
 
   var supportedVoice = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder && voiceUrl);
+  supportedVoice = supportedVoice && window.ServGoTinyASR.supported();
+  var voiceLanguage = supportedVoice && window.ServGoTinyASR.languageButton(micButton || sendButton, form.querySelector('.sg-create-suggest-row'));
   if (micButton && supportedVoice) {
     micButton.hidden = false;
     micButton.addEventListener('click', function () { if (recorder) stopRecording(); else startRecording(); });
