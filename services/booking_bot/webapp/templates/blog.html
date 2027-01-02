@@ -284,6 +284,13 @@
                     {% if not loop.last %}<div class="blog-divider" aria-hidden="true"></div>{% endif %}
                 {% endfor %}
                 {% if article.closing %}<p>{{ article.closing }}</p>{% endif %}
+                {% if article.editorial_links %}
+                <p><strong>По этой теме:</strong>
+                    {% for slug, title in article.editorial_links %}
+                    <a href="/blog/{{ slug }}">{{ title }}</a>{% if not loop.last %}; {% endif %}
+                    {% endfor %}
+                </p>
+                {% endif %}
                 {% if article.faq %}
                 <section aria-labelledby="faq-heading" class="blog-faq">
                     <h2 id="faq-heading">Частые вопросы</h2>
