@@ -59,7 +59,7 @@ def receive(p,dest,srcfd,uid,gid,now=None):
                     f.write(b);digest.update(b);left-=len(b)
                 rem=deadline-time.monotonic();need(rem>0)
                 ready,_,_=select.select([srcfd],[],[],rem);need(ready and not os.read(srcfd,1))
-                need(digest.hexdigest()==p["sha256"]);f.flush();os.fsync(f.fileno())
+                need(time.monotonic()<=deadline and digest.hexdigest()==p["sha256"]);f.flush();os.fsync(f.fileno())
             # Link fails if destination exists, unlike rename-overwrite. Both names same directory.
             os.link(part,FILE,src_dir_fd=dfd,dst_dir_fd=dfd,follow_symlinks=False);os.unlink(part,dir_fd=dfd);sync_dir(dfd)
         except Exception:

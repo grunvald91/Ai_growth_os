@@ -70,7 +70,7 @@ def main():
     print("HELD_TRANSFER_METADATA "+json.dumps(meta,sort_keys=True),flush=True)
     print("HELD_RECEIVER_POLICY "+json.dumps(policy,sort_keys=True),flush=True)
     print("HELD_EPHEMERAL_PUBLIC_KEY "+public,flush=True)
-    argv=["ssh","-T","-o","BatchMode=yes","-o","IdentitiesOnly=yes","-o","StrictHostKeyChecking=yes","-o","HostKeyAlgorithms=ssh-ed25519","-o","GlobalKnownHostsFile=/dev/null","-o","UserKnownHostsFile="+str(kh),"-o","ConnectTimeout=10","-o","ConnectionAttempts=1","-o","ServerAliveInterval=15","-o","ServerAliveCountMax=2","-F","/dev/null","-i",str(key),USER+"@"+TARGET]
+    argv=["ssh","-T","-o","BatchMode=yes","-o","IdentitiesOnly=yes","-o","IdentityAgent=none","-o","ForwardAgent=no","-o","ClearAllForwardings=yes","-o","PreferredAuthentications=publickey","-o","PasswordAuthentication=no","-o","KbdInteractiveAuthentication=no","-o","StrictHostKeyChecking=yes","-o","HostKeyAlgorithms=ssh-ed25519","-o","GlobalKnownHostsFile=/dev/null","-o","UserKnownHostsFile="+str(kh),"-o","ConnectTimeout=10","-o","ConnectionAttempts=1","-o","ServerAliveInterval=15","-o","ServerAliveCountMax=2","-F","/dev/null","-i",str(key),USER+"@"+TARGET]
     # No command argument. Retry only SSH access failures during bounded registration window.
     retries_until=start+dt.timedelta(minutes=10)
     try:
