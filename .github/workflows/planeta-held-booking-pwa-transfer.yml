@@ -1,0 +1,33 @@
+name: One held Booking PWA candidate build and transfer
+on:
+  push:
+    branches: [ops/booking-pwa-held-transfer-20270102]
+    paths: ['deploy/planeta/HELD-BOOKING-APPROVED.json']
+permissions:
+  contents: read
+concurrency:
+  group: held-booking-pwa-transfer-20270102
+  cancel-in-progress: false
+jobs:
+  held:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Exact public source checkouts
+        if: ${{ hashFiles('deploy/planeta/HELD-BOOKING-APPROVED.json') != '' }}
+        run: |
+          set -eu
+          root="$RUNNER_TEMP/booking-source"
+          mkdir "$root"
+          for entry in check:booking_bot:611981fa30e12776fb8b7f195b35bef6e4765a63 booking:booking_bot:8b3b3063e6e59ed0f6248b35ec323dcf80046289 growth:Ai_growth_os:9970b05fd421105b326859d645c32ce934c519e1 media:Ai_growth_os:b2348e7468a68e75adf22fc5edd00602fa4cf06d fix:Ai_growth_os:78f462125b0db8e94768c4d45f57151d754dc8b5; do
+            IFS=: read -r dest repo sha <<<"$entry"
+            git init -q "$root/$dest"
+            git -C "$root/$dest" fetch -q --depth=1 "https://github.com/grunvald91/$repo.git" "$sha"
+            git -C "$root/$dest" checkout -q --detach FETCH_HEAD
+          done
+      - name: One exact candidate image build and bounded direct transfer
+        if: ${{ hashFiles('deploy/planeta/HELD-BOOKING-APPROVED.json') != '' }}
+        run: python3 -B deploy/planeta/planeta_booking_held_build_transfer.py deploy/planeta/HELD-BOOKING-APPROVED.json "$RUNNER_TEMP/booking-source" "$RUNNER_TEMP/held-booking"
