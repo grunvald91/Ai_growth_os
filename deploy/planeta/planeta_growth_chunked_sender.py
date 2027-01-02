@@ -5,6 +5,7 @@ import planeta_disposable_locked_build as build
 import planeta_servgo_release_guard as guard
 import planeta_growth_held_sender as original
 import planeta_growth_chunked_receiver as rec
+import planeta_growth_chunked_policy_log as policy_log
 def need(x,msg):guard.need(x,msg)
 def gate(path,check_age=True):
     g=guard.read_json(path)
@@ -81,8 +82,8 @@ def main():
     subprocess.run(["ssh-keygen","-q","-t","ed25519","-N","","-C","","-f",str(key)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
     pub=key.with_suffix(".pub").read_text().strip();need(re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/=]+",pub),"ephemeral public key shape")
     p=manifest(gz,meta,g["nonce"],original.now())
-    print("HELD_TRANSFER_METADATA "+json.dumps(meta,sort_keys=True),flush=True)
-    print("HELD_RECEIVER_POLICY "+json.dumps(p,sort_keys=True),flush=True)
+    print(policy_log.line("HELD_TRANSFER_METADATA",meta),flush=True)
+    for record in policy_log.records(p,original.now()):print(record,flush=True)
     print("HELD_EPHEMERAL_PUBLIC_KEY "+pub,flush=True)
     argv=["ssh","-T","-o","BatchMode=yes","-o","IdentitiesOnly=yes","-o","IdentityAgent=none","-o","ForwardAgent=no","-o","ClearAllForwardings=yes","-o","PreferredAuthentications=publickey","-o","PasswordAuthentication=no","-o","KbdInteractiveAuthentication=no","-o","StrictHostKeyChecking=yes","-o","HostKeyAlgorithms=ssh-ed25519","-o","GlobalKnownHostsFile=/dev/null","-o","UserKnownHostsFile="+str(kh),"-o","ConnectTimeout=10","-o","ConnectionAttempts=1","-o","ServerAliveInterval=15","-o","ServerAliveCountMax=2","-F","/dev/null","-i",str(key),original.USER+"@"+original.TARGET]
     try:
