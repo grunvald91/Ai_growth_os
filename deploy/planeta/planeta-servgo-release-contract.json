@@ -37,7 +37,8 @@
       "loopback_port": 8000,
       "overlays": [
         "media"
-      ]
+      ],
+      "current_image_id": "sha256:2533546b93ca3f70ac468b9b194cd9fd23583e1efcc628ad14e1863ad566f90d"
     },
     "booking-bot": {
       "profile": "workers",
@@ -54,13 +55,15 @@
       "profile": "web",
       "network_mode": "host",
       "loopback_port": 8091,
-      "overlays": []
+      "overlays": [],
+      "current_image_id": "sha256:16d1f7064ecaa3036e26406f3b25401cc3539604dda870bcfa84e53f74529d60"
     },
     "growth-telegram": {
       "profile": "workers",
-      "network_mode": null,
+      "network_mode": "host",
       "loopback_port": null,
-      "overlays": []
+      "overlays": [],
+      "current_image_id": "sha256:16d1f7064ecaa3036e26406f3b25401cc3539604dda870bcfa84e53f74529d60"
     },
     "promo": {
       "profile": "web",
@@ -68,7 +71,8 @@
       "loopback_port": 18080,
       "overlays": [
         "media"
-      ]
+      ],
+      "current_image_id": "sha256:2533546b93ca3f70ac468b9b194cd9fd23583e1efcc628ad14e1863ad566f90d"
     }
   },
   "protected_services": {
