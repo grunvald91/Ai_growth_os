@@ -53,6 +53,54 @@ class NicheLandingsRenderTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('1 490', html)
             self.assertIn('2\u00a0990', html)
 
+    async def test_promo_two_versions_and_campaign_navigation(self):
+        from html import unescape
+        from urllib.parse import urlsplit, parse_qs
+        import re
+        headers = {"Host": "promo.servgo.ru"}
+        async with TestClient(TestServer(create_webapp())) as client:
+            response = await client.get("/?utm_source=fixture&exp=test&secret=ignore", headers=headers)
+            self.assertEqual(response.status, 200)
+            html = await response.text()
+            self.assertIn('Ваш бизнес. <em>На новый уровень.</em>', html)
+            self.assertIn('data-connect-form', html)
+            def link(markup, marker):
+                return unescape(re.search(marker + r' href="([^"]+)"', markup).group(1))
+            story_url = link(html, 'data-promo-version="presentation"')
+            self.assertEqual(urlsplit(story_url).path, "/presentation")
+            self.assertEqual(parse_qs(urlsplit(story_url).query), {"utm_source": ["fixture"], "exp": ["test"]})
+            story = await client.get(story_url, headers=headers)
+            self.assertEqual(story.status, 200)
+            story_html = await story.text()
+            self.assertIn('У роста<br>есть <em>адрес.</em>', story_html)
+            self.assertIn('/static/promo-story-v1/chapters.js', story_html)
+            self.assertIn('rel="canonical" href="https://promo.servgo.ru/presentation"', story_html)
+            self.assertNotIn('platform-request.html', story_html)
+            self.assertNotIn('/lead.js', story_html)
+            detail = link(story_html, 'data-promo-version="details"')
+            connect = link(story_html, 'data-promo-connect')
+            self.assertEqual(urlsplit(detail).path, "/")
+            self.assertEqual(parse_qs(urlsplit(detail).query), {"utm_source": ["fixture"], "exp": ["test"]})
+            self.assertEqual(urlsplit(connect).fragment, "launch")
+            self.assertEqual(parse_qs(urlsplit(connect).query)["promo_connect"], ["1"])
+            detail_html = await (await client.get(connect, headers=headers)).text()
+            self.assertIn('data-promo-open-connect', detail_html)
+            self.assertIn('data-connect-form', detail_html)
+            self.assertEqual((await client.get("/presentation")).status, 404)
+            generic_html = await (await client.get("/?promo_connect=1")).text()
+            self.assertNotIn('data-promo-version="presentation"', generic_html)
+            self.assertNotIn('data-promo-open-connect', generic_html)
+            for asset, mime in (
+                ("beat-m-0.webp", "image/webp"),
+                ("beat-m-01.mp4", "video/mp4"),
+                ("beat-d-01.mp4", "video/mp4"),
+                ("onest-cyr.woff2", "font/woff2"),
+            ):
+                asset_response = await client.get("/static/promo-story-v1/assets/" + asset, headers=headers)
+                self.assertEqual(asset_response.status, 200, asset)
+                self.assertEqual(asset_response.content_type, mime, asset)
+                self.assertTrue(await asset_response.read(), asset)
+
     async def test_premium_home_preserves_functional_contracts(self):
         async with TestClient(TestServer(create_webapp())) as client:
             response = await client.get('/')

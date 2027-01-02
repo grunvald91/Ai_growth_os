@@ -14,13 +14,86 @@ from playwright.async_api import async_playwright
 from webapp.server import create_webapp
 
 
+async def check_two_editions(browser, origin, output):
+    from urllib.parse import urlsplit, parse_qs
+    public_origin = "http://promo.servgo.ru:" + str(urlsplit(origin).port) + "/"
+    for name, width, height, reduced, js in (
+        ("desktop", 1440, 900, "no-preference", True),
+        ("mobile", 390, 844, "no-preference", True),
+        ("small", 320, 720, "no-preference", True),
+        ("reduced", 390, 844, "reduce", True),
+        ("no-js", 390, 844, "no-preference", False),
+    ):
+        context = await browser.new_context(viewport={"width": width, "height": height},
+            reduced_motion=reduced, java_script_enabled=js, is_mobile=width <= 900, has_touch=width <= 900)
+        writes = []
+        async def local_only(route):
+            if route.request.method not in ("GET", "HEAD"):
+                writes.append(route.request.method)
+                await route.abort()
+            elif route.request.url.startswith(public_origin):
+                await route.continue_()
+            else:
+                await route.abort()
+        await context.route("**/*", local_only)
+        page = await context.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        await page.goto(public_origin + "?utm_source=fixture&exp=demo&secret=ignored", wait_until="load")
+        switch = page.locator('[data-promo-version="presentation"]')
+        assert await switch.is_visible(), name
+        rect = await switch.bounding_box()
+        assert rect and rect["height"] >= 44 and rect["x"] >= 0 and rect["x"] + rect["width"] <= width + 1, (name, rect)
+        await page.screenshot(path=str(output / f"versions-{name}-details.png"))
+        await switch.click()
+        await page.wait_for_url("**/presentation?**")
+        assert await page.locator("h1#headline").is_visible(), name
+        assert "У роста" in await page.locator("h1").inner_text(), name
+        assert parse_qs(urlsplit(page.url).query) == {"utm_source": ["fixture"], "exp": ["demo"]}, page.url
+        assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), name
+        await page.screenshot(path=str(output / f"versions-{name}-story.png"))
+        if js and reduced == "no-preference":
+            assert await page.evaluate("document.documentElement.dataset.chapter === 'top'"), name
+            await page.locator(".chapter-next").focus()
+            await page.keyboard.press("Enter")
+            await page.wait_for_function("document.documentElement.dataset.playing === 'yes'")
+            await page.wait_for_function("document.documentElement.dataset.chapter === 'friday' && !document.documentElement.dataset.playing", timeout=15000)
+            assert await page.locator(".opening-poster img").get_attribute("src") == "/static/promo-story-v1/assets/beat-d-1.webp", name
+            await page.screenshot(path=str(output / f"versions-{name}-story-friday.png"))
+            await page.locator(".chapter-next").focus()
+            await page.keyboard.press("Enter")
+            await page.wait_for_function("document.documentElement.dataset.playing === 'yes'")
+            await page.wait_for_function("document.documentElement.dataset.chapter === 'campaign' && !document.documentElement.dataset.playing", timeout=15000)
+            await page.screenshot(path=str(output / f"versions-{name}-story-campaign.png"))
+        else:
+            assert not await page.evaluate("document.documentElement.classList.contains('chapter-mode')"), name
+        back = page.locator('[data-promo-version="details"]')
+        assert await back.is_visible(), name
+        rect = await back.bounding_box()
+        assert rect and rect["height"] >= 44 and rect["x"] >= 0 and rect["x"] + rect["width"] <= width + 1, (name, rect)
+        await back.click()
+        await page.wait_for_url(public_origin + "?**")
+        assert await page.locator("[data-base-calc]").count() == 1, name
+        assert parse_qs(urlsplit(page.url).query) == {"utm_source": ["fixture"], "exp": ["demo"]}, page.url
+        await page.locator('[data-promo-version="presentation"]').click()
+        await page.wait_for_url("**/presentation?**")
+        await page.locator(".mast-end").click()
+        await page.wait_for_url("**promo_connect=1#launch")
+        if js:
+            assert await page.locator("[data-connect-modal]").is_visible(), name
+            await page.locator("[data-close-connect-form]").first.click()
+        assert not writes, (name, writes)
+        assert not errors, (name, errors)
+        await context.close()
+
+
 async def run():
     output = Path(os.environ.get("PROMO_SHOTS", "promo-shots"))
     output.mkdir(parents=True, exist_ok=True)
     async with TestClient(TestServer(create_webapp())) as client:
         origin = str(client.make_url("/"))
         async with async_playwright() as pw:
-            browser = await pw.chromium.launch(channel="chrome", headless=True, args=["--autoplay-policy=no-user-gesture-required"])
+            browser = await pw.chromium.launch(channel="chrome", headless=True, args=["--autoplay-policy=no-user-gesture-required", "--host-resolver-rules=MAP promo.servgo.ru 127.0.0.1", "--no-proxy-server"])
             for name, width, height, theme, reduced, js in (
                 ("desktop", 1440, 900, "light", "no-preference", True),
                 ("desktop-dark", 1440, 900, "dark", "no-preference", True),
@@ -194,6 +267,7 @@ async def run():
                 await page.screenshot(path=str(output / f"{name}-video.png"))
                 assert not errors, (name, errors)
                 await context.close()
+            await check_two_editions(browser, origin, output)
             await browser.close()
 
 

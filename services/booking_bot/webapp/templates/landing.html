@@ -35,6 +35,7 @@
     <link rel="stylesheet" href="/static/css/voice-booking-promo.css?v=1">
     <link rel="stylesheet" href="/static/css/promo-premium.css?v=1">
     <link rel="stylesheet" href="/static/css/promo-scroll-story.css?v=5">
+    {% if promo_story_url %}<link rel="stylesheet" href="/static/css/promo-versions.css?v=1">{% endif %}
     <script type="application/ld+json">
     {
         "@context": "https://schema.org",
@@ -74,8 +75,8 @@
     </script>
     {% endif %}
 </head>
-<body id="top" class="promo-premium">
-    <header class="topbar">
+<body id="top" class="promo-premium"{% if promo_open_connect %} data-promo-open-connect{% endif %}>
+    <header class="topbar{% if promo_story_url %} has-promo-versions{% endif %}">
         <div class="wrap">
             <a class="brand" href="/" aria-label="ServGo — на главную">
                 <picture>
@@ -91,6 +92,11 @@
                 <a href="/roadmap">Дорожная карта</a>
                 <a href="https://servgo.ru/admin">Войти</a>
             </nav>
+            {% if promo_story_url %}
+            <a class="promo-version-link" data-promo-version="presentation" href="{{ promo_story_url }}" aria-label="Открыть анимированную презентацию ServGo">
+                <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M5 3.5v9l7-4.5-7-4.5z"/></svg><span>Презентация</span>
+            </a>
+            {% endif %}
             <a class="login-link" href="https://servgo.ru/admin">Войти</a>
         </div>
     </header>
@@ -464,6 +470,7 @@
     </div>
 
     <script src="/static/js/landing.js?v=10"></script>
+    {% if promo_open_connect %}<script defer src="/static/js/promo-versions.js?v=1"></script>{% endif %}
     <script defer src="/static/vendor/scrollcraft/scrollcraft.js?v=75d81f7"></script>
     <script defer src="/static/js/promo-scroll-story.js?v=3"></script>
 </body>
