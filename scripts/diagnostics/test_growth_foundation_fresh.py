@@ -49,7 +49,7 @@ def sql(db,query):
 def seed(db,with_key=False):
  sql(db,"INSERT INTO products(id,name,slug) VALUES ('10000000-0000-4000-8000-000000000001','Synthetic foundation','fixture-foundation')")
  cols="id,product_id,name,hypothesis,status";vals="'10000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000001','Synthetic experiment','fixture hypothesis','draft'"
- if with_key:cols+=",experiment_key";vals+=",'fixture-key'"
+ if with_key:cols+=",experiment_key,secondary_signals";vals+=",'fixture-key','[]'"
  sql(db,f"INSERT INTO experiments({cols}) VALUES ({vals})")
 def main():
  need(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and os.environ.get("GITHUB_REPOSITORY")=="grunvald91/Ai_growth_os","disposable GitHub runner only")
