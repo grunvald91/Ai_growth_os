@@ -1,0 +1,4 @@
+services:
+  growth-api:
+    image: sha256:9981fc110a398825dd6976e82ad75e17cffb68bb2e91c8523f5ad12e6e52dc6b
+    pull_policy: never
