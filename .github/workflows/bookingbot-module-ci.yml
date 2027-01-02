@@ -65,7 +65,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install BookingBot API and test dependencies
-        run: python -m pip install --disable-pip-version-check -r requirements.txt -r web/api/requirements.txt pytest aiosqlite
+        run: python -m pip install --disable-pip-version-check -r requirements.txt -r web/api/requirements.txt pytest aiosqlite jinja2
       - name: Test real booking tools with simulated model
         run: python -m pytest -q tests/test_sales_venue_rules.py
       - name: Test legacy Telegram media cache and private HTTP transport without network
