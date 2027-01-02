@@ -1985,5 +1985,11 @@
       "sha256": "bfacad4ca61899ce20d4a0d439f29339f66541561b67506364efb88e27dee870"
     }
   ],
-  "snapshot_timestamp_verified": false
+  "snapshot_probe": {
+    "matching_archive_hashes": 245,
+    "timestamp": "20270101T000000Z",
+    "total": 245,
+    "verified": true
+  },
+  "snapshot_timestamp_verified": true
 }

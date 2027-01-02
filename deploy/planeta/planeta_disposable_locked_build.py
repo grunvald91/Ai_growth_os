@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Disposable official dependency resolution, exact local locks, image build/export. No production."""
-import argparse,base64,datetime as dt,email,hashlib,json,os,pathlib,re,shutil,subprocess,sys,tomllib,urllib.parse,urllib.request,zipfile,tarfile
+import argparse,base64,datetime as dt,email,hashlib,json,os,pathlib,re,shutil,subprocess,sys,urllib.parse,urllib.request,zipfile,tarfile
 import planeta_servgo_artifact as artifact
 import planeta_servgo_release_guard as guard
 import planeta_servgo_schema_readonly as schema_reader
@@ -74,6 +74,7 @@ def official_manifest(name,tag,expected=None):
  return receipt
 def req_lines(source,kind):
  if kind=="growth":
+  import tomllib
   p=tomllib.loads((source/"pyproject.toml").read_text())
   lines=p["project"]["dependencies"]+p["project"]["optional-dependencies"]["test"]+["setuptools>=75","wheel"]
  else:
@@ -84,6 +85,14 @@ def req_lines(source,kind):
  lines=[x for x in lines if x]
  need(lines and all(not x.startswith("-") and "://" not in x and " @ " not in x and "\n" not in x for x in lines),"nonstandard dependency input")
  return lines
+def wheel_metadata(f):
+ with zipfile.ZipFile(f) as z:
+  rows=[n for n in z.namelist() if n.count("/")==1 and n.endswith(".dist-info/METADATA")]
+  if len(rows)!=1:print(json.dumps({"wheel_metadata_blocker":f.name,"top_level_count":len(rows)}),flush=True)
+  need(len(rows)==1,"wheel top-level metadata inventory")
+  m=email.message_from_bytes(z.read(rows[0]));name=re.sub(r"[-_.]+","-",m["Name"].lower());version=m["Version"]
+ need(re.fullmatch(r"[a-z0-9][a-z0-9-]*",name) and re.fullmatch(r"[A-Za-z0-9.+!_-]+",version),"wheel identity")
+ return name,version
 def wheel_lock(source,kind,base,out):
  out.mkdir();w=out/"wheels";w.mkdir();(out/"requirements.in").write_text("\n".join(req_lines(source,kind))+"\n")
  pin=pathlib.Path(__file__).resolve().with_name("dependency-locks")/(kind+"-wheels.json")
@@ -99,12 +108,8 @@ def wheel_lock(source,kind,base,out):
  pool=[];names=set()
  for f in sorted(w.iterdir()):
   need(f.is_file() and f.suffix==".whl","non-wheel dependency artifact")
-  with zipfile.ZipFile(f) as z:
-   rows=[n for n in z.namelist() if n.count("/")==1 and n.endswith(".dist-info/METADATA")]
-   if len(rows)!=1:print(json.dumps({"wheel_metadata_blocker":f.name,"top_level_count":len(rows)}),flush=True)
-   need(len(rows)==1,"wheel top-level metadata inventory")
-   m=email.message_from_bytes(z.read(rows[0]));name=re.sub(r"[-_.]+","-",m["Name"].lower());version=m["Version"]
-  need(re.fullmatch(r"[a-z0-9][a-z0-9-]*",name) and re.fullmatch(r"[A-Za-z0-9.+!_-]+",version) and name not in names,"wheel identity or duplicate drift")
+  name,version=wheel_metadata(f)
+  need(name not in names,"wheel duplicate drift")
   names.add(name);pool.append({"name":name,"version":version,"filename":f.name,"sha256":artifact.hashfile(f),"bytes":f.stat().st_size})
  need(pool,"empty wheel lock")
  lock="".join(x["name"]+"=="+x["version"]+" --hash=sha256:"+x["sha256"]+"\n" for x in sorted(pool,key=lambda y:y["name"]))
@@ -114,8 +119,9 @@ def wheel_lock(source,kind,base,out):
  (out/"wheel-receipt.json").write_bytes(artifact.canonical_json(receipt))
  print("WHEEL_LOCK_"+kind.upper()+"="+base64.b64encode(artifact.canonical_json(receipt)).decode(),flush=True)
  return receipt
-def snapshot_probe(base,out,entries,codename):
- stamp=(dt.datetime.now(dt.timezone.utc)-dt.timedelta(days=1)).strftime("%Y%m%dT000000Z")
+def snapshot_probe(base,out,entries,codename,pinned_stamp=None):
+ stamp=pinned_stamp or (dt.datetime.now(dt.timezone.utc)-dt.timedelta(days=1)).strftime("%Y%m%dT000000Z")
+ need(re.fullmatch(r"[0-9]{8}T[0-9]{6}Z",stamp),"snapshot timestamp pin")
  (out/"snapshot-pins.tsv").write_text("\n".join(x["name"]+"\t"+x["version"]+"\t"+x["sha256"] for x in entries)+"\n")
  cmd='''set -eu
 stamp="$1";suite="$2"
@@ -177,7 +183,7 @@ chmod -R a+rX /out
   h,p=l.split(None,1);need(guard.pinned_digest(h,guard.SHA),"APT signed metadata hash")
   signed.append({"sha256":h,"official_index":pathlib.Path(p.strip()).name})
  need(signed,"no signed APT index evidence")
- codename=(out/"codename").read_text().strip();snapshot=snapshot_probe(base,out,entries,codename) if expected else {"verified":False,"blocker":"initial current signed package capture"}
+ codename=(out/"codename").read_text().strip();snapshot=snapshot_probe(base,out,entries,codename,expected.get("snapshot_probe",{}).get("timestamp")) if expected else {"verified":False,"blocker":"initial current signed package capture"}
  print("APT_SNAPSHOT "+json.dumps(snapshot),flush=True)
  receipt={"codename":codename,"signed_apt_indexes":signed,"snapshot_timestamp_verified":snapshot["verified"],"snapshot_probe":snapshot,"package_archives":sorted(entries,key=lambda x:x["filename"]),"root_packages":list(APT_ROOT),"signature_verification":"apt-get default authenticated official sources; no allow-unauthenticated"}
  if expected:need(receipt["codename"]==expected["codename"] and receipt["package_archives"]==expected["package_archives"],"exact reviewed APT package archive bytes changed")
