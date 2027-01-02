@@ -10,7 +10,6 @@
   const STORAGE_SCOPE = boot.storageScope || "unscoped-disabled";
   const COMPANY_CTX = boot.companyContext || null;
   const COMPANIES = Array.isArray(boot.companies) ? boot.companies : [];
-  const VOICE_URL = boot.voiceUrl || "/studio/voice/dictate";
   const VOICE_PREVIEW_URL = boot.voicePreviewUrl || "/studio/voice/preview";
   const VOICE_MAX_SECONDS = Number(boot.voiceMaxSeconds) || 300;
 
@@ -734,7 +733,7 @@
 
   function voiceSupported() {
     return Boolean(
-      navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder && VOICE_URL
+      navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder && window.ServGoTinyASR?.supported()
     );
   }
 
@@ -2208,7 +2207,7 @@
     const input = el.composerInput;
     if (!form || !input) return;
 
-    const voiceSupportedNow = voiceSupported() && window.ServGoTinyASR.supported();
+    const voiceSupportedNow = voiceSupported();
     const voiceLanguage = voiceSupportedNow && window.ServGoTinyASR.languageButton(el.sendBtn);
     if (el.voiceOverlay) {
       document.body.appendChild(el.voiceOverlay);

@@ -1634,6 +1634,7 @@ textarea {
 
 .ai-composer-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -1644,6 +1645,17 @@ textarea {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.ai-controls-right { margin-inline-start: auto; }
+.ai-controls-right:has(.ai-upload-status:not([hidden]), .ai-stop-btn:not([hidden])) .sg-voice-language {
+  display: none;
+}
+
+@media (max-width: 380px) {
+  .ai-composer-controls, .ai-controls-left, .ai-controls-right { gap: 4px; }
+  .ai-controls-left .ai-mode-btn { padding-inline: 6px; }
+  .ai-controls-left .ai-tool-btn { padding-inline: 7px; }
 }
 
 .ai-tool-btn {
