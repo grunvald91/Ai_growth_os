@@ -46,6 +46,7 @@ def verify_contract(c):
         need(pinned_digest(overlay["head"],GIT) and overlay["files"] and all(pinned_digest(v,GIT) for v in overlay["files"].values()),"overlay not immutable")
         need(all(path.startswith("services/booking_bot/webapp/") and ".." not in pathlib.PurePosixPath(path).parts for path in overlay["files"]),"overlay scope drift")
     need(set(source["overlays"])=={"media","pilot"} and source["overlays"]["media"]["pr"]==725 and source["overlays"]["pilot"]["pr"]==726,"migration provenance drift")
+    need(all(pinned_digest(s.get("current_image_id"),IMAGE) and s.get("network_mode")=="host" for s in c["services"].values()),"current exact image or host network missing")
     need(c["services"]["booking-bot"]["effective_growth_gateway_enabled"] is False,"booking-bot gateway must remain false")
     need(c["services"]["booking-bot"]["overlays"]==["media","pilot"] and c["services"]["booking-api"]["overlays"]==["media"] and c["services"]["promo"]["overlays"]==["media"] and c["services"]["growth-api"]["overlays"]==[] and c["services"]["growth-telegram"]["overlays"]==[],"draft pilot scope drift")
     return c
@@ -68,7 +69,7 @@ def validate(c,p,proof):
         need(a["profile"]==expected["profile"] and a["loopback_port"]==expected["loopback_port"],"app profile/port drift")
         if expected["network_mode"] is not None:need(a["network_mode"]==expected["network_mode"],"required host networking drift")
         else:need(a["network_mode"] in ("host","bridge","default"),"unreviewed poller network")
-        need(pinned_digest(a["current_image_id"],IMAGE),"mutable or missing current image")
+        need(pinned_digest(a["current_image_id"],IMAGE) and a["current_image_id"]==expected["current_image_id"],"mutable, missing or changed current image; review new snapshot")
         if n=="booking-bot":need(a["effective_growth_gateway_enabled"] is False and a["current_image_id"]==expected["current_image_id"],"booking-bot effective flag or live pilot image drift")
     for n,profile in c["protected_services"].items():
         a=proof["services"][n]
