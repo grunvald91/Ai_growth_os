@@ -17,6 +17,9 @@ class TransactionTests(unittest.TestCase):
   r=x.evidence(*one(),NOW);self.assertEqual(r["result"],"SYNTHETIC_REHEARSAL_READY");self.assertFalse(r["applied"]);self.assertEqual(r["commands_executed"],0)
   apply=next(s for s in r["steps"] if s["stage"]=="apply");rollback=next(s for s in r["steps"] if s["stage"]=="rollback")
   self.assertIn("--no-deps",apply["argv"]);self.assertIn("--pull",apply["argv"]);self.assertEqual(apply["argv"][-1],"growth-video-worker");self.assertEqual(rollback["argv"],apply["argv"]);self.assertNotEqual(rollback["image_id"],apply["image_id"]);self.assertIn("growth-api",apply["preserve"])
+ def test_success_and_failed_health_rollback_simulated(self):
+  c,p,q,e=one();m=x.evidence(c,p,q,e,NOW);ok=x.simulate_rehearsal(m,q,True);bad=x.simulate_rehearsal(m,q,False)
+  self.assertEqual(ok["final_image"],e["candidate_image_id"]);self.assertEqual(bad["final_image"],e["rollback_image_id"]);self.assertIn("APP_ONLY_ROLLBACK_SIMULATED",bad["journal"]);self.assertEqual(bad["actual_commands_executed"],0);self.assertIn("growth-db",bad["preserved"])
  def test_unlocked_candidate_and_backup_blocked(self):
   c,p,q,e=one();e["artifact"]["dependency_lock_state"]="unlocked-app-source-only";e["artifact"]["registry_manifest_attested"]=False;e["backup"]["private_offsite_verified"]=False
   r=x.evidence(c,p,q,e,NOW);self.assertEqual(r["result"],"DRY_RUN_BLOCKED");self.assertEqual(len(r["blocked"]),3)

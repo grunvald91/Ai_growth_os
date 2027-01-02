@@ -1,4 +1,4 @@
-import copy,hashlib,json,pathlib,subprocess,tempfile,unittest
+import copy,hashlib,json,pathlib,subprocess,tarfile,tempfile,unittest
 import planeta_servgo_artifact as a
 from test_planeta_servgo_release_guard import fixture
 class ArtifactTests(unittest.TestCase):
@@ -23,6 +23,10 @@ class ArtifactTests(unittest.TestCase):
  def test_archive_tamper(self):
   self.make();p=self.root/"out/source.tar.gz";p.write_bytes(p.read_bytes()+b"x")
   with self.assertRaises(a.guard.Refused):self.verify()
+ def test_trailing_bytes_even_with_rehashed_manifest(self):
+  self.make();p=self.root/"out/source.tar.gz";p.write_bytes(p.read_bytes()+b"not-a-canonical-archive")
+  m=self.root/"out/source-manifest.json";j=json.loads(m.read_bytes());j["archive_sha256"]=a.hashfile(p);m.write_bytes(a.canonical_json(j))
+  with self.assertRaises((a.guard.Refused,tarfile.TarError)):self.verify()
  def test_manifest_tamper(self):
   self.make();p=self.root/"out/source-manifest.json";m=json.loads(p.read_bytes());m["entries"][0]["git_blob"]="f"*40;p.write_bytes(a.canonical_json(m))
   with self.assertRaises(a.guard.Refused):self.verify()

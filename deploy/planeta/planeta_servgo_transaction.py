@@ -73,6 +73,17 @@ def evidence(c,p,proof,e,now,verified_receipts=False):
   {"stage":"receipt","operation":"retain redacted evidence journal, release lock only after health or verified rollback; never commit raw env or secrets"}]
  status="DRY_RUN_BLOCKED" if blocked else ("SYNTHETIC_REHEARSAL_READY" if e["kind"]=="synthetic-fixture" else "OFFLINE_EVIDENCE_READY_FOR_SEPARATE_REVIEW")
  return {"result":status,"blocked":blocked,"target":guard.PIN_HOST,"service":service,"production_enabled":False,"applied":False,"commands_executed":0,"db_actions":0,"network_actions":0,"general_growth_worker":False,"steps":steps,"credential_design":{"one_time_expiring_identity":True,"forced_exact_server_wrapper":True,"no_shell_or_docker_socket":True,"server_validates_reviewed_ticket_and_host_lock":True,"old_credentials_or_fallback":False,"not_installed":True}}
+def simulate_rehearsal(model,proof,health_pass):
+ need(model["result"]=="SYNTHETIC_REHEARSAL_READY" and type(health_pass) is bool,"synthetic complete evidence required for simulation")
+ service=model["service"];state={n:a.get("current_image_id",a.get("state")) for n,a in proof["services"].items()}
+ original=state.copy();apply=next(x for x in model["steps"] if x["stage"]=="apply");rollback=next(x for x in model["steps"] if x["stage"]=="rollback")
+ need(original[service]==rollback["image_id"],"synthetic baseline drift")
+ journal=["LOCK","BACKUP_EVIDENCE","SCHEMA_CLONE_EVIDENCE","APP_ONLY_APPLY_SIMULATED"]
+ state[service]=apply["image_id"]
+ if health_pass:journal+=["HEALTH_PASS_SIMULATED","RECEIPT"]
+ else:state[service]=rollback["image_id"];journal+=["HEALTH_FAILURE_SIMULATED","APP_ONLY_ROLLBACK_SIMULATED","ROLLBACK_HEALTH_PASS_SIMULATED","RECEIPT"]
+ need(all(state[n]==v for n,v in original.items() if n!=service),"unselected simulated service drift")
+ return {"result":"SYNTHETIC_REHEARSAL_SUCCESS" if health_pass else "SYNTHETIC_REHEARSAL_ROLLED_BACK","journal":journal,"final_image":state[service],"preserved":sorted(set(state)-{service}),"production_enabled":False,"actual_commands_executed":0,"db_actions":0,"network_actions":0}
 def verify_receipts(e,p,source_archive,source_manifest,image_receipt):
  for f in (source_archive,source_manifest,image_receipt):need(f.is_file() and not f.is_symlink(),"unsafe receipt input")
  need(artifact.hashfile(source_archive)==e["source_artifact_sha256"] and artifact.hashfile(source_manifest)==e["source_manifest_sha256"] and artifact.hashfile(image_receipt)==e["artifact"]["image_receipt_sha256"],"receipt digest drift")

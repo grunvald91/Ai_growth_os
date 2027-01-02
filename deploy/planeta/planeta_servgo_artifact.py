@@ -47,6 +47,15 @@ class Blobs:
   return b
  def close(self):
   self.p.stdin.close();self.p.stdout.close();self.p.wait(timeout=10)
+class HashSink:
+ def __init__(self):self.h=hashlib.sha256();self.n=0
+ def write(self,b):self.h.update(b);self.n+=len(b);return len(b)
+ def flush(self):pass
+ def tell(self):return self.n
+ def hexdigest(self):return self.h.hexdigest()
+def canonical_info(path,mode,size):
+ info=tarfile.TarInfo(path);info.size=size;info.mode=mode;info.uid=info.gid=0;info.uname=info.gname="";info.mtime=0
+ return info
 def canonical_json(x):return (json.dumps(x,sort_keys=True,separators=(",",":"),ensure_ascii=False)+"\n").encode()
 def hashfile(p):
  h=hashlib.sha256()
@@ -63,7 +72,7 @@ def make(c,service,base_repo,overlay_repos,out):
   with archive.open("xb") as raw,gzip.GzipFile(filename="",mode="wb",fileobj=raw,mtime=0,compresslevel=6) as gz,tarfile.open(fileobj=gz,mode="w|",format=tarfile.PAX_FORMAT) as tf:
    for p,v in sorted(entries.items()):
     b=readers[v["origin"]].get(v["git_blob"]);total+=len(b);need(total<=MAX_TOTAL,"source size bound")
-    info=tarfile.TarInfo(p);info.size=len(b);info.mode=v["mode"];info.uid=info.gid=0;info.uname=info.gname="";info.mtime=0
+    info=canonical_info(p,v["mode"],len(b))
     tf.addfile(info,io.BytesIO(b));rows.append({"path":p,**v,"size":len(b),"sha256":hashlib.sha256(b).hexdigest()})
  finally:
   for r in readers.values():r.close()
@@ -82,20 +91,22 @@ def verify(c,service,base_repo,overlay_repos,archive,manifest,extract=None):
  if extract is not None:
   need(not extract.exists() and extract.parent.is_dir() and extract.parent.resolve()==extract.parent,"extract must be fresh regular directory")
   extract.mkdir(mode=0o700)
- total=0
- with tarfile.open(archive,"r|gz") as tf:
+ total=0;sink=HashSink()
+ with tarfile.open(archive,"r|gz") as tf,gzip.GzipFile(filename="",mode="wb",fileobj=sink,mtime=0,compresslevel=6) as gz,tarfile.open(fileobj=gz,mode="w|",format=tarfile.PAX_FORMAT) as canonical:
   it=iter(tf)
   for row in rows:
    p=row["path"];safe_path(p);v=entries[p]
    guard.keys(row,{"path","mode","git_blob","origin","size","sha256"},"entry fields")
    need(all(row[k]==v[k] for k in v),"manifest differs from trusted Git tree")
-   member=next(it,None);need(member is not None and member.name==p and member.isfile() and member.mode==v["mode"] and member.mtime==0 and member.uid==0 and member.gid==0 and member.size==row["size"] and 0<=member.size<=MAX_FILE,"archive member metadata drift")
+   member=next(it,None);need(member is not None and member.name==p and member.isfile() and member.mode==v["mode"] and member.mtime==0 and member.uid==0 and member.gid==0 and type(row["size"]) is int and member.size==row["size"] and 0<=member.size<=MAX_FILE,"archive member metadata drift")
    b=tf.extractfile(member).read();total+=len(b);need(total<=MAX_TOTAL and len(b)==row["size"] and guard.blob_sha(b)==v["git_blob"] and hashlib.sha256(b).hexdigest()==row["sha256"],"archive member differs from trusted Git blob")
+   canonical.addfile(canonical_info(p,v["mode"],len(b)),io.BytesIO(b))
    if extract is not None:
     f=extract/p;f.parent.mkdir(parents=True,exist_ok=True);need(f.parent.resolve()==f.parent,"unsafe extraction parent")
     fd=os.open(f,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,v["mode"])
     with os.fdopen(fd,"wb") as out:out.write(b)
   need(next(it,None) is None,"extra archive members")
+ need(sink.hexdigest()==m["archive_sha256"],"noncanonical archive bytes or hidden trailing content")
  return {"artifact_sha256":m["archive_sha256"],"manifest_sha256":hashfile(manifest),"entries":len(rows),"source_bytes":total,"full_git_tree_verified":True}
 def main():
  p=argparse.ArgumentParser(description=__doc__);p.add_argument("mode",choices=("make","verify"));p.add_argument("--service",required=True);p.add_argument("--base-repo",required=True,type=pathlib.Path);p.add_argument("--overlay-repo",action="append",default=[]);p.add_argument("--out",type=pathlib.Path,required=True);p.add_argument("--extract",type=pathlib.Path)
