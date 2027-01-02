@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "target": {
+    "host": "62.173.154.194",
+    "project": "planeta-servgo-prod",
+    "compose_file": "/root/migration-20270101/staging/servgo-prod-candidate/compose.yaml"
+  },
+  "shared_growth_gateway_enabled": true,
+  "services": {
+    "booking-api": {
+      "profile": "web",
+      "network_mode": "host",
+      "loopback_port": 8000,
+      "current_image_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "booking-bot": {
+      "profile": "workers",
+      "network_mode": "host",
+      "loopback_port": 8080,
+      "current_image_id": "sha256:0435e9536c42467eb42f63aedb9f5908f1f9db8ac0879157183ab65a767099d0",
+      "effective_growth_gateway_enabled": false
+    },
+    "growth-api": {
+      "profile": "web",
+      "network_mode": "host",
+      "loopback_port": 8091,
+      "current_image_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "growth-telegram": {
+      "profile": "workers",
+      "network_mode": "host",
+      "loopback_port": null,
+      "current_image_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "promo": {
+      "profile": "web",
+      "network_mode": "host",
+      "loopback_port": 18080,
+      "current_image_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "growth-db": {
+      "profile": "data",
+      "state": "running"
+    },
+    "booking-db": {
+      "profile": "data",
+      "state": "running"
+    },
+    "booking-redis": {
+      "profile": "data",
+      "state": "running"
+    },
+    "legacy-web": {
+      "profile": "legacy-only",
+      "state": "stopped"
+    }
+  }
+}

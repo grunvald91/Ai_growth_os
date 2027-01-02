@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "intent": "offline-dry-run",
+  "target": {
+    "host": "62.173.154.194",
+    "project": "planeta-servgo-prod",
+    "compose_file": "/root/migration-20270101/staging/servgo-prod-candidate/compose.yaml"
+  },
+  "source_base": "042b1e76e0c43e5f9e66850fb8c2d11413daaacc",
+  "production_enabled": false,
+  "apply": false,
+  "no_deps": true,
+  "db_recreate": false,
+  "db_migrate": false,
+  "selected_services": [
+    "booking-bot"
+  ],
+  "releases": {
+    "booking-bot": {
+      "image_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "rollback_image_id": "sha256:0435e9536c42467eb42f63aedb9f5908f1f9db8ac0879157183ab65a767099d0",
+      "source_artifact_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "overlays": [
+        "media",
+        "pilot"
+      ],
+      "overlay_blobs": {
+        "services/booking_bot/webapp/server.py": "f8cb059baf654de8b5f4215569403cae0baffac7",
+        "services/booking_bot/webapp/blog_feed.py": "c06389c3fb3274725b1b6053bee085804eda029e",
+        "services/booking_bot/webapp/blog_indexing_pilot.py": "269d59b5b385d8600186fbdeca7ea982a2ec3870",
+        "services/booking_bot/webapp/templates/blog.html": "eb80551307a950f926f3e6b681b85e395f786136"
+      }
+    }
+  }
+}

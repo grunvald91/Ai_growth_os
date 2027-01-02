@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "status": "draft-offline-only",
+  "target": {
+    "host": "62.173.154.194",
+    "project": "planeta-servgo-prod",
+    "compose_file": "/root/migration-20270101/staging/servgo-prod-candidate/compose.yaml"
+  },
+  "source": {
+    "repo": "grunvald91/Ai_growth_os",
+    "base_commit": "042b1e76e0c43e5f9e66850fb8c2d11413daaacc",
+    "overlays": {
+      "media": {
+        "pr": 725,
+        "head": "b2348e7468a68e75adf22fc5edd00602fa4cf06d",
+        "status": "reviewed-migration-overlay",
+        "files": {
+          "services/booking_bot/webapp/server.py": "f8cb059baf654de8b5f4215569403cae0baffac7"
+        }
+      },
+      "pilot": {
+        "pr": 726,
+        "head": "78bc588aa4e06477594ba48f51bbcc754bea6c3b",
+        "status": "draft-pilot-live-booking-bot-only-not-merged",
+        "files": {
+          "services/booking_bot/webapp/blog_feed.py": "c06389c3fb3274725b1b6053bee085804eda029e",
+          "services/booking_bot/webapp/blog_indexing_pilot.py": "269d59b5b385d8600186fbdeca7ea982a2ec3870",
+          "services/booking_bot/webapp/templates/blog.html": "eb80551307a950f926f3e6b681b85e395f786136"
+        }
+      }
+    }
+  },
+  "services": {
+    "booking-api": {
+      "profile": "web",
+      "network_mode": "host",
+      "loopback_port": 8000,
+      "overlays": [
+        "media"
+      ]
+    },
+    "booking-bot": {
+      "profile": "workers",
+      "network_mode": "host",
+      "loopback_port": 8080,
+      "overlays": [
+        "media",
+        "pilot"
+      ],
+      "current_image_id": "sha256:0435e9536c42467eb42f63aedb9f5908f1f9db8ac0879157183ab65a767099d0",
+      "effective_growth_gateway_enabled": false
+    },
+    "growth-api": {
+      "profile": "web",
+      "network_mode": "host",
+      "loopback_port": 8091,
+      "overlays": []
+    },
+    "growth-telegram": {
+      "profile": "workers",
+      "network_mode": null,
+      "loopback_port": null,
+      "overlays": []
+    },
+    "promo": {
+      "profile": "web",
+      "network_mode": "host",
+      "loopback_port": 18080,
+      "overlays": [
+        "media"
+      ]
+    }
+  },
+  "protected_services": {
+    "growth-db": "data",
+    "booking-db": "data",
+    "booking-redis": "data",
+    "legacy-web": "legacy-only"
+  },
+  "excluded_projects": [
+    "GID",
+    "Tech",
+    "Dating",
+    "Mishkin",
+    "old-EUNOIA-domain"
+  ],
+  "policy": {
+    "production_enabled": false,
+    "apply": false,
+    "allow_old_fallback": false,
+    "no_deps": true,
+    "allow_db_recreate": false,
+    "allow_db_migrate": false,
+    "shared_growth_gateway_enabled": true
+  }
+}
