@@ -25,6 +25,10 @@ def run(argv,label,timeout=600,output=None):
   raw=p.stdout.decode(errors="ignore").lower()
   cats=[k for k,pat in {"dependency_unavailable":"no matching distribution|could not find a version|unable to locate package","dependency_conflict":"resolutionimpossible|conflicting dependencies|unmet dependencies","network":"connection timed out|temporary failure|could not resolve|network is unreachable|too many requests","signature":"not signed|public key|signature verification|hash sum mismatch","build_tool":"could not build|failed to solve|error: command","permission":"permission denied"}.items() if re.search(pat,raw)]
   print(json.dumps({"stage":label,"exit":p.returncode,"categories":cats}),flush=True)
+  if label.startswith("synthetic_"):
+   lines=[x.strip()[:350] for x in p.stdout.decode(errors="replace").splitlines() if re.search(r"(?i)(error|exception|failed|multiple head|fatal|traceback|permission denied|not found|does not exist)",x)]
+   lines=[re.sub(r"postgresql[^\\s]+","<synthetic-dsn>",x).replace("synthetic-only-fixture-20270102","<fixture-password>").replace("123456:synthetic_only_fixture","<fixture-token>") for x in lines[-12:]]
+   print(json.dumps({"synthetic_failure_detail":lines}),flush=True)
   if output is not None:output.write_bytes(p.stdout)
   raise guard.Refused(label+" failed")
  if output is not None:output.write_bytes(p.stdout)
@@ -82,7 +86,16 @@ def req_lines(source,kind):
  return lines
 def wheel_lock(source,kind,base,out):
  out.mkdir();w=out/"wheels";w.mkdir();(out/"requirements.in").write_text("\n".join(req_lines(source,kind))+"\n")
- run(["docker","run","--rm","--platform","linux/amd64","-v",str(out)+":/out","--workdir","/out",base["exact_ref"],"python","-m","pip","--isolated","download","--disable-pip-version-check","--no-cache-dir","--index-url","https://pypi.org/simple","--only-binary=:all:","--dest","/out/wheels","-r","/out/requirements.in"],"wheel_resolution_"+kind,900)
+ pin=pathlib.Path(__file__).resolve().with_name("dependency-locks")/(kind+"-wheels.json")
+ expected=json.loads(pin.read_text()) if pin.is_file() else None
+ args=[]
+ if expected:
+  need(expected["kind"]==kind and expected["input_sha256"]==artifact.hashfile(out/"requirements.in"),"reviewed Python input pin drift")
+  locked="".join(x["name"]+"=="+x["version"]+" --hash=sha256:"+x["sha256"]+"\n" for x in sorted(expected["wheels"],key=lambda y:y["name"]))
+  (out/"requirements.lock").write_text(locked);need(artifact.hashfile(out/"requirements.lock")==expected["lock_sha256"],"reviewed wheel lock digest drift")
+  args=["--require-hashes","--no-deps","-r","/out/requirements.lock"]
+ else:args=["-r","/out/requirements.in"]
+ run(["docker","run","--rm","--platform","linux/amd64","-v",str(out)+":/out","--workdir","/out",base["exact_ref"],"python","-m","pip","--isolated","download","--disable-pip-version-check","--no-cache-dir","--index-url","https://pypi.org/simple","--only-binary=:all:","--dest","/out/wheels",*args],"wheel_resolution_"+kind,900)
  pool=[];names=set()
  for f in sorted(w.iterdir()):
   need(f.is_file() and f.suffix==".whl","non-wheel dependency artifact")
@@ -97,11 +110,41 @@ def wheel_lock(source,kind,base,out):
  lock="".join(x["name"]+"=="+x["version"]+" --hash=sha256:"+x["sha256"]+"\n" for x in sorted(pool,key=lambda y:y["name"]))
  (out/"requirements.lock").write_text(lock)
  receipt={"kind":kind,"index":"https://pypi.org/simple","input_sha256":artifact.hashfile(out/"requirements.in"),"lock_sha256":artifact.hashfile(out/"requirements.lock"),"wheels":pool}
+ need(expected is None or receipt==expected,"exact reviewed wheel bytes/identity changed")
  (out/"wheel-receipt.json").write_bytes(artifact.canonical_json(receipt))
  print("WHEEL_LOCK_"+kind.upper()+"="+base64.b64encode(artifact.canonical_json(receipt)).decode(),flush=True)
  return receipt
+def snapshot_probe(base,out,entries,codename):
+ stamp=(dt.datetime.now(dt.timezone.utc)-dt.timedelta(days=1)).strftime("%Y%m%dT000000Z")
+ (out/"snapshot-pins.tsv").write_text("\n".join(x["name"]+"\t"+x["version"]+"\t"+x["sha256"] for x in entries)+"\n")
+ cmd='''set -eu
+stamp="$1";suite="$2"
+cat >/tmp/snapshot.list <<EOF
+deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://snapshot.debian.org/archive/debian/$stamp/ $suite main
+deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://snapshot.debian.org/archive/debian/$stamp/ $suite-updates main
+deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://snapshot.debian.org/archive/debian-security/$stamp/ $suite-security main
+EOF
+apt-get -o Dir::Etc::sourcelist=/tmp/snapshot.list -o Dir::Etc::sourceparts=- -o Acquire::Retries=0 -o Acquire::https::Timeout=12 update >/out/snapshot-update.log 2>&1
+matched=0;total=0
+while IFS="$(printf '\\t')" read -r pkg ver digest; do
+ total=$((total+1))
+ if apt-cache -o Dir::Etc::sourcelist=/tmp/snapshot.list -o Dir::Etc::sourceparts=- show "$pkg=$ver" 2>/dev/null | grep -Fxq "SHA256: $digest"; then matched=$((matched+1)); fi
+done </out/snapshot-pins.tsv
+printf '%s %s\\n' "$matched" "$total" > /out/snapshot-result
+'''
+ try:
+  run(["docker","run","--rm","--platform","linux/amd64","-v",str(out)+":/out",base["exact_ref"],"sh","-c",cmd,"sh",stamp,codename],"apt_signed_snapshot_probe",150)
+  matched,total=map(int,(out/"snapshot-result").read_text().split());need(total==len(entries),"snapshot package count drift")
+  return {"timestamp":stamp,"matching_archive_hashes":matched,"total":total,"verified":matched==total}
+ except guard.Refused:
+  return {"timestamp":stamp,"matching_archive_hashes":0,"total":len(entries),"verified":False,"blocker":"signed snapshot update or exact version lookup unavailable"}
 def apt_lock(base,out):
  out.mkdir();(out/"debs").mkdir()
+ pin=pathlib.Path(__file__).resolve().with_name("dependency-locks")/"growth-apt.json"
+ expected=json.loads(pin.read_text()) if pin.is_file() else None
+ if expected:
+  need(expected["root_packages"]==list(APT_ROOT),"reviewed APT root package pin drift")
+  (out/"package-pins.txt").write_text("\n".join(x["name"]+"="+x["version"] for x in expected["package_archives"])+"\n")
  # APT uses base's official signed Debian sources and checks each archive against signed index.
  # Snapshot probe is independent and never weakens signature checks.
  cmd='''set -eu
@@ -112,7 +155,12 @@ chown _apt:root /out/debs/partial
 chmod 700 /out/debs/partial
 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=25 -o Acquire::https::Timeout=25 update >/out/apt-update.log 2>&1
 for f in /var/lib/apt/lists/*InRelease; do [ -f "$f" ] && sha256sum "$f"; done > /out/inrelease.sha
-apt-get -y --download-only --no-install-recommends -o Dir::Cache::archives=/out/debs install "$@" >/out/apt-download.log 2>&1
+if [ -f /out/package-pins.txt ]; then
+ cd /out/debs
+ xargs -r apt-get download </out/package-pins.txt >/out/apt-download.log 2>&1
+else
+ apt-get -y --download-only --no-install-recommends -o Dir::Cache::archives=/out/debs install "$@" >/out/apt-download.log 2>&1
+fi
 for f in /out/debs/*.deb; do printf '%s\\t' "$(basename "$f")"; dpkg-deb -f "$f" Package Version Architecture | tr '\\n' '\\t'; echo; done > /out/packages.tsv
 chmod -R a+rX /out
 '''
@@ -129,7 +177,10 @@ chmod -R a+rX /out
   h,p=l.split(None,1);need(guard.pinned_digest(h,guard.SHA),"APT signed metadata hash")
   signed.append({"sha256":h,"official_index":pathlib.Path(p.strip()).name})
  need(signed,"no signed APT index evidence")
- receipt={"codename":(out/"codename").read_text().strip(),"signed_apt_indexes":signed,"snapshot_timestamp_verified":False,"package_archives":sorted(entries,key=lambda x:x["filename"]),"root_packages":list(APT_ROOT),"signature_verification":"apt-get default authenticated official sources; no allow-unauthenticated"}
+ codename=(out/"codename").read_text().strip();snapshot=snapshot_probe(base,out,entries,codename) if expected else {"verified":False,"blocker":"initial current signed package capture"}
+ print("APT_SNAPSHOT "+json.dumps(snapshot),flush=True)
+ receipt={"codename":codename,"signed_apt_indexes":signed,"snapshot_timestamp_verified":snapshot["verified"],"snapshot_probe":snapshot,"package_archives":sorted(entries,key=lambda x:x["filename"]),"root_packages":list(APT_ROOT),"signature_verification":"apt-get default authenticated official sources; no allow-unauthenticated"}
+ if expected:need(receipt["codename"]==expected["codename"] and receipt["package_archives"]==expected["package_archives"],"exact reviewed APT package archive bytes changed")
  (out/"apt-receipt.json").write_bytes(artifact.canonical_json(receipt))
  print("APT_LOCK="+base64.b64encode(artifact.canonical_json(receipt)).decode(),flush=True)
  return receipt
@@ -246,24 +297,38 @@ def rehearsal(pg_base,growth,media,pilot):
   else:raise guard.Refused("synthetic PG unavailable")
   net=json.loads(docker(["inspect",pg],"synthetic_pg_network"))[0]["HostConfig"]["NetworkMode"];need(net=="none","synthetic database network isolation")
   docker(["exec",pg,"createdb","-U","fixture","booking"],"synthetic_booking_db_create")
-  # Only synthetic initialization, not live migration authority.
-  docker(["run","--rm","--network","container:"+pg,"-e","DATABASE_URL="+dburl,growth["image_id"],"alembic","upgrade","head"],"synthetic_growth_schema_initialize")
-  g0=schema_hash(pg,"growth")
-  start(growth["image_id"],{"DATABASE_URL":dburl},["uvicorn","app.main:app","--host","127.0.0.1","--port","8091"],8091)
-  g1=schema_hash(pg,"growth");need(g0==g1,"Growth startup schema changed")
-  clean(app)
-  env={"BOT_TOKEN":"123456:synthetic_only_fixture","DB_TYPE":"postgresql","DB_HOST":"127.0.0.1","DB_PORT":"5432","DB_NAME":"booking","DB_USER":"fixture","DB_PASSWORD":pw,"SERVGO_GROWTH_GATEWAY_ENABLED":"false"}
-  args=["run","--rm","--network","container:"+pg]
-  for k,v in env.items():args+=["-e",k+"="+v]
-  # Exercise actual idempotent init_db on synthetic DB, never start Telegram polling.
-  docker(args+[media["image_id"],"python","-c","import asyncio; from database import init_db; asyncio.run(init_db())"],"synthetic_booking_schema_initialize")
-  b0=schema_hash(pg,"booking")
-  start(pilot["image_id"],env,["uvicorn","web.api.main:app","--host","127.0.0.1","--port","8000"],8000)
-  b1=schema_hash(pg,"booking");need(b0==b1,"Booking candidate startup schema changed")
-  clean(app)
-  start(media["image_id"],env,["uvicorn","web.api.main:app","--host","127.0.0.1","--port","8000"],8000)
-  b2=schema_hash(pg,"booking");need(b0==b2,"Booking synthetic rollback schema changed")
-  print("SYNTHETIC_SCHEMA_ROLLBACK "+json.dumps({"network_none":True,"growth_health":True,"growth_schema_unchanged":True,"booking_candidate_health":True,"booking_rollback_health":True,"booking_schema_unchanged":True,"growth_schema_sha256":g0,"booking_schema_sha256":b0,"actual_production_rollback_proven":False,"telegram_polling_started":False}),flush=True)
+  # Only synthetic initialization, not live migration authority. Independent branches.
+  growth_ok=False;booking_ok=False;g0=None;b0=None;blocked=[]
+  try:
+   h=docker(["run","--rm","--network","container:"+pg,"-e","DATABASE_URL="+dburl,growth["image_id"],"alembic","heads"],"synthetic_growth_heads").decode()
+   heads=[x.strip() for x in h.splitlines() if "(head)" in x]
+   print("SYNTHETIC_GROWTH_HEADS "+json.dumps({"count":len(heads),"revisions":[x.split()[0] for x in heads]}),flush=True)
+   need(len(heads)>=1,"no trusted migration heads")
+   docker(["run","--rm","--network","container:"+pg,"-e","DATABASE_URL="+dburl,growth["image_id"],"alembic","upgrade","heads" if len(heads)>1 else "head"],"synthetic_growth_schema_initialize")
+   g0=schema_hash(pg,"growth")
+   start(growth["image_id"],{"DATABASE_URL":dburl},["uvicorn","app.main:app","--host","127.0.0.1","--port","8091"],8091)
+   g1=schema_hash(pg,"growth");need(g0==g1,"Growth startup schema changed");growth_ok=True
+  except guard.Refused as e:blocked.append(str(e));print("SYNTHETIC_GROWTH_BLOCKER "+str(e),flush=True)
+  finally:clean(app)
+  try:
+   env={"BOT_TOKEN":"123456:synthetic_only_fixture","DB_TYPE":"postgresql","DB_HOST":"127.0.0.1","DB_PORT":"5432","DB_NAME":"booking","DB_USER":"fixture","DB_PASSWORD":pw,"SERVGO_GROWTH_GATEWAY_ENABLED":"false"}
+   args=["run","--rm","--network","container:"+pg]
+   for k,v in env.items():args+=["-e",k+"="+v]
+   init=["python","-c","import asyncio; from database import init_db; asyncio.run(init_db())"]
+   # Exercise actual idempotent init_db on synthetic DB, never start Telegram polling.
+   docker(args+[media["image_id"],*init],"synthetic_booking_schema_initialize")
+   b0=schema_hash(pg,"booking")
+   docker(args+[pilot["image_id"],*init],"synthetic_booking_candidate_init")
+   start(pilot["image_id"],env,["uvicorn","web.api.main:app","--host","127.0.0.1","--port","8000"],8000)
+   b1=schema_hash(pg,"booking");need(b0==b1,"Booking candidate startup schema changed")
+   clean(app)
+   docker(args+[media["image_id"],*init],"synthetic_booking_rollback_init")
+   start(media["image_id"],env,["uvicorn","web.api.main:app","--host","127.0.0.1","--port","8000"],8000)
+   b2=schema_hash(pg,"booking");need(b0==b2,"Booking synthetic rollback schema changed");booking_ok=True
+  except guard.Refused as e:blocked.append(str(e));print("SYNTHETIC_BOOKING_BLOCKER "+str(e),flush=True)
+  finally:clean(app)
+  print("SYNTHETIC_SCHEMA_ROLLBACK "+json.dumps({"network_none":True,"growth_health":growth_ok,"growth_schema_unchanged":growth_ok,"booking_candidate_and_rollback_health":booking_ok,"booking_schema_unchanged":booking_ok,"growth_schema_sha256":g0,"booking_schema_sha256":b0,"actual_production_rollback_proven":False,"telegram_polling_started":False,"blocked":blocked}),flush=True)
+  need(growth_ok and booking_ok,"one or more independent synthetic rehearsals blocked")
  finally:clean(app);clean(pg)
 def main():
  runner_guard();p=argparse.ArgumentParser();p.add_argument("--base-repo",required=True,type=pathlib.Path);p.add_argument("--media-repo",required=True,type=pathlib.Path);p.add_argument("--pilot-repo",required=True,type=pathlib.Path);p.add_argument("--out",required=True,type=pathlib.Path);a=p.parse_args()

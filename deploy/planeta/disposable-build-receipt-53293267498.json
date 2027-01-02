@@ -1,0 +1,115 @@
+{
+  "schema_version": 1,
+  "run_id": 53293267498,
+  "job_id": 165042310314,
+  "status": "all three nonproduction network-none images built and local exports verified; synthetic Growth schema blocker pending diagnosis",
+  "registry": {
+    "node": {
+      "config_digest": "sha256:fb419a5d2f1d0d7ebb463275ecb1b4e71b70ecc6b8afa26e48cbe8918cfd944b",
+      "exact_ref": "docker.io/library/node@sha256:11d923cca2138d844282dc0c333132bba72deb913d635c3c33e54523b455a4da",
+      "image": "node",
+      "index_digest": "sha256:41e4389f3d988d2ed55392df4db1420ad048ae53324a8e2b7c6d19508288107e",
+      "manifest_digest": "sha256:11d923cca2138d844282dc0c333132bba72deb913d635c3c33e54523b455a4da",
+      "platform": "linux/amd64",
+      "tag_observed": "22.16.0-alpine"
+    },
+    "postgres": {
+      "config_digest": "sha256:f67ed0fd71923a18e1e67a6a1a3592056b3b85616fdff9c8dc17ef2ea0ebc729",
+      "exact_ref": "docker.io/library/postgres@sha256:a21b89cba8b1d2fde2c32d6bf5b50d540ab370ac05e93dfc63ad36a8893341ae",
+      "image": "postgres",
+      "index_digest": "sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93",
+      "manifest_digest": "sha256:a21b89cba8b1d2fde2c32d6bf5b50d540ab370ac05e93dfc63ad36a8893341ae",
+      "platform": "linux/amd64",
+      "tag_observed": "16-alpine"
+    },
+    "python": {
+      "config_digest": "sha256:723f5e668f1236dad0dddf33cafd94cf6761ae91d42885cc04213133fb41d6d9",
+      "exact_ref": "docker.io/library/python@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd",
+      "image": "python",
+      "index_digest": "sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76",
+      "manifest_digest": "sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd",
+      "platform": "linux/amd64",
+      "tag_observed": "3.12-slim"
+    }
+  },
+  "npm": {
+    "package_lock_sha256": "b694be839a74dd30c23d6f8fa1bd17c09976ea38476c4decdb29c4bf3aac9dc3",
+    "lock_entries": 244,
+    "dist_manifest_sha256": "037d0c05848695f178f9f54a476d4d82ea785d14214e13401984464859951de6",
+    "dist_files": 39,
+    "network_none_build": true
+  },
+  "images": [
+    {
+      "export_bytes": 1158794240,
+      "export_config_matches_image": true,
+      "export_sha256": "24981c3ec6ad57d6557299ab37e062897a60285cae108ed1c58d0d589a1fc74a",
+      "image_id": "sha256:5e2b6b0e7a4737f58485e13ef48baa2e1bda33b90fdfc5e0f7bd1e369a2ef14f",
+      "labels": {
+        "org.servgo.planeta.apt-lock-sha256": "dbddf660a49493cddc15fab9f349dfeaf9872931aa4a4fdb5b27c1e81481e2f7",
+        "org.servgo.planeta.production-eligible": "false",
+        "org.servgo.planeta.python-manifest": "sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd",
+        "org.servgo.planeta.recipe-sha256": "44e360e6557984328bd9bb6c764ed0d2c5d5bf7218bcc2576f5962f0553524d7",
+        "org.servgo.planeta.service": "growth-video-worker",
+        "org.servgo.planeta.source-artifact-sha256": "a991f5c5b426df045800e8a06281bd98e3e282ba0257d2bf6ef74c8b4e2baa11",
+        "org.servgo.planeta.source-manifest-sha256": "12d51f9fd9dafa1834e2eda16bd305768ef968c146f7bc83b6dd595a74566538",
+        "org.servgo.planeta.wheel-lock-sha256": "9e06cb08ca914922075d0a9b36993d01460d019e9b05cf537d8aa1db690e141f"
+      },
+      "network_none_build": true,
+      "production_eligible": false,
+      "recipe_sha256": "44e360e6557984328bd9bb6c764ed0d2c5d5bf7218bcc2576f5962f0553524d7",
+      "registry_publication": false,
+      "service": "growth-video-worker",
+      "source_artifact_sha256": "a991f5c5b426df045800e8a06281bd98e3e282ba0257d2bf6ef74c8b4e2baa11",
+      "source_manifest_sha256": "12d51f9fd9dafa1834e2eda16bd305768ef968c146f7bc83b6dd595a74566538"
+    },
+    {
+      "export_bytes": 365030400,
+      "export_config_matches_image": true,
+      "export_sha256": "accb801a7224efd5e1927839f4d74ea7779a0fb55f9c91ce676178f97bec3c7b",
+      "image_id": "sha256:70134a7de6db01be8f8e797172ab45787ad12928cdc2ca227f7030ef98e01f85",
+      "labels": {
+        "org.servgo.planeta.npm-lock-sha256": "b694be839a74dd30c23d6f8fa1bd17c09976ea38476c4decdb29c4bf3aac9dc3",
+        "org.servgo.planeta.production-eligible": "false",
+        "org.servgo.planeta.python-manifest": "sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd",
+        "org.servgo.planeta.recipe-sha256": "f7d0f43974b130d2ae8a999e44eb52a796b27e899438955059f8248a8a6db7cd",
+        "org.servgo.planeta.service": "booking-api",
+        "org.servgo.planeta.source-artifact-sha256": "95e5e4ae790ad4710ad37cc6d8d9e9d97aa85a460c16955546f5e161edbd16b0",
+        "org.servgo.planeta.source-manifest-sha256": "c261ec51f4fabb76bc1a2797337017775007e10049a4a1236a622a86421fd0f0",
+        "org.servgo.planeta.wheel-lock-sha256": "2e71577966fe6f7f3340395c1253809228e8dddebff729207c35ca3dd15b014a"
+      },
+      "network_none_build": true,
+      "production_eligible": false,
+      "recipe_sha256": "f7d0f43974b130d2ae8a999e44eb52a796b27e899438955059f8248a8a6db7cd",
+      "registry_publication": false,
+      "service": "booking-api",
+      "source_artifact_sha256": "95e5e4ae790ad4710ad37cc6d8d9e9d97aa85a460c16955546f5e161edbd16b0",
+      "source_manifest_sha256": "c261ec51f4fabb76bc1a2797337017775007e10049a4a1236a622a86421fd0f0"
+    },
+    {
+      "export_bytes": 365038592,
+      "export_config_matches_image": true,
+      "export_sha256": "6b3bcbea559055b9c4c29a9de89561b797d7393967c9851c0df13b9098707a8d",
+      "image_id": "sha256:5fba91a9091858f6a5e53fac12a77f6142719264e1a58c7820dc04fec9317f1b",
+      "labels": {
+        "org.servgo.planeta.npm-lock-sha256": "b694be839a74dd30c23d6f8fa1bd17c09976ea38476c4decdb29c4bf3aac9dc3",
+        "org.servgo.planeta.production-eligible": "false",
+        "org.servgo.planeta.python-manifest": "sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd",
+        "org.servgo.planeta.recipe-sha256": "f7d0f43974b130d2ae8a999e44eb52a796b27e899438955059f8248a8a6db7cd",
+        "org.servgo.planeta.service": "booking-bot",
+        "org.servgo.planeta.source-artifact-sha256": "7e3c0ffd90f8b9ae5e622e620ad8d0aade462d8dc3d36b10acc506c797fa85d9",
+        "org.servgo.planeta.source-manifest-sha256": "ac9c44935d4b7f2d9d6f4ea33cc832129c235dc5eafad1f368a2f0405cd7eb0c",
+        "org.servgo.planeta.wheel-lock-sha256": "2e71577966fe6f7f3340395c1253809228e8dddebff729207c35ca3dd15b014a"
+      },
+      "network_none_build": true,
+      "production_eligible": false,
+      "recipe_sha256": "f7d0f43974b130d2ae8a999e44eb52a796b27e899438955059f8248a8a6db7cd",
+      "registry_publication": false,
+      "service": "booking-bot",
+      "source_artifact_sha256": "7e3c0ffd90f8b9ae5e622e620ad8d0aade462d8dc3d36b10acc506c797fa85d9",
+      "source_manifest_sha256": "ac9c44935d4b7f2d9d6f4ea33cc832129c235dc5eafad1f368a2f0405cd7eb0c"
+    }
+  ],
+  "no_publication": true,
+  "production_eligible": false
+}

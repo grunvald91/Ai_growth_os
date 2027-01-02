@@ -2,6 +2,6 @@
   "approved": true,
   "production": false,
   "publication": false,
-  "approved_at": "2027-01-02T11:50:01.071Z",
-  "purpose": "bounded retry after top-level wheel metadata fix; exact verified registry pins"
+  "approved_at": "2027-01-02T11:54:45.716Z",
+  "purpose": "repeat exact captured wheel/package archive pins and independent synthetic Growth and Booking schema diagnosis; no exports uploaded"
 }
