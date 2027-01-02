@@ -52,6 +52,21 @@ async def check_two_editions(browser, origin, output):
         assert parse_qs(urlsplit(page.url).query) == {"utm_source": ["fixture"], "exp": ["demo"]}, page.url
         assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), name
         await page.screenshot(path=str(output / f"versions-{name}-story.png"))
+        if js and reduced == "no-preference":
+            assert await page.evaluate("document.documentElement.dataset.chapter === 'top'"), name
+            await page.locator(".chapter-next").focus()
+            await page.keyboard.press("Enter")
+            await page.wait_for_function("document.documentElement.dataset.playing === 'yes'")
+            await page.wait_for_function("document.documentElement.dataset.chapter === 'friday' && !document.documentElement.dataset.playing", timeout=15000)
+            assert await page.locator(".opening-poster img").get_attribute("src") == "/static/promo-story-v1/assets/beat-d-1.webp", name
+            await page.screenshot(path=str(output / f"versions-{name}-story-friday.png"))
+            await page.locator(".chapter-next").focus()
+            await page.keyboard.press("Enter")
+            await page.wait_for_function("document.documentElement.dataset.playing === 'yes'")
+            await page.wait_for_function("document.documentElement.dataset.chapter === 'campaign' && !document.documentElement.dataset.playing", timeout=15000)
+            await page.screenshot(path=str(output / f"versions-{name}-story-campaign.png"))
+        else:
+            assert not await page.evaluate("document.documentElement.classList.contains('chapter-mode')"), name
         back = page.locator('[data-promo-version="details"]')
         assert await back.is_visible(), name
         rect = await back.bounding_box()
