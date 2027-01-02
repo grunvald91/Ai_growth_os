@@ -26,7 +26,8 @@ class Chunks(unittest.TestCase):
         self.assertEqual(self.receive("STATUS")["result"],"HELD_CHUNK_PRESENT")
         a=self.receive("FINALIZE");self.assertEqual(a,s.exact_final(self.p));self.assertEqual((self.root/r.FILE).read_bytes(),self.data)
         self.assertEqual(self.receive("FINALIZE"),a)
-        self.assertEqual(self.receive()["result"],"HELD_CHUNK_PRESENT")
+        with self.assertRaises(r.Refused):self.receive()
+        with self.assertRaises(r.Refused):self.receive("STATUS")
     def test_wrong_hash_extra_and_incomplete_part(self):
         with self.assertRaises(r.Refused):self.receive(data=b"x"*len(self.data))
         self.assertFalse((self.root/r.chunkname(0)).exists())
@@ -70,16 +71,35 @@ class Chunks(unittest.TestCase):
         self.assertFalse((self.root/r.chunkname(0)).exists())
     def test_sender_retry_lost_receipt_checks_status(self):
         path=self.root/"source";path.write_bytes(self.data)
-        calls=[];committed=False
+        calls=[]
         def call(p,op,i,data,timeout):
-            nonlocal committed
             calls.append(op)
-            if op=="STATUS":return s.exact_chunk(p,p["chunks"][i],committed)
+            if op=="STATUS":return self.receive(op,i,data,p)
             if op=="PUT":
-                self.assertEqual(data,self.data);committed=True;return None # transport lost after server verified chunk
-            if op=="FINALIZE":return s.exact_final(p)
+                self.assertEqual(data,self.data);self.assertEqual(self.receive(op,i,data,p)["result"],"HELD_CHUNK_PRESENT")
+                return None # real receiver fsynced/published chunk; transport ack lost
+            if op=="FINALIZE":return self.receive(op,i,data,p)
         out=s.send_archive(path,self.p,call,now=lambda:self.now,sleep=lambda _:None)
         self.assertEqual(out,s.exact_final(self.p));self.assertEqual(calls.count("PUT"),1);self.assertEqual(calls[-1],"FINALIZE")
+    def test_concurrent_session_refused_before_claim(self):
+        import fcntl
+        lock=self.root/"transfer.lock"
+        with lock.open("xb") as f:
+            os.chmod(lock,0o600);fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            with self.assertRaises(r.Retry):self.receive("STATUS")
+        self.assertFalse((self.root/"transfer.claim").exists())
+    def test_insufficient_disk_refuses_before_claim(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        with patch.object(r.os,"fstatvfs",return_value=SimpleNamespace(f_bavail=1,f_frsize=4096)):
+            with self.assertRaises(r.Refused):self.receive("STATUS")
+        self.assertFalse((self.root/"transfer.claim").exists())
+        self.assertFalse((self.root/r.chunkname(0)).exists())
+    def test_bad_final_never_overwritten(self):
+        self.receive();self.receive("FINALIZE")
+        f=self.root/r.FILE;f.write_bytes(b"x"*len(self.data))
+        with self.assertRaises(r.Refused):self.receive("FINALIZE")
+        self.assertEqual(f.read_bytes(),b"x"*len(self.data))
     def test_sender_retries_only_current_chunk_and_stops(self):
         path=self.root/"source";path.write_bytes(self.data);calls=[]
         def call(p,op,i,data,timeout):

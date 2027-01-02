@@ -7,6 +7,7 @@ FILE="growth-candidate.tar.gz"
 CHUNK_BYTES=16*1024**2
 MAX_BYTES=2*1024**3
 MAX_SEC=45*60
+DISK_RESERVE=1024**3
 HEX=re.compile(r"[0-9a-f]{64}")
 NONCE=re.compile(r"[0-9a-f]{32}")
 HEADER=re.compile(rb"GROWTH2 ([a-f0-9]{32}) (PUT|STATUS|FINALIZE) ([0-9]{4})\n")
@@ -87,9 +88,12 @@ def publish(dfd,part,name):
 def remove_part(dfd,name,uid,gid):
     # Exact incomplete private file only, under exclusive policy lock. Never remove verified chunks/final.
     if safe_stat(dfd,name,uid,gid):os.unlink(name,dir_fd=dfd);os.fsync(dfd)
+def require_space(dfd,needed):
+    fs=os.fstatvfs(dfd);need(fs.f_bavail*fs.f_frsize>=needed+DISK_RESERVE)
 def claim(dfd,p,uid,gid):
     name="transfer.claim";payload=sha(canon(p)).encode()+b"\n"
     if safe_stat(dfd,name,uid,gid) is None:
+        require_space(dfd,2*p["bytes"])
         with os.fdopen(fresh(dfd,name),"wb") as f:f.write(payload);f.flush();os.fsync(f.fileno())
         os.fsync(dfd)
     else:
@@ -111,7 +115,8 @@ def put(dfd,p,row,src,uid,gid,deadline):
     remove_part(dfd,part,uid,gid)
     out=None
     try:
-        if not present:out=os.fdopen(fresh(dfd,part),"wb")
+        if not present:
+            require_space(dfd,row["bytes"]);out=os.fdopen(fresh(dfd,part),"wb")
         left=row["bytes"];h=hashlib.sha256()
         while left:
             b=read_wait(src,min(1024*1024,left),deadline)
@@ -132,6 +137,7 @@ def finalize(dfd,p,uid,gid,deadline):
     final={"result":"HELD_IMAGE_RECEIVED","nonce":p["nonce"],"bytes":p["bytes"],"sha256":p["sha256"],"production_apply":False}
     if exists_exact(dfd,FILE,row,uid,gid):need(time.monotonic()<=deadline);return final
     part=FILE+".part";remove_part(dfd,part,uid,gid)
+    require_space(dfd,p["bytes"])
     try:
         h=hashlib.sha256();total=0
         with os.fdopen(fresh(dfd,part),"wb") as out:
@@ -161,6 +167,7 @@ def receive(p,dest,srcfd,uid,gid,now=None):
             try:fcntl.flock(lf,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError:raise Retry() from None
             claim(dfd,p,uid,gid)
+            need(op=="FINALIZE" or safe_stat(dfd,FILE,uid,gid) is None)
             bounded_attempt(dfd,op,index,uid,gid)
             if op=="FINALIZE":
                 eof(srcfd,deadline);return finalize(dfd,p,uid,gid,deadline)
