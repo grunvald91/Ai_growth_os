@@ -1,0 +1,69 @@
+/* A real link between the two ServGo promo editions. Both work without JS. */
+.promo-version-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 8px 14px;
+    border-radius: 12px;
+    text-decoration: none;
+    font-size: 13px;
+    font-weight: 650;
+    line-height: 1.2;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background-color .18s ease, box-shadow .18s ease;
+}
+.promo-version-link:focus-visible {
+    outline: 3px solid #1764d5;
+    outline-offset: 3px;
+}
+.has-promo-versions .promo-version-link {
+    background: linear-gradient(135deg, #183f7b, #2557a0);
+    color: #fff;
+    box-shadow: 0 5px 16px #2557a033;
+}
+.has-promo-versions .promo-version-link:hover {
+    background: #173c75;
+    box-shadow: 0 6px 18px #173c754d;
+}
+.has-promo-versions .wrap { gap: 10px; flex-wrap: wrap; }
+.has-promo-versions .nav { gap: clamp(12px, 1.8vw, 28px); }
+.has-promo-versions .login-link { white-space: nowrap; }
+.mast-actions { display: flex; align-items: center; justify-self: end; gap: 7px; }
+.mast-actions .promo-version-link {
+    color: inherit;
+    border: 1px solid currentColor;
+    background: transparent;
+}
+.mast-actions .promo-version-link:hover {
+    background: color-mix(in srgb, currentColor 10%, transparent);
+}
+@media (max-width: 950px) {
+    .mast:has(.mast-actions) { grid-template-columns: 1fr auto; }
+    .mast:has(.mast-actions) .mast-note { display: none; }
+}
+@media (max-width: 430px) {
+    .has-promo-versions .wrap { gap: 8px; }
+    .has-promo-versions .brand img { width: 30px; height: 30px; }
+    .has-promo-versions .brand-word { font-size: 21px; }
+    .has-promo-versions .promo-version-link { padding: 8px 10px; }
+    .has-promo-versions .login-link { font-size: 13px; }
+    .mast:has(.mast-actions) { --pad: 13px; gap: 6px; }
+    .mast:has(.mast-actions) .brand { font-size: 20px; gap: 5px; }
+    .mast:has(.mast-actions) .brand img { width: 25px; height: 25px; }
+    .mast-actions { gap: 5px; }
+    .mast-actions .promo-version-link,
+    .mast-actions .mast-end,
+    .chapter-mode .mast-actions .mast-end { padding-inline: 8px; font-size: 12px; }
+}
+@media (max-width: 359px) {
+    .has-promo-versions .promo-version-link svg { display: none; }
+    .has-promo-versions .promo-version-link { padding-inline: 9px; }
+    .has-promo-versions .brand img { width: 26px; height: 26px; }
+    .has-promo-versions .brand-word { font-size: 19px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .promo-version-link { transition: none; }
+}

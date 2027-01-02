@@ -11,7 +11,7 @@ import re
 import smtplib
 from datetime import UTC, date, datetime, timedelta
 from email.message import EmailMessage
-from urllib.parse import parse_qs, unquote
+from urllib.parse import parse_qs, unquote, urlencode
 
 import jinja2
 from aiohttp import web
@@ -985,6 +985,46 @@ async def api_day_bookings(request: web.Request) -> web.Response:
         return web.json_response({'error': str(e)}, status=500)
 
 
+_PROMO_HOST = "promo.servgo.ru"
+_PROMO_CAMPAIGN_KEYS = (
+    "experiment_id", "exp", "utm_source", "utm_medium", "utm_campaign",
+    "utm_content", "utm_term", "seo_module",
+)
+
+
+def _is_promo_host(request: web.Request) -> bool:
+    return request.host.partition(":")[0].lower() == _PROMO_HOST
+
+
+def _promo_version_url(request: web.Request, path: str, *,
+                       connect: bool = False, text: bool = False) -> str:
+    """Carry only first-party campaign context between two public presentations."""
+    params = []
+    for key in _PROMO_CAMPAIGN_KEYS:
+        value = request.query.get(key, "")
+        if value and len(value) <= 256:
+            params.append((key, value))
+    if connect:
+        params.append(("promo_connect", "1"))
+    if text:
+        params.append(("view", "all"))
+    url = path + ("?" + urlencode(params) if params else "")
+    return url + ("#launch" if connect else "#gap" if text else "")
+
+
+async def promo_story_handler(request: web.Request) -> web.Response:
+    """The alternate Scroll Craft presentation is available only on the promo host."""
+    if not _is_promo_host(request):
+        raise web.HTTPNotFound()
+    template = _niche_jinja_env.get_template("promo_story.html")
+    html = template.render(
+        promo_detail_url=_promo_version_url(request, "/"),
+        promo_connect_url=_promo_version_url(request, "/", connect=True),
+        promo_text_url=_promo_version_url(request, "/presentation", text=True),
+    )
+    return web.Response(text=html, content_type="text/html")
+
+
 async def index_handler(request: web.Request) -> web.Response:
     """Публичная главная страница сервиса — рендерится Jinja2 чтобы
     подтянуть динамический список ниш для блока «выберите сегмент» и
@@ -1005,7 +1045,12 @@ async def index_handler(request: web.Request) -> web.Response:
         })
 
     template = _niche_jinja_env.get_template('landing.html')
-    html = template.render(BOT_USERNAME=BOT_USERNAME, niches=niches, offer=get_offer())
+    is_promo = _is_promo_host(request)
+    html = template.render(
+        BOT_USERNAME=BOT_USERNAME, niches=niches, offer=get_offer(),
+        promo_story_url=_promo_version_url(request, "/presentation") if is_promo else None,
+        promo_open_connect=is_promo and request.query.get("promo_connect") == "1",
+    )
     return web.Response(text=html, content_type='text/html')
 
 
@@ -3678,6 +3723,7 @@ def create_webapp() -> web.Application:
 
     # Роуты - Календарь
     app.router.add_get('/', index_handler)
+    app.router.add_get('/presentation', promo_story_handler)
     app.router.add_get('/calendar', calendar_handler)
     app.router.add_get('/api/calendar', api_calendar_data)
     app.router.add_get('/api/booking/{booking_id}', api_booking_details)
@@ -3737,6 +3783,19 @@ def create_webapp() -> web.Application:
         )
 
     app.router.add_get('/static/promo/voice-booking.webp', voice_booking_poster)
+    async def promo_story_media(request: web.Request) -> web.StreamResponse:
+        """Explicit MIME for the original mobile/desktop story media and fonts."""
+        asset = request.match_info["asset"]
+        suffix = asset.rsplit(".", 1)[-1]
+        mime_type = {"webp": "image/webp", "woff2": "font/woff2",
+                     "mp4": "video/mp4", "vtt": "text/vtt"}[suffix]
+        path = os.path.join(static_path, "promo-story-v1", "assets", asset)
+        return web.FileResponse(path, headers={"Content-Type": mime_type})
+
+    app.router.add_get(
+        r"/static/promo-story-v1/assets/{asset:[a-z0-9_-]+\.(?:webp|woff2|mp4|vtt)}",
+        promo_story_media,
+    )
     app.router.add_static('/static', static_path)
 
     # Публичный SEO-блог: доступен без аккаунта и JavaScript.
