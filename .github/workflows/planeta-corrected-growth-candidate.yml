@@ -1,0 +1,50 @@
+name: Planeta corrected Growth isolated build and rollback rehearsal (NO PUBLICATION)
+on:
+  push:
+    branches: [ops/planeta-servgo-release-contract-draft]
+    paths:
+      - 'deploy/planeta/CORRECTED-GROWTH-BUILD-APPROVED.json'
+      - 'deploy/planeta/planeta_corrected_growth_candidate.py'
+      - '.github/workflows/planeta-corrected-growth-candidate.yml'
+permissions:
+  contents: read
+concurrency:
+  group: planeta-corrected-growth-isolated
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -m py_compile deploy/planeta/planeta_corrected_growth_candidate.py
+      - if: ${{ hashFiles('deploy/planeta/CORRECTED-GROWTH-BUILD-APPROVED.json') != '' }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 042b1e76e0c43e5f9e66850fb8c2d11413daaacc
+          path: .planeta-source/base
+          persist-credentials: false
+      - if: ${{ hashFiles('deploy/planeta/CORRECTED-GROWTH-BUILD-APPROVED.json') != '' }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 78f462125b0db8e94768c4d45f57151d754dc8b5
+          path: .planeta-source/correction
+          persist-credentials: false
+      - name: Exact isolated corrected Growth build and synthetic schema/startup/rollback
+        if: ${{ hashFiles('deploy/planeta/CORRECTED-GROWTH-BUILD-APPROVED.json') != '' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,datetime as d,pathlib
+          g=json.loads(pathlib.Path('deploy/planeta/CORRECTED-GROWTH-BUILD-APPROVED.json').read_text())
+          assert g['approved'] is True and g['production'] is False and g['publication'] is False
+          assert g['correction_commit']=='78f462125b0db8e94768c4d45f57151d754dc8b5'
+          assert 0 <= (d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(g['approved_at'])).total_seconds() < 1800
+          PY
+          python3 -B deploy/planeta/planeta_corrected_growth_candidate.py \
+            --base-repo "$PWD/.planeta-source/base" \
+            --correction-repo "$PWD/.planeta-source/correction" \
+            --out "$RUNNER_TEMP/planeta-corrected-growth"
+          echo 'Disposable local exports only; no registry, binary upload, production or worker start.'
