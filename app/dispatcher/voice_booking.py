@@ -19,7 +19,7 @@ _DAY = re.compile(r"\b(the day after tomorrow|после\s*завтра|завт
 _OFFSET = {"the day after tomorrow": 2, "послезавтра": 2, "завтра": 1, "сегодня": 0, "today": 0, "tomorrow": 1}
 _SHORT = r"(?:[1-9]|1[012]|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять|одиннадцать|двенадцать|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
 _AMBIGUOUS = re.compile(
-    rf"\b(?:в|на|at)\s+(?:пол(?:овин[ае])?\s*[а-я]+|half past\s+{_SHORT}|{_SHORT})"
+    rf"\b(?:в|на|at)\s+(?:пол(?:овин[ае])?\s*(?:первого|второго|третьего|четвертого|пятого|шестого|седьмого|восьмого|девятого|десятого|одиннадцатого|двенадцатого)|half past\s+{_SHORT}|{_SHORT})"
     r"(?:\s+(?:час|часа|часов|o'clock))?(?=\s*(?:$|[.!?,;]|\b(?:к|на|сегодня|завтра|послезавтра|with|today|tomorrow|for)\b))"
 )
 _NEGATION = re.compile(r"\b(?:не|нет|вместо|кроме|или|либо|not|no|instead|except|or|don't)\b")
@@ -72,6 +72,14 @@ def _master(text, resources):
         full = [n for n in choices if _matches(n, [first, second])]
         if full:
             return full
+        # A lone first name is insufficient when the speaker also supplied
+        # an unknown surname. Accept only a clear boundary after the name.
+        if second not in {
+            "на", "в", "во", "с", "по", "за", "для", "после", "до", "сегодня", "завтра",
+            "послезавтра", "утром", "днем", "вечером", "at", "on", "for", "today",
+            "tomorrow", "the", "this", "next", "from", "after", "before",
+        }:
+            return []
     return choices
 
 

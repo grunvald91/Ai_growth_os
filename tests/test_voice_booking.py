@@ -80,6 +80,17 @@ def test_two_alexanders_then_single_field_correction():
     assert corrected == {**prior, "resource_query": "Александр Петров", "time": "15:00"}
 
 
+def test_unknown_surname_never_falls_back_to_unique_first_name():
+    for text in ("К Александру Сидорову в 15", "With Alex Johnson at 3 PM"):
+        people = ["Александр Петров", "Alex Smith"]
+        hints = evidence(text, SERVICES, people, "2027-01-02")
+        guessed = {"resource_id": "1", "resource_query": people[0]}
+        assert guard(guessed, guessed, hints, editing=True) == {"time": "15:00"}
+    hints = evidence("На полировку к Александру завтра в 16", ["Полировка"], people, "2027-01-02")
+    assert guard({}, {}, hints) == {
+        "resource_query": people[0], "service_query": "Полировка", "day": "2027-01-03", "time": "16:00"}
+
+
 def test_names_require_evidence_and_negations_survive():
     for text in ("Запиши на завтрак в кафе", "Запиши на стрижку камни", "На массаж канни"):
         hints = evidence(text, SERVICES, PEOPLE, "2027-01-02")
