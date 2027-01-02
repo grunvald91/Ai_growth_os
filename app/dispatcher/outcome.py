@@ -24,6 +24,10 @@ class Context:
     admin_business_id: int | None = None
     # Only the local content confirmation transaction owns this switch.
     defer_content_queue_commit: bool = False
+    # Request-local only. Reused by the read-only draft, never an approval.
+    voice_catalogue: object | None = None
+    voice_input: bool = False
+    voice_hints: dict = field(default_factory=dict)
 
 
 @dataclass

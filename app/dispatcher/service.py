@@ -325,6 +325,16 @@ async def ask_model(db: Session, llm: LLMService, settings, ctx: Context, histor
                     or not settings.servgo_booking_mcp_prepare_enabled):
                 raise ValueError("Native booking tools require the MCP transport, preview host and supported provider")
             surface_prompt = booking_native_tools.native_prompt()
+        if ctx.voice_input and surface_context is not None:
+            from app.dispatcher import voice_booking
+            surface_prompt += voice_booking.INSTRUCTIONS
+            catalogue = ctx.voice_catalogue
+            # The language model only needs names, never employee IDs, CRM
+            # records or prices. Authorization and availability remain server-side.
+            ctx.voice_hints = voice_booking.evidence(
+                text, [s.name for s in catalogue.services] if catalogue else [],
+                [r.name for r in catalogue.resources] if catalogue else [], surface_context["today"])
+            surface_context["voice"] = ctx.voice_hints
         request = LLMRequest(
             system_prompt=surface_prompt + ("\nПовторная проверка: первый ответ отсутствовал, был некорректным или не нашёл доступное действие. "
                 "Заново сопоставь исходную цель с разрешённым каталогом. Выбери точное действие с реальными параметрами, "
@@ -359,6 +369,10 @@ async def ask_model(db: Session, llm: LLMService, settings, ctx: Context, histor
             # A model cannot choose a CRM identity on behalf of the administrator.
             # Only a previously explicitly selected contact may survive a voice edit.
             prior = surface_context.get("pending_draft") or {}
+            if ctx.voice_input:
+                editing = (reply.tool_calls[0].name == "edit_booking_draft" if native
+                           else data.get("intent") == "edit_draft")
+                decision.params = voice_booking.guard(decision.params, prior, ctx.voice_hints, editing=editing)
             if (decision.params.get("contact_key") != prior.get("contact_key")
                     or any(key in decision.params and decision.params[key] != prior.get(key)
                            for key in ("client_name", "phone_hint"))):
@@ -1001,6 +1015,15 @@ async def handle_message(db: Session, ctx: Context, llm: LLMService | None, *, t
         elif ctx.admin_schedule is None and not refers_to_card and (quick := quick_capability(text)) is not None:
             decision = DispatcherDecision(intent="execute", capability=quick, params={}, confidence=1.0)
         elif llm is not None:
+            if mode == "voice" and ctx.admin_schedule is not None:
+                from app.dispatcher.admin_booking_draft import voice_catalogue
+                try:
+                    catalogue = await asyncio.wait_for(
+                        voice_catalogue(ctx), timeout=max(0, min(4, turn_deadline - time.monotonic())))
+                except asyncio.TimeoutError:
+                    catalogue = None
+                ctx = replace(ctx, voice_catalogue=catalogue, voice_input=True)
+
             async def decide_within_budget(*, recovery=False):
                 remaining = turn_deadline - time.monotonic()
                 if remaining <= 0:

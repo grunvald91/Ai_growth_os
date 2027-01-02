@@ -146,11 +146,14 @@ async def test_partial_native_draft_from_recognized_voice_and_customer_edit(db, 
     live = {**catalogue,"day":day,"service_id":11,"slots":[{"resource_id":22,"times":["09:15","09:30"]}]}
     contact = {"business_id":17,"page":1,"has_more":False,"contacts":[
         {"key":"m:3","name":"Александр","phone_hint":"•••• 0001","has_phone":True,"stage":"new"}]}
-    read=AsyncMock(side_effect=[(200,catalogue),(200,live),(200,contact),(200,catalogue),(200,live)])
+    read=AsyncMock(side_effect=[(200,catalogue),(200,live),(200,catalogue),(200,contact),(200,live)])
     monkeypatch.setattr(transport,"read_tool",read)
     class Model:
         async def generate(self,request,**kwargs):
             assert request.tools and request.response_schema is None
+            assert '"resources": ["Илья"]' in request.messages[-1].content
+            assert '"services": ["Замена масла"]' in request.messages[-1].content
+            assert '"timezone": "Europe/Moscow"' in request.messages[-1].content
             if "pending_draft" in request.messages[-1].content and request.messages[-1].content.endswith("Александр"):
                 return reply("edit_booking_draft",{"client_name":"Александр"})
             assert "Не вызывай два инструмента" in request.system_prompt

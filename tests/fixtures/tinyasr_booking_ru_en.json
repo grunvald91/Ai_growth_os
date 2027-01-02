@@ -1,0 +1,311 @@
+[
+  {
+    "source": "Запиши Марину на завтра к Александру на массаж в три часа.",
+    "heard": "Запиши Марину на завтрак Александру на массаж в три часа.",
+    "offset": 1,
+    "clock": "",
+    "master": "Александр",
+    "service": "Массаж"
+  },
+  {
+    "source": "Запиши Марину к Петрову, завтра в пятнадцать часов.",
+    "heard": "Запиши Марину к Петрову, завтра в 15 часов.",
+    "offset": 1,
+    "clock": "15:00",
+    "master": "Петров",
+    "service": ""
+  },
+  {
+    "source": "Запиши на завтра к Илье на замену масла на девять пятнадцать.",
+    "heard": "Запиши на завтрак, Илье на замену масла на 9:15.",
+    "offset": 1,
+    "clock": "09:15",
+    "master": "Илья",
+    "service": "Замена масла"
+  },
+  {
+    "source": "Запиши Ольгу сегодня на стрижку к Анне в шестнадцать часов.",
+    "heard": "Запиши Ольгу сегодня на стрижку камни в 16 часов.",
+    "offset": 0,
+    "clock": "16:00",
+    "master": "Анна",
+    "service": "Стрижка",
+    "review": [
+      "resource_query"
+    ]
+  },
+  {
+    "source": "Послезавтра к Алексею на диагностику в четырнадцать тридцать.",
+    "heard": "После завтра к Алексею на диагностику в 14:30.",
+    "offset": 2,
+    "clock": "14:30",
+    "master": "Алексей",
+    "service": "Диагностика"
+  },
+  {
+    "source": "Запиши меня на массаж в половине пятого.",
+    "heard": "Запиши меня на массаж в 8:30.",
+    "offset": null,
+    "clock": "",
+    "master": "",
+    "service": "Массаж"
+  },
+  {
+    "source": "Марину на массаж к Александру Иванову в пятнадцать тридцать.",
+    "heard": "Марину на массаж к Александру Иванову в 15:30.",
+    "offset": null,
+    "clock": "15:30",
+    "master": "Александр Иванов",
+    "service": "Массаж"
+  },
+  {
+    "source": "Запиши завтра на стрижку к Анне в три часа дня.",
+    "heard": "Запиши завтра на стрижку канни в три часа дня.",
+    "offset": 1,
+    "clock": "15:00",
+    "master": "Анна",
+    "service": "Стрижка",
+    "review": [
+      "resource_query"
+    ]
+  },
+  {
+    "source": "На завтра к Илье на диагностику в восемнадцать часов.",
+    "heard": "На завтрак Илье на диагностику в 18 часов.",
+    "offset": 1,
+    "clock": "18:00",
+    "master": "Илья",
+    "service": "Диагностика"
+  },
+  {
+    "source": "На замену масла послезавтра в девять утра.",
+    "heard": "На замену масла послезавтра в 9 утра.",
+    "offset": 2,
+    "clock": "09:00",
+    "master": "",
+    "service": "Замена масла"
+  },
+  {
+    "source": "Запиши на завтра к Александру в полпятого.",
+    "heard": "Запиши на завтрак Александру в 5:30.",
+    "offset": 1,
+    "clock": "",
+    "master": "Александр",
+    "service": ""
+  },
+  {
+    "source": "К Петрову, в пятнадцать.",
+    "heard": "К Петрову в 15.",
+    "offset": null,
+    "clock": "15:00",
+    "master": "Петров",
+    "service": ""
+  },
+  {
+    "source": "Завтра на массаж в одиннадцать утра.",
+    "heard": "Завтра на массаж в 11 утра.",
+    "offset": 1,
+    "clock": "11:00",
+    "master": "",
+    "service": "Массаж"
+  },
+  {
+    "source": "На диагностику к Алексею в семнадцать сорок пять.",
+    "heard": "На диагностику к Алексею в 17:45.",
+    "offset": null,
+    "clock": "17:45",
+    "master": "Алексей",
+    "service": "Диагностика"
+  },
+  {
+    "source": "Стрижка сегодня в четырнадцать часов.",
+    "heard": "Стрижка сегодня в 14 часов.",
+    "offset": 0,
+    "clock": "14:00",
+    "master": "",
+    "service": "Стрижка"
+  },
+  {
+    "source": "Запиши на массаж к Анне в пять вечера.",
+    "heard": "Запиши на массаж канни в 5 вечера.",
+    "offset": null,
+    "clock": "17:00",
+    "master": "Анна",
+    "service": "Массаж",
+    "review": [
+      "resource_query"
+    ]
+  },
+  {
+    "source": "Запиши Ирину на стрижку завтра в девять тридцать.",
+    "heard": "Запиши Ирину на стрижку завтра в 9:30.",
+    "offset": 1,
+    "clock": "09:30",
+    "master": "",
+    "service": "Стрижка",
+    "review": [
+      "time"
+    ]
+  },
+  {
+    "source": "На послезавтра к Петрову на массаж в три.",
+    "heard": "На послезавтрак Петрову на массаж в три.",
+    "offset": 2,
+    "clock": "",
+    "master": "Петров",
+    "service": "Массаж"
+  },
+  {
+    "source": "Запиши Марину сегодня к Илье на замену масла в двенадцать тридцать.",
+    "heard": "Запиши Марину сегодня к Илье на замену масла в 12:30.",
+    "offset": 0,
+    "clock": "12:30",
+    "master": "Илья",
+    "service": "Замена масла"
+  },
+  {
+    "source": "К Иванову на диагностику в три часа дня.",
+    "heard": "К Иванову на диагностику в три часа дня.",
+    "offset": null,
+    "clock": "15:00",
+    "master": "Иванов",
+    "service": "Диагностика"
+  },
+  {
+    "source": "Завтра в полпятого вечера на стрижку.",
+    "heard": "Завтра в 1:30 вечера на стрижку.",
+    "offset": 1,
+    "clock": "16:30",
+    "master": "",
+    "service": "Стрижка",
+    "review": [
+      "time"
+    ]
+  },
+  {
+    "source": "Запиши на массаж сегодня в четыре.",
+    "heard": "Запиши на массаж сегодня в 4.",
+    "offset": 0,
+    "clock": "",
+    "master": "",
+    "service": "Массаж"
+  },
+  {
+    "source": "На завтра к Анне на стрижку в шестнадцать тридцать.",
+    "heard": "На завтракан не на стрижку в 16:30.",
+    "offset": 1,
+    "clock": "16:30",
+    "master": "Анна",
+    "service": "Стрижка",
+    "review": [
+      "resource_query",
+      "service_query",
+      "time",
+      "day"
+    ]
+  },
+  {
+    "source": "Запиши меня к Александру Петрову на массаж послезавтра в пятнадцать.",
+    "heard": "Запиши меня к Александру Петрову на массаж после завтра в 15.",
+    "offset": 2,
+    "clock": "15:00",
+    "master": "Александр Петров",
+    "service": "Массаж"
+  },
+  {
+    "source": "Book a massage with Alex tomorrow at three PM.",
+    "heard": "Book a massage with Alex tomorrow at 3 PM.",
+    "offset": 1,
+    "clock": "15:00",
+    "master": "Alex",
+    "service": "Massage"
+  },
+  {
+    "source": "Book a haircut for Anna today at four PM.",
+    "heard": "Book a haircut for Anna today at 4 PM.",
+    "offset": 0,
+    "clock": "16:00",
+    "master": "",
+    "service": "Haircut"
+  },
+  {
+    "source": "Book an oil change with John tomorrow at nine AM.",
+    "heard": "Book and oil change with John tomorrow at 9 AM.",
+    "offset": 1,
+    "clock": "09:00",
+    "master": "John",
+    "service": "Oil change"
+  },
+  {
+    "source": "Book a massage with Kate at five.",
+    "heard": "Book a massage with Kate at 5.",
+    "offset": null,
+    "clock": "",
+    "master": "Kate",
+    "service": "Massage"
+  },
+  {
+    "source": "A haircut with Alex Smith tomorrow at three thirty PM.",
+    "heard": "A haircut with Alex Smith tomorrow at 3:30 PM.",
+    "offset": 1,
+    "clock": "15:30",
+    "master": "Alex Smith",
+    "service": "Haircut"
+  },
+  {
+    "source": "Book a massage today at half past four.",
+    "heard": "Book a massage today at 3:30.",
+    "offset": 0,
+    "clock": "",
+    "master": "",
+    "service": "Massage"
+  },
+  {
+    "source": "Book a haircut with Kate at ten AM.",
+    "heard": "Book a haircut with Kate at 10 AM.",
+    "offset": null,
+    "clock": "10:00",
+    "master": "Kate",
+    "service": "Haircut"
+  },
+  {
+    "source": "Book an oil change tomorrow at two PM.",
+    "heard": "Book and oil change tomorrow at 2 PM.",
+    "offset": 1,
+    "clock": "14:00",
+    "master": "",
+    "service": "Oil change"
+  },
+  {
+    "source": "Book a massage with Alex Brown today at noon.",
+    "heard": "Book a massage with Alex Brown today at noon.",
+    "offset": 0,
+    "clock": "12:00",
+    "master": "Alex Brown",
+    "service": "Massage"
+  },
+  {
+    "source": "Book a haircut the day after tomorrow at eleven AM.",
+    "heard": "Book a haircut the day after tomorrow at 11 AM.",
+    "offset": 2,
+    "clock": "11:00",
+    "master": "",
+    "service": "Haircut"
+  },
+  {
+    "source": "Book a massage with Alex at three.",
+    "heard": "Book a massage with Alex at 3.",
+    "offset": null,
+    "clock": "",
+    "master": "Alex",
+    "service": "Massage"
+  },
+  {
+    "source": "Book an oil change with John today at four thirty PM.",
+    "heard": "Book an oil change with John today at 4:30 PM.",
+    "offset": 0,
+    "clock": "16:30",
+    "master": "John",
+    "service": "Oil change"
+  }
+]

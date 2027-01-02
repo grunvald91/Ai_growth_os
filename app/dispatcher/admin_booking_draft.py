@@ -9,6 +9,20 @@ from app.dispatcher.booking_contacts import _fetch as fetch_contacts
 from app.dispatcher.outcome import Outcome
 
 
+async def voice_catalogue(ctx):
+    scope = _scope(ctx)
+    if not scope or ctx.admin_schedule is None:
+        return None
+    user_id, business_id = scope
+    try:
+        catalogue = await read_booking_options(
+            ctx.db, ctx.settings, ctx.product.id, f"servgo:{user_id}",
+            admin_business_id=ctx.admin_business_id)
+    except ValueError:
+        return None
+    return catalogue if catalogue.business_id == business_id else None
+
+
 async def prepare_admin_booking_draft(ctx, params):
     scope = _scope(ctx)
     if ctx.admin_schedule is None or not scope:
@@ -37,7 +51,11 @@ async def prepare_admin_booking_draft(ctx, params):
     binding = {"admin_business_id":ctx.admin_business_id} if ctx.admin_business_id is not None else {}
     # Read live catalogue once. Resolve unique name matches without inventing IDs.
     try:
-        catalogue = await read_booking_options(ctx.db, ctx.settings, ctx.product.id, f"servgo:{user_id}", **binding)
+        catalogue = ctx.voice_catalogue
+        if catalogue is None:
+            catalogue = await read_booking_options(ctx.db, ctx.settings, ctx.product.id, f"servgo:{user_id}", **binding)
+        if catalogue.business_id != business_id:
+            raise ValueError("Invalid catalogue scope")
     except ValueError:
         return Outcome("Не удалось проверить услуги и мастеров. Запись не создана.", ok=False)
     services = [s.model_dump(mode="json") for s in catalogue.services]
@@ -54,7 +72,8 @@ async def prepare_admin_booking_draft(ctx, params):
             if len(named) == 1:
                 matches = named
             else:
-                matches = [v for v in named if str(v["id"]) == selected] if selected else []
+                # Only explicit picker choices may disambiguate a shared name.
+                matches = [] if ctx.voice_input else [v for v in named if str(v["id"]) == selected]
         elif selected:
             matches = [v for v in choices if str(v["id"]) == selected]
         else:
@@ -69,7 +88,10 @@ async def prepare_admin_booking_draft(ctx, params):
     missing = [k for k in ("contact_key", "service_id", "resource_id", "day", "time") if not raw.get(k)]
     availability = "incomplete"
     suggested_times = []
-    if all(raw.get(key) for key in ("service_id", "resource_id", "day")):
+    slot_fields = ("service_id", "resource_id", "day")
+    ready = all(raw.get(key) for key in slot_fields)
+    check_period = ctx.voice_hints.get("check_period") and raw.get("time") == ctx.voice_hints.get("time")
+    if ready:
         try:
             live = await read_booking_options(ctx.db, ctx.settings, ctx.product.id, f"servgo:{user_id}",
                 service_id=int(raw["service_id"]), resource_id=int(raw["resource_id"]), day=raw["day"], **binding)
@@ -79,6 +101,11 @@ async def prepare_admin_booking_draft(ctx, params):
             times = list(dict.fromkeys(slot_time for row in live.slots
                          if row.resource_id == int(raw["resource_id"]) for slot_time in row.times))
             requested = raw.get("time")
+            if check_period and requested:
+                other = f"{int(requested[:2]) + 12:02d}" + requested[2:]
+                if requested not in times or other in times:
+                    requested = None
+                    raw.pop("time", None)
             def minutes(value):
                 hour, minute = map(int, value.split(":"))
                 return hour * 60 + minute
@@ -88,6 +115,10 @@ async def prepare_admin_booking_draft(ctx, params):
                             else "choose_time" if times else "unavailable")
         except ValueError:
             availability = "unknown"
+    if check_period and (not ready or availability == "unknown"):
+        raw.pop("time", None)
+    if not raw.get("time") and "time" not in missing:
+        missing.append("time")
     block = {"type":"admin_booking_draft", "params":raw, "contacts":contacts,
              "services":services, "resources":resources, "missing":missing,
              "availability":availability, "suggested_times":suggested_times}
