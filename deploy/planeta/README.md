@@ -1,8 +1,7 @@
 # PlanetaHost ServGo + Booking release contract (draft, OFF)
 
-This is a **migration snapshot and read-only validation only**, not CD activation.
-The manual-only workflow runs offline fixtures; it never invokes SSH, Docker or production.
-The separate local preflight on the pinned new host uses read-only Docker metadata queries.
+This is a **migration snapshot, source-verified candidate build plan, and inert deployment rehearsal**, not CD activation.
+PR CI runs offline fixtures and verifies complete pinned Git source trees using disposable checkouts. No production access, deployment, image publication or paid provider calls. The optional manual disposable build is not a production candidate until separate dependency review. The separate local preflight on the pinned new host uses read-only Docker metadata queries.
 No credential, host fallback, application or production change is introduced. Existing legacy deployment workflows must remain
 disabled until a separate reviewed implementation and target verification are complete.
 
@@ -22,11 +21,11 @@ disabled until a separate reviewed implementation and target verification are co
   `sha256:0435e9536c42467eb42f63aedb9f5908f1f9db8ac0879157183ab65a767099d0`
   (tag `planeta-booking:pr725-media-pilot-78bc588`, tag is documentation, not identity).
   Growth tag likewise `servgo-source:042b1e76e0c43e5f9e66850fb8c2d11413daaacc`;
-  all five exact current image IDs are now independently observed on Planeta and pinned
+  all six exact current image IDs are now independently observed on Planeta and pinned
   in the contract (never inferred from tags), including Growth Telegram host networking.
 - Exact application scope: booking-api (loopback 8000), booking-bot (host-network
   loopback 8080, blog/media and one poller), growth-api (8091), growth-telegram
-  (separate poller), promo (18080). Shared env Growth gateway is true, but the
+  (separate poller), promo (18080), growth-video-worker (whiteboard-only). The video worker is a reviewed runtime overlay, not the generic growth-team-worker. Preserve its exact host networking, restart unless-stopped, command digest and products volume. Never enable the general worker. Shared env Growth gateway is true, but the
   **effective Booking-bot override must be false**. Effective container env must
   be observed rather than trusting the shared env.
 - Protected data services growth-db, booking-db (separate PG16), booking-redis
@@ -79,19 +78,31 @@ python3 -B deploy/planeta/planeta_servgo_local_preflight.py \
   --source-archive /absolute/path/reviewed-source.tar.gz \
   --source-root /absolute/path/verified-extracted-source
 ```
-It verifies the local ED25519 host public key, exact Compose project/file and active container identities, current immutable image IDs, observed loopback binds, protected data/legacy states and gateway flags. It then checks the candidate image is locally present by immutable ID and verifies archive and overlay hashes. It never runs SSH, writes Docker state or executes any proposed apply command. Full archive↔image reproducibility, backup/schema compatibility and external acceptance still require a separate gate.
+It verifies the local ED25519 host public key, exact Compose project/file and active container identities, current immutable image IDs, observed loopback binds, protected data/legacy states and gateway flags. It then checks the candidate image is locally present by immutable ID and verifies archive and overlay hashes. It never runs SSH, writes Docker state or executes any proposed apply command. Complete source artifact verification is now available below. Full registry/dependency reproducibility, backup/schema compatibility and external acceptance still require separate review.
 
-Manual workflow `planeta-servgo-dryrun.yml` runs offline fixtures only. It is deliberately `workflow_dispatch` only and does not contact the target. GitHub may require the workflow to exist on the default branch before dispatch; do not merge solely to run it. Run the same fixture entrypoint locally:
+Workflow `planeta-servgo-dryrun.yml` runs offline fixtures and source-provenance on PR changes, and has optional explicitly selected manual disposable build. It never contacts the target. GitHub may require manual workflow to exist on the default branch before dispatch; do not merge solely to run it. Run the same fixtures locally:
 ```sh
 python3 -B -m unittest discover -s deploy/planeta -p 'test_planeta_servgo*.py' -v
 ```
+
+## Full source artifact and app-source-only build
+
+`planeta_servgo_artifact.py` builds a deterministic archive from exact immutable Git blobs, not a working tree, and verifies every regular path, Git blob, mode and SHA-256 against the trusted base+allowed overlay inventory. Unsafe paths, symlinks, unreviewed entries, tampering and extra members fail closed. It extracts only into a new local disposable directory. `planeta_servgo_build.py` then checks the exact reviewed recipe and binds the archive/manifest/recipe/source base to image labels. The Booking staging Dockerfile is now source-controlled at its observed SHA256 d2d247629935307574684552263811c002b40d331bba0386714e39730dc3bd96, with context services/booking_bot; Growth uses the reviewed base Dockerfile. The optional local image build is restricted to a GitHub-hosted disposable runner, never pushes or runs a service, and returns a local immutable image-ID receipt. It remains **nonproduction**, because canonical registry manifest digests and APT/Python dependency artifacts are not reviewed/locked. Local base-image identity or layer prefix is not a registry digest proof. See image-build-provenance.json.
+
+Verified actual pinned-tree run 53289520942: Growth/video 1556 files; Booking media 1556; Booking pilot 1557. No image publication or actual build was performed by PR CI. The current live migration images lack build provenance labels; no claim of byte-identical rebuild.
+
+## Evidence-first transaction and rollback dry-run
+
+`planeta_servgo_transaction.py` models one selected application release only. It validates exact current/rollback and candidate IDs, full source/image evidence, a fresh authenticated consistent encrypted backup of both PG databases, Booking Redis and products, verified private offsite copy and owner-key recoverability, and a disposable clone restore. The clone must use the same exact database image IDs and reproduce the current schema-only fingerprints both before and after candidate and rollback startup. No external effects, no queued paid job invocation, no migrations, no data restore as automatic app rollback. The recorded schema observation is read-only and does **not** substitute for a fresh backup or clone rehearsal.
+
+The inert output gives exact selected service/profile, reviewed service-only image override and no-deps/no-build/no-pull Compose argv, all other service identities to preserve, bounded health and rollback steps. It never executes commands, changes images, creates a principal, or enables production. For real reviewed evidence it also requires matching immutable source archive, source manifest and image receipt; unlocked app-source-only build evidence stays blocked. A complete synthetic fixture is explicitly marked SYNTHETIC_REHEARSAL_READY and never activates production.
 
 ## Future implementation gate (NOT part of this draft)
 
 Keep old CD disabled. A separate implementation must use a newly restricted,
 pinned-host deployment identity; no root password or shared old credentials.
-It must enforce target allowlist with no fallback; server-side single lock across
-repos; verified source-archive↔image provenance; preflight on exact current
+Use a one-time expiring SSH identity with a root-owned forced command accepting only an exact reviewed release ticket; no shell, no agent/port forwarding, no Docker socket, no persistent broad key or shared legacy password. The wrapper validates ticket expiry, candidate/rollback digests, target host pin, selected service and evidence before taking the host lock. This credential and wrapper are a design only, not installed. It must enforce target allowlist with no fallback; server-side single lock across
+repos (root-owned /run/lock/planeta-cd-host.lock, agreed with Flight; held across backup, schema, app-only apply, health and rollback); verified source-archive↔image provenance; preflight on exact current
 Compose project and image IDs; authenticated backups and a reviewed DB-compatibility
 check (no migration/recreate in same app release); one service at a time, exact
 profile, app-only/no-deps, no duplicate Telegram pollers; HTTP loopback and

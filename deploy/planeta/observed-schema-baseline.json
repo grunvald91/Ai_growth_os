@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "target": "62.173.154.194",
+  "method": "pg_dump --schema-only --no-owner --no-privileges; strip random pg_dump restrict/unrestrict lines; SHA256 exact bytes; repeated stable",
+  "databases": {
+    "growth-db": {
+      "image_id": "sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084",
+      "schema_sha256": "2c9451e8a4cc4c513ab7d2bd3cc75587576b3d69ae86183c88048e2369f23d30",
+      "public_table_count": 40
+    },
+    "booking-db": {
+      "image_id": "sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084",
+      "schema_sha256": "a4fe4cd7bee1ef5ccc324644a1005a665dd79012959b220c120cf109f00ecaf4",
+      "public_table_count": 40
+    }
+  },
+  "not_backup_or_candidate_compatibility_proof": true,
+  "observed_at_utc_approx": "2027-01-02T11:15:00Z",
+  "note": "Read-only snapshot during PR727 preparation; observed at approximately this UTC minute, repeated stable. Never reuse as fresh release evidence."
+}
