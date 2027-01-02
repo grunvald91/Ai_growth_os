@@ -1,8 +1,9 @@
 # PlanetaHost ServGo + Booking release contract (draft, OFF)
 
-This is a **migration snapshot and offline validation only**, not CD activation. It neither
-runs Docker/SSH nor contacts production. There is no workflow, credential, host fallback,
-or application change in this proposal. Existing legacy deployment workflows must remain
+This is a **migration snapshot and read-only validation only**, not CD activation.
+The manual-only workflow runs offline fixtures; it never invokes SSH, Docker or production.
+The separate local preflight on the pinned new host uses read-only Docker metadata queries.
+No credential, host fallback, application or production change is introduced. Existing legacy deployment workflows must remain
 disabled until a separate reviewed implementation and target verification are complete.
 
 ## Source and scope
@@ -20,8 +21,9 @@ disabled until a separate reviewed implementation and target verification are co
 - Current Booking-bot image ID:
   `sha256:0435e9536c42467eb42f63aedb9f5908f1f9db8ac0879157183ab65a767099d0`
   (tag `planeta-booking:pr725-media-pilot-78bc588`, tag is documentation, not identity).
-  Growth tag likewise `servgo-source:042b1e76e0c43e5f9e66850fb8c2d11413daaacc`; full image IDs
-  for the other services must be independently observed, never inferred from tags.
+  Growth tag likewise `servgo-source:042b1e76e0c43e5f9e66850fb8c2d11413daaacc`;
+  all five exact current image IDs are now independently observed on Planeta and pinned
+  in the contract (never inferred from tags), including Growth Telegram host networking.
 - Exact application scope: booking-api (loopback 8000), booking-bot (host-network
   loopback 8080, blog/media and one poller), growth-api (8091), growth-telegram
   (separate poller), promo (18080). Shared env Growth gateway is true, but the
@@ -40,8 +42,9 @@ disabled until a separate reviewed implementation and target verification are co
    image IDs, protected-service state, and the two effective boolean values.
    Inspect actual Compose and container metadata locally on the authorized host.
    **Never export raw `docker compose config`, `docker inspect`, .env, tokens, credentials,
-   or logs**; the strict checker rejects extra fields. The sample has placeholders
-   and deliberately fails until independently replaced. The poller network
+   or logs**; the strict checker rejects extra fields. The sample is the observed redacted baseline; replace only with independently checked
+   metadata and reviewed contract update on later image changes. The release plan example
+   has placeholders and deliberately fails until the candidate/source hashes are supplied. The poller network
    mode is recorded, not assumed; HTTP service host-network requirements are fixed.
 2. Build the proposed source artifact from the exact immutable base plus only
    the service's pinned overlay files; record immutable image ID and SHA256 of
@@ -65,6 +68,22 @@ python3 -B deploy/planeta/planeta_servgo_release_guard.py \
 4. Offline fixtures:
 ```sh
 python3 -B deploy/planeta/test_planeta_servgo_release_guard.py -v
+```
+
+## Target-local read-only preflight
+
+On the pinned Planeta server, under separately authorized operator access, use a single-service redacted release plan and exact source artifact:
+```sh
+python3 -B deploy/planeta/planeta_servgo_local_preflight.py \
+  --plan /absolute/path/redacted-plan.json \
+  --source-archive /absolute/path/reviewed-source.tar.gz \
+  --source-root /absolute/path/verified-extracted-source
+```
+It verifies the local ED25519 host public key, exact Compose project/file and active container identities, current immutable image IDs, observed loopback binds, protected data/legacy states and gateway flags. It then checks the candidate image is locally present by immutable ID and verifies archive and overlay hashes. It never runs SSH, writes Docker state or executes any proposed apply command. Full archive↔image reproducibility, backup/schema compatibility and external acceptance still require a separate gate.
+
+Manual workflow `planeta-servgo-dryrun.yml` runs offline fixtures only. It is deliberately `workflow_dispatch` only and does not contact the target. GitHub may require the workflow to exist on the default branch before dispatch; do not merge solely to run it. Run the same fixture entrypoint locally:
+```sh
+python3 -B -m unittest discover -s deploy/planeta -p 'test_planeta_servgo*.py' -v
 ```
 
 ## Future implementation gate (NOT part of this draft)
