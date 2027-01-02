@@ -1,4 +1,5 @@
-import base64,copy,datetime as dt,fcntl,json,os,pathlib,subprocess,sys,tempfile,unittest
+import base64,copy,datetime as dt,fcntl,json,os,pathlib,socket,struct,subprocess,sys,tempfile,threading,time,unittest
+import planeta_servgo_signed_broker_fixture as broker
 import planeta_servgo_signed_gate as g
 from test_planeta_servgo_transaction import one,NOW
 class SignedGateTests(unittest.TestCase):
@@ -66,13 +67,53 @@ class SignedGateTests(unittest.TestCase):
    with self.assertRaises(g.guard.Refused):g.claim_and_rehearse(self.root,t,m,q,True)
    self.assertFalse(list((self.root/"synthetic-nonces").iterdir()))
   finally:os.close(fd)
- def test_cli_signature_replay_across_processes(self):
+ def refresh_ticket(self):
   live=g.now_utc();self.e["backup"]["captured_at"]=live.isoformat();self.e["schema"]["observed_at"]=live.isoformat();raw=g.canonical(self.e);self.write("transaction-evidence.json",raw)
   self.policy["approved_evidence_sha256"]=g.digest(raw);self.rawpolicy=g.canonical(self.policy);self.write("policy.json",self.rawpolicy)
   self.ticket.update(issued_at=live.isoformat(),expires_at=(live+dt.timedelta(seconds=120)).isoformat(),policy_sha256=g.digest(self.rawpolicy),evidence_sha256=g.digest(raw))
-  env=self.envelope();cmd=[sys.executable,str(pathlib.Path(g.__file__).resolve()),"--synthetic-fixture-dir",str(self.root),"--simulate-health","fail"]
+  return self.envelope()
+ def test_cli_signature_replay_across_processes(self):
+  env=self.refresh_ticket();cmd=[sys.executable,str(pathlib.Path(g.__file__).resolve()),"--synthetic-fixture-dir",str(self.root),"--simulate-health","fail"]
   p=subprocess.run(cmd,input=env,capture_output=True,timeout=20);self.assertEqual(p.returncode,0,p.stderr.decode());r=json.loads(p.stdout);self.assertEqual(r["rehearsal"]["final_image"],self.ticket["rollback_image_id"]);self.assertEqual(r["actual_commands_executed"],0)
   p=subprocess.run(cmd,input=env,capture_output=True,timeout=20);self.assertEqual(p.returncode,2);self.assertIn(b"replay",p.stderr)
+ def broker_request(self,frame,uid=None,gid=None):
+  results=[];errors=[]
+  def server():
+   try:results.append(broker.serve_one_fixture(self.root,self.c,os.geteuid() if uid is None else uid,os.getegid() if gid is None else gid,True))
+   except Exception as e:errors.append(e)
+  task=threading.Thread(target=server);task.start();path=self.root/"synthetic-broker.sock"
+  for _ in range(100):
+   if path.exists():break
+   time.sleep(0.01)
+  self.assertTrue(path.exists())
+  with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
+   client.settimeout(5)
+   for _ in range(30):
+    try:client.connect(str(path));break
+    except ConnectionRefusedError:time.sleep(0.01)
+   else:self.fail("fixture broker not listening")
+   try:client.sendall(frame);client.shutdown(socket.SHUT_WR)
+   except OSError:pass
+   def read(n):
+    b=b""
+    while len(b)<n:
+     v=client.recv(n-len(b));self.assertTrue(v);b+=v
+    return b
+   length=struct.unpack("!I",read(4))[0];out=json.loads(read(length))
+  task.join(5);self.assertFalse(task.is_alive());self.assertFalse(errors);self.assertEqual(out,results[0]);self.assertFalse(path.exists())
+  return out
+ def test_broker_actual_peercred_and_replay(self):
+  env=self.refresh_ticket();frame=struct.pack("!I",len(env))+env
+  r=self.broker_request(frame);self.assertTrue(r["peer_credentials_verified"]);self.assertFalse(r["installed_service"]);self.assertEqual(r["actual_commands_executed"],0)
+  r=self.broker_request(frame);self.assertEqual(r["result"],"BROKER_FIXTURE_REFUSED");self.assertIn("replay",r["reason"])
+ def test_broker_wrong_uid_and_oversize(self):
+  env=self.refresh_ticket();frame=struct.pack("!I",len(env))+env
+  r=self.broker_request(frame,uid=os.geteuid()+1);self.assertEqual(r["result"],"BROKER_FIXTURE_REFUSED");self.assertIn("peer credentials",r["reason"])
+  r=self.broker_request(struct.pack("!I",g.MAX_ENVELOPE+1));self.assertEqual(r["result"],"BROKER_FIXTURE_REFUSED");self.assertIn("too large",r["reason"])
+  self.assertFalse(list((self.root/"synthetic-nonces").iterdir()))
+ def test_broker_trailing_input_refused(self):
+  env=self.refresh_ticket();r=self.broker_request(struct.pack("!I",len(env))+env+b"x")
+  self.assertEqual(r["result"],"BROKER_FIXTURE_REFUSED");self.assertIn("trailing",r["reason"])
  def test_hardlink_refused(self):
   os.link(self.root/"plan.json",self.root/"alias.json")
   with self.assertRaises(g.guard.Refused):self.validate()
