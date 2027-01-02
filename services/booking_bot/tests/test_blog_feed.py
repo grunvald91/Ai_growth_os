@@ -229,6 +229,47 @@ class BlogFeedPagesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res.status, 200)
         self.assertEqual(download.call_count, 1)
 
+    async def test_editorial_pilot_renders_html_and_honest_sitemap_dates(self):
+        from webapp.blog_indexing_pilot import EDIT_DATE, EDIT_LABEL
+
+        async def sample(*args, **kwargs):
+            return [
+                blog_feed.normalize({**RAW, "slug": slug})
+                for slug in ("vedenie-zapisey", "programma-dlya-zapisi-klientov-po-vremeni", "salon-krasoty")
+            ]
+
+        with patch("webapp.blog_feed.feed_articles", side_effect=sample):
+            async with TestClient(TestServer(create_webapp())) as client:
+                response = await client.get("/blog/vedenie-zapisey")
+                self.assertEqual(response.status, 200)
+                html = await response.text()
+                self.assertIn('href="/blog/programma-dlya-zapisi-klientov-po-vremeni"', html)
+                self.assertIn('href="/blog/fill-empty-slots-in-beauty-salon"', html)
+                for slug, heading in (
+                    ("salon-krasoty", "если клиенты пишут в мессенджер"),
+                    ("programma-dlya-zapisi-klientov-po-vremeni", "Пять проверок календаря"),
+                    ("fill-empty-slots-in-beauty-salon", "расчёт на двух окнах"),
+                ):
+                    target = await client.get("/blog/" + slug)
+                    self.assertEqual(target.status, 200)
+                    page = await target.text()
+                    self.assertIn(heading, page)
+                    self.assertIn(EDIT_LABEL, page)
+                    self.assertIn('rel="canonical" href="https://servgo.ru/blog/' + slug + '"', page)
+                sitemap = await (await client.get("/blog/sitemap.xml")).text()
+                self.assertIn(
+                    "<loc>https://servgo.ru/blog/salon-krasoty</loc><lastmod>" + EDIT_DATE + "</lastmod>",
+                    sitemap,
+                )
+
+    async def test_editorial_pilot_omits_links_to_missing_target(self):
+        from webapp.blog_indexing_pilot import apply_editorial_pilot
+
+        article = blog_feed.normalize({**RAW, "slug": "vedenie-zapisey"})
+        result, = apply_editorial_pilot([article])
+        self.assertNotIn("editorial_links", result)
+        self.assertEqual(result["updated"], article["updated"])
+
     async def test_old_consumer_url_redirects_after_owner_guide_goes_live(self):
         raw = {**RAW,
                "slug": "kak-psihologu-organizovat-zapis-klientov",

@@ -193,4 +193,6 @@ async def all_articles(builtin: tuple[dict, ...]) -> list[dict]:
     """Встроенные + платформенные статьи, новые первыми; slug встроенных не перекрывается."""
     taken = {a["slug"] for a in builtin}
     extra = [a for a in await feed_articles() if a["slug"] not in taken]
-    return sorted([*builtin, *extra], key=lambda a: a["updated"], reverse=True)
+    from webapp.blog_indexing_pilot import apply_editorial_pilot
+
+    return sorted(apply_editorial_pilot([*builtin, *extra]), key=lambda a: a["updated"], reverse=True)
