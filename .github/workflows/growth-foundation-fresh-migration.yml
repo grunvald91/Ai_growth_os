@@ -1,0 +1,28 @@
+name: Growth historical foundation and fresh PostgreSQL migrations (synthetic only)
+on:
+  pull_request:
+    paths:
+      - 'app/db/migration_foundation_0001.py'
+      - 'alembic/versions/0001_initial_foundation.py'
+      - 'tests/test_foundation_migration_snapshot.py'
+      - 'scripts/diagnostics/test_growth_foundation_fresh.py'
+      - '.github/workflows/growth-foundation-fresh-migration.yml'
+permissions:
+  contents: read
+concurrency:
+  group: growth-foundation-fresh-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 953a5f7eacb1bc8f00d797c42c6e9591d1532229
+          path: .historical-foundation
+          persist-credentials: false
+      - run: python3 -B scripts/diagnostics/test_growth_foundation_fresh.py
