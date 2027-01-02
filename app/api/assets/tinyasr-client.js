@@ -25,7 +25,7 @@
     button.className = 'sg-voice-language';
     button.style.cssText = 'position:relative;z-index:4;min-width:44px;min-height:44px;flex:none;padding:0 6px;border:0;border-radius:var(--r-md,12px);background:transparent;color:var(--s-accent,var(--dp-accent,currentColor));font-family:inherit;font-weight:600;font-size:13px;cursor:pointer';
     function update() {
-      const label = language === 'en' ? 'English → Русский' : 'Русский → English';
+      const label = language === 'en' ? 'English. Переключить на русский' : 'Русский. Переключить на английский';
       button.textContent = language.toUpperCase();
       button.title = 'Голосовой ввод на устройстве · ' + label;
       button.setAttribute('aria-label','Язык диктовки: ' + label);
